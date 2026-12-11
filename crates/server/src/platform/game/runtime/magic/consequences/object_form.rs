@@ -3,25 +3,14 @@ use transformation::reselection::Size;
 
 struct ObjectTarget {
     id: Uuid,
-    maximum_challenge: f64,
+    profile: combat::object_form::Profile,
 }
 
 fn object(cast: &Cast) -> Option<ObjectTarget> {
-    let profile = cast.spell_data.as_ref()?.get("objectToCreature")?;
-    if profile["initiative"].as_str()? != "afterController" {
-        return None;
-    }
-    let maximum_challenge = match profile.get("maximumChallenge") {
-        Some(value) => value
-            .as_f64()
-            .filter(|value| (0.0..=30.0).contains(value))?,
-        None => 9.0,
-    };
+    let profile =
+        combat::object_form::Profile::read(cast.spell_data.as_ref()?.get("objectToCreature")?)?;
     match cast.selection.targets.as_slice() {
-        [Target::Object { id }] => Some(ObjectTarget {
-            id: *id,
-            maximum_challenge,
-        }),
+        [Target::Object { id }] => Some(ObjectTarget { id: *id, profile }),
         _ => None,
     }
 }
@@ -97,7 +86,7 @@ pub(super) async fn forms(
             &mut tx,
             campaign,
             input.size,
-            target.maximum_challenge,
+            target.profile.maximum_challenge,
             input.q.trim(),
         )
         .await?;
@@ -200,7 +189,7 @@ pub(super) async fn apply(
             item: input.object_id,
             item_revision: input.object_revision,
             size: input.size,
-            maximum_challenge: target.maximum_challenge,
+            profile: target.profile,
             appearance: &input.form,
             range_feet: range,
             distance_feet: input.distance_feet,

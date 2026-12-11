@@ -1269,6 +1269,9 @@ pub(super) async fn restore(
         .as_object_mut()
         .ok_or_else(Problem::internal)?
         .remove("magicSuppressedSummon");
+    if saved.object_form {
+        suppression::reset_position(&mut member)?;
+    }
     if shared.is_some() {
         s.enc.row_mut(row)?.members.push(input.summon_id);
     } else {
@@ -1305,6 +1308,14 @@ pub(super) async fn restore(
     order_followers(&mut s.enc);
     spell_effects::reconcile(tx, scope.campaign, s).await?;
     suppression::reconcile(tx, scope.campaign, s).await?;
+    if saved.object_form
+        && shared.is_some()
+        && controller.is_some()
+        && let Some(index) = owner_index
+    {
+        let caster = required(&s.enc.participants[index], "id")?;
+        turns::join_current(tx, scope, s, caster, input.summon_id).await?;
+    }
     Ok(
         json!({"summonId":input.summon_id,"sourceEncounterId":saved.encounter_id,
         "position":position,"elapsedMinutes":input.elapsed_minutes}),

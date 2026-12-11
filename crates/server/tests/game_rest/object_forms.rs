@@ -30,12 +30,28 @@ async fn a_creature_at_zero_stays_transformed_until_death_returns_the_object(db:
     exercise(db, Case::Death).await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn object_form_2014_shares_the_casters_current_turn_and_ends_at_zero(db: PgPool) {
+    exercise(db, Case::SharedZero).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn object_form_2014_resumes_the_shared_turn_then_stabilizes_without_a_second_turn(
+    db: PgPool,
+) {
+    exercise(db, Case::SharedSustain).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Loss,
     Sustain,
     Compete,
     Death,
+    SharedZero,
+    SharedSustain,
 }
 
 fn command(view: &Value, operation: Value) -> Value {
@@ -64,10 +80,13 @@ async fn exercise(db: PgPool, case: Case) {
     let spell = "spell.phb-2024.fixture-transformed-object";
     let form = "creature.phb-2024.fixture-object-wolf";
     let over_limit = "creature.phb-2024.fixture-object-bear";
-    let profile = if case == Case::Loss {
-        json!({"initiative":"afterController","maximumChallenge":0.25})
-    } else {
-        json!({"initiative":"afterController"})
+    let shared = matches!(case, Case::SharedZero | Case::SharedSustain);
+    let profile = match case {
+        Case::SharedZero | Case::SharedSustain => {
+            json!({"initiative":"withController","endsAtZero":true,"maximumChallenge":9})
+        }
+        Case::Loss => json!({"initiative":"afterController","maximumChallenge":0.25}),
+        _ => json!({"initiative":"afterController"}),
     };
     let class_ref = reference(class, 1);
     let spell_ref = reference(spell, 1);
@@ -95,7 +114,7 @@ async fn exercise(db: PgPool, case: Case) {
         .bind(json!({"spellSelectionTracks":{format!("{class}@official.phb-2024@1.3.0@1/spells-prepared"):[spell_ref]}}))
         .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":1,"current":1,"maximum":1}]}))
         .execute(&db).await.unwrap();
-    let suppression = if case == Case::Sustain {
+    let suppression = if matches!(case, Case::Sustain | Case::SharedSustain) {
         Some(
             super::transformations::start_suppressor(&db, &table, &catalog, class, &class_ref)
                 .await
@@ -258,14 +277,30 @@ async fn exercise(db: PgPool, case: Case) {
     let new = members.iter().find(|row| row["id"] == *creature).unwrap();
     assert_eq!(new["transformedObject"], item);
     assert_eq!(new["controller"], json!(caster));
-    assert_eq!(new["initiativeFollows"], caster_row);
     assert_eq!(new["hp"], 11);
     let row = new["rowId"].clone();
-    fight_command(&table, "nextTurn", json!({})).await;
-    assert_eq!(
-        get(&table, &table.dm, "/combat").await["active"]["currentRow"],
-        row
-    );
+    if shared {
+        assert_eq!(row, caster_row);
+        assert!(new["initiativeFollows"].is_null());
+        let player = get(&table, &table.player, "/combat").await;
+        assert!(
+            player["active"]["participants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|participant| {
+                    participant["id"] == *creature && participant["turnActive"] == true
+                })
+        );
+    } else {
+        assert_ne!(row, caster_row);
+        assert_eq!(new["initiativeFollows"], caster_row);
+        fight_command(&table, "nextTurn", json!({})).await;
+        assert_eq!(
+            get(&table, &table.dm, "/combat").await["active"]["currentRow"],
+            row
+        );
+    }
     let active_inventory = get(&table, &table.other, &inventory).await;
     assert!(
         active_inventory["deposits"][0]["items"]
@@ -292,6 +327,58 @@ async fn exercise(db: PgPool, case: Case) {
     let caster_effects = format!("/characters/{caster}/effects");
     let focus = get(&table, &table.dm, &caster_effects).await["concentration"]["id"].clone();
     if let Some(zone) = suppression {
+        let (caster_row, owner_row) = if case == Case::SharedSustain {
+            fight_command(
+                &table,
+                "magicSuppression",
+                json!({"participantId":creature,"sourceId":zone,
+                    "target":{"kind":"creature"},"enabled":true}),
+            )
+            .await;
+            fight_command(&table, "conclude", json!({})).await;
+            let parked = get(&table, &table.dm, "/combat/summons").await;
+            let pending = parked["parked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["summonId"] == *creature)
+                .unwrap();
+            assert_eq!(pending["initiative"], "withController");
+            assert_eq!(pending["endsAtZero"], true);
+            fight_command(
+                &table,
+                "startEncounter",
+                json!({"title":"Ritorno durante la concentrazione","mode":"hidden","characters":[caster,owner]}),
+            )
+            .await;
+            let combat = get(&table, &table.dm, "/combat").await;
+            let caster_row = combat["active"]["participants"][0]["rowId"].clone();
+            let owner_row = combat["active"]["participants"][1]["rowId"].clone();
+            fight_command(&table, "initiative", json!({"rowId":caster_row,"total":20})).await;
+            fight_command(&table, "initiative", json!({"rowId":owner_row,"total":10})).await;
+            fight_command(&table, "startTurns", json!({})).await;
+            fight_command(
+                &table,
+                "restoreSummon",
+                json!({"summonId":creature,"position":"Atrio","unoccupied":true}),
+            )
+            .await;
+            let player = get(&table, &table.player, "/combat").await;
+            assert!(
+                player["active"]["participants"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|participant| {
+                        participant["id"] == *creature
+                            && participant["rowId"] == caster_row
+                            && participant["turnActive"] == true
+                    })
+            );
+            (caster_row, owner_row)
+        } else {
+            (caster_row, owner_row)
+        };
         fight_command(
             &table,
             "magicSuppression",
@@ -328,6 +415,19 @@ async fn exercise(db: PgPool, case: Case) {
             "maintainedRounds":600,"confirmedAtTable":true}),
         )
         .await;
+        if shared {
+            let suppressed = get(&table, &table.dm, "/combat").await;
+            let rooms = suppressed["active"]["rows"].as_array().unwrap();
+            let former = rooms.iter().find(|row| row["id"] == caster_row).unwrap();
+            assert!(!former["members"].as_array().unwrap().contains(creature));
+            let split = rooms
+                .iter()
+                .find(|row| row["members"].as_array().unwrap().contains(creature))
+                .unwrap();
+            assert_ne!(split["id"], caster_row);
+            assert_eq!(split["total"], 20);
+            assert_eq!(suppressed["active"]["currentRow"], caster_row);
+        }
         fight_command(
             &table,
             "magicSuppression",
@@ -345,7 +445,17 @@ async fn exercise(db: PgPool, case: Case) {
         assert!(creature_view["antimagicZones"].is_null());
         assert!(creature_view["magicSuppressedSummon"].is_null());
         assert!(creature_view["controller"].is_null());
+        assert!(creature_view["initiativeFollows"].is_null());
         assert_eq!(creature_view["summonControlLost"], true);
+        if shared {
+            fight_command(&table, "nextTurn", json!({})).await;
+            assert_eq!(
+                get(&table, &table.dm, "/combat").await["active"]["currentRow"],
+                owner_row
+            );
+        } else {
+            assert_eq!(creature_view["rowId"], row);
+        }
         fight_command(&table, "conclude", json!({})).await;
         assert!(
             get(&table, &table.other, &inventory).await["deposits"][0]["items"]
@@ -374,30 +484,33 @@ async fn exercise(db: PgPool, case: Case) {
             .unwrap();
         assert_eq!(same["hp"], 11);
         assert!(same["controller"].is_null());
+        assert!(same["initiativeFollows"].is_null());
         fight_command(
             &table,
             "dispelObjectForm",
             json!({"participantId":creature,"summonId":creature}),
         )
         .await;
-    } else if case == Case::Death {
+    } else if matches!(case, Case::Death | Case::SharedZero) {
         fight_command(&table,"creatureHp",json!({"participantId":creature,
             "operation":{"kind":"damage","basis":"final","parts":[{"type":"generic","amount":11}]}})).await;
-        let combat = get(&table, &table.dm, "/combat").await;
-        let zero = combat["active"]["participants"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == *creature)
-            .unwrap();
-        assert_eq!(zero["hp"], 0);
-        assert_eq!(zero["transformedObject"], item);
-        fight_command(
-            &table,
-            "creatureLife",
-            json!({"participantId":creature,"dead":true,"reason":"Morte risolta al tavolo"}),
-        )
-        .await;
+        if case == Case::Death {
+            let combat = get(&table, &table.dm, "/combat").await;
+            let zero = combat["active"]["participants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == *creature)
+                .unwrap();
+            assert_eq!(zero["hp"], 0);
+            assert_eq!(zero["transformedObject"], item);
+            fight_command(
+                &table,
+                "creatureLife",
+                json!({"participantId":creature,"dead":true,"reason":"Morte risolta al tavolo"}),
+            )
+            .await;
+        }
         assert!(get(&table, &table.dm, &caster_effects).await["concentration"].is_null());
     } else {
         let current = get(&table, &table.player, &caster_effects).await;

@@ -44,9 +44,7 @@ async fn boundary_members(
          ) ON CONFLICT DO NOTHING RETURNING member_id")
         .bind(s.enc.id).bind(s.enc.cycle).bind(ids).bind(label).fetch_all(&mut **tx).await?;
     if label == "start" {
-        s.enc.turn_members = members.clone();
-        s.enc.ended_turn_members.clear();
-        s.enc.legendary_window = None;
+        s.enc.turn_members.extend(members.iter().copied());
     } else {
         s.enc.ended_turn_members.extend(members.iter().copied());
     }
@@ -88,6 +86,26 @@ async fn boundary_members(
             s.enc.discovered.extend(members);
         }
     }
+    Ok(())
+}
+
+pub(super) async fn join_current(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    controller: Uuid,
+    participant: Uuid,
+) -> Result<()> {
+    if !s.enc.active_visit() || !s.enc.is_acting(controller) {
+        return Ok(());
+    }
+    boundary_members(tx, scope, s, &[participant], rules::Boundary::Start).await?;
+    sqlx::query("UPDATE grimoria.combat_visits SET members=$3 WHERE encounter_id=$1 AND visit=$2")
+        .bind(s.enc.id)
+        .bind(s.enc.cursor)
+        .bind(&s.enc.turn_members)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 pub(super) async fn open_legendary_window(
@@ -138,6 +156,9 @@ async fn activate(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored, row: Uuid)
     s.enc.acted.insert(row);
     s.enc.frontier += 1;
     s.enc.cursor = s.enc.frontier;
+    s.enc.turn_members.clear();
+    s.enc.ended_turn_members.clear();
+    s.enc.legendary_window = None;
     boundary(tx, scope, s, row, rules::Boundary::Start).await?;
     sqlx::query(
         "INSERT INTO grimoria.combat_visits(encounter_id,visit,row_id,cycle,round,members)

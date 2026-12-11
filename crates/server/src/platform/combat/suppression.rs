@@ -147,6 +147,20 @@ pub(super) fn suppresses_ongoing_spell(participant: &Value, origin: magic::Origi
         .any(|profile| profile.suppresses_ongoing_spell(origin)))
 }
 
+pub(super) fn reset_position(participant: &mut Value) -> Result<()> {
+    let profiles = positions(participant)?;
+    if !profiles.is_empty() {
+        let mut effects = Effects::read(participant.get("ruleEffects"))?;
+        for id in profiles.into_keys() {
+            effects.release_suppression(id);
+        }
+        participant["ruleEffects"] = effects.value();
+        store_positions(participant, BTreeMap::new());
+        game::transformation::creature::reconcile(participant, false)?;
+    }
+    Ok(())
+}
+
 fn store_positions(participant: &mut Value, profiles: BTreeMap<Uuid, magic::Profile>) {
     if profiles.is_empty() {
         if let Some(fields) = participant.as_object_mut() {

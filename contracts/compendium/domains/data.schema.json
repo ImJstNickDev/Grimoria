@@ -4552,7 +4552,8 @@
       "properties": {
         "transformation": {"$ref":"#/$defs/transformation"},
         "objectToCreature": {"type":"object","additionalProperties":false,
-          "properties":{"initiative":{"const":"afterController"},
+          "properties":{"initiative":{"enum":["withController","afterController"]},
+            "endsAtZero":{"type":"boolean","default":false},
             "maximumChallenge":{"type":"number","minimum":0,"maximum":30,"default":9}},
           "required":["initiative"]},
         "magicSuppression": {
