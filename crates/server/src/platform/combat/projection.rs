@@ -253,6 +253,9 @@ pub(super) async fn read(
             if include_mechanics && let Some(focus) = super::creature_focus::view(p, true) {
                 p["concentration"] = focus;
             }
+            if include_mechanics && let Some(cone) = super::creature_cones::view(tx, s, p).await? {
+                p["antimagicCone"] = cone;
+            }
             if include_mechanics {
                 let grips = super::grapples::view(tx, &ctx, &s.enc, p).await?;
                 if !grips.is_empty() {

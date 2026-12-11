@@ -128,6 +128,12 @@
       "owner": "Compendium, Effects, Magic and Combat",
       "documentation": "../../docs/magic-conditions.md"
     },
+    "magicSuppressionCone": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppressionCone",
+      "owner": "Compendium, Combat, Effects and Magic",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "castTargetUsage": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant/properties/targetUsage",

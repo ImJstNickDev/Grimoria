@@ -17,6 +17,7 @@
   import CombatPools from './CombatPools.svelte';
   import CombatEffects from './CombatEffects.svelte';
   import CreatureActions from './CreatureActions.svelte';
+  import CreatureAntimagic from './CreatureAntimagic.svelte';
   import CreatureWebs from './CreatureWebs.svelte';
   import CreatureRetaliations from './CreatureRetaliations.svelte';
   import CreatureHitReactions from './CreatureHitReactions.svelte';
@@ -121,6 +122,7 @@
   </p>
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
+{#if participant.antimagicCone}<CreatureAntimagic {participant} {participants} {session} />{/if}
 {#if session.view?.active}
   {#key participant.id}
     <CreatureHitReactions participantId={participant.id} {participants} {session} />

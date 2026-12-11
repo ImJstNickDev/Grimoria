@@ -3,6 +3,7 @@ mod activation;
 mod commands;
 mod creature_action_results;
 mod creature_actions;
+mod creature_cones;
 pub(super) mod creature_focus;
 mod creature_stats;
 mod damage_reactions;
@@ -380,6 +381,7 @@ async fn command(
             | "remove"
             | "conclude"
             | "magicSuppression"
+            | "creatureAntimagic"
             | "summon"
             | "summonPhase"
             | "restoreSummon"
@@ -538,6 +540,7 @@ async fn command(
             .checked_add(1)
             .ok_or_else(|| Problem::conflict("Limite delle revisioni raggiunto."))?;
         commands::apply(&mut tx, &scope, s, &c).await?;
+        crate::platform::combat::creature_cones::reconcile(&mut tx, &scope, s).await?;
         grapples::reconcile(&mut tx, &scope, s).await?;
         s.persist(&mut tx).await?;
         projection::notify(&mut tx, campaign, Some(&before), Some(s)).await?;

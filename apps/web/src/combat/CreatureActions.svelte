@@ -19,7 +19,8 @@
     | { kind: 'recover'; name: string }
     | { kind: 'useRecharge'; id: string; name: string; visit: number; confirmed: boolean }
     | { kind: 'useLegendary'; id: string; name: string; windowId: string;
-        healingRoll?: { count: number; sides: number }; temporaryHitPoints?: number; requireConcentration?: boolean }
+        healingRoll?: { count: number; sides: number }; temporaryHitPoints?: number; requireConcentration?: boolean;
+        requiresRayTarget?: boolean }
     | { kind: 'recordPhaseTime'; name: string }
     | { kind: 'correctLegendary'; name: string }
     | { kind: 'setLair'; name: string };
@@ -39,6 +40,7 @@
   let unlockAction = $state('');
   let reopenWindow = $state(false);
   let replaceTemporary = $state(false);
+  let rayTarget = $state('');
   let previousFocus = $state<CombatParticipant['concentration']>();
   let concentration = $state<ActionConcentration | null>();
   const spentWindow = $derived(actions.legendary?.spentWindowId);
@@ -65,6 +67,7 @@
     unlockAction = '';
     reopenWindow = false;
     replaceTemporary = false;
+    rayTarget = '';
     previousFocus = session.view?.active?.participants.find(row => row.id === participantId)?.concentration;
     concentration = next.kind === 'useRecharge' || (next.kind === 'useLegendary' && next.requireConcentration) ? null : undefined;
   }
@@ -86,7 +89,8 @@
       : current.kind === 'attestState' ? { stateId: current.id, active: enabled, reason: reason.trim() }
       : current.kind === 'recover' ? { rest }
       : current.kind === 'useRecharge' ? { actionId: current.id, visit: current.visit, confirmed: current.confirmed, concentration }
-      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face, replaceTemporary, concentration }
+      : current.kind === 'useLegendary' ? { actionId: current.id, windowId: current.windowId, healingTotal: face,
+          replaceTemporary, concentration, rayTarget: current.requiresRayTarget ? rayTarget : undefined }
       : current.kind === 'recordPhaseTime' ? { elapsedMinutes: minutes }
       : current.kind === 'correctLegendary' ? { remaining, reason: reason.trim(), unlockActionId: unlockAction || undefined,
         reopenWindowId: reopenWindow ? spentWindow : undefined }
@@ -196,12 +200,13 @@
                   openPhysical({kind: 'attack', id: action.id, name: action.name, windowId: legendary.windowId,
                     rule: action.physicalAttack, grapple: action.grapple ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined,
                     healingRoll: action.healingRoll ?? undefined});
-                } else if ((action.healingRoll || action.temporaryHitPoints) && legendary.windowId) {
+                } else if ((action.healingRoll || action.temporaryHitPoints || action.requiresRayTarget) && legendary.windowId) {
                   open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId,
-                    healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined });
+                    healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined,
+                    requiresRayTarget: action.requiresRayTarget });
                 } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
               }}>Registra</button>
-            {#if legendary.windowId && !action.physicalAttack && !action.healingRoll && !action.temporaryHitPoints && !action.disruptGrappledConcentration}
+            {#if legendary.windowId && !action.physicalAttack && !action.healingRoll && !action.temporaryHitPoints && !action.disruptGrappledConcentration && !action.requiresRayTarget}
               <button type="button" class="shell-button shell-plain" disabled={writing}
                 onclick={() => open({ kind: 'useLegendary', id: action.id, name: action.name,
                   windowId: legendary.windowId!, requireConcentration: true })}>Registra uso e concentrazione</button>
@@ -279,6 +284,14 @@
       {#if dialog.kind === 'rollRecharge'}
         <NumberKeypad label="Risultato fisico del d6" min={1} max={6} value={face} onchange={value => face = value} />
       {:else if dialog.kind === 'useRecharge' || dialog.kind === 'useLegendary'}
+        {#if dialog.kind === 'useLegendary' && dialog.requiresRayTarget}
+          <label class="shell-field">Bersaglio del raggio<select bind:value={rayTarget} required>
+            <option value="">Seleziona un bersaglio</option>
+            {#each (session.view?.active?.participants ?? []).filter(row => row.id !== participantId && !row.dead && !row.magicSuppressedSummon?.length) as row (row.id)}
+              <option value={row.id}>{row.name}</option>
+            {/each}
+          </select></label>
+        {/if}
         {#if dialog.kind === 'useLegendary' && dialog.healingRoll}
           <NumberKeypad label={`Totale fisico di ${dialog.healingRoll.count}d${dialog.healingRoll.sides}`}
             min={dialog.healingRoll.count} max={dialog.healingRoll.count * dialog.healingRoll.sides}
@@ -322,7 +335,7 @@
         {/if}
       {/if}
       <button type="submit" class="shell-button shell-primary" disabled={writing || concentration === null || revision !== session.view?.active?.revision
-        || (dialog.kind === 'useLegendary' ? Boolean(dialog.healingRoll && face === undefined)
+        || (dialog.kind === 'useLegendary' ? Boolean(dialog.healingRoll && face === undefined || dialog.requiresRayTarget && !rayTarget)
           : dialog.kind === 'useRecharge' ? false : dialog.kind === 'rollRecharge' ? face === undefined : (dialog.kind !== 'recover' && dialog.kind !== 'recordPhaseTime' && !reason.trim())
           || ((dialog.kind === 'correctLegendary' || dialog.kind === 'correctRecharge') && remaining === undefined)
           || (dialog.kind === 'recordPhaseTime' && minutes === undefined))}>Conferma</button>

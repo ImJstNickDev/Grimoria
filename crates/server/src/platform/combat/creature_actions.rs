@@ -708,6 +708,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         let actions: Vec<_> = legendary.actions.iter().map(|action| {
             json!({"id":action.id,"name":label(block,action.section.key(),action.index),"cost":action.cost,
                 "mythic":action.section==LegendarySection::MythicActions,"healingRoll":action.healing_roll,
+                "requiresRayTarget":action.section.key()=="legendaryActions" && super::creature_cones::legendary_requires_target(member,action.index),
                 "temporaryHitPoints":action.temporary_hit_points,
                 "physicalAttack":action.physical_attack.map(|attack| attack.view(block)),
                 "grapple":profile.grapple.filter(|rule| action.physical_attack.is_some_and(|attack| attack.action_index == rule.attack().action_index)).map(|rule| rule.view(block)),
@@ -809,6 +810,7 @@ enum Input {
         concentration: Option<creature_focus::ActionFocus>,
         concentration_disruption: Option<physical::PhysicalDamage>,
         grapple_placement: Option<grapples::Placement>,
+        ray_target: Option<Uuid>,
     },
     CorrectRecharge {
         action_id: String,
@@ -1152,6 +1154,7 @@ pub(super) async fn apply(
             concentration,
             concentration_disruption,
             grapple_placement,
+            ray_target,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -1164,6 +1167,16 @@ pub(super) async fn apply(
                 .ok_or_else(unavailable)?;
             if !can_act(member)? || !legendary_allowed(legendary, action, &state) {
                 return Err(unavailable());
+            }
+            let requires_ray_target = action.section.key() == "legendaryActions"
+                && super::creature_cones::legendary_requires_target(member, action.index);
+            match (requires_ray_target, ray_target) {
+                (true, Some(target)) => {
+                    super::creature_cones::check_rays(tx, stored, participant_id, &[target])
+                        .await?;
+                }
+                (false, None) => {}
+                _ => return Err(Problem::bad("Controlla il destinatario dei raggi.")),
             }
             let maximum = legendary.maximum(state.in_lair);
             let before = maximum.saturating_sub(state.legendary_spent);

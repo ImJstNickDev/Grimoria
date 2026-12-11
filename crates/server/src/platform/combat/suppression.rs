@@ -47,6 +47,11 @@ pub(super) async fn apply(
     let edit: Edit = serde_json::from_value(payload)
         .map_err(|_| Problem::bad("Comando di soppressione non valido."))?;
     let source = magic::source(tx, context.campaign, context.actor, edit.source_id).await?;
+    if source.participant == Some(edit.participant_id) && edit.enabled {
+        return Err(Problem::bad(
+            "La creatura all’origine del cono è fuori dalla propria area.",
+        ));
+    }
     let participant = participants
         .iter_mut()
         .find(|row| uid(row, "id") == Some(edit.participant_id) && row["kind"] != "character")
@@ -237,7 +242,7 @@ async fn reconcile_sources(
     Ok(())
 }
 
-fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
+pub(super) fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
     let mut any = false;
     for participant in &mut stored.enc.participants {
         let mut profiles = positions(participant)?;

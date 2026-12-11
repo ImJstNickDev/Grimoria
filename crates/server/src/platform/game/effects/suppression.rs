@@ -188,6 +188,7 @@ pub(in crate::platform) async fn capture_cast(
 pub(in crate::platform) struct Source {
     pub(in crate::platform) id: Uuid,
     pub(in crate::platform) caster: Option<Uuid>,
+    pub(in crate::platform) participant: Option<Uuid>,
     title: String,
     caster_name: String,
     pub(in crate::platform) profile: DbJson<Profile>,
@@ -203,7 +204,7 @@ async fn sources(
         return Err(Problem::forbidden());
     }
     Ok(sqlx::query_as(
-        "SELECT f.id,f.character_id AS caster,c.name AS caster_name,localized.summary->>'name' AS title,
+        "SELECT f.id,f.character_id AS caster,NULL::uuid AS participant,c.name AS caster_name,localized.summary->>'name' AS title,
                 e.entry#>'{data,magicSuppression}' AS profile
          FROM grimoria.character_concentrations f
          JOIN grimoria.magic_casts v ON (v.campaign_id,v.character_id,v.spell_release_id)=
@@ -223,11 +224,18 @@ async fn sources(
             AND c.status='active'
             AND grimoria.catalog_entry_visible($1,$3,true,e.release_id,e.entry_id,e.visibility)
          UNION ALL
-         SELECT z.id,NULL,'Ambiente',z.name,e.entry#>'{data,magicSuppression}'
+         SELECT z.id,NULL,NULL,'Ambiente',z.name,e.entry#>'{data,magicSuppression}'
          FROM grimoria.environment_suppression_zones z
          JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id,e.revision)=
              (z.field_release_id,z.field_entry_id,z.field_revision)
          WHERE z.campaign_id=$1 AND z.ended_at IS NULL AND ($2::uuid IS NULL OR z.id=$2)
+         UNION ALL
+         SELECT z.id,NULL,z.participant_id,z.name,'Cono di antimagia',e.entry#>'{data,magicSuppression}'
+         FROM grimoria.creature_antimagic_cones z
+         JOIN grimoria.active_suppression_sources active ON (active.campaign_id,active.id)=(z.campaign_id,z.id)
+         JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id,e.revision)=
+             (z.field_release_id,z.field_entry_id,z.field_revision)
+         WHERE z.campaign_id=$1 AND ($2::uuid IS NULL OR z.id=$2)
          ORDER BY title,id",
     )
     .bind(campaign)
@@ -258,10 +266,47 @@ pub(in crate::platform) async fn source_views(
         .await?
         .into_iter()
         .map(|source| {
-            json!({"id":source.id,"casterId":source.caster,"casterName":source.caster_name,"title":source.title,
-            "suppressesSummons":source.profile.suppresses_summons})
+            let mut view = json!({"id":source.id,"casterId":source.caster,
+                "casterName":source.caster_name,"title":source.title,
+                "suppressesSummons":source.profile.suppresses_summons});
+            if let Some(participant) = source.participant {
+                view["participantId"] = json!(participant);
+            }
+            view
         })
         .collect())
+}
+
+pub(in crate::platform) async fn release_zone_from_sheets(
+    tx: &mut Tx<'_>,
+    actor: &GameActor,
+    campaign: Uuid,
+    session: Option<Uuid>,
+    command: Uuid,
+    id: Uuid,
+) -> Result<()> {
+    let affected =
+        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, false, true).await?;
+    for (character, owner, incapacitated) in affected {
+        if incapacitated && let Some(id) = concentration::current(tx, campaign, character).await? {
+            concentration::finish(
+                tx,
+                actor,
+                concentration::End {
+                    campaign,
+                    character,
+                    id,
+                    session,
+                    command,
+                    reason: "incapacitated",
+                    bump_caster: false,
+                },
+            )
+            .await?;
+        }
+        changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
+    }
+    Ok(())
 }
 
 pub(in crate::platform) fn update_links(

@@ -230,6 +230,7 @@ pub(in crate::platform) async fn reselect_creature_forms(
     };
     let context = stored.context(&scope);
     creature_focus::end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
+    super::creature_cones::reconcile(tx, &scope, &mut stored).await?;
     stored.revision = stored
         .revision
         .checked_add(1)
@@ -375,6 +376,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
     };
     let context = stored.context(&scope);
     creature_focus::end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
+    super::creature_cones::reconcile(tx, &scope, &mut stored).await?;
     stored.revision = stored
         .revision
         .checked_add(1)

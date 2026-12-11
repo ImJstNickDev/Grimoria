@@ -146,6 +146,7 @@ export type CreatureActionView = {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
     actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
       healingRoll: {count: number; sides: number} | null; temporaryHitPoints?: number | null;
+      requiresRayTarget?: boolean;
       physicalAttack?: CreaturePhysicalAttack | null; grapple?: CreatureGrappleAttack | null;
       disruptGrappledConcentration?: CreatureDamageDice[] | null }[];
   } | null;
@@ -198,6 +199,8 @@ export type CombatParticipant = {
   creatureActions?: CreatureActionView;
   creatureType?: string;
   magicSuppressedSummon?: string[];
+  antimagicCone?: { name: string; distanceFeet: number; sighted: boolean; canOrient: boolean; visit: number;
+    rays: number | null; current: {id: string; direction: string; eyeOpen: boolean; blinded: boolean} | null };
   antimagicZones?: string[];
   help?: { id: string; role: 'helper' | 'beneficiary'; helperName?: string }[];
   economy?: Economy;

@@ -312,27 +312,7 @@ async fn end(
     .bind(id)
     .execute(&mut **tx)
     .await?;
-    let affected =
-        remove_concentration_dependents(tx, campaign, Uuid::nil(), id, true, false, true).await?;
+    suppression::release_zone_from_sheets(tx, actor, campaign, session, command, id).await?;
     combat::suppression::retire_source(tx, actor, campaign, id, command).await?;
-    for (character, owner, incapacitated) in affected {
-        if incapacitated && let Some(id) = concentration::current(tx, campaign, character).await? {
-            concentration::finish(
-                tx,
-                actor,
-                concentration::End {
-                    campaign,
-                    character,
-                    id,
-                    session,
-                    command,
-                    reason: "incapacitated",
-                    bump_caster: false,
-                },
-            )
-            .await?;
-        }
-        changed_for_character(tx, campaign, owner, "character.sheet_changed").await?;
-    }
     Ok(())
 }

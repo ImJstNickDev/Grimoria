@@ -10,17 +10,17 @@ const CLASS: &str = "class.antimagic-fixture.caster";
 const CLASSIC: &str = "spell.antimagic-fixture.classic";
 const MODERN: &str = "spell.antimagic-fixture.modern";
 
-fn reference(id: &str) -> Value {
+pub(super) fn reference(id: &str) -> Value {
     json!({"entryId":id,"packId":"demo.antimagic-fixture","packVersion":"1.0.0","revision":1})
 }
 
-fn entry(id: &str, kind: &str, data: Value) -> Value {
+pub(super) fn entry(id: &str, kind: &str, data: Value) -> Value {
     json!({"id":id,"kind":kind,"source":"antimagic-fixture","revision":1,"visibility":"public",
         "translations":{"en":{"name":id,"description":"Synthetic qualification source."}},
         "data":data,"relations":[]})
 }
 
-fn field(scope: &str, modern: bool) -> Value {
+pub(super) fn field(scope: &str, modern: bool) -> Value {
     json!({"level":1,"school":"abjuration","castingTime":{"amount":1,"unit":"action"},
         "range":{"kind":"self"},"components":{"verbal":true},"concentration":true,
         "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
@@ -29,6 +29,34 @@ fn field(scope: &str, modern: bool) -> Value {
 }
 
 async fn install(db: &PgPool, table: &Table) -> Uuid {
+    let entries = vec![
+        entry(
+            PLACE,
+            "rule",
+            json!({"magicSuppressionZone":{"version":1,"field":{"target":MODERN},"lifetime":{"kind":"permanent"}}}),
+        ),
+        entry(
+            TABLE,
+            "table",
+            json!({"columns":["d10","Result"],"dice":{"count":1,"sides":10},"physicalLookup":{"version":1},"rows":[
+                {"cells":["1–5","No antimagic"],"bounds":{"min":1,"max":5}},
+                {"cells":["6–10","Temporary antimagic"],"bounds":{"min":6,"max":10},
+                 "magicSuppressionZone":{"version":1,"field":{"target":CLASSIC},"lifetime":{"kind":"tableMinutes","minutes":60}}}
+            ]}),
+        ),
+        entry(CLASSIC, "spell", field("spellAndOtherMagic", false)),
+        entry(MODERN, "spell", field("spell", true)),
+        entry(
+            CLASS,
+            "class",
+            json!({"levels":[{"level":1}],"spellcasting":{"ability":"wis",
+            "castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),
+        ),
+    ];
+    install_entries(db, table, entries).await
+}
+
+pub(super) async fn install_entries(db: &PgPool, table: &Table, entries: Vec<Value>) -> Uuid {
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(table.dm.id)
         .execute(db)
@@ -36,18 +64,7 @@ async fn install(db: &PgPool, table: &Table) -> Uuid {
         .unwrap();
     let pack = json!({"manifest":{"schemaVersion":1,"id":"demo.antimagic-fixture","name":"Antimagic fixture","version":"1.0.0",
         "sources":[{"id":"antimagic-fixture","name":"Synthetic sources","family":"demo","edition":"2024"}],
-        "languages":["en"],"dependencies":[]},"entries":[
-        entry(PLACE,"rule",json!({"magicSuppressionZone":{"version":1,"field":{"target":MODERN},"lifetime":{"kind":"permanent"}}})),
-        entry(TABLE,"table",json!({"columns":["d10","Result"],"dice":{"count":1,"sides":10},"physicalLookup":{"version":1},"rows":[
-            {"cells":["1–5","No antimagic"],"bounds":{"min":1,"max":5}},
-            {"cells":["6–10","Temporary antimagic"],"bounds":{"min":6,"max":10},
-             "magicSuppressionZone":{"version":1,"field":{"target":CLASSIC},"lifetime":{"kind":"tableMinutes","minutes":60}}}
-        ]})),
-        entry(CLASSIC,"spell",field("spellAndOtherMagic",false)),
-        entry(MODERN,"spell",field("spell",true)),
-        entry(CLASS,"class",json!({"levels":[{"level":1}],"spellcasting":{"ability":"wis",
-            "castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}))
-    ]});
+        "languages":["en"],"dependencies":[]},"entries":entries});
     let response = table
         .app
         .clone()
@@ -82,7 +99,7 @@ async fn install(db: &PgPool, table: &Table) -> Uuid {
     release
 }
 
-async fn get(table: &Table, actor: &Actor, path: &str) -> Value {
+pub(super) async fn get(table: &Table, actor: &Actor, path: &str) -> Value {
     let (status, out) = table.request(actor, Method::GET, path, None).await;
     assert_eq!(status, 200, "{out}");
     out

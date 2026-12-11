@@ -49,6 +49,9 @@ async fn boundary_members(
         s.enc.ended_turn_members.extend(members.iter().copied());
     }
     if !members.is_empty() {
+        if label == "start" {
+            super::creature_cones::expire_at_start(tx, scope, s, &members).await?;
+        }
         let context = s.context(scope);
         rules::boundaries(tx, &context, &mut s.enc.participants, &members, edge).await?;
         s.reconcile(tx, scope.campaign, true).await?;

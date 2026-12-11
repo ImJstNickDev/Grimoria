@@ -79,6 +79,9 @@ pub(super) async fn apply(
         "creatureAction" => {
             detail = creature_actions::apply(tx, scope, s, p.clone()).await?;
         }
+        "creatureAntimagic" => {
+            detail = super::creature_cones::command(tx, scope, s, p.clone()).await?;
+        }
         "resolveHitReaction" => {
             let context = s.context(scope);
             detail = hit_reactions::resolve(tx, &context, s, p.clone()).await?;
@@ -408,6 +411,7 @@ pub(super) async fn apply(
     scope.log(tx, s, "combat.command", detail).await
 }
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    super::creature_cones::end_encounter(tx, scope, s).await?;
     item_attack_replacement::retire(tx, scope.campaign, s.enc.id, None).await?;
     close_character_entries(tx, s.enc.id, None).await?;
     let context = s.context(scope);

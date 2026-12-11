@@ -126,6 +126,14 @@ impl Effects {
         attacks::Conditions::from_effects(&self.0)
     }
 
+    pub(in crate::platform) fn blinded(&self) -> bool {
+        self.0
+            .iter()
+            .filter_map(Effect::rule)
+            .filter_map(QualifiedRule::condition)
+            .any(|condition| condition == Condition::Blinded)
+    }
+
     pub(in crate::platform) fn condition_modes(&self, key: &str) -> (bool, bool) {
         super::condition_modes(&self.0, key)
     }

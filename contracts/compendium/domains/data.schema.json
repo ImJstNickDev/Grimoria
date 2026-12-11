@@ -5886,6 +5886,7 @@
         {"not": {"required": ["hitPoints", "castHitPointsFormula"]}}
       ],
       "properties": {
+        "magicSuppressionCone": {"$ref": "#/$defs/magicSuppressionCone"},
         "armorClassFormula": {"$ref": "#/$defs/creatureArmorClassFormula"},
         "castHitPointsFormula": {"$ref": "#/$defs/castCreatureHitPointsFormula"},
         "actionEconomy": {
@@ -6527,6 +6528,36 @@
         }
       },
       "required": ["version", "field", "lifetime"],
+      "additionalProperties": false
+    },
+    "magicSuppressionCone": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "distanceFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "field": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]}},
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "trigger": {
+          "type": "object",
+          "properties": {"kind": {"enum": ["bonusAction", "sightedTrait"]}, "index": {"type": "integer", "minimum": 0}},
+          "required": ["kind", "index"], "additionalProperties": false
+        },
+        "ownRays": {
+          "type": "object",
+          "properties": {
+            "actionIndex": {"type": "integer", "minimum": 0},
+            "maximumTargets": {"type": "integer", "minimum": 1},
+            "legendaryIndex": {"type": "integer", "minimum": 0}
+          },
+          "required": ["actionIndex", "maximumTargets", "legendaryIndex"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "distanceFeet", "field", "trigger"],
       "additionalProperties": false
     },
     "setting": {

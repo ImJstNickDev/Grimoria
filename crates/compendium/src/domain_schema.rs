@@ -577,6 +577,37 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
     };
     operational::charges(&data["charges"], root, &mut report);
     operational::action_economy(&data["statBlock"], root, &mut report);
+    let stats = &data["statBlock"];
+    if let Some(cone) = stats.get("magicSuppressionCone") {
+        let trigger = &cone["trigger"];
+        let section = if trigger["kind"] == "bonusAction" {
+            "bonusActions"
+        } else {
+            "traits"
+        };
+        let exists = |section: &str, index: &Value| {
+            index
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| stats[section].get(i))
+                .is_some()
+        };
+        if !exists(section, &trigger["index"]) {
+            report(
+                format!("{root}/statBlock/magicSuppressionCone/trigger/index"),
+                "Il cono richiede una capacità presente nel blocco statistiche.",
+            );
+        }
+        if let Some(rays) = cone.get("ownRays")
+            && (!exists("actions", &rays["actionIndex"])
+                || !exists("legendaryActions", &rays["legendaryIndex"]))
+        {
+            report(
+                format!("{root}/statBlock/magicSuppressionCone/ownRays"),
+                "I raggi richiedono le azioni dichiarate nel blocco statistiche.",
+            );
+        }
+    }
     if let Some(remedies) = data["restReduction"]["restorableByMagic"].as_array() {
         let mut targets = HashSet::new();
         for (index, remedy) in remedies.iter().enumerate() {
