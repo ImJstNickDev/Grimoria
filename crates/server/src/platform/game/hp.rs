@@ -7,8 +7,8 @@ use axum::{
     routing::{get, post},
 };
 use grimoria_compendium::hit_points::{
-    Action, Applicability, DamageBasis, DamagePart, DamageType, Defense, DefenseKind, Error,
-    HitPoints, Mode, Resolution, TemporaryChoice,
+    Action, Applicability, AttackSource, DamageBasis, DamagePart, DamageType, Defense, DefenseKind,
+    Error, HitPoints, Mode, Resolution, TemporaryChoice,
     life::{self, Life},
     resolve,
 };
@@ -140,6 +140,8 @@ pub(in crate::platform) enum Operation {
     Damage {
         basis: DamageBasis,
         parts: Vec<PartInput>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provenance: Option<DamageProvenance>,
         #[serde(default)]
         confirm_assisted: bool,
         override_final: Option<Vec<u32>>,
@@ -164,6 +166,25 @@ pub(in crate::platform) enum Operation {
         mode: Mode,
         defenses: Vec<DefenseInput>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::platform) struct DamageProvenance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attack_source: Option<AttackSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    magical: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_shield: Option<ShieldAttestation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShieldAttestation {
+    item_id: Uuid,
+    item_revision: i32,
+    held: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -957,6 +978,7 @@ impl Operation {
                 | Self::DeathSave { .. }
                 | Self::Damage {
                     override_final: None,
+                    provenance: None,
                     ..
                 }
         )
@@ -986,6 +1008,25 @@ impl Operation {
                 ..
             }
         )
+    }
+
+    pub(in crate::platform) fn nonmagical_attack(&self) -> Option<bool> {
+        let Self::Damage {
+            basis: DamageBasis::Original,
+            override_final: None,
+            provenance: Some(provenance),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        match (provenance.attack_source, provenance.magical) {
+            (Some(AttackSource::NotAttack | AttackSource::SpellAttack), _) | (_, Some(true)) => {
+                Some(false)
+            }
+            (Some(_), Some(false)) => Some(true),
+            _ => None,
+        }
     }
 
     pub(in crate::platform) fn resolve(
@@ -1018,8 +1059,15 @@ impl Operation {
                 basis,
                 parts,
                 override_final,
+                provenance,
                 ..
             } => {
+                if provenance.as_ref().is_some_and(|source| {
+                    source.attack_source == Some(AttackSource::SpellAttack)
+                        && source.magical == Some(false)
+                }) {
+                    return Err(Problem::bad("Un attacco con incantesimo è magico."));
+                }
                 return damage(
                     before,
                     rules,
