@@ -26,13 +26,16 @@ pub(super) enum EquipmentRule {
 
 impl EquipmentRule {
     pub(super) fn for_entry(pack: &str, version: &str, id: &str, revision: i32) -> Option<Self> {
-        let archive = match version {
-            "1.1.0" => 1,
-            "1.2.0" => 2,
-            "1.3.0" => 3,
-            "1.4.0" => 4,
-            "1.5.0" => 5,
-            _ => return None,
+        let (archive, revision) = match version {
+            "1.1.0" => (1, revision),
+            "1.2.0" => (2, revision),
+            "1.3.0" => (3, revision),
+            "1.4.0" => (4, revision),
+            "1.5.0" => (5, revision),
+            _ => (
+                5,
+                grimoria_compendium::legacy::equipment_revision(pack, version, id, revision)?,
+            ),
         };
         match (pack, id) {
             (
@@ -229,6 +232,69 @@ impl EquipmentRule {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn preview_groups_hide_nominal_mechanics_without_touching_concrete_variants() {
+        for (version, revision) in [
+            ("1.6.0-alpha.1", 6),
+            ("1.6.0-alpha.2", 7),
+            ("1.6.0-alpha.3", 8),
+        ] {
+            for (pack, group, group_revision, concrete) in [
+                (
+                    "official.dmg",
+                    "magic-item.dmg.dragon-scale-mail",
+                    revision,
+                    "magic-item.dmg.black-dragon-scale-mail",
+                ),
+                (
+                    "official.fizban",
+                    "magic-item.fizban.scaled-ornament",
+                    1,
+                    "magic-item.fizban.stirring-scaled-ornament",
+                ),
+            ] {
+                let rule = EquipmentRule::for_entry(pack, version, group, group_revision).unwrap();
+                assert!(rule.catalog_only());
+                let mut mechanics = json!({
+                    "kind":"magic-item","baseKind":"armor","baseData":{"armorClass":14},
+                    "data":{"attunement":true,"base":{"target":"armor.synthetic.scale"},
+                        "modifiers":[{"stat":"armorClass","operation":"add","value":1}]}
+                });
+                rule.project_mechanics(&mut mechanics);
+                assert_eq!(
+                    mechanics,
+                    json!({"kind":"magic-item","data":{"attunement":true}})
+                );
+                assert!(EquipmentRule::for_entry(pack, version, concrete, 1).is_none());
+                assert!(
+                    EquipmentRule::for_entry(pack, version, group, group_revision + 1).is_none()
+                );
+                assert!(
+                    EquipmentRule::for_entry(pack, "1.6.0-alpha.30", group, group_revision)
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn preview_contextual_items_keep_exactly_one_source_of_mechanics() {
+        let shield = "magic-item.dmg.arrow-catching-shield";
+        let dmg = "official.dmg";
+        assert!(
+            EquipmentRule::for_entry(dmg, "1.6.0-alpha.1", shield, 6)
+                .unwrap()
+                .passive_definition()
+                .is_some()
+        );
+        assert!(EquipmentRule::for_entry(dmg, "1.6.0-alpha.2", shield, 7).is_none());
+        assert!(EquipmentRule::for_entry(dmg, "1.6.0-alpha.3", shield, 8).is_none());
+        assert!(
+            EquipmentRule::for_entry(dmg, "1.6.0-alpha.3", "magic-item.dmg.bracers-of-defense", 8)
+                .is_none()
+        );
+    }
 
     #[test]
     fn deferred_contributions_leave_other_item_data_intact() {

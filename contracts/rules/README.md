@@ -95,3 +95,23 @@ Il registro storico della v0.5.8 contiene 51 obblighi. Il nuovo inventario assoc
 ## Raccordo Magic & Conditions
 
 Le 51 righe di `coverage.v1.json` conservano i risultati storici. Ogni fotografia successiva registra il raccordo per riga e le prove ancora pertinenti alla revisione corrente. Un riferimento parziale indica quali obblighi restano da verificare. La dashboard permette di passare dal registro alla singola prova. Gli archivi, i dettagli delle fonti e la fotografia con le singole voci restano nel workspace privato. [Dashboard e metriche](../../docs/rules-coverage.md) · [Regole di lancio](../../docs/magic-conditions.md)
+
+## Corrispondenze Rules Parity
+
+Ogni tabella di compatibilità associa il digest dell’identità della fonte alla revisione selezionata e alla revisione del comportamento qualificato. Il resolver usa la tabella della versione esatta. La corrispondenza resta valida soltanto per la revisione indicata.
+
+| Lock | Ingressi conservati | Cambiamenti supplementari riesaminati | Ritiri verificati | SHA-256 della tabella |
+| --- | ---: | ---: | ---: | --- |
+| `1.6.0-alpha.1` | 175 | 0 | 1 | `42593a101df53cfeb4570891029f9036575ea4586b418202afb6e895f2246604` |
+| `1.6.0-alpha.2` | 173 | 2 | 1 | `d5231d97ef230a3b13263a062e251989a5d3583ca686df95891f87dc80681298` |
+| `1.6.0-alpha.3` | 169 | 6 | 1 | `e161781a992a79c49c42f742a2ebff780566c96768f32e87b6285ab545971348` |
+
+L’audit confronta le 176 fonti della tabella Z8 con gli archivi verificati di ogni lock. Le due modifiche deliberate in alpha.2 aggiungono una risorsa di trasformazione a una progressione e tre azioni a una capacità acquisita. I precedenti adattatori continuano a leggere l’acquisizione e i rispettivi saldi. I report con i riferimenti e i digest degli archivi sono conservati nel repository privato dei manuali.
+
+L’audit dell’equipaggiamento verifica 22 correzioni storiche. Mantiene consultabili 13 gruppi di varianti e sopprime i modificatori appiattiti di 5 definizioni. Le dichiarazioni contestuali disponibili in ciascun lock gestiscono direttamente le altre definizioni. Le varianti concrete mantengono le proprie revisioni e meccaniche.
+
+| Lock | Correzioni storiche | Regole dichiarative | SHA-256 della tabella |
+| --- | ---: | ---: | --- |
+| `1.6.0-alpha.1` | 19 | 3 | `7fa8295b6cb4c30fa4d5016dfa6d7ad3d7e4829cdffc2a5910441fdb3f6afac3` |
+| `1.6.0-alpha.2` | 18 | 4 | `c1b5b1a1011730349a5679d2ae94f8e0bd9556fdd919a5b6544d86f9bdcfcf70` |
+| `1.6.0-alpha.3` | 18 | 4 | `eeb28738458019cc3ec23d78bf01b9b7c51b3937c7fca23a8886ee13131dccca` |

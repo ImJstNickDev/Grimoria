@@ -39,6 +39,27 @@ static PARITY_ALPHA_3_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::ne
     .expect("validated Rules Parity alpha.3 adapter bindings")
 });
 
+static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
+    ))
+    .expect("validated alpha.1 equipment errata bindings")
+});
+
+static EQUIPMENT_ALPHA_2_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.2.json"
+    ))
+    .expect("validated alpha.2 equipment errata bindings")
+});
+
+static EQUIPMENT_ALPHA_3_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.3.json"
+    ))
+    .expect("validated alpha.3 equipment errata bindings")
+});
+
 pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
     let bindings = match version {
         "1.3.0" => return Some(revision),
@@ -49,6 +70,26 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.3" => &PARITY_ALPHA_3_BINDINGS,
         _ => return None,
     };
+    bound_revision(bindings, pack, entry, revision)
+}
+
+/// Historical equipment corrections still required by a qualified Rules Parity preview.
+pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option<i32> {
+    let bindings = match version {
+        "1.6.0-alpha.1" => &EQUIPMENT_ALPHA_1_BINDINGS,
+        "1.6.0-alpha.2" => &EQUIPMENT_ALPHA_2_BINDINGS,
+        "1.6.0-alpha.3" => &EQUIPMENT_ALPHA_3_BINDINGS,
+        _ => return None,
+    };
+    bound_revision(bindings, pack, entry, revision)
+}
+
+fn bound_revision(
+    bindings: &[(String, i32, i32)],
+    pack: &str,
+    entry: &str,
+    revision: i32,
+) -> Option<i32> {
     let mut hash = Sha256::new();
     hash.update(pack.as_bytes());
     hash.update(b"/");
