@@ -57,6 +57,9 @@ pub(in super::super) async fn attuned_sources(
     for item in inventory {
         if bound.contains(&item.id)
             && item.runtime["attuned"] == true
+            && !crate::platform::game::effects::suppression::item_suppressed(
+                &sheet.state, item.id, &item.definition,
+            )?
             && visible_book(tx, campaign, actor, item).await?
         {
             active.insert(item.id);
@@ -119,6 +122,9 @@ async fn options(
     let rule = &item.definition["mechanics"]["data"]["spellbookStudy"];
     if !held(item)
         || !declared(&item.definition)
+        || crate::platform::game::effects::suppression::item_suppressed(
+            &sheet.state, item.id, &item.definition,
+        )?
         || rule["minutes"] != 1
         || rule["charges"] != 1
         || charges::blocked(item)
