@@ -9,7 +9,7 @@ use game::effects::{
     combat::Effects,
     timing::{Anchor, Boundary, Duration},
 };
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::{builder::EntryRef, magic::Edition};
 
 mod physical;
 pub(in crate::platform) use physical::change_roll;
@@ -130,6 +130,7 @@ pub(super) struct ActionFocus {
     #[serde(default)]
     confirm_replacement: bool,
     rounds: u32,
+    edition: Option<Edition>,
 }
 
 impl ActionFocus {
@@ -165,7 +166,7 @@ impl ActionFocus {
         let edition = if let Some(profile) = &action.profile {
             sqlx::query_scalar(
                 "SELECT edition FROM grimoria.catalog_entry_details
-                 WHERE (release_id,entry_id,revision)=($1,$2,$3)",
+                 WHERE (release_id,entry_id,revision)=($1,$2,$3) AND edition IN ('2014','2024')",
             )
             .bind(profile.release_id)
             .bind(&profile.entry_id)
@@ -174,9 +175,35 @@ impl ActionFocus {
             .await?
         } else {
             None
+        };
+        let edition = match edition {
+            Some(pinned) => Some(pinned),
+            None => sqlx::query_scalar(
+                "SELECT CASE WHEN count(DISTINCT source.edition)=1 THEN min(source.edition) END
+                 FROM grimoria.campaign_catalog_packs pack
+                 JOIN grimoria.catalog_sources source ON source.release_id=pack.release_id
+                 WHERE pack.campaign_id=$1 AND source.family='phb' AND source.edition IN ('2014','2024')",
+            )
+            .bind(context.campaign)
+            .fetch_one(&mut **tx)
+            .await?,
+        };
+        let attested = self.edition.map(|edition| match edition {
+            Edition::Classic => "2014",
+            Edition::Revised => "2024",
+        });
+        if let (Some(pinned), Some(attested)) = (edition.as_deref(), attested)
+            && pinned != attested
+        {
+            return Err(Problem::conflict(
+                "Usa l’edizione della fonte o della campagna.",
+            ));
         }
-        .filter(|edition: &String| matches!(edition.as_str(), "2014" | "2024"))
-        .unwrap_or_else(|| String::from("2024"));
+        let edition = edition
+            .or_else(|| attested.map(str::to_owned))
+            .ok_or_else(|| {
+                Problem::bad("Attesta l’edizione dei tiri di concentrazione per questa capacità.")
+            })?;
         let state = Focus {
             id: Uuid::new_v4(),
             source: Source::Action { action },

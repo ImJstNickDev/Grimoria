@@ -336,6 +336,199 @@ async fn creature_action_concentration_uses_independent_instances_and_physical_c
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_action_concentration_resolves_edition_before_spending_the_use(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    sqlx::query(
+        "UPDATE grimoria.catalog_sources SET edition='system',family='codex' WHERE release_id=$1",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,statBlock,hitPoints}','120')
+        WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(CREATURE).execute(&db).await.unwrap();
+    let open = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(open.status(), StatusCode::OK);
+    let seed = |name| {
+        json!({"name":name,"kind":"ally","group":"Echi","quantity":1,
+        "reference":{"releaseId":release,"entryId":CREATURE,"revision":1},"controller":f.players[0].character})
+    };
+    apply(&f, &f.dm, "startEncounter", json!({"title":"Incontro sintetico", "mode":"hidden",
+        "characters":[f.players[0].character],"creatures":[seed("Attestata"),seed("Classica"),seed("Vincolata")]})).await;
+    let initial = snapshot(&f, &f.dm).await;
+    for (name, total) in [("Attestata", 20), ("Viandante 0", 10)] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":participant(&initial,name)["rowId"],"total":total}),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let ready = snapshot(&f, &f.dm).await;
+    let operation = |view: &Value, name, edition: Option<&str>, rounds: u32| {
+        let subject = participant(view, name);
+        json!({"operation":"useRecharge","participantId":subject["id"],
+            "actionId":"glass-wave","visit":subject["creatureActions"]["visit"],
+            "concentration":{"expectedConcentrationId":null,"rounds":rounds,"edition":edition}})
+    };
+    let use_action = |view: &Value, name, edition, rounds| {
+        command(
+            view,
+            "creatureAction",
+            operation(view, name, edition, rounds),
+        )
+    };
+    for (edition, rounds) in [(None, 3), (Some("2024"), 0)] {
+        let response = send(&f, &f.dm, &use_action(&ready, "Attestata", edition, rounds)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "{}",
+            body(response).await
+        );
+        assert_eq!(snapshot(&f, &f.dm).await, ready);
+    }
+    let player = snapshot(&f, &f.players[0]).await;
+    let illicit = player_command(
+        &player,
+        "Attestata",
+        "creatureAction",
+        operation(&ready, "Attestata", Some("2024"), 3),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &illicit).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, ready);
+
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family) VALUES
+        ($1,'classic-core','Regole della prova 2014','2014','phb'),
+        ($1,'revised-core','Regole della prova 2024','2024','phb')",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let ambiguous = send(&f, &f.dm, &use_action(&ready, "Attestata", None, 3)).await;
+    assert_eq!(
+        ambiguous.status(),
+        StatusCode::BAD_REQUEST,
+        "{}",
+        body(ambiguous).await
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, ready);
+    let attested = use_action(&ready, "Attestata", Some("2024"), 3);
+    let response = send(&f, &f.dm, &attested).await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    let first_result = body(response).await;
+
+    sqlx::query(
+        "DELETE FROM grimoria.catalog_sources WHERE release_id=$1 AND source_id='revised-core'",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let current = snapshot(&f, &f.dm).await;
+    let rejected = send(
+        &f,
+        &f.dm,
+        &use_action(&current, "Classica", Some("2024"), 3),
+    )
+    .await;
+    assert_eq!(
+        rejected.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(rejected).await
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, current);
+    let classic = send(&f, &f.dm, &use_action(&current, "Classica", None, 3)).await;
+    assert_eq!(classic.status(), StatusCode::OK, "{}", body(classic).await);
+
+    sqlx::query("UPDATE grimoria.catalog_sources SET edition='2024' WHERE release_id=$1 AND source_id='classic-core'")
+        .bind(release).execute(&db).await.unwrap();
+    sqlx::query("UPDATE grimoria.catalog_sources SET edition='2014' WHERE release_id=$1 AND source_id='codex'")
+        .bind(release).execute(&db).await.unwrap();
+    let current = snapshot(&f, &f.dm).await;
+    let rejected = send(
+        &f,
+        &f.dm,
+        &use_action(&current, "Vincolata", Some("2024"), 3),
+    )
+    .await;
+    assert_eq!(
+        rejected.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(rejected).await
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, current);
+    let pinned = send(&f, &f.dm, &use_action(&current, "Vincolata", None, 3)).await;
+    assert_eq!(pinned.status(), StatusCode::OK, "{}", body(pinned).await);
+    let replay = send(&f, &f.dm, &attested).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(body(replay).await, first_result);
+
+    let focused = snapshot(&f, &f.dm).await;
+    for (name, edition, dc) in [
+        ("Attestata", "2024", 30),
+        ("Classica", "2014", 34),
+        ("Vincolata", "2014", 34),
+    ] {
+        let id = &participant(&focused, name)["id"];
+        let stored_focus: Value = sqlx::query_scalar(
+            "SELECT member->'creatureConcentration' FROM grimoria.combat_encounters
+             CROSS JOIN LATERAL jsonb_array_elements(state->'participants') AS member
+             WHERE campaign_id=$1 AND member->>'id'=$2",
+        )
+        .bind(f.campaign)
+        .bind(id.as_str().unwrap())
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(stored_focus["edition"], edition);
+        assert_eq!(
+            stored_focus["action"]["profile"],
+            json!({"entryId":CREATURE,"revision":1,"releaseId":release})
+        );
+        let impact = send(&f, &f.dm, &damage(&f, id, 68).await).await;
+        assert_eq!(impact.status(), StatusCode::OK, "{}", body(impact).await);
+        let items = rolls(&f, &f.dm).await;
+        let request = items
+            .iter()
+            .find(|item| item["recipients"][0]["participantId"] == *id)
+            .unwrap();
+        assert_eq!(request["dc"], dc);
+        assert_eq!(request["mode"], "normal");
+    }
+    assert!(
+        rolls(&f, &f.players[0])
+            .await
+            .iter()
+            .all(|item| item.get("dc").is_none())
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn creature_focus_keeps_instance_rules_dependencies_and_physical_responses_private(
     db: PgPool,
 ) {
