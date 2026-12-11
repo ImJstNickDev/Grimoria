@@ -31,6 +31,7 @@ pub(in crate::platform) mod attacks;
 pub(in crate::platform) mod combat;
 mod conditions;
 mod declarative;
+mod environmental_suppression;
 pub(in crate::platform) mod exhaustion;
 pub(in crate::platform) mod item_curse;
 mod lifecycle;
@@ -51,10 +52,12 @@ use conditions::Condition;
 use timing::Duration;
 
 pub(super) fn routes() -> Router<PgPool> {
-    Router::new().route(
-        "/api/v1/campaigns/{campaign}/characters/{character}/effects",
-        get(view).post(command),
-    )
+    Router::new()
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/effects",
+            get(view).post(command),
+        )
+        .merge(environmental_suppression::routes())
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -1782,7 +1785,7 @@ async fn command(
             let mut presence = suppression::Presence::read(&sheet.state)?;
             let (changed, previous, next) = match target {
                 suppression::Target::Character => {
-                    if source.caster == character {
+                    if source.caster == Some(character) {
                         return Err(Problem::bad(
                             "Il lanciatore occupa il centro della propria zona.",
                         ));

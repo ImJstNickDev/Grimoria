@@ -74,7 +74,7 @@ export type ConcentrationTarget = {id: string; title: string; characterId: strin
 export type ExhaustionSource = {reference: EntryRef; title: string; edition: '2014' | '2024'};
 export type SuppressionOrigin = 'ordinarySpell' | 'artifactOrDeitySpell' | 'ordinaryMagic' | 'artifactOrDeityMagic';
 export type SuppressionIntersection = 'ongoing' | 'area';
-export type SuppressionSource = {id: string; casterId: string; casterName: string; title: string; suppressesSummons: boolean};
+export type SuppressionSource = {id: string; casterId: string | null; casterName: string; title: string; suppressesSummons: boolean};
 export type SuppressionItem = {id: string; name: string | null; sources: string[] | null};
 export type SuppressionTarget = {kind: 'character' | 'creature' | 'summon'} | {kind: 'item'; itemId: string}
   | {kind: 'effect'; effectId: string; origin?: SuppressionOrigin; intersection?: SuppressionIntersection};

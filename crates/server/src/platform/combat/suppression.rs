@@ -188,8 +188,8 @@ async fn reconcile_sources(
         return Ok(());
     }
     let mut active: BTreeSet<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM grimoria.character_concentrations
-         WHERE campaign_id=$1 AND id=ANY($2) AND ended_at IS NULL",
+        "SELECT id FROM grimoria.active_suppression_sources
+         WHERE campaign_id=$1 AND id=ANY($2)",
     )
     .bind(campaign)
     .bind(ids.iter().copied().collect::<Vec<_>>())
@@ -245,17 +245,26 @@ pub(in crate::platform) async fn retire(
     actor: &game::GameActor,
     end: &game::concentration::End,
 ) -> Result<()> {
-    let campaign = end.campaign;
+    retire_source(tx, actor, end.campaign, end.id, end.command).await
+}
+
+pub(in crate::platform) async fn retire_source(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    campaign: Uuid,
+    source_id: Uuid,
+    command: Uuid,
+) -> Result<()> {
     // Apply causal terminations without writing the encounter. The PG markers
     // are authoritative until Combat next reconciles the encounter JSON.
     if let Some(mut before) = super::load_inner(tx, campaign, None, false, false).await? {
-        reconcile_sources(tx, campaign, &mut before, Some(end.id)).await?;
+        reconcile_sources(tx, campaign, &mut before, Some(source_id)).await?;
         let mut after = before.clone();
-        if release(&mut after, end.id)? {
+        if release(&mut after, source_id)? {
             let scope = Scope {
                 campaign,
                 actor,
-                cmd: Some(end.command),
+                cmd: Some(command),
             };
             let context = after.context(&scope);
             Box::pin(creature_focus::end_incapacitated(

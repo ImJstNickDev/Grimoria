@@ -148,8 +148,8 @@ pub(in crate::platform) async fn capture_cast(
          )
          SELECT r.creature,r.id,jsonb_object_agg(f.id::text,p.value)
          FROM recipients r CROSS JOIN LATERAL jsonb_each(r.profiles) p
-         JOIN grimoria.character_concentrations f ON f.id=p.key::uuid
-         WHERE f.campaign_id=$1 AND f.ended_at IS NULL
+         JOIN grimoria.active_suppression_sources f ON f.id=p.key::uuid
+         WHERE f.campaign_id=$1
          GROUP BY r.creature,r.id",
     )
     .bind(campaign)
@@ -187,7 +187,7 @@ pub(in crate::platform) async fn capture_cast(
 #[derive(sqlx::FromRow)]
 pub(in crate::platform) struct Source {
     pub(in crate::platform) id: Uuid,
-    pub(in crate::platform) caster: Uuid,
+    pub(in crate::platform) caster: Option<Uuid>,
     title: String,
     caster_name: String,
     pub(in crate::platform) profile: DbJson<Profile>,
@@ -222,7 +222,13 @@ async fn sources(
             AND v.status IN ('confirmed','resolved') AND e.entry#>'{data,magicSuppression}' IS NOT NULL
             AND c.status='active'
             AND grimoria.catalog_entry_visible($1,$3,true,e.release_id,e.entry_id,e.visibility)
-         ORDER BY localized.summary->>'name',f.id",
+         UNION ALL
+         SELECT z.id,NULL,'Ambiente',z.name,e.entry#>'{data,magicSuppression}'
+         FROM grimoria.environment_suppression_zones z
+         JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id,e.revision)=
+             (z.field_release_id,z.field_entry_id,z.field_revision)
+         WHERE z.campaign_id=$1 AND z.ended_at IS NULL AND ($2::uuid IS NULL OR z.id=$2)
+         ORDER BY title,id",
     )
     .bind(campaign)
     .bind(instance)

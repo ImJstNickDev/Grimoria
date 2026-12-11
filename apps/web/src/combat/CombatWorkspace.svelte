@@ -9,6 +9,7 @@
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CombatEncounter from './CombatEncounter.svelte';
   import CombatSummons from './CombatSummons.svelte';
+  import EnvironmentalSuppression from './EnvironmentalSuppression.svelte';
   import EncounterLibrary from './EncounterLibrary.svelte';
   import type { CombatSession } from './session.svelte';
   import './combat.css';
@@ -57,6 +58,9 @@
     {/if}
     {#if session.view && !session.view.active && !session.view.mechanicsSuspended && compendiumAvailable}
       <CombatSummons {campaignId} {session} />
+    {/if}
+    {#if session.view && !session.view.mechanicsSuspended && compendiumAvailable}
+      {#key campaignId}<EnvironmentalSuppression {campaignId} {revision} onchanged={() => session.refresh(true)} />{/key}
     {/if}
     {#if tab === 'library'}
       {#if !session.view?.mechanicsSuspended}

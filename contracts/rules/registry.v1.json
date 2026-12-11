@@ -110,6 +110,12 @@
       "owner": "Magic and Effects",
       "documentation": "../../docs/magic-conditions.md"
     },
+    "magicSuppressionZone": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppressionZone",
+      "owner": "Compendium, Effects, Magic and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "castTargetUsage": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant/properties/targetUsage",

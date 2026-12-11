@@ -171,6 +171,8 @@ La soppressione dell’effetto che mantiene una trasformazione rende operativo i
 
 In Combattimento Il Dungeon Master può registrare la posizione di una creatura rispetto alla zona e sospendere un effetto sulla singola creatura. Una fonte che sopprime le evocazioni consente anche di registrare l’assenza temporanea di una creatura evocata. L’evocazione conserva la propria istanza, le risorse e i legami di controllo mentre è assente. I giocatori ricevono lo stato dei propri effetti e ciò che possono vedere dell’incontro. L’identità della fonte e le attestazioni sulle zone sono visibili al Dungeon Master.
 
+Il Dungeon Master può attestare anche una zona ambientale prevista da una regola o dall’esito di una tabella fisica. La zona conserva il profilo della revisione di Campo Antimagia indicata dalla fonte. L’attestazione della zona e quella delle singole intersezioni usano comandi separati. Alla chiusura di una zona temporanea Il Dungeon Master attesta il tempo di gioco trascorso. La chiusura libera i collegamenti della zona e lascia operare le altre fonti sovrapposte.
+
 I confini geometrici, l’interferenza con portali e viaggi planari e i danni in arrivo che Il Dungeon Master risolve al tavolo restano decisioni del tavolo. [Soppressione temporanea #463](https://github.com/ImJstNickDev/Grimoria/issues/463)
 
 ## Cambio di forma durante un effetto attivo

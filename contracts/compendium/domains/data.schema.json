@@ -6248,6 +6248,7 @@
     "tableRow": {
       "type": "object",
       "properties": {
+        "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
         "cells": {
           "type": "array",
           "items": {
@@ -6336,6 +6337,10 @@
         "columns",
         "rows"
       ],
+      "allOf": [{
+        "if": {"properties": {"rows": {"contains": {"required": ["magicSuppressionZone"]}}}},
+        "then": {"required": ["physicalLookup"]}
+      }],
       "if": {"required": ["physicalLookup"]},
       "then": {"properties": {"rows": {"items": {"required": ["bounds"]}}}},
       "else": {"properties": {"rows": {"items": {"not": {"required": ["houseRuleBounds"]}}}}}
@@ -6355,6 +6360,7 @@
     "rule": {
       "type": "object",
       "properties": {
+        "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
         "references": {
           "type": "array",
           "items": {
@@ -6422,6 +6428,29 @@
           "$ref": "#/$defs/semanticId"
         }
       },
+      "additionalProperties": false
+    },
+    "magicSuppressionZone": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "field": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]}},
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "lifetime": {
+          "oneOf": [
+            {"type": "object", "properties": {"kind": {"const": "permanent"}},
+              "required": ["kind"], "additionalProperties": false},
+            {"type": "object", "properties": {"kind": {"const": "tableMinutes"},
+                "minutes": {"type": "integer", "minimum": 1, "maximum": 2147483647}},
+              "required": ["kind", "minutes"], "additionalProperties": false}
+          ]
+        }
+      },
+      "required": ["version", "field", "lifetime"],
       "additionalProperties": false
     },
     "setting": {
