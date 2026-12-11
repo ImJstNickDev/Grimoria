@@ -246,6 +246,19 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/restSong",
       "owner": "Rest"
     },
+    "restoreReduction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/restoresReduction",
+      "trigger": "confirmedTouchCast",
+      "target": "oneSourceQualifiedReduction",
+      "owner": "Magic and Effects"
+    },
+    "creatureDamageQualifier": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/damageDefenseQualifier",
+      "trigger": "originalDamage",
+      "owner": "Combat and Hit Points"
+    },
     "restReduction": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/restReduction",
