@@ -1454,3 +1454,250 @@ async fn creature_lair_clairvoyance_needs_exact_selected_sources_and_maintains_i
     assert!(participant(&snapshot(&f, &f.dm).await, "Primo mago")["concentration"].is_null());
     assert!(rolls(&f, &f.dm).await.is_empty());
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_grant(db: PgPool) {
+    const PROVIDER: &str = "creature.test-glass.kiln-tender";
+    const SPHERE: &str = "spell.test-glass.roaming-ember";
+    const OTHER: &str = "spell.test-glass.rolling-lantern";
+    const RECHARGE: &str = "guide-the-ember";
+    const GRANT_PATH: &str = "/statBlock/actionEconomy/flamingSphere/spell/target";
+    let f = Fixture::new(&db).await;
+    let codex = catalog_fixture(&db, f.campaign).await;
+    let pack_key = Uuid::new_v4();
+    let homebrew = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.catalog_packs(id,pack_id,campaign_id) VALUES($1,'homebrew.test-glass',$2)")
+        .bind(pack_key).bind(f.campaign).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_releases(id,pack_key,pack_id,version,name,campaign_id,homebrew,manifest,digest)
+        VALUES($1,$2,'homebrew.test-glass','1.0.0','Forgia di vetro',$3,true,'{}',repeat('1',64))")
+        .bind(homebrew).bind(pack_key).bind(f.campaign).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_dependencies VALUES($1,$2)")
+        .bind(homebrew)
+        .bind(codex)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_packs(campaign_id,pack_id,release_id)
+        VALUES($1,'homebrew.test-glass',$2)",
+    )
+    .bind(f.campaign)
+    .bind(homebrew)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_sources(release_id,source_id,name,edition,family)
+        VALUES($1,'glass','Forgia di vetro','2024','homebrew'),($2,'classic','Codice classico','2014','phb')")
+        .bind(homebrew).bind(codex).execute(&db).await.unwrap();
+    let block = json!({"hitPoints":43,"armorClass":10,"abilities":{"con":14},
+    "actions":[{"name":"Brace errante","description":"Capacità della creatura.",
+        "damage":[{"type":{"target":"damage-type.test-glass.damagetype-fire"},"dice":{"count":2,"sides":6}}]}],
+    "actionEconomy":{"version":1,"flamingSphere":{"spell":{"target":SPHERE}},"recharge":[{
+        "id":RECHARGE,"section":"actions","index":0,"attestation":"cast","recovery":"longRest",
+        "movingSphere":{"placementRangeFeet":60,"movementFeet":30,"radiusFeet":5,
+            "physicalSave":{"ability":"dex","dc":14,"success":"half","canTargetSource":true}}
+    }]}});
+    let classic = json!({"level":2,"school":"conjuration","concentration":true,
+        "castingTime":{"amount":1,"unit":"action"},"range":{"kind":"distance","feet":60},
+        "duration":{"kind":"timed","amount":1,"unit":"minute"}});
+    for (release, id, kind, source, data) in [
+        (
+            homebrew,
+            PROVIDER,
+            "creature",
+            "glass",
+            json!({"statBlock":block}),
+        ),
+        (codex, SPHERE, "spell", "classic", classic.clone()),
+        (codex, OTHER, "spell", "classic", classic),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions(pack_key,entry_id,revision,fingerprint)
+            SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            SELECT id,pack_key,$2,$3,$4,1,'synthetic','public',$5 FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release).bind(id).bind(source).bind(kind).bind(json!({"data":data})).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+            VALUES($1,$2,'it',$2,'Prova sintetica','{}')")
+            .bind(release).bind(id).execute(&db).await.unwrap();
+    }
+    let relation = |kind: &str, target: &str| {
+        sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id)
+            VALUES($1,$2,$3,$4,$5)")
+            .bind(homebrew).bind(PROVIDER).bind(kind.to_owned()).bind(codex).bind(target.to_owned())
+    };
+    relation("references", SPHERE).execute(&db).await.unwrap();
+    relation(GRANT_PATH, OTHER).execute(&db).await.unwrap();
+    let session = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(session.status(), StatusCode::OK);
+    apply(&f, &f.dm, "startEncounter", json!({"title":"Prova della brace","mode":"hidden",
+        "characters":[f.players[0].character,f.players[1].character],"creatures":[{
+            "name":"Custode","kind":"ally","group":"Forgia","quantity":1,"controller":f.players[0].character,
+            "reference":{"releaseId":homebrew,"entryId":PROVIDER,"revision":1}
+        }]})).await;
+    let prep = snapshot(&f, &f.dm).await;
+    for (name, total) in [("Custode", 20), ("Viandante 0", 14), ("Viandante 1", 12)] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":participant(&prep,name)["rowId"],"total":total}),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let ready = snapshot(&f, &f.dm).await;
+    let caster = participant(&ready, "Custode");
+    let source = &caster["id"];
+    let visit = &caster["creatureActions"]["visit"];
+    let placement = |distance| {
+        json!({"operation":"useRecharge","participantId":source,
+        "actionId":RECHARGE,"visit":visit,"confirmed":true,"spherePlacement":{
+            "position":"Porta blu","distanceFeet":distance,"unoccupied":true,"verbal":true,
+            "expectedConcentrationId":null
+        }})
+    };
+    let mut ordinary = declaration(source, Value::Null, SPHERE);
+    ordinary["castLevel"] = json!(2);
+    let outside_catalog = command(&ready, "startCreatureConcentration", ordinary);
+    assert_eq!(
+        send(&f, &f.dm, &outside_catalog).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let player = snapshot(&f, &f.players[0]).await;
+    let unauthorized = player_command(&player, "Custode", "creatureAction", placement(30));
+    assert_eq!(
+        send(&f, &f.players[0], &unauthorized).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let wrong_relation = command(&ready, "creatureAction", placement(30));
+    assert_eq!(
+        send(&f, &f.dm, &wrong_relation).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, ready);
+    relation(GRANT_PATH, SPHERE).execute(&db).await.unwrap();
+    let invalid_placement = command(&ready, "creatureAction", placement(61));
+    assert_eq!(
+        send(&f, &f.dm, &invalid_placement).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut untrusted_spell = placement(30);
+    untrusted_spell["spherePlacement"]["spell"] = json!(OTHER);
+    let wrong_spell = command(&ready, "creatureAction", untrusted_spell);
+    assert_eq!(
+        send(&f, &f.dm, &wrong_spell).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let placed = command(&ready, "creatureAction", placement(30));
+    let result = send(&f, &f.dm, &placed).await;
+    assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
+    let receipt = body(result).await;
+    assert_eq!(body(send(&f, &f.dm, &placed).await).await, receipt);
+    let after_cast = snapshot(&f, &f.dm).await;
+    let caster = participant(&after_cast, "Custode");
+    assert_eq!(caster["creatureActions"]["recharge"][0]["remaining"], 0);
+    assert_eq!(caster["concentration"]["name"], SPHERE);
+    assert_eq!(caster["concentration"]["roundsRemaining"], 10);
+    assert_eq!(caster["creatureSphere"]["position"], "Porta blu");
+    let concentration_id = &caster["concentration"]["id"];
+    let target = &participant(&after_cast, "Viandante 0")["id"];
+    let move_payload = |feet| {
+        json!({"participantId":source,"concentrationId":concentration_id,"visit":visit,
+        "position":"Porta verde","distanceFeet":feet,"ram":{"targetId":target,"total":15,"damage":[7]}})
+    };
+    let controller = snapshot(&f, &f.players[0]).await;
+    assert!(
+        participant(&controller, "Custode")
+            .get("creatureSphere")
+            .is_none()
+    );
+    assert!(!controller.to_string().contains(SPHERE));
+    let player_move = player_command(
+        &controller,
+        "Custode",
+        "moveCreatureSphere",
+        move_payload(5),
+    );
+    assert_eq!(
+        send(&f, &f.players[0], &player_move).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let too_far = command(&after_cast, "moveCreatureSphere", move_payload(31));
+    assert_eq!(
+        send(&f, &f.dm, &too_far).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    apply(&f, &f.dm, "moveCreatureSphere", move_payload(5)).await;
+    let moved = snapshot(&f, &f.dm).await;
+    let caster = participant(&moved, "Custode");
+    assert_eq!(caster["creatureSphere"]["position"], "Porta verde");
+    assert_eq!(caster["creatureSphere"]["canMove"], false);
+    let damage = moved["active"]["creatureActionDamage"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(damage["attackSource"], "notAttack");
+    assert_eq!(damage["damage"], json!([{"type":"fire","amount":3}]));
+    assert_eq!(damage["targetId"], *target);
+    let twice = command(&moved, "moveCreatureSphere", move_payload(5));
+    assert_eq!(send(&f, &f.dm, &twice).await.status(), StatusCode::CONFLICT);
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let ended = snapshot(&f, &f.dm).await;
+    let opportunity = &ended["active"]["creatureSphereEnds"][0];
+    assert_eq!(opportunity["targetId"], *source);
+    let resolve = json!({"opportunityId":opportunity["id"],"distanceFeet":6});
+    apply(&f, &f.dm, "resolveCreatureSphereEnd", resolve.clone()).await;
+    let consumed = snapshot(&f, &f.dm).await;
+    let repeat = command(&consumed, "resolveCreatureSphereEnd", resolve);
+    assert_eq!(
+        send(&f, &f.dm, &repeat).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    apply(
+        &f,
+        &f.dm,
+        "endCreatureConcentration",
+        json!({"participantId":source,"concentrationId":concentration_id}),
+    )
+    .await;
+    let ended = snapshot(&f, &f.dm).await;
+    assert!(
+        participant(&ended, "Custode")
+            .get("creatureSphere")
+            .is_none()
+    );
+    let early = command(
+        &ended,
+        "creatureAction",
+        json!({"operation":"recover","participantId":source,"rest":"short"}),
+    );
+    assert_eq!(send(&f, &f.dm, &early).await.status(), StatusCode::CONFLICT);
+    apply(
+        &f,
+        &f.dm,
+        "creatureAction",
+        json!({"operation":"recover","participantId":source,"rest":"long"}),
+    )
+    .await;
+    let recovered = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&recovered, "Custode")["creatureActions"]["recharge"][0]["remaining"],
+        1
+    );
+}

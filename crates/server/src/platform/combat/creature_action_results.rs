@@ -76,6 +76,18 @@ pub(super) struct PhysicalSave {
     damage: Vec<u32>,
 }
 
+impl PhysicalSave {
+    pub(super) fn single(target_participant_id: Uuid, total: i32, damage: Vec<u32>) -> Self {
+        Self {
+            targets: vec![SavingThrow {
+                target_participant_id,
+                total,
+            }],
+            damage,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SavingThrow {

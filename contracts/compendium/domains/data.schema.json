@@ -1027,6 +1027,17 @@
                 ]
               },
               "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"},
+              "movingSphere": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "placementRangeFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+                  "movementFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+                  "radiusFeet": {"type": "integer", "minimum": 1, "maximum": 120},
+                  "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"}
+                },
+                "required": ["placementRangeFeet", "movementFeet", "radiusFeet", "physicalSave"]
+              },
               "physicalWeb": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1268,7 +1279,6 @@
       "anyOf": [
         {"required": ["physicalAttacks"]},
         {"required": ["grapple"]},
-        {"required": ["flamingSphere"]},
         {
           "required": [
             "recharge"
@@ -1287,6 +1297,16 @@
         {"required": ["retaliations"]},
         {"required": ["hitReactions"]},
         {"required": ["damageReaction"]}
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["flamingSphere"]},
+          "then": {
+            "required": ["recharge"],
+            "properties": {"recharge": {"contains": {"required": ["movingSphere"]}, "maxContains": 1}}
+          },
+          "else": {"properties": {"recharge": {"items": {"not": {"required": ["movingSphere"]}}}}}
+        }
       ]
     },
     "ability": {

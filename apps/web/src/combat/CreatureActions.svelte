@@ -6,6 +6,7 @@
   import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
   import CreatureLairClairvoyance from './CreatureLairClairvoyance.svelte';
   import CreaturePhysicalRoll from './CreaturePhysicalRoll.svelte';
+  import CreatureSphere, { type SphereChoice } from './CreatureSphere.svelte';
   import type { CombatParticipant, CreatureActionView } from './model';
   import type { CombatSession } from './session.svelte';
 
@@ -26,6 +27,7 @@
     | { kind: 'setLair'; name: string };
   let dialog = $state<Dialog>();
   let phasePlacements = $state<{ position: string; distanceFeet: number | undefined; unoccupied: boolean }[]>();
+  let sphere = $state<SphereChoice>();
   let physical = $state<ComponentProps<typeof CreaturePhysicalRoll>['choice']>();
   let revision = $state<number>();
   let face = $state<number>();
@@ -154,7 +156,11 @@
             {#if action.canUse}
               <button type="button" class="shell-button" disabled={writing}
                 onclick={() => {
-                  if (action.physicalSave && actions.visit !== null) {
+                  if (action.spherePlacementRangeFeet && actions.visit !== null) {
+                    revision = session.view?.active?.revision;
+                    sphere = { kind: 'place', actionId: action.id, visit: actions.visit, rangeFeet: action.spherePlacementRangeFeet,
+                      previous: session.view?.active?.participants.find(row => row.id === participantId)?.concentration };
+                  } else if (action.physicalSave && actions.visit !== null) {
                     openPhysical({ kind: 'save', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalSave, spell: action.attestation === 'cast' });
                   } else if (action.physicalWeb && actions.visit !== null) {
                     openPhysical({ kind: 'web', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalWeb, spell: action.attestation === 'cast' });
@@ -224,6 +230,10 @@
       {/if}
     </div>
   </section>
+{/if}
+
+{#if sphere}
+  <CreatureSphere choice={sphere} {participantId} {revision} {session} onclose={() => sphere = undefined} />
 {/if}
 
 {#if physical}

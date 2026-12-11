@@ -18,6 +18,7 @@
   import CombatEffects from './CombatEffects.svelte';
   import CreatureActions from './CreatureActions.svelte';
   import CreatureAntimagic from './CreatureAntimagic.svelte';
+  import CreatureSphere, { type SphereChoice } from './CreatureSphere.svelte';
   import CreatureWebs from './CreatureWebs.svelte';
   import CreatureRetaliations from './CreatureRetaliations.svelte';
   import CreatureHitReactions from './CreatureHitReactions.svelte';
@@ -53,6 +54,13 @@
   let selectedAbility = $state.raw<CatalogLink>();
   let abilityDetail = $state.raw<CatalogDetail>();
   let abilityError = $state('');
+  let sphereChoice = $state<SphereChoice>();
+  let sphereRevision = $state<number>();
+  const sphereEnds = $derived(session.view?.active?.creatureSphereEnds?.filter(row => row.targetId === participant.id) ?? []);
+  function openSphere(choice: SphereChoice) {
+    sphereRevision = revision;
+    sphereChoice = choice;
+  }
   const characterId = $derived(participant.characterId);
   const releaseId = $derived(participant.reference?.releaseId);
   const entryId = $derived(participant.reference?.entryId);
@@ -140,6 +148,27 @@
   {#key participant.id}
     <CreatureActions participantId={participant.id} actions={participant.creatureActions} temporaryHp={participant.temporaryHp} {session} />
   {/key}
+{/if}
+{#if participant.creatureSphere || sphereEnds.length}
+  <section class="cb-stat-section" aria-label="Sfera infuocata">
+    <h4>Sfera infuocata</h4>
+    {#if participant.creatureSphere}
+      {@const sphere = participant.creatureSphere}
+      <p class="shell-hint">Posizione · {sphere.position}</p>
+      {#if sphere.canMove}
+        <button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+          onclick={() => openSphere({ kind: 'move', sphere })}>Muovi la sfera</button>
+      {/if}
+    {/if}
+    {#each sphereEnds as opportunity (opportunity.id)}
+      <button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+        onclick={() => openSphere({ kind: 'end', opportunity })}>Fine turno · {opportunity.source}</button>
+    {/each}
+  </section>
+{/if}
+{#if sphereChoice}
+  <CreatureSphere choice={sphereChoice} participantId={participant.id} revision={sphereRevision}
+    {session} onclose={() => sphereChoice = undefined} />
 {/if}
 {#if participant.summonId}
   {#if participant.summonPlacement}<p class="shell-hint">Posizione iniziale · {participant.summonPlacement}</p>{/if}

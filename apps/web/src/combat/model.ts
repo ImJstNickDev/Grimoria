@@ -141,7 +141,8 @@ export type CreatureActionView = {
   physicalAttacks?: {id: string; rangeFeet: number; rule: CreaturePhysicalAttack; canUse: boolean}[];
   recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
     recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null;
-    canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null; physicalWeb?: CreaturePhysicalWeb | null }[];
+    canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null; physicalWeb?: CreaturePhysicalWeb | null;
+    spherePlacementRangeFeet?: number | null }[];
   legendary: {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
     actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
@@ -160,6 +161,10 @@ export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: 
   | { kind: 'tool'; tool: string } | { kind: 'attack'; target: string };
 export type HelpSource = { entryId: string; releaseId: string; revision: number; name: string; edition: string;
   rule: { check: 'task' | 'proficientSkillOrTool'; attack: 'selectedAlly' | 'firstAlly' } };
+export type CreatureSphereView = { concentrationId: string; position: string; movementFeet: number;
+  canMove: boolean; visit: number; save: CreaturePhysicalSave };
+export type CreatureSphereEnd = { id: string; visit: number; source: string; targetId: string; target: string;
+  position: string; radiusFeet: number; save: CreaturePhysicalSave };
 export type CombatParticipant = {
   id: string;
   name: string;
@@ -197,6 +202,7 @@ export type CombatParticipant = {
   effects?: CombatEffect[];
   effectSaves?: CreatureEffectSave[];
   creatureActions?: CreatureActionView;
+  creatureSphere?: CreatureSphereView;
   creatureType?: string;
   magicSuppressedSummon?: string[];
   antimagicCone?: { name: string; distanceFeet: number; sighted: boolean; canOrient: boolean; visit: number;
@@ -254,6 +260,7 @@ export type Encounter = {
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];
   creatureActionDamage?: CreatureActionDamage[];
+  creatureSphereEnds?: CreatureSphereEnd[];
   retaliations?: CreatureRetaliation[];
   hitReactions?: CreatureHitReaction[];
   retaliationAttackRolls?: RetaliationAttackRoll[];

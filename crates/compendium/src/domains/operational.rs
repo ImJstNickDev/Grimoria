@@ -229,6 +229,23 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                     }
                 }
             }
+            if let Some(sphere) = action.get("movingSphere") {
+                let effect = &block[section][index];
+                if group != "recharge"
+                    || section != "actions"
+                    || action["attestation"] != "cast"
+                    || action["recovery"] != "longRest"
+                    || action.get("physicalSave").is_some()
+                    || action.get("physicalWeb").is_some()
+                    || !sphere["physicalSave"].is_object()
+                    || !physical_damage(effect)
+                {
+                    report(
+                        format!("{path}/movingSphere"),
+                        "La sfera richiede un lancio con azione, recupero al riposo lungo e dadi di danno tipizzati.",
+                    );
+                }
+            }
             if let Some(web) = action.get("physicalWeb") {
                 let overlaps = web["immunities"]
                     .as_array()

@@ -82,6 +82,12 @@ pub(super) async fn apply(
         "creatureAntimagic" => {
             detail = super::creature_cones::command(tx, scope, s, p.clone()).await?;
         }
+        "moveCreatureSphere" => {
+            detail = creature_sphere::move_sphere(tx, scope, s, decode(p.clone())?).await?;
+        }
+        "resolveCreatureSphereEnd" => {
+            detail = creature_sphere::resolve_end(tx, scope, s, decode(p.clone())?).await?;
+        }
         "resolveHitReaction" => {
             let context = s.context(scope);
             detail = hit_reactions::resolve(tx, &context, s, p.clone()).await?;

@@ -755,9 +755,9 @@ async fn finish(
 }
 
 fn clear(row: &mut Value) -> Result<()> {
-    row.as_object_mut()
-        .ok_or_else(Problem::internal)?
-        .remove("creatureConcentration");
+    let fields = row.as_object_mut().ok_or_else(Problem::internal)?;
+    fields.remove("creatureConcentration");
+    fields.remove(creature_sphere::STATE_KEY);
     rules::advance_action_revision(row)
 }
 

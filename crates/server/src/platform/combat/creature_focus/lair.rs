@@ -91,8 +91,14 @@ pub(in crate::platform::combat) async fn attest(
     {
         return Err(Problem::conflict("La creatura non può lanciare in tana."));
     }
-    let selected =
-        grants::resolve(tx, context, member, grants::GrantKind::LairClairvoyance).await?;
+    let selected = grants::resolve(
+        tx,
+        context,
+        member,
+        grants::GrantKind::LairClairvoyance,
+        None,
+    )
+    .await?;
     let data = &selected.data;
     let (minutes, range) = match (
         data["castingTime"]["unit"].as_str(),

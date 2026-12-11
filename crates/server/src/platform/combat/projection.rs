@@ -256,6 +256,11 @@ pub(super) async fn read(
             if include_mechanics && let Some(cone) = super::creature_cones::view(tx, s, p).await? {
                 p["antimagicCone"] = cone;
             }
+            if include_mechanics
+                && let Some(sphere) = creature_sphere::view(&s.enc, p, &fields["economy"])?
+            {
+                p["creatureSphere"] = sphere;
+            }
             if include_mechanics {
                 let grips = super::grapples::view(tx, &ctx, &s.enc, p).await?;
                 if !grips.is_empty() {
@@ -274,6 +279,7 @@ pub(super) async fn read(
                 "creatureActionState",
                 super::damage_reactions::STATE,
                 "creatureConcentration",
+                creature_sphere::STATE_KEY,
                 creature_actions::TEMPORARY_DURATION,
                 creature_actions::TEMPORARY_ORIGIN,
                 super::webs::WEBS,
@@ -352,9 +358,11 @@ pub(super) async fn read(
         } else {
             Vec::new()
         };
-        return Ok(
-            json!({"itemAttackReplacements":item_attack_replacements,"itemConditionCleansing":item_cleansing,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage}),
-        );
+        let mut result = json!({"itemAttackReplacements":item_attack_replacements,"itemConditionCleansing":item_cleansing,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage});
+        if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
+            result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
+        }
+        return Ok(result);
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;
     let Some(character) = cid else {

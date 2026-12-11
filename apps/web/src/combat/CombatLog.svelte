@@ -17,6 +17,7 @@
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
     creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
+    moveCreatureSphere:'Movimento della sfera infuocata', resolveCreatureSphereEnd:'Sfera infuocata a fine turno',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',
     grantHelp:'Aiuto concesso', withdrawHelp:'Aiuto ritirato', 'help.used':'Aiuto utilizzato', 'help.expired':'Aiuto scaduto',
     openLegendaryWindow:'Finestra leggendaria aperta', closeLegendaryWindow:'Finestra leggendaria chiusa',

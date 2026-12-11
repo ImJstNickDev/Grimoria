@@ -23,7 +23,7 @@ Una capacità acquisita può dichiarare `concentrationCheck` versione 1. Il trig
 
 `statBlock.actionEconomy.lairClairvoyance` dichiara la regola di tana, il riferimento all’incantesimo 2024 e la caratteristica. Combat legge la revisione autorizzata della creatura, verifica i collegamenti dichiarati e richiede che la regola di tana referenzi lo stesso incantesimo nella stessa release. Il Dungeon Master attesta il lancio e la posizione del sensore. Il server conserva il sensore insieme alla concentrazione della creatura.
 
-`statBlock.actionEconomy.flamingSphere` dichiara il riferimento diretto all’incantesimo 2014. I due profili richiedono la release esatta nel lock della campagna. Le autorizzazioni di consultazione del Compendium e le proiezioni per i giocatori continuano a seguire le proprie regole.
+`statBlock.actionEconomy.flamingSphere` dichiara il riferimento diretto all’incantesimo 2014. Il profilo richiede una sola azione a esaurimento con `movingSphere`. L’azione dichiara il recupero al riposo lungo, la portata iniziale, il raggio, il movimento e il tiro salvezza fisico. Combat verifica che l’azione usata appartenga alla stessa revisione che concede l’incantesimo. I due profili richiedono la release esatta nel lock della campagna. Le autorizzazioni di consultazione del Compendium e le proiezioni per i giocatori continuano a seguire le proprie regole.
 
 ```json
 {"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain","spell":{"target":"spell.homebrew.lanterna"}}}

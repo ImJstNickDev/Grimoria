@@ -50,6 +50,7 @@ struct Recharge {
     attestation: Option<Attestation>,
     physical_save: Option<physical::Save>,
     physical_web: Option<webs::Recipe>,
+    moving_sphere: Option<creature_sphere::Effect>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -247,9 +248,14 @@ impl Profile {
                 || !data.retaliations.is_empty()
                 || !data.hit_reactions.is_empty()
                 || data.damage_reaction.is_some()
-                || data.grapple.is_some()
-                || data.flaming_sphere.is_some())
+                || data.grapple.is_some())
             && data.grapple.is_none_or(|rule| rule.valid(block))
+            && data
+                .recharge
+                .iter()
+                .filter(|action| action.moving_sphere.is_some())
+                .count()
+                == usize::from(data.flaming_sphere.is_some())
             && data
                 .flaming_sphere
                 .as_ref()
@@ -300,6 +306,14 @@ impl Profile {
                         .physical_web
                         .as_ref()
                         .is_none_or(|web| web.valid() && action.physical_save.is_none())
+                    && action.moving_sphere.is_none_or(|sphere| {
+                        action.section == Section::Actions
+                            && matches!(action.attestation, Some(Attestation::Cast))
+                            && action.recovery == Some(Recovery::LongRest)
+                            && action.physical_save.is_none()
+                            && action.physical_web.is_none()
+                            && sphere.valid(&block["actions"][action.index])
+                    })
             })
             && data.legendary.as_ref().is_none_or(|legendary| {
                 let mut indices = BTreeSet::new();
@@ -690,12 +704,18 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
             }))
         });
         let remaining = action.maximum.saturating_sub(row.spent());
-        Ok(json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
+        let mut view = json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
             "maximum":action.maximum,"remaining":remaining,"recovery":action.recovery,"attestation":action.attestation,
             "physicalSave":action.physical_save.map(|save| save.view(&block[action.section.key()][action.index])),
             "physicalWeb":action.physical_web,
             "ready":remaining>0,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,action,row),
-            "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment && state.has_state(action.requires_state.as_deref())}))
+            "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment
+                && (action.moving_sphere.is_none() || enc.is_acting(participant) && enc.legendary_window.is_none())
+                && state.has_state(action.requires_state.as_deref())});
+        if let Some(sphere) = action.moving_sphere {
+            view["spherePlacementRangeFeet"] = json!(sphere.placement_range_feet);
+        }
+        Ok(view)
     }).collect::<Result<_>>()?;
     let retaliation_needs_distance = profile
         .retaliations
@@ -782,6 +802,7 @@ enum Input {
         physical_save: Option<physical::PhysicalSave>,
         physical_web: Option<webs::WebAttack>,
         concentration: Option<creature_focus::ActionFocus>,
+        sphere_placement: Option<creature_sphere::Placement>,
     },
     RollRecharge {
         action_id: String,
@@ -1007,6 +1028,7 @@ pub(super) async fn apply(
             physical_save,
             physical_web,
             concentration,
+            sphere_placement,
         } => {
             let action = profile
                 .recharge
@@ -1021,12 +1043,46 @@ pub(super) async fn apply(
                 || before == 0
                 || !permitted
                 || (action.attestation.is_some() && !confirmed)
+                || (action.moving_sphere.is_some()
+                    && (!stored.enc.is_acting(participant_id)
+                        || stored.enc.legendary_window.is_some()))
                 || !can_record_recharge(member, action)?
             {
                 return Err(unavailable());
             }
             let name =
                 label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
+            let sphere_cast = match (action.moving_sphere, sphere_placement) {
+                (Some(effect), Some(placement))
+                    if physical_save.is_none()
+                        && physical_web.is_none()
+                        && concentration.is_none() =>
+                {
+                    use creature_focus::grants::{self, GrantKind};
+                    let spell = grants::resolve(
+                        tx,
+                        &context,
+                        member,
+                        GrantKind::FlamingSphere,
+                        Some(&action_id),
+                    )
+                    .await?;
+                    if spell.data["level"] != 2
+                        || spell.data["range"]["kind"] != "distance"
+                        || spell.data["range"]["feet"].as_u64()
+                            != Some(u64::from(effect.placement_range_feet))
+                    {
+                        return Err(Problem::conflict(
+                            "La portata del lancio non coincide con la fonte.",
+                        ));
+                    }
+                    placement.verify(effect.placement_range_feet)?;
+                    let definition = member["statBlock"]["actions"][action.index].clone();
+                    Some((effect, placement, spell, definition))
+                }
+                (None, None) => None,
+                _ => return Err(Problem::bad("Registra la posizione iniziale della sfera.")),
+            };
             if concentration.is_some() && matches!(action.attestation, Some(Attestation::Cast)) {
                 return Err(Problem::bad(
                     "Dichiara la concentrazione dalla fonte dell’incantesimo.",
@@ -1062,7 +1118,7 @@ pub(super) async fn apply(
                 }
             };
             let own_turn = stored.enc.is_acting(participant_id);
-            if let Some(pool) = action.section.pool() {
+            if let Some(pool) = action.section.pool().filter(|_| sphere_cast.is_none()) {
                 rules::payment(
                     tx,
                     &context,
@@ -1095,6 +1151,28 @@ pub(super) async fn apply(
                 state.recharge_closed_visit = Some(visit);
             }
             let mut detail = json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves,"physicalWeb":web});
+            if let Some((effect, placement, spell, definition)) = sphere_cast {
+                let identity = creature_focus::grants::begin(
+                    tx,
+                    &context,
+                    &mut stored.enc.participants,
+                    participant_id,
+                    spell,
+                    placement.expected_concentration_id,
+                    placement.confirm_replacement,
+                )
+                .await?;
+                creature_sphere::place(
+                    &mut stored.enc.participants[index],
+                    context.encounter,
+                    identity.concentration_id,
+                    action_id,
+                    definition,
+                    effect,
+                    placement,
+                )?;
+                detail["concentrationId"] = json!(identity.concentration_id);
+            }
             if let Some((concentration, recorded_action)) = concentration {
                 detail["concentrationId"] = json!(
                     concentration

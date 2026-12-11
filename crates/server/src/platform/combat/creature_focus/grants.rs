@@ -92,6 +92,7 @@ pub(in crate::platform::combat) async fn resolve(
     context: &Context<'_>,
     member: &Value,
     kind: GrantKind,
+    recharge_id: Option<&str>,
 ) -> Result<ResolvedCast> {
     if !context.actor.is_dm {
         return Err(Problem::forbidden());
@@ -107,6 +108,7 @@ pub(in crate::platform::combat) async fn resolve(
         .bind(kind.profile_key())
         .bind(kind == GrantKind::LairClairvoyance)
         .bind(kind.spell_edition())
+        .bind(recharge_id)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(Problem::missing)?;
@@ -185,6 +187,11 @@ pub(in crate::platform::combat) async fn begin(
         ));
     }
     if selected.origin.kind == GrantKind::FlamingSphere {
+        if !suppression::positions(member)?.is_empty() {
+            return Err(Problem::conflict(
+                "La soppressione magica impedisce il lancio della sfera.",
+            ));
+        }
         if data["castingTime"]["unit"] != "action" || data["castingTime"]["amount"] != 1 {
             return Err(Problem::conflict(
                 "La fonte non qualifica un lancio con una singola azione.",

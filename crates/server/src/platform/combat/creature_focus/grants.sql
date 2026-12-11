@@ -2,7 +2,8 @@
 -- from the catalog, but this operation still requires its release in the lock.
 WITH provider AS (
     SELECT release_id, entry_id,
-           entry #> ARRAY['data','statBlock','actionEconomy',$6::text] AS declaration
+           entry #> ARRAY['data','statBlock','actionEconomy',$6::text] AS declaration,
+           entry #> '{data,statBlock,actionEconomy,recharge}' AS recharge
     FROM grimoria.catalog_visible_entries($1,$2,true)
     WHERE (release_id,entry_id,revision)=($3,$4,$5) AND kind='creature'
       AND entry #>> '{data,statBlock,actionEconomy,version}'='1'
@@ -28,7 +29,10 @@ LEFT JOIN grimoria.catalog_visible_entries($1,$2,true) source
     AND source.kind='rule'
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(spell.release_id,spell.entry_id,'it') localized
 WHERE spell.kind='spell' AND spell.edition=$8 AND (
-    NOT $7::boolean AND p.declaration->'rule' IS NULL
+    NOT $7::boolean AND p.declaration->'rule' IS NULL AND EXISTS (
+        SELECT FROM jsonb_array_elements(p.recharge) AS recharge(action)
+        WHERE action->>'id'=$9 AND jsonb_typeof(action->'movingSphere')='object'
+    )
     OR $7::boolean AND source.release_id IS NOT NULL AND EXISTS (
         SELECT FROM grimoria.catalog_relations link
         WHERE (link.release_id,link.entry_id)=(source.release_id,source.entry_id)

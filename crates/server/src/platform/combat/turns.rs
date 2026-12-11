@@ -51,6 +51,8 @@ async fn boundary_members(
     if !members.is_empty() {
         if label == "start" {
             super::creature_cones::expire_at_start(tx, scope, s, &members).await?;
+        } else {
+            creature_sphere::capture_end(&mut s.enc, &members)?;
         }
         let context = s.context(scope);
         rules::boundaries(tx, &context, &mut s.enc.participants, &members, edge).await?;
