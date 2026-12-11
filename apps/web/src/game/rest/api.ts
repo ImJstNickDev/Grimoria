@@ -38,7 +38,7 @@ export function restWriter() {
   return {
     declare(campaign: string, roster: Roster, kind: RestKind, participants: Selection[], requirementsConfirmed: boolean) {
       return send<{restId:string; participants:{characterId:string; revision:number; pendingChoices:number}[]}>(
-        root(campaign), roster, {kind, requirementsConfirmed, participants:participants.map(({characterId, overrideReason}) => ({characterId, overrideReason}))},
+        root(campaign), roster, {kind, requirementsConfirmed, participants:participants.map(({expectedRevision, ...selection}) => selection)},
         {kind, participants, requirementsConfirmed});
     },
     resolve(campaign: string, character: string, view: CharacterRests, restId: string, choiceId: string, resolution: Resolution) {
