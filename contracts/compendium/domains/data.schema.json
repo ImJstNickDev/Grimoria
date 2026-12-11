@@ -8,23 +8,12 @@
       "type": "object",
       "required": [
         "version",
-        "target",
+        "stat",
         "restoration"
       ],
       "properties": {
         "version": {
           "const": 1
-        },
-        "target": {
-          "enum": [
-            "hpMaximum",
-            "str",
-            "dex",
-            "con",
-            "int",
-            "wis",
-            "cha"
-          ]
         },
         "restoration": {
           "enum": [
@@ -63,6 +52,17 @@
             }
           },
           "additionalProperties": false
+        },
+        "stat": {
+          "enum": [
+            "hpMaximum",
+            "str",
+            "dex",
+            "con",
+            "int",
+            "wis",
+            "cha"
+          ]
         }
       },
       "additionalProperties": false,
@@ -101,7 +101,7 @@
         {
           "if": {
             "properties": {
-              "target": {
+              "stat": {
                 "not": {
                   "const": "hpMaximum"
                 }

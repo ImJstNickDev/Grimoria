@@ -279,7 +279,7 @@ fn study_and_recovery_profiles_require_their_authoritative_sources() {
     source["resourceRecovery"]["resource"]["target"] = json!("item.lantern.coins");
     invalid("feature", &source);
     let mut effect = json!({"restReduction":{
-        "version":1,"target":"str","restoration":"longAfterSourceCondition",
+        "version":1,"stat":"str","restoration":"longAfterSourceCondition",
         "blockingCondition":"poisoned","blockingEffect":{"target":"effect.lantern.cloud"}
     }});
     assert!(validate_data("effect", &effect, "/data").is_empty());
