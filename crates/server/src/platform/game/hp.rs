@@ -831,7 +831,7 @@ async fn command(
     headers: HeaderMap,
     input: std::result::Result<Json<CommandInput>, JsonRejection>,
 ) -> Result<Json<Value>> {
-    let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del comando PF."))?;
+    let Json(mut input) = input.map_err(|_| Problem::bad("Controlla i dati del comando PF."))?;
     super::super::runtime_timing::command("received", input.command_id, None);
     let mut context = HpContext::open(&pool, &headers, campaign, character, true).await?;
     let session_id = context
@@ -873,7 +873,7 @@ async fn command(
             &context.actor,
             result_id,
             crate::platform::combat::CreatureActionRecipient::Character(character),
-            &input.operation,
+            &mut input.operation,
             meta.command_id,
         )
         .await?;
@@ -1021,6 +1021,18 @@ impl Operation {
                 ..
             } => provenance.attack_source,
             _ => None,
+        }
+    }
+
+    pub(in crate::platform) fn record_attack_source(&mut self, source: AttackSource) {
+        if let Self::Damage { provenance, .. } = self {
+            provenance
+                .get_or_insert(DamageProvenance {
+                    attack_source: None,
+                    magical: None,
+                    held_shield: None,
+                })
+                .attack_source = Some(source);
         }
     }
 

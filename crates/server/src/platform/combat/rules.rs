@@ -224,7 +224,7 @@ pub(super) async fn command(
             if !super::suppression::present(participant) {
                 return Err(Problem::conflict("La creatura è temporaneamente assente."));
             }
-            let operation = health::decode(input.operation)?;
+            let mut operation = health::decode(input.operation)?;
             if let Some(result_id) = input.creature_action_result_id {
                 if input.cast_result.is_some() {
                     return Err(Problem::bad("Collega una sola fonte del danno."));
@@ -239,7 +239,7 @@ pub(super) async fn command(
                         encounter: context.encounter,
                         participant: input.participant_id,
                     },
-                    &operation,
+                    &mut operation,
                     context.command_id.ok_or_else(Problem::internal)?,
                 )
                 .await?;

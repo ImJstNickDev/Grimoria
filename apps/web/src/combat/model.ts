@@ -87,11 +87,14 @@ export type Economy = {
 export type CreatureRecovery = 'shortRest' | 'longRest' | 'shortOrLongRest';
 export type CreatureDamageType = Exclude<import('../game/hp-model').DamageType, 'generic'>;
 export type CreatureDamageDice = {type: CreatureDamageType; dice: {count: number; sides: number; bonus: number}};
-export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'melee' | 'ranged'; damage: CreatureDamageDice[]};
+export type CreatureAttackSource = 'rangedWeapon' | 'meleeWeapon' | 'spellAttack' | 'otherAttack';
+export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'melee' | 'ranged'; source: CreatureAttackSource;
+  damage: CreatureDamageDice[]};
 export type CreaturePhysicalSave = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number;
-  success: 'half' | 'none'; damage: CreatureDamageDice[]};
+  success: 'half' | 'none'; canTargetSource: boolean; damage: CreatureDamageDice[]};
 export type CreatureActionDamage = {id: string; actionId: string; targetId: string; sourceId: string; critical: boolean;
   attackMode: 'melee' | 'ranged' | null;
+  attackSource: CreatureAttackSource | 'notAttack';
   damage: {type: CreatureDamageType; amount: number}[]};
 export type CreatureActionView = {
   visit: number | null;

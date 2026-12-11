@@ -10,7 +10,10 @@ CREATE TABLE grimoria.combat_creature_action_results (
     damage jsonb NOT NULL CHECK (jsonb_typeof(damage)='array' AND jsonb_array_length(damage)>0),
     critical boolean NOT NULL,
     attack_mode text CHECK (attack_mode IN ('melee','ranged')),
+    attack_source jsonb NOT NULL CHECK (attack_source IN
+        ('"meleeWeapon"','"rangedWeapon"','"spellAttack"','"otherAttack"','"notAttack"')),
     applied_command_id uuid,
+    CHECK ((attack_mode IS NULL) = (attack_source = '"notAttack"')),
     CHECK (length(action_id) BETWEEN 1 AND 80)
 );
 CREATE INDEX combat_creature_action_results_encounter

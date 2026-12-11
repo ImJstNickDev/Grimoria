@@ -25,7 +25,8 @@
   let replaceTemporary = $state(false);
   let healingTotal = $state<number>();
   const abilities = {str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma'};
-  const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead && (choice.kind === 'save' || p.id !== participantId)));
+  const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead
+    && (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))));
   const hit = $derived(natural !== 1 && (natural === 20 || outcome === 'hit' || outcome === 'critical'));
   const critical = $derived(hit && (natural === 20 || outcome === 'critical'));
   const needsDamage = $derived(choice.kind === 'save' || hit);

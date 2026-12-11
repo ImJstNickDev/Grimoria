@@ -155,12 +155,41 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                         "L’attacco deve riferirsi a un’azione con dadi di danno tipizzati.",
                     );
                 }
+                if matches!(
+                    (attack["mode"].as_str(), attack["source"].as_str()),
+                    (Some("ranged"), Some("meleeWeapon")) | (Some("melee"), Some("rangedWeapon"))
+                ) {
+                    report(
+                        format!("{path}/physicalAttack/source"),
+                        "La fonte dell’arma deve corrispondere alla portata dell’attacco.",
+                    );
+                }
             }
-            if action.get("physicalSave").is_some() && !physical_damage(&block[section][index]) {
-                report(
-                    format!("{path}/physicalSave"),
-                    "Il tiro salvezza richiede i dadi di danno tipizzati dell’azione.",
-                );
+            if let Some(save) = action.get("physicalSave") {
+                let effect = &block[section][index];
+                if !physical_damage(effect) {
+                    report(
+                        format!("{path}/physicalSave"),
+                        "Il tiro salvezza richiede i dadi di danno tipizzati dell’azione.",
+                    );
+                } else if save["success"] == "half" {
+                    let kinds: HashSet<_> = effect["damage"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|part| {
+                            part["type"]["target"]
+                                .as_str()
+                                .and_then(|kind| kind.rsplit('.').next())
+                        })
+                        .collect();
+                    if kinds.len() != 1 {
+                        report(
+                            format!("{path}/physicalSave/success"),
+                            "Il dimezzamento richiede un solo tipo di danno dichiarato.",
+                        );
+                    }
+                }
             }
             if group == "legendary/actions"
                 && action["cost"].as_u64() > economy["legendary"]["maximum"].as_u64()

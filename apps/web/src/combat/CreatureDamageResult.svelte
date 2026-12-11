@@ -22,14 +22,13 @@
   let previewProblem = $state('');
   let result = $state.raw<{input: PreparedOperation; reply: HitPointPreview}>();
   const previews = latestRequest();
-  const attackSource = $derived(entry.attackMode === 'ranged' ? 'rangedWeapon' : entry.attackMode === 'melee' ? 'meleeWeapon' : 'notAttack');
   const operation = $derived.by((): DamageCommand | null => {
     const overrideFinal = override
       ? entry.damage.map((_, index) => final[index]).filter(amount => hpInteger(amount))
       : undefined;
     if (overrideFinal && overrideFinal.length !== entry.damage.length) return null;
     return { kind: 'damage', basis: 'original', parts: entry.damage, critical: entry.critical,
-      overrideFinal, provenance: { attackSource, ...(magical ? { magical: magical === 'yes' } : {}) } };
+      overrideFinal, provenance: { attackSource: entry.attackSource, ...(magical ? { magical: magical === 'yes' } : {}) } };
   });
   const reply = $derived(result && previewMatches(result.input, snapshot, operation) ? result.reply : undefined);
 

@@ -22,6 +22,7 @@ pub(super) struct Attack {
     action_index: usize,
     modifier: i16,
     mode: AttackMode,
+    source: AttackSource,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -30,6 +31,8 @@ pub(super) struct Save {
     ability: Ability,
     dc: u8,
     success: Success,
+    #[serde(default)]
+    can_target_source: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -161,22 +164,32 @@ impl Attack {
             && (-40..=40).contains(&self.modifier)
             && self.action(block)["name"].is_string()
             && Formula::parse(self.action(block)).is_some()
+            && matches!(
+                (self.mode, self.source),
+                (AttackMode::Melee, AttackSource::MeleeWeapon)
+                    | (AttackMode::Ranged, AttackSource::RangedWeapon)
+                    | (_, AttackSource::SpellAttack | AttackSource::OtherAttack)
+            )
     }
 
     pub(super) fn view(self, block: &Value) -> Value {
         let action = self.action(block);
-        json!({"name":action["name"],"modifier":self.modifier,"mode":self.mode,
+        json!({"name":action["name"],"modifier":self.modifier,"mode":self.mode,"source":self.source,
             "damage":Formula::parse(action)})
     }
 }
 
 impl Save {
     pub(super) fn valid(self, action: &Value) -> bool {
-        (1..=40).contains(&self.dc) && Formula::parse(action).is_some()
+        (1..=40).contains(&self.dc)
+            && Formula::parse(action).is_some_and(|parts| {
+                matches!(self.success, Success::None)
+                    || parts.iter().all(|part| part.kind == parts[0].kind)
+            })
     }
 
     pub(super) fn view(self, action: &Value) -> Value {
-        json!({"ability":self.ability,"dc":self.dc,"success":self.success,
+        json!({"ability":self.ability,"dc":self.dc,"success":self.success,"canTargetSource":self.can_target_source,
             "damage":Formula::parse(action)})
     }
 }
@@ -199,16 +212,18 @@ async fn insert(
     action: &str,
     critical: bool,
     mode: Option<AttackMode>,
+    attack_source: AttackSource,
     damage: &[Damage],
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO grimoria.combat_creature_action_results
-        (id,encounter_id,source_participant_id,target_participant_id,target_character_id,action_id,damage,critical,attack_mode)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        (id,encounter_id,source_participant_id,target_participant_id,target_character_id,action_id,damage,critical,attack_mode,attack_source)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
         .bind(id).bind(encounter).bind(source)
         .bind(uid(target,"id").ok_or_else(Problem::internal)?)
         .bind(uid(target,"characterId")).bind(action).bind(json!(damage)).bind(critical)
         .bind(mode.map(|mode| match mode { AttackMode::Melee => "melee", AttackMode::Ranged => "ranged" }))
+        .bind(sqlx::types::Json(attack_source))
         .execute(&mut **tx).await?;
     Ok(id)
 }
@@ -252,6 +267,7 @@ pub(super) async fn attack(
             action_id,
             critical,
             Some(definition.mode),
+            definition.source,
             &damage,
         )
         .await?;
@@ -293,6 +309,11 @@ pub(super) async fn saving_throws(
                 "Ogni bersaglio può effettuare un solo tiro salvezza.",
             ));
         }
+        if entry.target_participant_id == source && !definition.can_target_source {
+            return Err(Problem::bad(
+                "La capacità non include la creatura che la usa.",
+            ));
+        }
         let target = target(stored, entry.target_participant_id)?;
         let success = entry.total >= i32::from(definition.dc);
         let mut damage = raw.clone();
@@ -316,6 +337,7 @@ pub(super) async fn saving_throws(
                         action_id,
                         false,
                         None,
+                        AttackSource::NotAttack,
                         &damage,
                     )
                     .await?,
@@ -334,7 +356,7 @@ pub(super) async fn saving_throws(
 struct StoredResult {
     damage: Value,
     critical: bool,
-    attack_mode: Option<String>,
+    attack_source: sqlx::types::Json<AttackSource>,
     applied_command_id: Option<Uuid>,
 }
 
@@ -350,7 +372,7 @@ pub(in crate::platform) async fn register(
     actor: &GameActor,
     result_id: Uuid,
     recipient: Recipient,
-    operation: &Operation,
+    operation: &mut Operation,
     command: Uuid,
 ) -> Result<()> {
     if !actor.is_dm {
@@ -365,7 +387,7 @@ pub(in crate::platform) async fn register(
         } => (None, Some(encounter), Some(participant)),
     };
     let result: StoredResult = sqlx::query_as(
-        "SELECT r.damage,r.critical,r.attack_mode,r.applied_command_id
+        "SELECT r.damage,r.critical,r.attack_source,r.applied_command_id
          FROM grimoria.combat_creature_action_results r
          JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
          WHERE r.id=$1 AND e.campaign_id=$2 AND e.session_id=$3 AND e.ended_at IS NULL
@@ -401,11 +423,7 @@ pub(in crate::platform) async fn register(
     };
     let expected: Vec<Damage> =
         serde_json::from_value(result.damage).map_err(|_| Problem::internal())?;
-    let required_source = match result.attack_mode.as_deref() {
-        Some("melee") => AttackSource::MeleeWeapon,
-        Some("ranged") => AttackSource::RangedWeapon,
-        _ => AttackSource::NotAttack,
-    };
+    let required_source = result.attack_source.0;
     if *critical != result.critical
         || !same_damage(parts, &expected)
         || operation
@@ -416,6 +434,7 @@ pub(in crate::platform) async fn register(
             "I danni devono corrispondere al risultato fisico registrato.",
         ));
     }
+    operation.record_attack_source(required_source);
     sqlx::query(
         "UPDATE grimoria.combat_creature_action_results SET applied_command_id=$2 WHERE id=$1",
     )
@@ -446,7 +465,8 @@ fn same_damage(parts: &[PartInput], expected: &[Damage]) -> bool {
 pub(super) async fn pending(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Value>> {
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'actionId',r.action_id,'targetId',r.target_participant_id,
-                'sourceId',r.source_participant_id,'critical',r.critical,'damage',r.damage,'attackMode',r.attack_mode)
+                'sourceId',r.source_participant_id,'critical',r.critical,'damage',r.damage,'attackMode',r.attack_mode,
+                'attackSource',r.attack_source)
          FROM grimoria.combat_creature_action_results r JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
          WHERE r.encounter_id=$1 AND e.ended_at IS NULL AND r.applied_command_id IS NULL
            AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p

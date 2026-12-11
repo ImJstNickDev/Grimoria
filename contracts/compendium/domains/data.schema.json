@@ -761,7 +761,8 @@
                 "properties": {
                   "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
                   "dc": {"type": "integer", "minimum": 1, "maximum": 40},
-                  "success": {"enum": ["half", "none"]}
+                  "success": {"enum": ["half", "none"]},
+                  "canTargetSource": {"type": "boolean"}
                 },
                 "required": ["ability", "dc", "success"]
               }
@@ -883,9 +884,10 @@
                     "properties": {
                       "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255},
                       "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
-                      "mode": {"enum": ["melee", "ranged"]}
+                      "mode": {"enum": ["melee", "ranged"]},
+                      "source": {"enum": ["meleeWeapon", "rangedWeapon", "spellAttack", "otherAttack"]}
                     },
-                    "required": ["actionIndex", "modifier", "mode"]
+                    "required": ["actionIndex", "modifier", "mode", "source"]
                   }
                 },
                 "required": [
