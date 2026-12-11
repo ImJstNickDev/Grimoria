@@ -275,6 +275,12 @@
       "target": "oneSourceQualifiedReduction",
       "owner": "Magic and Effects"
     },
+    "creatureArmorClassFormula": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureArmorClassFormula",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "creatureDamageQualifier": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/damageDefenseQualifier",
