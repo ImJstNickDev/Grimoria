@@ -85,14 +85,24 @@ export type Economy = {
   restrictions?: string[];
 };
 export type CreatureRecovery = 'shortRest' | 'longRest' | 'shortOrLongRest';
+export type CreatureDamageType = Exclude<import('../game/hp-model').DamageType, 'generic'>;
+export type CreatureDamageDice = {type: CreatureDamageType; dice: {count: number; sides: number; bonus: number}};
+export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'melee' | 'ranged'; damage: CreatureDamageDice[]};
+export type CreaturePhysicalSave = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number;
+  success: 'half' | 'none'; damage: CreatureDamageDice[]};
+export type CreatureActionDamage = {id: string; actionId: string; targetId: string; sourceId: string; critical: boolean;
+  attackMode: 'melee' | 'ranged' | null;
+  damage: {type: CreatureDamageType; amount: number}[]};
 export type CreatureActionView = {
   visit: number | null;
   recharge: { id: string; name: string; minimum: number | null; maximum: number; remaining: number;
-    recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null; canRoll: boolean; canUse: boolean }[];
+    recovery: CreatureRecovery | null; attestation: 'cast' | 'failedSave' | null; ready: boolean; lastRoll: number | null;
+    canRoll: boolean; canUse: boolean; physicalSave?: CreaturePhysicalSave | null }[];
   legendary: {
     maximum: number; remaining: number; hasLair: boolean; inLair: boolean; windowId: string | null; spentWindowId: string | null;
     actions: { id: string; name: string; cost: number; canUse: boolean; usedThisCycle: boolean; mythic: boolean;
-      healingRoll: {count: number; sides: number} | null; temporaryHitPoints?: number | null }[];
+      healingRoll: {count: number; sides: number} | null; temporaryHitPoints?: number | null;
+      physicalAttack?: CreaturePhysicalAttack | null }[];
   } | null;
   states: { id: string; label: string; active: boolean }[];
   phase: { name: string; active: boolean; used: boolean; elapsedMinutes: number; maximumMinutes: number | null;
@@ -169,6 +179,7 @@ export type Encounter = {
   help?: { id: string; helper: string; allies: string[]; scope: HelpScope; secret: boolean }[];
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];
+  creatureActionDamage?: CreatureActionDamage[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

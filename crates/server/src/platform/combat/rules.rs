@@ -89,6 +89,7 @@ pub(super) fn condition_names(participant: &Value) -> Vec<String> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct HealthInput {
     cast_result: Option<crate::platform::game::CastResultLink>,
+    creature_action_result_id: Option<Uuid>,
     participant_id: Uuid,
     operation: Value,
 }
@@ -224,6 +225,25 @@ pub(super) async fn command(
                 return Err(Problem::conflict("La creatura è temporaneamente assente."));
             }
             let operation = health::decode(input.operation)?;
+            if let Some(result_id) = input.creature_action_result_id {
+                if input.cast_result.is_some() {
+                    return Err(Problem::bad("Collega una sola fonte del danno."));
+                }
+                super::creature_action_results::register(
+                    tx,
+                    context.campaign,
+                    Some(context.session),
+                    context.actor,
+                    result_id,
+                    super::creature_action_results::Recipient::Creature {
+                        encounter: context.encounter,
+                        participant: input.participant_id,
+                    },
+                    &operation,
+                    context.command_id.ok_or_else(Problem::internal)?,
+                )
+                .await?;
+            }
             let mut outcome = health::apply(participant, &operation)?;
             if let Some(link) = &input.cast_result {
                 let recipient = crate::platform::game::HealthRecipient::Creature {

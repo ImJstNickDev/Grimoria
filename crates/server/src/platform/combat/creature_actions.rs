@@ -1,5 +1,5 @@
 //! Resource availability pinned to a creature's stat block and encounter instance.
-use super::{model::*, *};
+use super::{creature_action_results as physical, model::*, *};
 use game::effects::combat::{Edit, Effects};
 use grimoria_compendium::summons::PhaseSummon;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,6 +47,7 @@ struct Recharge {
     recovery: Option<Recovery>,
     requires_state: Option<String>,
     attestation: Option<Attestation>,
+    physical_save: Option<physical::Save>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -143,6 +144,7 @@ struct LegendaryAction {
     next_choices: Vec<String>,
     healing_roll: Option<HealingRoll>,
     temporary_hit_points: Option<u32>,
+    physical_attack: Option<physical::Attack>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -238,6 +240,9 @@ impl Profile {
                     && action.index <= 255
                     && indices.insert((action.section, action.index))
                     && label(block, action.section.key(), action.index).is_some()
+                    && action
+                        .physical_save
+                        .is_none_or(|save| save.valid(&block[action.section.key()][action.index]))
             })
             && data.legendary.as_ref().is_none_or(|legendary| {
                 let mut indices = BTreeSet::new();
@@ -269,6 +274,9 @@ impl Profile {
                             && action
                                 .temporary_hit_points
                                 .is_none_or(|amount| (1..=1_000_000).contains(&amount))
+                            && action
+                                .physical_attack
+                                .is_none_or(|attack| attack.valid(block))
                             && action.next_choices.iter().all(|choice| {
                                 choice != &action.id
                                     && legendary.actions.iter().any(|other| other.id == *choice)
@@ -525,6 +533,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
         let remaining = action.maximum.saturating_sub(row.spent());
         Ok(json!({"id":action.id,"name":label(block,action.section.key(),action.index),"minimum":action.minimum,
             "maximum":action.maximum,"remaining":remaining,"recovery":action.recovery,"attestation":action.attestation,
+            "physicalSave":action.physical_save.map(|save| save.view(&block[action.section.key()][action.index])),
             "ready":remaining>0,"lastRoll":row.last_roll,"canRoll":can_roll(enc,member,&state,action,row),
             "canUse":active && can_record_recharge(member,action)? && remaining>0 && has_payment && state.has_state(action.requires_state.as_deref())}))
     }).collect::<Result<_>>()?;
@@ -535,6 +544,7 @@ pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<O
             json!({"id":action.id,"name":label(block,action.section.key(),action.index),"cost":action.cost,
                 "mythic":action.section==LegendarySection::MythicActions,"healingRoll":action.healing_roll,
                 "temporaryHitPoints":action.temporary_hit_points,
+                "physicalAttack":action.physical_attack.map(|attack| attack.view(block)),
                 "usedThisCycle":state.legendary_repeated.contains(&action.id),
                 "canUse":window.is_some() && ready && legendary_allowed(&legendary,action,&state)})
         }).collect();
@@ -577,6 +587,7 @@ enum Input {
         visit: i32,
         #[serde(default)]
         confirmed: bool,
+        physical_save: Option<physical::PhysicalSave>,
     },
     RollRecharge {
         action_id: String,
@@ -589,6 +600,7 @@ enum Input {
         healing_total: Option<u16>,
         #[serde(default)]
         replace_temporary: bool,
+        physical_attack: Option<physical::PhysicalAttack>,
     },
     CorrectRecharge {
         action_id: String,
@@ -656,6 +668,7 @@ pub(super) async fn apply(
             action_id,
             visit,
             confirmed,
+            physical_save,
         } => {
             let action = profile
                 .recharge
@@ -676,6 +689,27 @@ pub(super) async fn apply(
             }
             let name =
                 label(&member["statBlock"], action.section.key(), action.index).map(str::to_owned);
+            let saves = match (action.physical_save, physical_save) {
+                (Some(definition), Some(roll)) => Some(
+                    physical::saving_throws(
+                        tx,
+                        &context,
+                        stored,
+                        participant_id,
+                        &action_id,
+                        &member["statBlock"][action.section.key()][action.index],
+                        definition,
+                        roll,
+                    )
+                    .await?,
+                ),
+                (None, None) => None,
+                _ => {
+                    return Err(Problem::bad(
+                        "Controlla i tiri salvezza fisici della capacità.",
+                    ));
+                }
+            };
             let own_turn = stored.enc.is_acting(participant_id);
             if let Some(pool) = action.section.pool() {
                 rules::payment(
@@ -694,7 +728,7 @@ pub(super) async fn apply(
             if own_turn {
                 state.recharge_closed_visit = Some(visit);
             }
-            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1})
+            json!({"operation":"useRecharge","actionId":action_id,"actionName":name,"visit":visit,"before":before,"after":before-1,"physicalSave":saves})
         }
         Input::RollRecharge {
             action_id,
@@ -735,6 +769,7 @@ pub(super) async fn apply(
             window_id,
             healing_total,
             replace_temporary,
+            physical_attack,
         } => {
             let legendary = profile.legendary.as_ref().ok_or_else(Problem::missing)?;
             let action = legendary
@@ -802,11 +837,27 @@ pub(super) async fn apply(
                 }
             }
             state.next_legendary_choices = action.next_choices.iter().cloned().collect();
+            let attack = match (action.physical_attack, physical_attack) {
+                (Some(definition), Some(roll)) => Some(
+                    physical::attack(
+                        tx,
+                        &context,
+                        stored,
+                        participant_id,
+                        &action_id,
+                        definition,
+                        roll,
+                    )
+                    .await?,
+                ),
+                (None, None) => None,
+                _ => return Err(Problem::bad("Controlla l’attacco fisico della scelta.")),
+            };
             let detail = json!({"operation":"useLegendary","actionId":action_id,
                 "actionName":action_name,
                 "windowId":window_id,"afterParticipantId":after_participant,"visit":stored.enc.frontier,
                 "amount":action.cost,"before":before,"after":maximum-state.legendary_spent,
-                "healing":healing,"temporaryHitPoints":temporary_hit_points});
+                "healing":healing,"temporaryHitPoints":temporary_hit_points,"physicalAttack":attack});
             stored
                 .enc
                 .legendary_window

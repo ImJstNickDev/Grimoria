@@ -10,7 +10,8 @@
   import Icon from '../ui/Icon.svelte';
   import { previewCreatureHp } from './api';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { CombatParticipant } from './model';
+  import CreatureDamageResult from './CreatureDamageResult.svelte';
+  import type { CombatParticipant, CreatureActionDamage } from './model';
   import type { CombatSession } from './session.svelte';
 
   type HealthOperation = 'damage' | 'heal' | 'admin' | 'life';
@@ -25,7 +26,8 @@
   let reading = $state(false);
   let reason = $state('');
   let attempt = $state(0);
-  let pending = $state.raw<{ operation: PreparedOperation; commandId: string }>();
+  let pending = $state.raw<{ operation: PreparedOperation; commandId: string; resultId?: string }>();
+  let linked = $state.raw<CreatureActionDamage>();
   const characterId = $derived(participant.characterId);
   const encounter = $derived(session.view?.active);
   const damageContext = $derived.by((): DamageContextFields | undefined => {
@@ -40,6 +42,13 @@
       targetLight: qualifiers.has('targetInDimLightOrDarkness') || qualifiers.has('nonmagicalAttackInDimLightOrDarkness'),
     };
   });
+  const readyDamage = $derived(encounter?.creatureActionDamage?.filter(result => result.targetId === participant.id) ?? []);
+  function damageName(result: CreatureActionDamage) {
+    const source = encounter?.participants.find(row => row.id === result.sourceId);
+    const action = source?.creatureActions?.legendary?.actions.find(row => row.id === result.actionId)
+      ?? source?.creatureActions?.recharge.find(row => row.id === result.actionId);
+    return action?.name ?? source?.name ?? 'Capacità della creatura';
+  }
   const snapshot = $derived.by((): HitPointView | undefined => {
     if (characterId) return sheet;
     if (!session.view || !encounter || encounter.revision === undefined || participant.hp === undefined || !participant.maxHp) return;
@@ -82,27 +91,29 @@
     return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal);
   }
 
-  async function submit(prepared: PreparedOperation) {
+  async function submit(prepared: PreparedOperation, resultId?: string) {
     if (busy) return;
     if (characterId) {
       if (pending) return;
-      await applySheet(prepared, newCommandId());
+      await applySheet(prepared, newCommandId(), resultId);
       return;
     }
-    const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation }, prepared.revision);
+    const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation,
+      creatureActionResultId: resultId }, prepared.revision);
     if (applied) close();
   }
 
-  async function applySheet(prepared: PreparedOperation, commandId: string) {
+  async function applySheet(prepared: PreparedOperation, commandId: string, resultId?: string) {
     if (!characterId || busy) return;
     busy = true;
     problem = '';
     try {
-      await applyHitPoints(campaignId, characterId, prepared, new AbortController().signal, commandId);
+      await applyHitPoints(campaignId, characterId, prepared, new AbortController().signal, commandId, undefined, resultId);
       pending = undefined;
       close();
+      if (resultId) await session.refresh(true);
     } catch (error) {
-      pending = uncertainHitPointResult(error) ? { operation: prepared, commandId } : undefined;
+      pending = uncertainHitPointResult(error) ? { operation: prepared, commandId, resultId } : undefined;
       problem = pending ? 'L’esito va verificato. Puoi inviare di nuovo lo stesso comando.' : hitPointError(error, 'Operazione sui punti ferita non riuscita.');
     } finally {
       busy = false;
@@ -110,7 +121,7 @@
     }
   }
 
-  function close() { dialog = undefined; }
+  function close() { dialog = undefined; linked = undefined; }
   async function switchToAdministration() { close(); await tick(); dialog = 'admin'; }
 </script>
 
@@ -142,14 +153,26 @@
   {#if !dialog && problem}<p class="shell-alert" role="alert">{problem}</p>{/if}
 </div>
 
+{#if snapshot?.capabilities.applyDamage && readyDamage.length}
+  <ul class="cb-list">
+    {#each readyDamage as result (result.id)}
+      <li><button type="button" class="shell-button" disabled={busy || session.busy || session.uncertain || !!pending}
+        onclick={() => { linked = result; problem = ''; }}>Danno · {damageName(result)}</button></li>
+    {/each}
+  </ul>
+{/if}
+
 {#snippet recovery()}
   {#if !characterId}<CombatCommandStatus {session} onresolved={close} />{/if}
   {#if pending}
-    <button class="shell-button" type="button" disabled={busy} onclick={() => pending && applySheet(pending.operation, pending.commandId)}>Verifica l’operazione</button>
+    <button class="shell-button" type="button" disabled={busy} onclick={() => pending && applySheet(pending.operation, pending.commandId, pending.resultId)}>Verifica l’operazione</button>
   {/if}
 {/snippet}
 
-{#if snapshot && (dialog === 'damage' || dialog === 'heal')}
+{#if snapshot && linked}
+  <CreatureDamageResult entry={linked} name={damageName(linked)} {snapshot} busy={busy || session.busy || !!pending}
+    {problem} {recovery} onclose={close} {preview} {submit} />
+{:else if snapshot && (dialog === 'damage' || dialog === 'heal')}
   <CompanionHealthDialog {snapshot} {damageContext} initial={dialog} subject={participant.name} busy={busy || session.busy}
     reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
     checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />

@@ -293,8 +293,13 @@ pub(super) async fn read(
                 let member = s.enc.participant(window.participant).ok();
                 json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
             });
+        let creature_action_damage = if include_mechanics {
+            super::creature_action_results::pending(tx, s.enc.id).await?
+        } else {
+            Vec::new()
+        };
         return Ok(
-            json!({"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources}),
+            json!({"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage}),
         );
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;

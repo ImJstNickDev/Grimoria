@@ -1,6 +1,7 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
 mod activation;
 mod commands;
+mod creature_action_results;
 mod creature_actions;
 pub(super) mod creature_focus;
 pub(in crate::platform) mod effect_saves;
@@ -30,6 +31,9 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
+pub(in crate::platform) use creature_action_results::{
+    Recipient as CreatureActionRecipient, register as register_creature_action_damage,
+};
 pub(in crate::platform) use creature_actions::clear_temporary_duration;
 pub(in crate::platform) use spell_effects::{
     CastAttackCreature, CastCreatureEffect, apply_cast_creature_effect,
@@ -371,6 +375,7 @@ async fn command(
             | "dismissSummon"
             | "expireSummon"
             | "creatureHp"
+            | "creatureAction"
             | "creatureLife"
             | "control"
             | "returnCreature"

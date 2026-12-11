@@ -1,0 +1,456 @@
+//! Recorded physical results that the normal HP command can apply once.
+use super::{Stored, Tx, model::uid, rules};
+use crate::platform::{
+    Problem, Result,
+    game::{
+        GameActor,
+        hp::{Operation, PartInput},
+    },
+};
+use grimoria_compendium::{
+    hit_points::{AttackSource, DamageBasis, DamageType},
+    rules::AttackMode,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Attack {
+    action_index: usize,
+    modifier: i16,
+    mode: AttackMode,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Save {
+    ability: Ability,
+    dc: u8,
+    success: Success,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Success {
+    Half,
+    None,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Ability {
+    Str,
+    Dex,
+    Con,
+    Int,
+    Wis,
+    Cha,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PhysicalAttack {
+    target_participant_id: Uuid,
+    natural: u8,
+    hit: bool,
+    #[serde(default)]
+    critical: bool,
+    #[serde(default)]
+    damage: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PhysicalSave {
+    targets: Vec<SavingThrow>,
+    damage: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavingThrow {
+    target_participant_id: Uuid,
+    total: i32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Dice {
+    count: u16,
+    sides: u16,
+    #[serde(default)]
+    bonus: i16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Formula {
+    #[serde(rename = "type")]
+    kind: DamageType,
+    dice: Dice,
+}
+
+impl Formula {
+    fn parse(action: &Value) -> Option<Vec<Self>> {
+        let parts = action["damage"].as_array()?;
+        if parts.is_empty() || parts.len() > 16 {
+            return None;
+        }
+        parts
+            .iter()
+            .map(|part| {
+                let target = part["type"]["target"].as_str()?;
+                let key = target
+                    .strip_prefix("damage-type.")?
+                    .split_once('.')?
+                    .1
+                    .strip_prefix("damagetype-")?;
+                let kind = serde_json::from_value(json!(key)).ok()?;
+                let dice: Dice = serde_json::from_value(part["dice"].clone()).ok()?;
+                if !(1..=100).contains(&dice.count) || !(2..=100).contains(&dice.sides) {
+                    return None;
+                }
+                Some(Self { kind, dice })
+            })
+            .collect()
+    }
+}
+
+fn original_amounts(formula: Vec<Formula>, totals: &[u32], critical: bool) -> Result<Vec<Damage>> {
+    if formula.len() != totals.len() {
+        return Err(Problem::bad(
+            "Registra un totale fisico per ogni parte del danno.",
+        ));
+    }
+    let mut totals_by_type = BTreeMap::<DamageType, u32>::new();
+    for (part, amount) in formula.into_iter().zip(totals.iter().copied()) {
+        let dice = i32::from(part.dice.count) * if critical { 2 } else { 1 };
+        let bonus = i32::from(part.dice.bonus);
+        let minimum = (dice + bonus).max(0) as u32;
+        let maximum = (dice * i32::from(part.dice.sides) + bonus).max(0) as u32;
+        if !(minimum..=maximum).contains(&amount) {
+            return Err(Problem::bad(
+                "Il totale fisico è fuori dall’intervallo dei dadi della fonte.",
+            ));
+        }
+        *totals_by_type.entry(part.kind).or_default() += amount;
+    }
+    Ok(totals_by_type
+        .into_iter()
+        .map(|(kind, amount)| Damage { kind, amount })
+        .collect())
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+struct Damage {
+    #[serde(rename = "type")]
+    kind: DamageType,
+    amount: u32,
+}
+
+impl Attack {
+    fn action(self, block: &Value) -> &Value {
+        &block["actions"][self.action_index]
+    }
+
+    pub(super) fn valid(self, block: &Value) -> bool {
+        self.action_index <= 255
+            && (-40..=40).contains(&self.modifier)
+            && self.action(block)["name"].is_string()
+            && Formula::parse(self.action(block)).is_some()
+    }
+
+    pub(super) fn view(self, block: &Value) -> Value {
+        let action = self.action(block);
+        json!({"name":action["name"],"modifier":self.modifier,"mode":self.mode,
+            "damage":Formula::parse(action)})
+    }
+}
+
+impl Save {
+    pub(super) fn valid(self, action: &Value) -> bool {
+        (1..=40).contains(&self.dc) && Formula::parse(action).is_some()
+    }
+
+    pub(super) fn view(self, action: &Value) -> Value {
+        json!({"ability":self.ability,"dc":self.dc,"success":self.success,
+            "damage":Formula::parse(action)})
+    }
+}
+
+fn target(stored: &Stored, participant: Uuid) -> Result<&Value> {
+    let member = stored.enc.participant(participant)?;
+    if !super::suppression::present(member) || member["dead"] == true {
+        return Err(Problem::conflict(
+            "Il bersaglio non è presente nell’incontro.",
+        ));
+    }
+    Ok(member)
+}
+
+async fn insert(
+    tx: &mut Tx<'_>,
+    encounter: Uuid,
+    source: Uuid,
+    target: &Value,
+    action: &str,
+    critical: bool,
+    mode: Option<AttackMode>,
+    damage: &[Damage],
+) -> Result<Uuid> {
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.combat_creature_action_results
+        (id,encounter_id,source_participant_id,target_participant_id,target_character_id,action_id,damage,critical,attack_mode)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+        .bind(id).bind(encounter).bind(source)
+        .bind(uid(target,"id").ok_or_else(Problem::internal)?)
+        .bind(uid(target,"characterId")).bind(action).bind(json!(damage)).bind(critical)
+        .bind(mode.map(|mode| match mode { AttackMode::Melee => "melee", AttackMode::Ranged => "ranged" }))
+        .execute(&mut **tx).await?;
+    Ok(id)
+}
+
+pub(super) async fn attack(
+    tx: &mut Tx<'_>,
+    context: &rules::Context<'_>,
+    stored: &Stored,
+    source: Uuid,
+    action_id: &str,
+    definition: Attack,
+    roll: PhysicalAttack,
+) -> Result<Value> {
+    if !(1..=20).contains(&roll.natural)
+        || (roll.natural == 1 && roll.hit)
+        || (roll.natural == 20 && !roll.hit)
+        || (!roll.hit && (roll.critical || !roll.damage.is_empty()))
+    {
+        return Err(Problem::bad(
+            "Controlla la faccia fisica del d20 e l’esito dell’attacco.",
+        ));
+    }
+    if source == roll.target_participant_id {
+        return Err(Problem::bad(
+            "Seleziona un altro partecipante come bersaglio.",
+        ));
+    }
+    let target = target(stored, roll.target_participant_id)?;
+    let attacker = stored.enc.participant(source)?;
+    let rule = definition.action(&attacker["statBlock"]);
+    let total = i32::from(roll.natural) + i32::from(definition.modifier);
+    let critical = roll.hit && (roll.natural == 20 || roll.critical);
+    let (result, damage) = if roll.hit {
+        let formula = Formula::parse(rule).ok_or_else(Problem::internal)?;
+        let damage = original_amounts(formula, &roll.damage, critical)?;
+        let id = insert(
+            tx,
+            context.encounter,
+            source,
+            target,
+            action_id,
+            critical,
+            Some(definition.mode),
+            &damage,
+        )
+        .await?;
+        (Some(id), damage)
+    } else {
+        (None, Vec::new())
+    };
+    Ok(
+        json!({"action":rule["name"],"targetId":roll.target_participant_id,"natural":roll.natural,
+        "modifier":definition.modifier,"total":total,"mode":definition.mode,
+        "outcome":if critical {"critical"} else if roll.hit {"hit"} else {"miss"},
+        "damage":damage,"resultId":result}),
+    )
+}
+
+pub(super) async fn saving_throws(
+    tx: &mut Tx<'_>,
+    context: &rules::Context<'_>,
+    stored: &Stored,
+    source: Uuid,
+    action_id: &str,
+    action: &Value,
+    definition: Save,
+    roll: PhysicalSave,
+) -> Result<Value> {
+    if roll.targets.is_empty() || roll.targets.len() > stored.enc.participants.len() {
+        return Err(Problem::bad("Seleziona i bersagli presenti nell’area."));
+    }
+    let raw = original_amounts(
+        Formula::parse(action).ok_or_else(Problem::internal)?,
+        &roll.damage,
+        false,
+    )?;
+    let mut recipients = BTreeSet::new();
+    let mut results = Vec::new();
+    for entry in roll.targets {
+        if !recipients.insert(entry.target_participant_id) {
+            return Err(Problem::bad(
+                "Ogni bersaglio può effettuare un solo tiro salvezza.",
+            ));
+        }
+        let target = target(stored, entry.target_participant_id)?;
+        let success = entry.total >= i32::from(definition.dc);
+        let mut damage = raw.clone();
+        let id = match (success, definition.success) {
+            (true, Success::None) => {
+                damage.clear();
+                None
+            }
+            (success, _) => {
+                if success {
+                    for part in &mut damage {
+                        part.amount /= 2;
+                    }
+                }
+                Some(
+                    insert(
+                        tx,
+                        context.encounter,
+                        source,
+                        target,
+                        action_id,
+                        false,
+                        None,
+                        &damage,
+                    )
+                    .await?,
+                )
+            }
+        };
+        results.push(
+            json!({"targetId":entry.target_participant_id,"total":entry.total,
+            "success":success,"damage":damage,"resultId":id}),
+        );
+    }
+    Ok(json!({"ability":definition.ability,"dc":definition.dc,"results":results}))
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredResult {
+    damage: Value,
+    critical: bool,
+    attack_mode: Option<String>,
+    applied_command_id: Option<Uuid>,
+}
+
+pub(in crate::platform) enum Recipient {
+    Character(Uuid),
+    Creature { encounter: Uuid, participant: Uuid },
+}
+
+pub(in crate::platform) async fn register(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Option<Uuid>,
+    actor: &GameActor,
+    result_id: Uuid,
+    recipient: Recipient,
+    operation: &Operation,
+    command: Uuid,
+) -> Result<()> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let session = session.ok_or_else(Problem::missing)?;
+    let (character, encounter, participant) = match recipient {
+        Recipient::Character(character) => (Some(character), None, None),
+        Recipient::Creature {
+            encounter,
+            participant,
+        } => (None, Some(encounter), Some(participant)),
+    };
+    let result: StoredResult = sqlx::query_as(
+        "SELECT r.damage,r.critical,r.attack_mode,r.applied_command_id
+         FROM grimoria.combat_creature_action_results r
+         JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
+         WHERE r.id=$1 AND e.campaign_id=$2 AND e.session_id=$3 AND e.ended_at IS NULL
+           AND (($4::uuid IS NOT NULL AND r.target_character_id=$4)
+             OR ($5::uuid IS NOT NULL AND e.id=$5 AND r.target_participant_id=$6
+                 AND r.target_character_id IS NULL))
+           AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p
+               WHERE p->>'id'=r.target_participant_id::text)
+         FOR UPDATE OF r",
+    )
+    .bind(result_id)
+    .bind(campaign)
+    .bind(session)
+    .bind(character)
+    .bind(encounter)
+    .bind(participant)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::missing)?;
+    if result.applied_command_id.is_some() {
+        return Err(Problem::conflict("Il risultato è già stato applicato."));
+    }
+    let Operation::Damage {
+        basis: DamageBasis::Original,
+        parts,
+        critical,
+        ..
+    } = operation
+    else {
+        return Err(Problem::bad(
+            "Applica il danno originale del risultato fisico.",
+        ));
+    };
+    let expected: Vec<Damage> =
+        serde_json::from_value(result.damage).map_err(|_| Problem::internal())?;
+    let required_source = match result.attack_mode.as_deref() {
+        Some("melee") => AttackSource::MeleeWeapon,
+        Some("ranged") => AttackSource::RangedWeapon,
+        _ => AttackSource::NotAttack,
+    };
+    if *critical != result.critical
+        || !same_damage(parts, &expected)
+        || operation
+            .attack_source()
+            .is_some_and(|source| source != required_source)
+    {
+        return Err(Problem::bad(
+            "I danni devono corrispondere al risultato fisico registrato.",
+        ));
+    }
+    sqlx::query(
+        "UPDATE grimoria.combat_creature_action_results SET applied_command_id=$2 WHERE id=$1",
+    )
+    .bind(result_id)
+    .bind(command)
+    .execute(&mut **tx)
+    .await?;
+    if character.is_some() {
+        crate::platform::events::changed_for_dms(tx, campaign, "combat.changed").await?;
+    }
+    Ok(())
+}
+
+fn same_damage(parts: &[PartInput], expected: &[Damage]) -> bool {
+    let mut actual = BTreeMap::<DamageType, u64>::new();
+    for part in parts {
+        let Some((kind, amount)) = part.typed_amount() else {
+            return false;
+        };
+        *actual.entry(kind).or_default() += u64::from(amount);
+    }
+    actual.len() == expected.len()
+        && expected
+            .iter()
+            .all(|part| actual.get(&part.kind) == Some(&u64::from(part.amount)))
+}
+
+pub(super) async fn pending(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Value>> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',r.id,'actionId',r.action_id,'targetId',r.target_participant_id,
+                'sourceId',r.source_participant_id,'critical',r.critical,'damage',r.damage,'attackMode',r.attack_mode)
+         FROM grimoria.combat_creature_action_results r JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
+         WHERE r.encounter_id=$1 AND e.ended_at IS NULL AND r.applied_command_id IS NULL
+           AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p
+               WHERE p->>'id'=r.target_participant_id::text)
+         ORDER BY r.id")
+        .bind(encounter).fetch_all(&mut **tx).await?)
+}

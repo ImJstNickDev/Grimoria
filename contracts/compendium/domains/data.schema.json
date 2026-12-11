@@ -754,6 +754,16 @@
                   "cast",
                   "failedSave"
                 ]
+              },
+              "physicalSave": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+                  "dc": {"type": "integer", "minimum": 1, "maximum": 40},
+                  "success": {"enum": ["half", "none"]}
+                },
+                "required": ["ability", "dc", "success"]
               }
             },
             "required": [
@@ -866,6 +876,16 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1000000
+                  },
+                  "physicalAttack": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255},
+                      "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
+                      "mode": {"enum": ["melee", "ranged"]}
+                    },
+                    "required": ["actionIndex", "modifier", "mode"]
                   }
                 },
                 "required": [

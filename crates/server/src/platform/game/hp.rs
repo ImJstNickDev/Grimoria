@@ -97,6 +97,8 @@ struct CommandInput {
     expected_membership_epoch: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     cast_result: Option<super::CastResultLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    creature_action_result_id: Option<Uuid>,
     operation: Operation,
 }
 
@@ -254,6 +256,10 @@ impl PartInput {
             amount: self.amount,
             damage_type: self.damage_type.typed(),
         }
+    }
+
+    pub(in crate::platform) fn typed_amount(&self) -> Option<(DamageType, u32)> {
+        Some((self.damage_type.typed()?, self.amount))
     }
 }
 
@@ -851,8 +857,26 @@ async fn command(
         return Ok(Json(result));
     }
     context.require_revision(input.expected_revision)?;
-    if input.cast_result.is_some() && !context.actor.is_dm {
+    if (input.cast_result.is_some() || input.creature_action_result_id.is_some())
+        && !context.actor.is_dm
+    {
         return Err(Problem::forbidden());
+    }
+    if let Some(result_id) = input.creature_action_result_id {
+        if input.cast_result.is_some() {
+            return Err(Problem::bad("Collega una sola fonte del danno."));
+        }
+        crate::platform::combat::register_creature_action_damage(
+            &mut context.tx,
+            campaign,
+            session_id,
+            &context.actor,
+            result_id,
+            crate::platform::combat::CreatureActionRecipient::Character(character),
+            &input.operation,
+            meta.command_id,
+        )
+        .await?;
     }
     let result = apply(
         &mut context,
@@ -990,6 +1014,16 @@ async fn apply(
 }
 
 impl Operation {
+    pub(in crate::platform) fn attack_source(&self) -> Option<AttackSource> {
+        match self {
+            Self::Damage {
+                provenance: Some(provenance),
+                ..
+            } => provenance.attack_source,
+            _ => None,
+        }
+    }
+
     pub(in crate::platform) fn replaces_temporary(&self) -> bool {
         matches!(
             self,

@@ -1,0 +1,110 @@
+<script lang="ts">
+  import { damageTypes } from '../game/hp-model';
+  import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
+  import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
+  import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import type { CreaturePhysicalAttack, CreaturePhysicalSave } from './model';
+  import type { CombatSession } from './session.svelte';
+
+  type PhysicalChoice =
+    | { kind: 'attack'; id: string; name: string; windowId: string; rule: CreaturePhysicalAttack;
+        temporaryHitPoints?: number; healingRoll?: {count: number; sides: number} }
+    | { kind: 'save'; id: string; name: string; visit: number; rule: CreaturePhysicalSave };
+
+  let { choice, participantId, revision, temporaryHp, session, onclose }: {
+    choice: PhysicalChoice; participantId: string; revision?: number; temporaryHp: number;
+    session: CombatSession; onclose: () => void;
+  } = $props();
+
+  let targetId = $state('');
+  let natural = $state<number>();
+  let outcome = $state('');
+  let damage = $state<(number | undefined)[]>([]);
+  let targets = $state<string[]>([]);
+  let saves = $state<Record<string, number | undefined>>({});
+  let replaceTemporary = $state(false);
+  let healingTotal = $state<number>();
+  const abilities = {str: 'Forza', dex: 'Destrezza', con: 'Costituzione', int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma'};
+  const participants = $derived((session.view?.active?.participants ?? []).filter(p => !p.dead && (choice.kind === 'save' || p.id !== participantId)));
+  const hit = $derived(natural !== 1 && (natural === 20 || outcome === 'hit' || outcome === 'critical'));
+  const critical = $derived(hit && (natural === 20 || outcome === 'critical'));
+  const needsDamage = $derived(choice.kind === 'save' || hit);
+  const stale = $derived(revision !== session.view?.active?.revision);
+  const limits = $derived(choice.rule.damage.map(({type, dice}) => {
+    const count = dice.count * (choice.kind === 'attack' && critical ? 2 : 1);
+    return { type, count, sides: dice.sides, bonus: dice.bonus,
+      minimum: Math.max(0, count + dice.bonus), maximum: Math.max(0, count * dice.sides + dice.bonus) };
+  }));
+  function within(value: number | undefined, minimum: number, maximum: number) {
+    return value !== undefined && Number.isInteger(value) && value >= minimum && value <= maximum;
+  }
+  const ready = $derived(
+    (!needsDamage || limits.every((part, index) => within(damage[index], part.minimum, part.maximum))) &&
+    (choice.kind === 'attack'
+      ? !!targetId && within(natural, 1, 20) && (natural === 1 || natural === 20 || !!outcome)
+        && (!choice.healingRoll || within(healingTotal, choice.healingRoll.count, choice.healingRoll.count * choice.healingRoll.sides))
+      : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id])))
+  );
+
+  async function submit(event: SubmitEvent) {
+    event.preventDefault();
+    if (!ready || stale) return;
+    const payload = choice.kind === 'attack' ? {
+      operation: 'useLegendary', actionId: choice.id, windowId: choice.windowId, replaceTemporary, healingTotal,
+      physicalAttack: { targetParticipantId: targetId, natural, hit, critical,
+        damage: hit ? limits.map((_, index) => damage[index]) : [] },
+    } : {
+      operation: 'useRecharge', actionId: choice.id, visit: choice.visit, confirmed: true,
+      physicalSave: { targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
+        damage: limits.map((_, index) => damage[index]) },
+    };
+    if (await session.command('creatureAction', {participantId, ...payload}, revision)) onclose();
+  }
+</script>
+
+<CompanionDialog title={choice.name} busy={session.busy} {onclose}>
+  <CombatCommandStatus {session} onresolved={onclose} />
+  {#if stale && !session.busy}<p class="shell-hint">L’incontro è cambiato. Riapri la capacità per usare lo stato aggiornato.</p>{/if}
+  <form class="cb-form" onsubmit={submit}>
+    {#if choice.kind === 'attack'}
+      <p>{choice.rule.name} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
+      <label class="shell-field">Bersaglio<select bind:value={targetId} required>
+        <option value="">Seleziona un partecipante</option>
+        {#each participants as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
+      </select></label>
+      <NumberKeypad label="Faccia del d20 fisico usata" min={1} max={20} value={natural} onchange={value => natural = value} />
+      {#if natural === 1 || natural === 20}
+        <p>{natural === 1 ? 'Mancato' : 'Colpo critico'}</p>
+      {:else}
+        <label class="shell-field">Esito al tavolo<select bind:value={outcome}>
+          <option value="">Seleziona l’esito</option><option value="miss">Mancato</option>
+          <option value="hit">Colpito</option><option value="critical">Colpo critico</option>
+        </select></label>
+      {/if}
+      {#if choice.healingRoll}
+        <NumberKeypad label="Totale fisico di guarigione" min={choice.healingRoll.count}
+          max={choice.healingRoll.count * choice.healingRoll.sides} value={healingTotal} onchange={value => healingTotal = value} />
+      {/if}
+      {#if choice.temporaryHitPoints && temporaryHp > 0}
+        <label><input type="checkbox" bind:checked={replaceTemporary} /> Sostituisci i {temporaryHp} PF temporanei con {choice.temporaryHitPoints}</label>
+      {/if}
+    {:else}
+      <fieldset>
+        <legend>Tiro salvezza di {abilities[choice.rule.ability]} con CD {choice.rule.dc}</legend>
+        {#each participants as target (target.id)}
+          <label><input type="checkbox" bind:group={targets} value={target.id} /> {target.name}</label>
+          {#if targets.includes(target.id)}
+            <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1" bind:value={saves[target.id]} /></label>
+          {/if}
+        {/each}
+      </fieldset>
+    {/if}
+    {#if needsDamage}
+      {#each limits as part, index}
+        <NumberKeypad label={`${damageTypes[part.type]} · ${part.count}d${part.sides}${part.bonus === 0 ? '' : part.bonus > 0 ? '+' + part.bonus : part.bonus}`}
+          min={part.minimum} max={part.maximum} value={damage[index]} onchange={value => damage[index] = value} />
+      {/each}
+    {/if}
+    <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready}>Registra esito</button>
+  </form>
+</CompanionDialog>

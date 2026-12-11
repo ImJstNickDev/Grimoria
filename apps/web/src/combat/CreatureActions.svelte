@@ -1,7 +1,9 @@
 <script lang="ts">
+  import type { ComponentProps } from 'svelte';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import CreaturePhysicalRoll from './CreaturePhysicalRoll.svelte';
   import type { CreatureActionView } from './model';
   import type { CombatSession } from './session.svelte';
 
@@ -20,6 +22,7 @@
     | { kind: 'setLair'; name: string };
   let dialog = $state<Dialog>();
   let phasePlacements = $state<{ position: string; distanceFeet: number | undefined; unoccupied: boolean }[]>();
+  let physical = $state<ComponentProps<typeof CreaturePhysicalRoll>['choice']>();
   let revision = $state<number>();
   let face = $state<number>();
   let remaining = $state<number>();
@@ -56,6 +59,10 @@
     replaceTemporary = false;
   }
   function close() { dialog = undefined; }
+  function openPhysical(choice: ComponentProps<typeof CreaturePhysicalRoll>['choice']) {
+    revision = session.view?.active?.revision;
+    physical = choice;
+  }
   function apply(operation: string, detail: object, expectedRevision?: number) {
     return session.command('creatureAction', { participantId, operation, ...detail }, expectedRevision);
   }
@@ -91,7 +98,11 @@
           <div class="cb-actions">
             {#if action.canUse}
               <button type="button" class="shell-button" disabled={writing}
-                onclick={() => apply('useRecharge', { actionId: action.id, visit: actions.visit, confirmed: action.attestation !== null })}>{action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
+                onclick={() => {
+                  if (action.physicalSave && actions.visit !== null) {
+                    openPhysical({ kind: 'save', id: action.id, name: action.name, visit: actions.visit, rule: action.physicalSave });
+                  } else void apply('useRecharge', { actionId: action.id, visit: actions.visit, confirmed: action.attestation !== null });
+                }}>{action.physicalSave ? 'Registra tiri salvezza' : action.attestation === 'cast' ? 'Registra lancio' : action.attestation === 'failedSave' ? 'Usa dopo il tiro fallito' : 'Registra uso'}</button>
             {/if}
             {#if action.canRoll && actions.visit !== null && action.minimum !== null}
               <button type="button" class="shell-button" disabled={writing}
@@ -119,7 +130,11 @@
           {#if action.canUse}
             <button type="button" class="shell-button" disabled={writing} aria-label={'Registra ' + action.name}
               onclick={() => {
-                if ((action.healingRoll || action.temporaryHitPoints) && legendary.windowId) {
+                if (action.physicalAttack && legendary.windowId) {
+                  openPhysical({kind: 'attack', id: action.id, name: action.name, windowId: legendary.windowId,
+                    rule: action.physicalAttack, temporaryHitPoints: action.temporaryHitPoints ?? undefined,
+                    healingRoll: action.healingRoll ?? undefined});
+                } else if ((action.healingRoll || action.temporaryHitPoints) && legendary.windowId) {
                   open({ kind: 'useLegendary', id: action.id, name: action.name, windowId: legendary.windowId,
                     healingRoll: action.healingRoll ?? undefined, temporaryHitPoints: action.temporaryHitPoints ?? undefined });
                 } else void apply('useLegendary', { actionId: action.id, windowId: legendary.windowId });
@@ -137,6 +152,10 @@
       {/if}
     </div>
   </section>
+{/if}
+
+{#if physical}
+  <CreaturePhysicalRoll choice={physical} {participantId} {revision} {temporaryHp} {session} onclose={() => physical = undefined} />
 {/if}
 
 {#if actions.phase}

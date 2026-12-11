@@ -147,6 +147,21 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
                     "Il riferimento deve identificare una sola capacità nella sezione indicata.",
                 );
             }
+            if let Some(attack) = action.get("physicalAttack") {
+                let source = attack["actionIndex"].as_u64().unwrap_or_default() as usize;
+                if !physical_damage(&block["actions"][source]) {
+                    report(
+                        format!("{path}/physicalAttack/actionIndex"),
+                        "L’attacco deve riferirsi a un’azione con dadi di danno tipizzati.",
+                    );
+                }
+            }
+            if action.get("physicalSave").is_some() && !physical_damage(&block[section][index]) {
+                report(
+                    format!("{path}/physicalSave"),
+                    "Il tiro salvezza richiede i dadi di danno tipizzati dell’azione.",
+                );
+            }
             if group == "legendary/actions"
                 && action["cost"].as_u64() > economy["legendary"]["maximum"].as_u64()
             {
@@ -166,4 +181,27 @@ pub(super) fn action_economy(block: &Value, root: &str, report: &mut impl FnMut(
             "Il massimo nella tana deve essere almeno pari a quello ordinario.",
         );
     }
+}
+
+fn physical_damage(action: &Value) -> bool {
+    action["damage"].as_array().is_some_and(|parts| {
+        (1..=16).contains(&parts.len())
+            && parts.iter().all(|part| {
+                let dice = &part["dice"];
+                part["type"]["target"]
+                    .as_str()
+                    .is_some_and(|target| target.starts_with("damage-type."))
+                    && dice["count"]
+                        .as_u64()
+                        .is_some_and(|value| (1..=100).contains(&value))
+                    && dice["sides"]
+                        .as_u64()
+                        .is_some_and(|value| (2..=100).contains(&value))
+                    && dice.get("bonus").is_none_or(|value| {
+                        value
+                            .as_i64()
+                            .is_some_and(|bonus| i16::try_from(bonus).is_ok())
+                    })
+            })
+    })
 }

@@ -50,6 +50,8 @@ Una forma con PF propri può attivare la propria fase prima di tornare al corpo 
 
 Quando la scelta assegna PF temporanei fino al turno seguente, Il Dungeon Master può conservare il saldo precedente oppure sostituirlo con quello della scelta. All’inizio del turno dell’esemplare scade il residuo assegnato dalla scelta. I danni assorbono quei PF secondo la normale risoluzione e un saldo sostituito successivamente segue la durata della nuova fonte.
 
+Quando la revisione dichiara un attacco collegato, Il Dungeon Master registra il bersaglio, il d20 fisico e l’esito al tavolo. Per una capacità ad area seleziona i bersagli coinvolti, registra il totale del tiro salvezza di ciascuno e immette i danni fisici una volta. Combat verifica gli intervalli dei dadi e determina la riduzione del danno per i tiri salvezza riusciti. Il Dungeon Master vede il risultato presso il bersaglio e lo applica una sola volta attraverso la normale risoluzione dei punti ferita, con difese e condizioni per quell’esemplare o personaggio.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.
