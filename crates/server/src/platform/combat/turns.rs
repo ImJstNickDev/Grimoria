@@ -57,6 +57,32 @@ async fn boundary_members(
         let context = s.context(scope);
         creature_focus::end_incapacitated(tx, &context, &mut s.enc.participants).await?;
         summons::reconcile(tx, scope.campaign, s).await?;
+        if let Some(command) = scope.cmd {
+            let characters: Vec<_> = s
+                .enc
+                .participants
+                .iter()
+                .filter_map(|row| {
+                    let participant = uid(row, "id")?;
+                    (members.contains(&participant))
+                        .then_some((uid(row, "characterId")?, participant))
+                })
+                .collect();
+            game::sentient_turn(
+                tx,
+                scope.actor,
+                game::ItemTurn {
+                    campaign: scope.campaign,
+                    session: s.session,
+                    encounter: s.enc.id,
+                    number: s.enc.frontier,
+                    members: &characters,
+                    boundary: edge,
+                    command,
+                },
+            )
+            .await?;
+        }
         if label == "start" {
             help::expire(tx, scope, s, &members).await?;
             s.enc.discovered.extend(members);

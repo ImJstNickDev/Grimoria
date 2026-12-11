@@ -151,6 +151,13 @@ async fn command(
         context.character.account_id,
     )
     .await?;
+    super::super::effects::prune_item_control_effects(
+        &mut context.tx,
+        campaign,
+        character,
+        &mut state,
+    )
+    .await?;
     let restored = HitPoints {
         current: input.hit_points,
         maximum,

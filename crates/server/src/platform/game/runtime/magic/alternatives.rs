@@ -286,6 +286,11 @@ pub(super) async fn available(
         {
             continue;
         }
+        if sentient::requires_control(item)
+            && !sentient::wielder_controls_item(item, sheet.character_id)
+        {
+            continue;
+        }
         let view = inventory::view_item(tx, campaign, actor, item).await?;
         releases.push(id);
         entries.push(r.entry_id.clone());

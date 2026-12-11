@@ -77,7 +77,7 @@ pub(in crate::platform) async fn end_attunements_on_death(
 ) -> Result<()> {
     let changed = sqlx::query(
         "UPDATE grimoria.inventory_items
-         SET runtime=jsonb_set(runtime - 'attunementGateOverride','{attuned}','false'), revision=revision+1
+         SET runtime=jsonb_set(runtime - 'attunementGateOverride' - 'sentientControl','{attuned}','false'), revision=revision+1
          WHERE campaign_id=$1 AND character_id=$2 AND quantity>0 AND runtime @> '{\"attuned\":true}'",
     ).bind(campaign).bind(character).execute(&mut **tx).await?;
     if changed.rows_affected() > 0 {
@@ -489,6 +489,8 @@ impl<'a> Mutation<'a> {
             &mut sheet.state,
         )
         .await?;
+        super::effects::prune_item_control_effects(tx, self.campaign, sheet.id, &mut sheet.state)
+            .await?;
         let abilities_ended = super::runtime::activation::end_on_equipment_change(
             tx,
             self.campaign,

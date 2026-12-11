@@ -225,6 +225,8 @@ pub(in crate::platform) fn attach_activation(
         declared_modifiers: vec![],
         condition: None,
         duration,
+        expires_at: None,
+        item_control: None,
         definition: Some(definition.clone()),
         exhaustion: None,
         lifecycle: None,

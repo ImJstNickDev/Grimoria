@@ -9,6 +9,7 @@ FROM grimoria.magic_casts cast_row
 JOIN grimoria.characters c ON (c.campaign_id,c.id)=(cast_row.campaign_id,cast_row.character_id)
 LEFT JOIN grimoria.spell_reactions r ON r.campaign_id=cast_row.campaign_id AND r.id=(cast_row.selection->>'reactionId')::uuid
 WHERE cast_row.campaign_id=$1 AND ($7::uuid IS NULL OR cast_row.id=$7)
+    AND NOT cast_row.preview ? 'sentientCasting'
     AND (cast_row.session_id IS NOT DISTINCT FROM $2 OR
         ($3::uuid IS NOT NULL AND cast_row.status IN ('confirmed','resolved') AND (cast_row.preview #>> '{deferredMaterial,status}') IS NOT DISTINCT FROM 'pending'))
     AND (($3::uuid IS NULL AND cast_row.status IN ('announced','confirmed','resolved','interrupted','delayed','casting'))

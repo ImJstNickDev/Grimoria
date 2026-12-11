@@ -52,6 +52,16 @@ Una scheda con metamagia acquisita vede le opzioni compatibili nella preparazion
 
 Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
 
+## Lanci decisi dagli oggetti
+
+Il Dungeon Master apre **Lanci degli oggetti** in Magia per consultare gli esemplari qualificati del personaggio. La singola istanza conserva la propria disponibilità. Il Dungeon Master attesta l’alba quando la fonte ricarica un uso. La sezione conserva l’origine del lancio, il portatore che lo riceve e la durata prevista. La concentrazione dell’oggetto ha un legame distinto da quella del personaggio.
+
+Il Dungeon Master può programmare un lancio che scatta al prossimo inizio effettivo del turno del portatore. Se la fonte consente di anticiparne la fine, la decisione presa durante il turno entra in vigore quando quello stesso turno termina. La cronologia dell’incontro conserva i due confini anche dopo il retry del comando o la navigazione fra turni già trascorsi.
+
+Un lancio ordinario del portatore può far partire un secondo lancio dell’oggetto nella stessa transazione. Nel pannello Il Dungeon Master sceglie l’istruzione e registra il risultato fisico. Può usare la richiesta di RTDungeon oppure attestare il totale già ottenuto al tavolo. La richiesta indirizzata al giocatore mostra la caratteristica da tirare. Il registro del portatore mostra soltanto gli effetti destinati al suo pubblico e la relativa istruzione quando il tiro è fallito.
+
+Un oggetto con un tiro di controllo conserva il risultato per la sintonia in corso. Il Dungeon Master registra il totale di Carisma. In combattimento l’operazione usa l’azione del portatore. Quando l’oggetto prende il controllo, il portatore rimane Affascinato finché dura la sintonia e non può terminarla volontariamente. La fonte può allora concedere all’oggetto il suo lancio a volontà. Il Dungeon Master può attestare le cause della fine previste dalla definizione, come l’istruzione completata o il danno inflitto dalla fonte o da un suo alleato.
+
 ## Dal risultato fisico ai PF
 
 Il giocatore comunica il risultato. Nel riepilogo privato Il Dungeon Master può aprire il risultato di danno o cura, scegliere il destinatario e confermare la quantità decisa al tavolo. Per esempio, un tiro di cura pari a 9 può portare al recupero di soli 2 PF per un personaggio quasi al massimo. Il riepilogo conserva il totale fisico, la decisione e la quantità effettiva. Se il gruppo ha già applicato al tavolo difese e riduzioni, il comando registra il danno finale.

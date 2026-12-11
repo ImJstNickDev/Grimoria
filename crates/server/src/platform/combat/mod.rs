@@ -380,6 +380,8 @@ async fn command(
         "summon" | "attestSummonProperty" | "recoverSummon"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, true).await?;
+    } else if matches!(c.kind.as_str(), "startTurns" | "nextTurn" | "skipTurn") {
+        game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";

@@ -17,6 +17,10 @@ pub(in crate::platform) struct AbilityCombat {
 }
 
 impl AbilityCombat {
+    pub(in crate::platform) fn encounter_id(&self) -> Uuid {
+        self.encounter.enc.id
+    }
+
     pub(in crate::platform) async fn read(
         tx: &mut Tx<'_>,
         campaign: Uuid,

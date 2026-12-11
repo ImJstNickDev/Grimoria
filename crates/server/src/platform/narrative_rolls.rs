@@ -508,6 +508,43 @@ pub(super) async fn create_tx(
     Ok(outcome)
 }
 
+pub(in crate::platform) async fn request_item_save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    character: Uuid,
+    ability: &str,
+    dc: i32,
+) -> Result<Uuid> {
+    let response = create_tx(
+        tx,
+        campaign,
+        actor,
+        NewRoll {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+            expected_membership_epoch: actor.membership_epoch,
+            recipients: vec![character],
+            kind: "save".to_owned(),
+            stat: Some(ability.to_owned()),
+            label: "Tiro salvezza".to_owned(),
+            instructions: String::new(),
+            mode: "normal".to_owned(),
+            dc: Some(dc),
+            attack_context: None,
+            end_effect_id: None,
+            effect_save_window_id: None,
+            expected_session_id: None,
+            public_dc: false,
+            adjustment: 0,
+            deadline: None,
+            notice: NoticePolicy::default(),
+        },
+    )
+    .await?;
+    serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
+}
+
 pub(super) struct ConcentrationRoll {
     pub campaign: Uuid,
     pub character: Uuid,

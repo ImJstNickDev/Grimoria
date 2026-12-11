@@ -451,6 +451,15 @@ pub(in crate::platform::game) async fn apply(
                 return Err(Problem::bad("Scegli un’istanza che richiede sintonia."));
             }
             let before = item.runtime["attuned"] == true;
+            if before
+                && !attuned
+                && !actor.is_dm
+                && super::super::magic::sentient::prevents_voluntary_detuning(item, sheet.id)
+            {
+                return Err(Problem::conflict(
+                    "Il personaggio non può terminare volontariamente questa sintonia.",
+                ));
+            }
             let reconciling = before
                 && attuned
                 && exception.is_some()
@@ -522,6 +531,9 @@ pub(in crate::platform::game) async fn apply(
             }
             let mut runtime = item.runtime.clone();
             runtime["attuned"] = json!(attuned);
+            if !attuned && let Some(runtime) = runtime.as_object_mut() {
+                runtime.remove("sentientControl");
+            }
             let override_gate = attuned
                 .then_some(exception)
                 .flatten()

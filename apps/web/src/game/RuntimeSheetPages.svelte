@@ -23,6 +23,7 @@
   import TransformationAbility from './runtime/TransformationAbility.svelte';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import CastLedger from './magic/CastLedger.svelte';
+  import SentientCasts from './magic/SentientCasts.svelte';
   import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
   import SpellFacts from './magic/SpellFacts.svelte';
   import ReactionReview from './magic/ReactionReview.svelte';
@@ -556,6 +557,9 @@
           <ReactionReview {campaignId} {characterId} reactions={magic?.reactions ?? []} context={runtime} onUpdate={castChanged} />
         {/if}
       </div>
+    {/if}
+    {#if isDm || isOwner}
+      {#key magicScope}<SentientCasts {campaignId} {characterId} {isDm} revision={revision + magicLoad} onUpdate={castChanged} />{/key}
     {/if}
     {#if !spells.length && magicFiltered}
       <p class="support">Nessun incantesimo corrisponde ai filtri selezionati.</p>

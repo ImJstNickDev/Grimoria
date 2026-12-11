@@ -480,6 +480,7 @@ pub(super) async fn move_item(
         fields.remove("equipped");
         fields.remove("attuned");
         fields.remove("attunementGateOverride");
+        fields.remove("sentientControl");
     }
     let (character, deposit) = target.ids();
     if count == item.quantity {
@@ -531,7 +532,7 @@ pub(super) async fn set_quantity(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE grimoria.inventory_items SET quantity=$3, revision=revision+1,
-            runtime=CASE WHEN $3=0 THEN runtime-'equipped'-'attuned' ELSE runtime END
+            runtime=CASE WHEN $3=0 THEN runtime-'equipped'-'attuned'-'sentientControl' ELSE runtime END
          WHERE campaign_id=$1 AND id=$2",
     )
     .bind(campaign)

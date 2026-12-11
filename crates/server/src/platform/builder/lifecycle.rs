@@ -406,6 +406,13 @@ async fn death(
             command.sheet.account_id,
         )
         .await?;
+        game::effects::prune_item_control_effects(
+            &mut command.tx,
+            campaign,
+            character,
+            &mut command.sheet.state,
+        )
+        .await?;
         sqlx::query(
             "UPDATE grimoria.characters SET status = 'archived' WHERE campaign_id = $1 AND id = $2",
         )

@@ -14,6 +14,7 @@ mod payment;
 mod preview;
 mod reactions;
 mod reports;
+pub(super) mod sentient;
 mod sources;
 pub(super) use sources::has_nonitem_spell;
 
@@ -46,6 +47,7 @@ pub(super) fn routes() -> Router<PgPool> {
         .merge(reactions::routes())
         .merge(consequences::routes())
         .merge(health::routes())
+        .merge(sentient::routes())
         .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
 }
 
@@ -373,7 +375,7 @@ async fn command(
             intent_revision,
             ..
         } => {
-            let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 FOR UPDATE")
+            let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND NOT preview ? 'sentientCasting' FOR UPDATE")
                 .bind(campaign).bind(character).bind(intent_id).fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
             if (row.session_id != session
                 && !matches!(input.operation, CastCommand::SettleMaterial { .. }))
@@ -853,6 +855,26 @@ async fn command(
                 encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
                 .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
+            if status == "confirmed"
+                && matches!(
+                    row.status.as_str(),
+                    "prepared" | "announced" | "delayed" | "casting"
+                )
+            {
+                sentient::after_wielder_cast(
+                    &mut tx,
+                    &actor,
+                    *intent_id,
+                    campaign,
+                    &sheet,
+                    epoch,
+                    session,
+                    combat.as_ref().and_then(AbilityCombat::casting_boundary),
+                    meta.command_id,
+                    &row.selection,
+                )
+                .await?;
+            }
             (*intent_id, next, status)
         }
     };
