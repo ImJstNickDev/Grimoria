@@ -308,7 +308,53 @@ async fn creature_focus_keeps_instance_rules_dependencies_and_physical_responses
     assert_eq!(dm[0]["recipients"][0]["participantId"], guide);
     let view = snapshot(&f, &f.dm).await;
     let source = view["active"]["id"].clone();
-    let current_roll = dm[0]["id"].clone();
+    let check = |roll: &Value| {
+        format!(
+            "/rolls/{}/{}",
+            roll["id"].as_str().unwrap(),
+            guide.as_str().unwrap()
+        )
+    };
+    let correct = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":view["membershipEpoch"],
+        "expectedRevision":1,"action":"correct","total":12,"concentrationOutcome":"retained"});
+    let corrected = f
+        .api(&f.dm, Method::PUT, &check(&dm[0]), Some(correct))
+        .await;
+    assert_eq!(corrected.status(), StatusCode::OK);
+    apply(
+        &f,
+        &f.dm,
+        "control",
+        json!({"participantId":guide,"controller":f.players[0].character}),
+    )
+    .await;
+    let hit = damage(&f, &guide, 1).await;
+    assert_eq!(send(&f, &f.dm, &hit).await.status(), StatusCode::OK);
+    let assigned_roll = rolls(&f, &f.players[0]).await.pop().unwrap();
+    apply(
+        &f,
+        &f.dm,
+        "control",
+        json!({"participantId":guide,"controller":f.players[1].character}),
+    )
+    .await;
+    assert!(rolls(&f, &f.players[0]).await.is_empty());
+    assert!(rolls(&f, &f.players[1]).await.is_empty());
+    assert_eq!(
+        f.api(
+            &f.players[0],
+            Method::PUT,
+            &check(&assigned_roll),
+            Some(answer(20))
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    let hit = damage(&f, &guide, 1).await;
+    assert_eq!(send(&f, &f.dm, &hit).await.status(), StatusCode::OK);
+    assert!(rolls(&f, &f.players[0]).await.is_empty());
+    let current_roll = rolls(&f, &f.players[1]).await.pop().unwrap()["id"].clone();
     apply(&f, &f.dm, "remove", json!({"participantId":guide})).await;
     apply(&f, &f.dm, "conclude", json!({})).await;
     let closed = call(
