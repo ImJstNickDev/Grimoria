@@ -116,7 +116,7 @@ La v0.4.0 conserva in bozza specie, background, punteggi e classe presa a ciascu
 
 ### Creazione guidata
 
-Il percorso usa il livello scelto dal giocatore e le revisioni dei manuali attive nella campagna. Si può salvare anche prima di scegliere un nome. Ogni cambio a monte rivaluta le dipendenze e segnala le selezioni da rivedere.
+Il percorso usa il livello scelto dal giocatore e le revisioni dei manuali attive nella campagna. Si può salvare anche prima di scegliere un nome. Ogni cambio a monte rivaluta le dipendenze e segnala le selezioni da rivedere. Un nuovo talento con concessioni obbligatorie accessibili solo da un manuale escluso resta visibile con il motivo per cui non si può scegliere.
 
 Lo stepper indica la tappa attiva, le tappe completate, quelle da rivedere e quelle ancora da raggiungere. I comandi diretti portano alle tappe già raggiunte e applicabili fino alla prima tappa da rivedere. Per proseguire si usano **Avanti** e **Indietro** secondo le verifiche di ogni tappa. Durante il ricalcolo la selezione diretta di tappe successive attende l’esito. Le tappe condizionali entrano nel percorso quando applicabili e scompaiono dal contatore quando cessano di esserlo. Da tastiera i pulsanti si attivano con Invio o Spazio e il focus passa al titolo della tappa. Sugli schermi stretti scorre l’elenco delle tappe. [Design system Arcane Editorial](design-system.md) · [Stepper del Builder](https://github.com/ImJstNickDev/Grimoria/issues/372)
 

@@ -506,6 +506,13 @@ impl<'a> Evaluation<'a> {
                 problems.push(diagnostic);
             }
         }
+        if row.kind == "feat" && self.level > self.baseline && !self.feat_grants_available(row) {
+            problems.push(issue(
+                path,
+                "feat_grant_unavailable",
+                "Una concessione obbligatoria di questo talento non è disponibile nei manuali attivi.",
+            ));
+        }
         if waive {
             problems.retain(|problem| {
                 !matches!(
@@ -515,6 +522,49 @@ impl<'a> Evaluation<'a> {
             });
         }
         problems
+    }
+
+    fn feat_grants_available(&self, source: &CatalogEntry) -> bool {
+        let target_available =
+            |target: &str| self.catalog.target(&source.reference, target).is_some();
+        let fixed = ["grants", "features", "traits", "feats", "equipment"]
+            .into_iter()
+            .flat_map(|key| values(&source.data, key))
+            .all(|rule| self.rule_targets_visible(source, rule));
+        fixed
+            && source
+                .relations
+                .iter()
+                .filter(|relation| relation.kind == "grants")
+                .all(|relation| target_available(&relation.target))
+            && values(&source.data, "spellGrants")
+                .iter()
+                .filter(|grant| {
+                    grant["minLevel"]
+                        .as_u64()
+                        .is_some_and(|level| level <= u64::from(self.level))
+                })
+                .all(|grant| {
+                    self.rule_targets_visible(source, grant)
+                        && grant["targetChoice"].as_str().is_none_or(|id| {
+                            values(&source.data, "choices")
+                                .iter()
+                                .find(|group| group["id"] == id)
+                                .is_some_and(|group| {
+                                    let needed = group["min"].as_u64().unwrap_or(1).max(1);
+                                    let available = values(group, "options")
+                                        .iter()
+                                        .filter_map(|option| {
+                                            serde_json::from_value::<OptionRule>(option.clone())
+                                                .ok()
+                                        })
+                                        .filter(|option| self.option_is_visible(source, option))
+                                        .filter_map(|option| option.entry.map(|entry| entry.target))
+                                        .collect::<BTreeSet<_>>();
+                                    available.len() as u64 >= needed
+                                })
+                        })
+                })
     }
 
     fn add_grant(&mut self, source: &CatalogEntry, benefit: Benefit) {
@@ -1143,20 +1193,22 @@ impl<'a> Evaluation<'a> {
         }
     }
 
+    fn rule_targets_visible(&self, source: &CatalogEntry, rule: &Value) -> bool {
+        matches!(
+            rule["kind"].as_str(),
+            Some("gamingSet" | "equipmentFromProficiency"),
+        ) || crate::domain_schema::references(rule)
+            .iter()
+            .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
+    }
+
     fn option_is_visible(&self, source: &CatalogEntry, option: &OptionRule) -> bool {
         (!optional_entry(option) || self.option_target(source, option).is_some())
             && option
                 .grants
                 .iter()
                 .chain(&option.prerequisites)
-                .all(|rule| {
-                    matches!(
-                        rule["kind"].as_str(),
-                        Some("gamingSet" | "equipmentFromProficiency"),
-                    ) || crate::domain_schema::references(rule)
-                        .iter()
-                        .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
-                })
+                .all(|rule| self.rule_targets_visible(source, rule))
     }
 
     fn ability_increase_issue(

@@ -1577,3 +1577,141 @@ fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
     assert_eq!(groups.len(), 1);
     assert_eq!((groups[0].level, groups[0].min), (2, 4));
 }
+
+#[test]
+fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
+    let class = entry(
+        "class.demo.channeler",
+        "demo.core",
+        json!({"hitDie":"d8","levels":[{"level":2,"featChoices":[
+            {"id":"training","anyEligible":true}
+        ]}]}),
+    );
+    let mut previous_spell = entry("spell.demo.older-healing", "demo.core", json!({"level":1}));
+    previous_spell.selectable = false;
+    let current_spell = entry(
+        "spell.demo.current-healing",
+        "demo.core",
+        json!({"level":1}),
+    );
+    let legacy_feat = entry(
+        "feat.demo.previous-gift",
+        "demo.core",
+        json!({"grants":[{"kind":"entry","entry":{"target":previous_spell.reference.entry_id}}]}),
+    );
+    let blocked_choice = entry(
+        "feat.demo.unavailable-spell-choice",
+        "demo.core",
+        json!({"choices":[{"id":"healing","min":1,"max":1,"options":[
+            {"id":"older","entry":{"target":previous_spell.reference.entry_id}}
+        ]}],"spellGrants":[
+            {"version":1,"targetChoice":"healing","minLevel":1,"edition":"2014",
+             "ability":"wis","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let usable = entry(
+        "feat.demo.current-gift",
+        "demo.core",
+        json!({"choices":[{"id":"healing","min":1,"max":1,"options":[
+            {"id":"older","entry":{"target":previous_spell.reference.entry_id}},
+            {"id":"current","entry":{"target":current_spell.reference.entry_id}}
+        ]}],"spellGrants":[
+            {"version":1,"targetChoice":"healing","minLevel":1,"edition":"2024",
+             "ability":"wis","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let mut build = BuilderInput {
+        classes: vec![class.reference.clone(); 2],
+        ..Default::default()
+    };
+    let catalog = [
+        class.clone(),
+        previous_spell.clone(),
+        current_spell.clone(),
+        legacy_feat.clone(),
+        blocked_choice.clone(),
+        usable.clone(),
+    ];
+    let initial = evaluate(&catalog, &build);
+    let picker = |report: &grimoria_compendium::builder::BuilderResult| {
+        report
+            .choices
+            .iter()
+            .find(|row| row.id.ends_with("/feat-training"))
+            .unwrap()
+            .clone()
+    };
+    let available = picker(&initial);
+    for unavailable in [&legacy_feat, &blocked_choice] {
+        assert!(available.options.iter().any(|option| {
+            option.entry.as_ref() == Some(&unavailable.reference)
+                && !option.available
+                && option
+                    .issues
+                    .iter()
+                    .any(|issue| issue.code == "feat_grant_unavailable")
+        }));
+        build
+            .choices
+            .insert(available.id.clone(), vec![unavailable.reference.key()]);
+        let rejected = evaluate(&catalog, &build);
+        assert!(!rejected.retained_choices.contains_key(&available.id));
+        assert!(
+            !rejected
+                .grants
+                .iter()
+                .any(|grant| grant.source == unavailable.reference)
+        );
+    }
+    build
+        .choices
+        .insert(available.id.clone(), vec![usable.reference.key()]);
+    let qualified = evaluate(&catalog, &build);
+    assert_eq!(
+        qualified.retained_choices[&available.id],
+        [usable.reference.key()]
+    );
+    let group = qualified
+        .choices
+        .iter()
+        .find(|group| group.id.ends_with("/healing"))
+        .unwrap();
+    assert_eq!(
+        group
+            .options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["current"]
+    );
+    build
+        .choices
+        .insert(group.id.clone(), vec!["current".into()]);
+    assert!(
+        evaluate(&catalog, &build)
+            .references
+            .contains(&current_spell.reference)
+    );
+
+    // The pinned release of a previously selected feat still owns its acquired spell.
+    build.choices.remove(&group.id);
+    build
+        .choices
+        .insert(available.id.clone(), vec![legacy_feat.reference.key()]);
+    build.historical_references.extend([
+        legacy_feat.reference.clone(),
+        previous_spell.reference.clone(),
+    ]);
+    let replayed = evaluate_advancement(&catalog, &build, 2);
+    assert_eq!(
+        replayed.retained_choices[&available.id],
+        [legacy_feat.reference.key()]
+    );
+    assert!(
+        replayed
+            .granted_spells
+            .iter()
+            .any(|grant| grant.source == legacy_feat.reference
+                && grant.entry == previous_spell.reference)
+    );
+}
