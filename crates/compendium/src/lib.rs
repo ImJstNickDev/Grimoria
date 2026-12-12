@@ -16,7 +16,7 @@ pub mod rules;
 pub mod semantic;
 pub mod summons;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry as MapEntry};
 use std::sync::LazyLock;
 
 pub use model::*;
@@ -188,14 +188,17 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
     let legacy_focus = legacy::focused_casting_revision(pack);
     // The SemVer library also checks numeric overflow in a parsed version component.
     check_version(&manifest.version, "/manifest/version", &mut errors);
-    let mut sources = BTreeSet::new();
+    let mut sources = BTreeMap::new();
     for (index, source) in manifest.sources.iter().enumerate() {
-        if !sources.insert(&source.id) {
-            errors.push(ValidationError::new(
+        match sources.entry(source.id.as_str()) {
+            MapEntry::Vacant(slot) => {
+                slot.insert(source.edition.as_str());
+            }
+            MapEntry::Occupied(_) => errors.push(ValidationError::new(
                 format!("/manifest/sources/{index}/id"),
                 "duplicate_source",
                 "Source IDs must be unique within a manifest.",
-            ));
+            )),
         }
     }
     let mut dependencies = BTreeSet::new();
@@ -264,7 +267,8 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 "Entry ID must begin with its exact kind and source.",
             ));
         }
-        if !sources.contains(&entry.source) {
+        let edition = sources.get(entry.source.as_str()).copied();
+        if edition.is_none() {
             errors.push(ValidationError::new(
                 format!("{path}/source"),
                 "unknown_source",
@@ -357,6 +361,9 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 &entry.data,
                 &data_path,
             ));
+        }
+        if let Some(edition) = edition {
+            domain_schema::check_source_edition(entry, edition, &data_path, &mut errors);
         }
         errors.extend(relations::check_types(entry, &path));
     }
