@@ -219,7 +219,6 @@ async fn bound_creature_continuity_preserves_original_appearance_elapsed_time_an
     .await;
     let (source, bearer, _) = next_encounter(&c).await;
     let mut transfer = transfer_payload(&c, &source, &bearer);
-    transfer["placement"] = json!({"position":"Nuovo riparo","distanceFeet":20,"unoccupied":true});
     transfer["elapsedMinutes"] = json!(899);
     let dm = snapshot(f, &f.dm).await;
     checked(
@@ -233,12 +232,26 @@ async fn bound_creature_continuity_preserves_original_appearance_elapsed_time_an
     )
     .await;
     transfer["elapsedMinutes"] = json!(1000);
+    let mut second_appearance = transfer.clone();
+    second_appearance["placement"] =
+        json!({"position":"Altro riparo","distanceFeet":20,"unoccupied":true});
+    checked(
+        send(
+            f,
+            &f.dm,
+            &command(&dm, "transferBoundCreatureCall", second_appearance),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     apply(f, &f.dm, "transferBoundCreatureCall", transfer).await;
     let now = snapshot(f, &f.dm).await;
     let call = projected_call(&now);
     assert_eq!(call["presence"]["id"], *id);
     assert_eq!(call["presence"]["appearanceEncounterId"], source);
     assert_eq!(call["presence"]["elapsedMinutes"], 1000);
+    assert_eq!(call["placement"]["position"], "Accanto al portatore");
     let arrived = member(&now, &c.individual).unwrap();
     assert_eq!(arrived["hp"], 4);
     assert_eq!(arrived["rowId"], member(&now, &bearer).unwrap()["rowId"]);

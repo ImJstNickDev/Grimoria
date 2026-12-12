@@ -38,8 +38,6 @@
   let reformedAtMinutes = $state<number>();
   let observedAtMinutes = $state<number>();
   let restoredHitPoints = $state<number>();
-  const transferNeedsPlacement = $derived(form?.mode === 'transfer' && form.source.state === 'arrived'
-    && (!form.source.service || (elapsedMinutes !== undefined && elapsedMinutes < form.source.service.durationMinutes)));
 
   const stale = $derived(revision !== (participant ? participant.economy?.revision : encounter.revision));
   function openBind(source: BoundCallCandidate, reattest = false) {
@@ -128,7 +126,6 @@
         wearerConfirmed: wearer, associationConfirmed: association, controlConfirmed,
         nextBearerTurn: source.state === 'scheduled' ? nextBearerTurn : undefined,
         elapsedMinutes: source.service ? elapsedMinutes : undefined,
-        placement: transferNeedsPlacement ? { position: position.trim(), distanceFeet, unoccupied } : undefined,
       }, revision);
     }
     if (done) form = undefined;
@@ -229,13 +226,6 @@
           {#if elapsedMinutes !== undefined && elapsedMinutes >= form.source.service.durationMinutes}
             <p>Il servizio è scaduto. Il legame sarà trasferito con la creatura assente.</p>
           {/if}
-        {/if}
-        {#if transferNeedsPlacement}
-          <label>Posizione <input type="text" bind:value={position} required maxlength="200" /></label>
-          <label>Distanza dal portatore (ft)
-            <input type="number" min="0" max={form.source.rangeFeet} step="1" bind:value={distanceFeet} required />
-          </label>
-          <label><input type="checkbox" bind:checked={unoccupied} required /> Lo spazio è libero.</label>
         {/if}
       {:else if form.mode === 'place'}
         <label>Posizione <input type="text" bind:value={position} required maxlength="200" /></label>

@@ -180,10 +180,11 @@ pub(super) async fn transfer(
                     return Err(unavailable());
                 }
                 if call.state == State::Arrived {
-                    let placement = input.placement.ok_or_else(|| {
-                        Problem::bad("Indica la collocazione della creatura nel nuovo incontro.")
-                    })?;
-                    placement.check(pins.range_feet)?;
+                    if input.placement.is_some() {
+                        return Err(Problem::bad(
+                            "La creatura è già presente. La collocazione della sua comparsa è registrata.",
+                        ));
+                    }
                     if target.enc.participants.len() >= 150 {
                         return Err(Problem::bad("Limite di 150 partecipanti raggiunto."));
                     }
@@ -191,7 +192,6 @@ pub(super) async fn transfer(
                         return Err(unavailable());
                     }
                     present = true;
-                    call.placement = Some(placement);
                 } else if input.placement.is_some() {
                     return Err(Problem::bad(
                         "La durata attestata ha già concluso il servizio.",
