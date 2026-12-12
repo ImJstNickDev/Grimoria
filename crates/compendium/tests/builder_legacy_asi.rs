@@ -4,6 +4,7 @@ use grimoria_compendium::{
         ChoiceView, EntryRef, evaluate, evaluate_advancement,
     },
     domain_schema::validate_data,
+    parse_pack,
 };
 use serde_json::{Value, json};
 
@@ -266,4 +267,49 @@ fn alternative_declaration_requires_a_local_single_selection() {
             .iter()
             .any(|error| error.code == "domain_schema")
     );
+}
+
+#[test]
+fn mixed_source_pack_checks_legacy_alternatives_against_each_entrys_edition() {
+    let legacy = json!({
+        "manifest": {"schemaVersion": 1, "id": "demo.advances", "name": "Advances", "version": "1.0.0",
+            "sources": [
+                {"id": "pocket", "name": "Modern Cover", "edition": "2014", "family": "advances"},
+                {"id": "classic", "name": "Classic Cover", "edition": "2024", "family": "advances"}
+            ], "languages": ["en"], "dependencies": []
+        },
+        "entries": [
+            {"id": "class.pocket.guard", "source": "pocket", "kind": "class", "revision": 1, "visibility": "public",
+                "translations": {"en": {"name": "Guard", "description": "A synthetic class."}},
+                "data": {"hitDie": "d10", "levels": [legacy_level(4)]}, "relations": []},
+            {"id": "subclass.pocket.vanguard", "source": "pocket", "kind": "subclass", "revision": 1, "visibility": "public",
+                "translations": {"en": {"name": "Vanguard", "description": "A synthetic subclass."}},
+                "data": {"parent": {"target": "class.pocket.guard"}, "levels": [legacy_level(6)]}, "relations": []}
+        ]
+    });
+    assert!(parse_pack(&legacy).is_ok());
+
+    for (index, id) in ["class.classic.guard", "subclass.classic.vanguard"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut modern = legacy.clone();
+        modern["entries"][index]["id"] = json!(id);
+        modern["entries"][index]["source"] = json!("classic");
+        if index == 0 {
+            modern["entries"][1]["data"]["parent"]["target"] = json!(id);
+        }
+        let errors = parse_pack(&modern).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].code, "invalid_legacy_feat_edition");
+        assert_eq!(
+            errors[0].path,
+            format!("/entries/{index}/data/levels/0/featChoices/0/requiresPolicy")
+        );
+        assert!(errors[0].message.contains("2014"));
+
+        modern["entries"][index]["data"]["levels"][0]["featChoices"] =
+            json!([{"id": "improvement", "anyEligible": true}]);
+        assert!(parse_pack(&modern).is_ok());
+    }
 }

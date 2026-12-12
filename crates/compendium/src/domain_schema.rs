@@ -589,6 +589,38 @@ pub fn references(data: &Value) -> Vec<(String, String)> {
     result
 }
 
+pub(crate) fn check_source_edition(
+    entry: &Entry,
+    edition: &str,
+    path: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    if edition == "2014" || !matches!(entry.kind.as_str(), "class" | "subclass") {
+        return;
+    }
+    for (level, row) in entry.data["levels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (index, declaration) in row["featChoices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if declaration["requiresPolicy"] == "legacyAsiFeats" {
+                errors.push(ValidationError::new(
+                    format!("{path}/levels/{level}/featChoices/{index}/requiresPolicy"),
+                    "invalid_legacy_feat_edition",
+                    "L’alternativa tra aumento di caratteristica e talento richiede una fonte di edizione 2014.",
+                ));
+            }
+        }
+    }
+}
+
 fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) {
     let mut report = |path: String, message: &str| {
         errors.push(ValidationError::new(path, "domain_value", message));
