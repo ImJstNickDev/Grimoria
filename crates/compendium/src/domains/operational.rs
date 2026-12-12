@@ -1,5 +1,5 @@
 //! Cross-field invariants for typed inventory, creature and scene profiles.
-use crate::encounter_scene::QuantityDice;
+use crate::encounter_scene::{MAX_CREATURES, QuantityDice};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -12,18 +12,45 @@ pub(super) fn scene_quantities(data: &Value, root: &str, report: &mut impl FnMut
             continue;
         };
         for (branch_id, branch) in branches {
-            if let Some(dice) = branch.get("quantityDice")
-                && serde_json::from_value::<QuantityDice>(dice.clone())
-                    .ok()
-                    .and_then(QuantityDice::bounds)
-                    .is_none()
+            let path = format!("{root}/encounterScenes/{scene_id}/branches/{branch_id}");
+            if let Some(slots) = branch["slots"].as_object() {
+                let mut maximum = Some(0_i32);
+                for (id, slot) in slots {
+                    if let Some(quantity) = scene_quantity_maximum(slot) {
+                        maximum = maximum.and_then(|total| total.checked_add(quantity));
+                    } else {
+                        report(
+                            format!("{path}/slots/{id}/quantityDice"),
+                            "Tutti i risultati del tiro devono introdurre da 1 a 100 creature.",
+                        );
+                    }
+                }
+                if maximum.is_none_or(|total| total > MAX_CREATURES) {
+                    report(
+                        format!("{path}/slots"),
+                        "Un ramo può introdurre al massimo 100 creature complessive.",
+                    );
+                }
+            } else if branch["kind"] == "introduceCreature"
+                && scene_quantity_maximum(branch).is_none()
             {
                 report(
-                    format!("{root}/encounterScenes/{scene_id}/branches/{branch_id}/quantityDice"),
+                    format!("{path}/quantityDice"),
                     "Tutti i risultati del tiro devono introdurre da 1 a 100 creature.",
                 );
             }
         }
+    }
+}
+
+fn scene_quantity_maximum(declaration: &Value) -> Option<i32> {
+    if let Some(dice) = declaration.get("quantityDice") {
+        let limits = serde_json::from_value::<QuantityDice>(dice.clone())
+            .ok()?
+            .bounds()?;
+        Some(*limits.end())
+    } else {
+        Some(declaration["quantity"].as_i64().unwrap_or(1) as i32)
     }
 }
 

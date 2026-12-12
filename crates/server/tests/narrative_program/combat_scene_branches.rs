@@ -76,6 +76,281 @@ async fn install(f: &Fixture, pack: Value) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let keeper = "creature.paper-scenes.paper-keeper";
+    let shade = "creature.paper-scenes.paper-shade";
+    let mut unsupported = creature(shade, 12, 9);
+    let stats = unsupported["data"]["statBlock"].as_object_mut().unwrap();
+    stats.remove("armorClass");
+    stats.insert(
+        "armorClassFormula".into(),
+        json!({"base":11,"input":{"kind":"castLevel"}}),
+    );
+    let rolled = |target, count, sides| {
+        json!({"statBlock":{"target":target},
+        "quantityDice":{"count":count,"sides":sides}})
+    };
+    let first_slot = rolled(AVAILABLE, 2, 4);
+    let release = install(&f, json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.paper-scenes","name":"Paper Scenes",
+         "version":"1.0.0","sources":[{"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"}],
+         "languages":["en"],"dependencies":[]},
+        "entries":[
+            entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
+                "in-the-yard":{"version":1,"branches":{
+                    "arrivals":{"kind":"introduceCreatures","disposition":"enemy","slots":{
+                        "companion":first_slot, "guardian":rolled(HIDDEN, 1, 3),
+                    }},
+                    "patrol":{"kind":"introduceCreatures","disposition":"enemy","slots":{
+                        "companion":first_slot, "keeper":{"statBlock":{"target":keeper}},
+                    }},
+                    "spellbound":{"kind":"introduceCreatures","disposition":"neutral","slots":{
+                        "companion":first_slot, "shade":{"statBlock":{"target":shade}},
+                    }},
+                }},
+            }})),
+            creature(AVAILABLE, 22, 16), creature(HIDDEN, 13, 9), creature(keeper, 4, 10), unsupported,
+        ],
+    })).await;
+    select_lock(&f, json!([release])).await;
+    checked(
+        campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
+        StatusCode::OK,
+    )
+    .await;
+    let first = apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Paper encounter","mode":"public","characters":[f.players[0].character],
+            "creatures":[
+                {"name":"Paper reserve","kind":"neutral","maxHp":1,"quantity":100},
+                {"name":"Paper watch","kind":"neutral","maxHp":1,"quantity":44},
+            ],
+        }),
+    )
+    .await;
+    let before = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        before["active"]["participants"].as_array().unwrap().len(),
+        145
+    );
+    let source = json!({"releaseId":release,"entryId":SOURCE,"revision":1});
+    let path = format!(
+        "/combat/scene-branches?releaseId={}&entryId={SOURCE}&revision=1",
+        release.as_str().unwrap(),
+    );
+    let offered = checked(
+        campaign(&f, &f.dm, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        offered["branches"],
+        json!([
+            {"sceneId":"in-the-yard","branchId":"arrivals","disposition":"enemy","kind":"introduceCreatures",
+             "slots":{"companion":{"quantityDice":{"count":2,"sides":4,"bonus":0},"quantityRange":{"min":2,"max":8}},
+                      "guardian":{"quantityDice":{"count":1,"sides":3,"bonus":0},"quantityRange":{"min":1,"max":3}}}},
+            {"sceneId":"in-the-yard","branchId":"patrol","disposition":"enemy","kind":"introduceCreatures",
+             "slots":{"companion":{"quantityDice":{"count":2,"sides":4,"bonus":0},"quantityRange":{"min":2,"max":8}},
+                      "keeper":{"quantity":1}}},
+        ])
+    );
+    checked(
+        campaign(&f, &f.players[0], Method::GET, &path, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    let pick = |branch, totals: Value| {
+        json!({"source":source,"sceneId":"in-the-yard","branchId":branch,
+                                            "quantityTotals":totals})
+    };
+    let mut scalar = pick("arrivals", json!({"companion":2, "guardian":1}));
+    scalar["quantityTotal"] = json!(3);
+    for (input, expected) in [
+        (
+            pick("arrivals", json!({"companion":2})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            pick("arrivals", json!({"companion":2, "guardian":4})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            pick("arrivals", json!({"companion":2, "guardian":1, "spare":1})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            pick("arrivals", json!({"companion":2, "guardian":1.5})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            pick("arrivals", json!({"companion":i64::MAX, "guardian":1})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            pick("patrol", json!({"companion":2, "keeper":1})),
+            StatusCode::BAD_REQUEST,
+        ),
+        (scalar, StatusCode::BAD_REQUEST),
+        (
+            pick("spellbound", json!({"companion":2})),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        checked(
+            send(&f, &f.dm, &command(&before, "chooseSceneBranch", input)).await,
+            expected,
+        )
+        .await;
+    }
+    let capacity = checked(
+        send(
+            &f,
+            &f.dm,
+            &command(
+                &before,
+                "chooseSceneBranch",
+                pick("arrivals", json!({"companion":4, "guardian":2})),
+            ),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(capacity.to_string().contains("Limite di 150 partecipanti"));
+    let valid = pick("arrivals", json!({"companion":2, "guardian":3}));
+    let player = snapshot(&f, &f.players[0]).await;
+    checked(
+        send(
+            &f,
+            &f.players[0],
+            &command(&player, "chooseSceneBranch", valid.clone()),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(snapshot(&f, &f.dm).await["active"], before["active"]);
+    let selected = command(&before, "chooseSceneBranch", valid);
+    let first_receipt = checked(send(&f, &f.dm, &selected).await, StatusCode::OK).await;
+    assert_eq!(
+        checked(send(&f, &f.dm, &selected).await, StatusCode::OK).await,
+        first_receipt
+    );
+    let after = snapshot(&f, &f.dm).await;
+    let choices = after["active"]["sceneChoices"].as_array().unwrap();
+    let participants = after["active"]["participants"].as_array().unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(participants.len(), 150);
+    let choice = &choices[0];
+    assert_eq!(choice["participantIds"].as_array().unwrap().len(), 5);
+    assert_eq!(choice["origin"]["source"], source);
+    assert!(choice["origin"].get("provider").is_none());
+    for (slot, (id, provider, count, hp)) in choice["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([("companion", AVAILABLE, 2, 22), ("guardian", HIDDEN, 3, 13)])
+    {
+        assert_eq!(slot["id"], id);
+        assert_eq!(slot["provider"]["entryId"], provider);
+        assert_eq!(slot["quantityRoll"]["total"], count);
+        let members = slot["participantIds"].as_array().unwrap();
+        assert_eq!(members.len(), count);
+        for id_value in members {
+            let member = participants
+                .iter()
+                .find(|row| row["id"] == *id_value)
+                .unwrap();
+            assert_eq!(member["sceneOrigin"]["slotId"], id);
+            assert_eq!(member["reference"], slot["provider"]);
+            assert_eq!(member["maxHp"], hp);
+        }
+    }
+    checked(
+        send(
+            &f,
+            &f.codm,
+            &command(
+                &snapshot(&f, &f.codm).await,
+                "chooseSceneBranch",
+                pick("patrol", json!({"companion":2})),
+            ),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let done = checked(
+        campaign(&f, &f.dm, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(done["branches"], json!([]));
+    let public = snapshot(&f, &f.players[0]).await;
+    assert_eq!(
+        public["active"]["participants"],
+        player["active"]["participants"]
+    );
+    assert!(!public.to_string().contains("guardian"));
+
+    apply(&f, &f.dm, "conclude", json!({})).await;
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Paper patrol","characters":[f.players[0].character],
+        }),
+    )
+    .await;
+    apply(
+        &f,
+        &f.dm,
+        "chooseSceneBranch",
+        pick("patrol", json!({"companion":2})),
+    )
+    .await;
+    let patrol = snapshot(&f, &f.dm).await;
+    let slots = patrol["active"]["sceneChoices"][0]["slots"]
+        .as_array()
+        .unwrap();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[1]["provider"]["entryId"], keeper);
+    assert_eq!(slots[1]["participantIds"].as_array().unwrap().len(), 1);
+    assert!(slots[1].get("quantityRoll").is_none());
+    let guardian = &choice["slots"][1]["participantIds"][0];
+    apply(
+        &f,
+        &f.dm,
+        "returnCreature",
+        json!({
+            "sourceEncounterId":first["id"],"participantId":guardian,
+        }),
+    )
+    .await;
+    let returned = snapshot(&f, &f.dm).await["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *guardian)
+        .unwrap()
+        .clone();
+    assert_eq!(returned["sceneOrigin"]["slotId"], "guardian");
+    assert_eq!(returned["reference"]["entryId"], HIDDEN);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
     let f = Fixture::new(&db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")

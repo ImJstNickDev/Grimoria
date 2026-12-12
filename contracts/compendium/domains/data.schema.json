@@ -7322,6 +7322,7 @@
     "encounterSceneBranch": {
       "oneOf": [
         {"$ref": "#/$defs/encounterCreatureBranch"},
+        {"$ref": "#/$defs/encounterCreaturesBranch"},
         {"$ref": "#/$defs/encounterVehicleBranch"}
       ]
     },
@@ -7329,24 +7330,52 @@
       "type": "object",
       "properties": {
         "kind": {"const": "introduceCreature"},
-        "statBlock": {
-          "type": "object",
-          "properties": {
-            "target": {
-              "type": "string",
-              "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-              "x-target-kinds": ["creature"]
-            }
-          },
-          "required": ["target"],
-          "additionalProperties": false
-        },
+        "statBlock": {"$ref": "#/$defs/encounterCreatureTarget"},
         "quantity": {"type": "integer", "minimum": 1, "maximum": 100},
         "quantityDice": {"$ref": "#/$defs/dice"},
         "disposition": {"enum": ["enemy", "ally", "neutral"]}
       },
       "required": ["kind", "statBlock"],
       "not": {"required": ["quantity", "quantityDice"]},
+      "additionalProperties": false
+    },
+    "encounterCreaturesBranch": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "introduceCreatures"},
+        "slots": {
+          "type": "object",
+          "minProperties": 2,
+          "maxProperties": 100,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/encounterCreatureSlot"}
+        },
+        "disposition": {"enum": ["enemy", "ally", "neutral"]}
+      },
+      "required": ["kind", "slots"],
+      "additionalProperties": false
+    },
+    "encounterCreatureSlot": {
+      "type": "object",
+      "properties": {
+        "statBlock": {"$ref": "#/$defs/encounterCreatureTarget"},
+        "quantity": {"type": "integer", "minimum": 1, "maximum": 100},
+        "quantityDice": {"$ref": "#/$defs/dice"}
+      },
+      "required": ["statBlock"],
+      "not": {"required": ["quantity", "quantityDice"]},
+      "additionalProperties": false
+    },
+    "encounterCreatureTarget": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "x-target-kinds": ["creature"]
+        }
+      },
+      "required": ["target"],
       "additionalProperties": false
     },
     "encounterVehicleBranch": {

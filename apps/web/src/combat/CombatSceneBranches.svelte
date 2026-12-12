@@ -21,21 +21,31 @@
   let selectedKey = $state('');
   let disposition = $state<SceneDisposition | ''>('');
   let quantityTotal = $state<number>();
+  let groupTotals = $state<Record<string, number | undefined>>({});
   let error = $state('');
   let message = $state('');
   let heading = $state<HTMLHeadingElement>();
   const selected = $derived(result?.branches.find(branch => key(branch) === selectedKey));
   const selectedDisposition = $derived(selected?.disposition ?? disposition);
-  const quantityReady = $derived(!selected?.quantityRange || (
-    quantityTotal !== undefined && Number.isInteger(quantityTotal)
-    && quantityTotal >= selected.quantityRange.min && quantityTotal <= selected.quantityRange.max
-  ));
+  const slots = $derived(selected?.kind === 'introduceCreatures' ? Object.entries(selected.slots) : []);
+  const rollSlots = $derived(slots.filter(([, slot]) => slot.quantityDice));
+  const quantityReady = $derived(validTotal(quantityTotal, selected?.quantityRange)
+    && rollSlots.every(([id, slot]) => validTotal(groupTotals[id], slot.quantityRange)));
   const ready = $derived(Boolean(selected && selectedDisposition
     && quantityReady && result?.revision === encounter.revision && !session.busy && !session.uncertain));
+
+  function validTotal(value: number | undefined, range: {min: number; max: number} | undefined) {
+    return !range || (value !== undefined && Number.isInteger(value) && value >= range.min && value <= range.max);
+  }
+
+  function formula({count, sides, bonus}: {count: number; sides: number; bonus: number}) {
+    return `${count}d${sides}${bonus > 0 ? `+${bonus}` : bonus < 0 ? bonus : ''}`;
+  }
 
   function resetChoice() {
     disposition = '';
     quantityTotal = undefined;
+    groupTotals = {};
   }
 
   onMount(() => heading?.focus());
@@ -47,6 +57,7 @@
     void catalogRevision;
     result = undefined;
     quantityTotal = undefined;
+    groupTotals = {};
     error = '';
     const request = new AbortController();
     void readSceneBranches(campaignId, source, request.signal, encounterId).then(response => {
@@ -67,6 +78,7 @@
       branchId: selected.branchId,
       ...(selected.disposition ? {} : {disposition}),
       ...(selected.quantityDice ? {quantityTotal} : {}),
+      ...(rollSlots.length ? {quantityTotals: Object.fromEntries(rollSlots.map(([id]) => [id, groupTotals[id]]))} : {}),
     }, result.revision, encounter.id);
     if (done) {
       selectedKey = '';
@@ -115,13 +127,23 @@
         </div>
       {/if}
       {#if selected?.quantityDice}
-        {@const {count, sides, bonus} = selected.quantityDice}
         <div class="shell-field">
-          <label for={quantityId}>Totale fisico · {count}d{sides}{bonus > 0 ? `+${bonus}` : bonus < 0 ? bonus : ''}</label>
+          <label for={quantityId}>Totale fisico · {formula(selected.quantityDice)}</label>
           <input id={quantityId} type="number" step="1" inputmode="numeric" min={selected.quantityRange.min}
             max={selected.quantityRange.max} bind:value={quantityTotal} disabled={session.busy || session.uncertain} required />
         </div>
       {/if}
+      {#each slots as [id, slot] (id)}
+        {#if slot.quantityDice}
+          <div class="shell-field">
+            <label for={quantityId + '-' + id}>{label(id)} · Totale fisico {formula(slot.quantityDice)}</label>
+            <input id={quantityId + '-' + id} type="number" step="1" inputmode="numeric" min={slot.quantityRange.min}
+              max={slot.quantityRange.max} bind:value={groupTotals[id]} disabled={session.busy || session.uncertain} required />
+          </div>
+        {:else}
+          <p>{label(id)} · {slot.quantity}</p>
+        {/if}
+      {/each}
       <button type="submit" class="shell-button shell-primary" disabled={!ready}>Conferma il ramo</button>
     </form>
   {/if}

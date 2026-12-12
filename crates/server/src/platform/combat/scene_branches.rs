@@ -1,5 +1,5 @@
 use super::{model::*, *};
-use grimoria_compendium::encounter_scene::QuantityDice;
+use grimoria_compendium::encounter_scene::{MAX_CREATURES, QuantityDice};
 use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -34,6 +34,10 @@ enum Branch {
         quantity_dice: Option<QuantityDice>,
         disposition: Option<Disposition>,
     },
+    IntroduceCreatures {
+        slots: BTreeMap<String, Slot>,
+        disposition: Option<Disposition>,
+    },
     IntroduceVehicle {
         vehicle: Target,
         disposition: Option<Disposition>,
@@ -48,34 +52,62 @@ struct Target {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Slot {
+    stat_block: Target,
+    quantity: Option<usize>,
+    quantity_dice: Option<QuantityDice>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Input {
     source: Reference,
     scene_id: String,
     branch_id: String,
     disposition: Option<Disposition>,
-    #[serde(default, deserialize_with = "present_total")]
+    #[serde(default, deserialize_with = "present")]
     quantity_total: Option<i32>,
+    #[serde(default, deserialize_with = "present")]
+    quantity_totals: Option<BTreeMap<String, i32>>,
 }
 
-fn present_total<'de, D: serde::Deserializer<'de>>(
+fn present<'de, D: serde::Deserializer<'de>, V: Deserialize<'de>>(
     input: D,
-) -> std::result::Result<Option<i32>, D::Error> {
-    i32::deserialize(input).map(Some)
+) -> std::result::Result<Option<V>, D::Error> {
+    V::deserialize(input).map(Some)
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneKey {
+    source: Reference,
+    scene_id: String,
+    branch_id: String,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Origin {
-    source: Reference,
-    scene_id: String,
-    branch_id: String,
+    #[serde(flatten)]
+    scene: SceneKey,
     provider: Reference,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slot_id: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChoiceOrigin {
+    #[serde(flatten)]
+    scene: SceneKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<Reference>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Choice {
-    origin: Origin,
+    origin: ChoiceOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_pack_key: Option<Uuid>,
     account_id: Uuid,
@@ -83,6 +115,8 @@ pub(super) struct Choice {
     disposition: Disposition,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quantity_roll: Option<QuantityRoll>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    slots: Vec<SlotChoice>,
     participant_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     vehicle_ids: Vec<Uuid>,
@@ -95,12 +129,43 @@ struct QuantityRoll {
     total: i32,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlotChoice {
+    id: String,
+    provider: Reference,
+    participant_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quantity_roll: Option<QuantityRoll>,
+}
+
 enum Quantity {
     Fixed(usize),
     Dice(QuantityDice, RangeInclusive<i32>),
 }
 
 impl Quantity {
+    fn declared(fixed: Option<usize>, dice: Option<QuantityDice>) -> Result<Self> {
+        match (fixed, dice) {
+            (None, Some(dice)) => Ok(Self::Dice(
+                dice,
+                dice.bounds().ok_or_else(Problem::missing)?,
+            )),
+            (None, None) => Ok(Self::Fixed(1)),
+            (Some(fixed), None) if (1..=MAX_CREATURES as usize).contains(&fixed) => {
+                Ok(Self::Fixed(fixed))
+            }
+            _ => Err(Problem::missing()),
+        }
+    }
+
+    fn maximum(&self) -> usize {
+        match self {
+            Self::Fixed(fixed) => *fixed,
+            Self::Dice(_, limits) => *limits.end() as usize,
+        }
+    }
+
     fn resolve(self, total: Option<i32>) -> Result<(usize, Option<QuantityRoll>)> {
         match (self, total) {
             (Self::Fixed(quantity), None) => Ok((quantity, None)),
@@ -128,59 +193,133 @@ impl Quantity {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provider {
+    slot_id: Option<String>,
+    reference: Reference,
+    data: Option<Value>,
+    name: Option<String>,
+}
+
+struct Member<'a> {
+    provider: &'a Provider,
+    quantity: Quantity,
+}
+
+struct ConfirmedMember<'a> {
+    quantity: usize,
+    roll: Option<QuantityRoll>,
+    name: &'a str,
+    data: &'a Value,
+    provider: &'a Reference,
+}
+
+impl<'a> Member<'a> {
+    fn confirm(self, total: Option<i32>) -> Result<ConfirmedMember<'a>> {
+        let (quantity, roll) = self.quantity.resolve(total)?;
+        Ok(ConfirmedMember {
+            quantity,
+            roll,
+            name: self.provider.name.as_deref().ok_or_else(Problem::missing)?,
+            data: self.provider.data.as_ref().ok_or_else(Problem::missing)?,
+            provider: &self.provider.reference,
+        })
+    }
+}
+
+enum Introduction<'a> {
+    Creature(Member<'a>),
+    Creatures(BTreeMap<&'a str, Member<'a>>),
+    Vehicle(&'a Provider),
+}
+
+impl Introduction<'_> {
+    fn project(self, branch: &mut Value) {
+        match self {
+            Self::Creature(member) => member.quantity.project(branch),
+            Self::Vehicle(_) => {
+                branch["kind"] = json!("introduceVehicle");
+                branch["quantity"] = json!(1);
+            }
+            Self::Creatures(members) => {
+                let mut slots = serde_json::Map::new();
+                for (id, member) in members {
+                    let mut quantity = json!({});
+                    member.quantity.project(&mut quantity);
+                    slots.insert(id.to_owned(), quantity);
+                }
+                branch["kind"] = json!("introduceCreatures");
+                branch["slots"] = Value::Object(slots);
+            }
+        }
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct Opportunity {
     source_pack_key: Uuid,
     scene_id: String,
     branch_id: String,
     definition: DbJson<Branch>,
-    release_id: Uuid,
-    entry_id: String,
-    revision: i32,
-    provider_data: Option<DbJson<Value>>,
-    name: Option<String>,
+    providers: DbJson<Vec<Provider>>,
 }
 
 impl Opportunity {
-    fn recipe(&self) -> Result<(Quantity, Option<Disposition>)> {
-        let (target, quantity, disposition) = match &self.definition.0 {
+    fn provider(&self, slot: Option<&str>, target: &Target) -> Result<&Provider> {
+        self.providers
+            .0
+            .iter()
+            .find(|row| row.slot_id.as_deref() == slot && target.target == row.reference.entry_id)
+            .ok_or_else(Problem::missing)
+    }
+
+    fn recipe(&self) -> Result<(Introduction<'_>, Option<Disposition>)> {
+        let recipe = match &self.definition.0 {
             Branch::IntroduceCreature {
                 stat_block,
                 quantity,
                 quantity_dice,
                 disposition,
-            } => {
-                let quantity = match (quantity, quantity_dice) {
-                    (None, Some(dice)) => {
-                        Quantity::Dice(*dice, dice.bounds().ok_or_else(Problem::missing)?)
-                    }
-                    (None, None) => Quantity::Fixed(1),
-                    (Some(fixed), None) if (1..=100).contains(fixed) => Quantity::Fixed(*fixed),
-                    _ => return Err(Problem::missing()),
-                };
-                (stat_block, quantity, *disposition)
+            } if self.providers.0.len() == 1 => (
+                Introduction::Creature(Member {
+                    provider: self.provider(None, stat_block)?,
+                    quantity: Quantity::declared(*quantity, *quantity_dice)?,
+                }),
+                *disposition,
+            ),
+            Branch::IntroduceCreatures { slots, disposition }
+                if slots.len() == self.providers.0.len()
+                    && (2..=MAX_CREATURES as usize).contains(&slots.len()) =>
+            {
+                let mut members = BTreeMap::new();
+                let mut maximum = 0_usize;
+                for (id, slot) in slots {
+                    let quantity = Quantity::declared(slot.quantity, slot.quantity_dice)?;
+                    maximum = maximum
+                        .checked_add(quantity.maximum())
+                        .filter(|total| *total <= MAX_CREATURES as usize)
+                        .ok_or_else(Problem::missing)?;
+                    members.insert(
+                        id.as_str(),
+                        Member {
+                            provider: self.provider(Some(id), &slot.stat_block)?,
+                            quantity,
+                        },
+                    );
+                }
+                (Introduction::Creatures(members), *disposition)
             }
             Branch::IntroduceVehicle {
                 vehicle,
                 disposition,
-            } => (vehicle, Quantity::Fixed(1), *disposition),
+            } if self.providers.0.len() == 1 => (
+                Introduction::Vehicle(self.provider(None, vehicle)?),
+                *disposition,
+            ),
+            _ => return Err(Problem::missing()),
         };
-        if target.target != self.entry_id {
-            return Err(Problem::missing());
-        }
-        Ok((quantity, disposition))
-    }
-
-    fn is_vehicle(&self) -> bool {
-        matches!(&self.definition.0, Branch::IntroduceVehicle { .. })
-    }
-
-    fn reference(&self) -> Reference {
-        Reference {
-            release_id: self.release_id,
-            entry_id: self.entry_id.clone(),
-            revision: self.revision,
-        }
+        Ok(recipe)
     }
 }
 
@@ -193,11 +332,11 @@ async fn consumed_scenes<'a>(
     let relevant = enc
         .scene_choices
         .iter()
-        .filter(|choice| choice.origin.source.entry_id == source.entry_id);
+        .filter(|choice| choice.origin.scene.source.entry_id == source.entry_id);
     let legacy: Vec<_> = relevant
         .clone()
         .filter(|choice| choice.source_pack_key.is_none())
-        .map(|choice| choice.origin.source.release_id)
+        .map(|choice| choice.origin.scene.source.release_id)
         .collect();
     let legacy: Vec<Uuid> = if legacy.is_empty() {
         Vec::new()
@@ -215,9 +354,9 @@ async fn consumed_scenes<'a>(
         .filter(|choice| {
             choice.source_pack_key == Some(pack_key)
                 || choice.source_pack_key.is_none()
-                    && legacy.contains(&choice.origin.source.release_id)
+                    && legacy.contains(&choice.origin.scene.source.release_id)
         })
-        .map(|choice| choice.origin.scene_id.as_str())
+        .map(|choice| choice.origin.scene.scene_id.as_str())
         .collect())
 }
 
@@ -311,13 +450,10 @@ async fn list_for(
             if consumed.contains(row.scene_id.as_str()) {
                 continue;
             }
-            let (quantity, disposition) = row.recipe()?;
+            let (introduction, disposition) = row.recipe()?;
             let mut branch = json!({"sceneId":row.scene_id,"branchId":row.branch_id,
                                     "disposition":disposition});
-            quantity.project(&mut branch);
-            if row.is_vehicle() {
-                branch["kind"] = json!("introduceVehicle");
-            }
+            introduction.project(&mut branch);
             branches.push(branch);
         }
     }
@@ -339,6 +475,7 @@ pub(super) async fn choose(
         branch_id,
         disposition,
         quantity_total,
+        quantity_totals,
     } = decode(payload)?;
     let command_id = scope.cmd.ok_or_else(Problem::internal)?;
     let opportunity = exact(tx, scope, &source, &scene_id, &branch_id, true).await?;
@@ -350,8 +487,7 @@ pub(super) async fn choose(
             "È già stato scelto il ramo di questa scena.",
         ));
     }
-    let (quantity, declared_disposition) = opportunity.recipe()?;
-    let (quantity, quantity_roll) = quantity.resolve(quantity_total)?;
+    let (introduction, declared_disposition) = opportunity.recipe()?;
     let disposition = match (declared_disposition, disposition) {
         (Some(fixed), Some(selected)) if fixed != selected => {
             return Err(Problem::bad("La disposizione è stabilita dalla scena."));
@@ -360,71 +496,145 @@ pub(super) async fn choose(
             .or(selected)
             .ok_or_else(|| Problem::bad("Indica la disposizione nella scena."))?,
     };
-    let origin = Origin {
+    let scene = SceneKey {
         source,
         scene_id,
         branch_id,
-        provider: opportunity.reference(),
     };
-    let is_vehicle = opportunity.is_vehicle();
-    let name = opportunity.name.ok_or_else(Problem::missing)?;
-    let data = opportunity.provider_data.ok_or_else(Problem::missing)?.0;
-    let mut participant_ids = Vec::new();
-    let mut vehicle_ids = Vec::new();
-    if is_vehicle {
-        vehicle_ids.push(vehicles::introduce(
-            encounter,
-            name,
-            origin.clone(),
-            disposition.kind(),
-            data,
-        )?);
-    } else {
-        let seed = Seed {
-            name,
-            kind: disposition.kind().into(),
-            quantity,
-            max_hp: None,
-            armor_class: None,
-            speed_feet: None,
-            group: None,
-            controller: None,
-            creator_binding: None,
-            shared_turn: false,
-            reference: Some(origin.provider.clone()),
-            visibility: Visibility::default(),
-            notes: String::new(),
-            creature_progression: None,
-        };
-        let before = encounter.participants.len();
-        library::add_creatures_with_provider(
-            tx,
-            scope.campaign,
-            scope.actor,
-            encounter,
-            vec![seed],
-            None,
-            Some(data),
-        )
-        .await?;
-        for participant in &mut encounter.participants[before..] {
-            participant_ids.push(required(participant, "id")?);
-            participant["sceneOrigin"] = json!(origin);
-        }
-    }
-    let choice = Choice {
-        origin,
+    let mut choice = Choice {
+        origin: ChoiceOrigin {
+            scene: scene.clone(),
+            provider: None,
+        },
         source_pack_key: Some(opportunity.source_pack_key),
         account_id: scope.actor.account_id,
         command_id,
         disposition,
-        quantity_roll,
-        participant_ids,
-        vehicle_ids,
+        quantity_roll: None,
+        slots: Vec::new(),
+        participant_ids: Vec::new(),
+        vehicle_ids: Vec::new(),
     };
+    match introduction {
+        Introduction::Creature(member) => {
+            if quantity_totals.is_some() {
+                return Err(Problem::bad("Questo ramo usa una sola quantità."));
+            }
+            let member = member.confirm(quantity_total)?;
+            let origin = Origin {
+                scene,
+                provider: member.provider.clone(),
+                slot_id: None,
+            };
+            choice.origin.provider = Some(origin.provider.clone());
+            choice.participant_ids =
+                add_creatures(tx, scope, encounter, disposition, origin, &member).await?;
+            choice.quantity_roll = member.roll;
+        }
+        Introduction::Vehicle(provider) => {
+            if quantity_total.is_some() || quantity_totals.is_some() {
+                return Err(Problem::bad("La quantità è stabilita dalla scena."));
+            }
+            let origin = Origin {
+                scene,
+                provider: provider.reference.clone(),
+                slot_id: None,
+            };
+            choice.origin.provider = Some(origin.provider.clone());
+            choice.vehicle_ids.push(vehicles::introduce(
+                encounter,
+                provider.name.clone().ok_or_else(Problem::missing)?,
+                origin,
+                disposition.kind(),
+                provider.data.clone().ok_or_else(Problem::missing)?,
+            )?);
+        }
+        Introduction::Creatures(members) => {
+            if quantity_total.is_some() {
+                return Err(Problem::bad("Attesta separatamente i totali dei gruppi."));
+            }
+            let mut quantity_totals = quantity_totals.unwrap_or_default();
+            let mut plan = Vec::new();
+            let mut total = 0_usize;
+            for (id, member) in members {
+                let member = member.confirm(quantity_totals.remove(id))?;
+                total = total
+                    .checked_add(member.quantity)
+                    .ok_or_else(|| Problem::bad("Troppi partecipanti per questo ramo."))?;
+                plan.push((id, member));
+            }
+            if !quantity_totals.is_empty() {
+                return Err(Problem::bad("Totale attestato per un gruppo sconosciuto."));
+            }
+            library::ensure_capacity(encounter, total)?;
+            for (id, member) in plan {
+                let origin = Origin {
+                    scene: scene.clone(),
+                    provider: member.provider.clone(),
+                    slot_id: Some(id.to_owned()),
+                };
+                let participant_ids =
+                    add_creatures(tx, scope, encounter, disposition, origin, &member).await?;
+                choice
+                    .participant_ids
+                    .extend(participant_ids.iter().copied());
+                choice.slots.push(SlotChoice {
+                    id: id.to_owned(),
+                    provider: member.provider.clone(),
+                    participant_ids,
+                    quantity_roll: member.roll,
+                });
+            }
+        }
+    }
     let recorded = json!(choice);
     encounter.scene_choices.push(choice);
     Ok(json!({"sceneChoice":recorded}))
+}
+
+async fn add_creatures(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    encounter: &mut Encounter,
+    disposition: Disposition,
+    origin: Origin,
+    member: &ConfirmedMember<'_>,
+) -> Result<Vec<Uuid>> {
+    let seed = Seed {
+        name: member.name.to_owned(),
+        kind: disposition.kind().into(),
+        quantity: member.quantity,
+        max_hp: None,
+        armor_class: None,
+        speed_feet: None,
+        group: None,
+        controller: None,
+        creator_binding: None,
+        shared_turn: false,
+        reference: Some(origin.provider.clone()),
+        visibility: Visibility::default(),
+        notes: String::new(),
+        creature_progression: None,
+    };
+    let before = encounter.participants.len();
+    library::add_creatures_with_provider(
+        tx,
+        scope.campaign,
+        scope.actor,
+        encounter,
+        vec![seed],
+        None,
+        Some(member.data.clone()),
+    )
+    .await?;
+    let origin = json!(origin);
+    encounter.participants[before..]
+        .iter_mut()
+        .map(|participant| {
+            participant["sceneOrigin"] = origin.clone();
+            required(participant, "id")
+        })
+        .collect()
 }
 
 pub(super) async fn authorize_return(
@@ -460,13 +670,22 @@ async fn authorize_origin(
     let current = exact(
         tx,
         scope,
-        &origin.source,
-        &origin.scene_id,
-        &origin.branch_id,
+        &origin.scene.source,
+        &origin.scene.scene_id,
+        &origin.scene.branch_id,
         false,
     )
     .await?;
-    if current.is_vehicle() != vehicle || current.reference() != origin.provider {
+    let (introduction, _) = current.recipe()?;
+    let provider = match (introduction, vehicle, origin.slot_id.as_deref()) {
+        (Introduction::Vehicle(provider), true, None) => Some(provider),
+        (Introduction::Creature(member), false, None) => Some(member.provider),
+        (Introduction::Creatures(members), false, Some(id)) => {
+            members.get(id).map(|member| member.provider)
+        }
+        _ => None,
+    };
+    if !provider.is_some_and(|provider| provider.reference == origin.provider) {
         return Err(Problem::missing());
     }
     Ok(())

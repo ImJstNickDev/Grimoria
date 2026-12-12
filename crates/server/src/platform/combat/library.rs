@@ -200,6 +200,18 @@ pub(super) async fn add_creatures(
     add_creatures_with_provider(tx, campaign, actor, enc, seeds, None, None).await
 }
 
+pub(super) fn ensure_capacity(enc: &Encounter, quantity: usize) -> Result<()> {
+    if enc
+        .participants
+        .len()
+        .checked_add(quantity)
+        .is_none_or(|total| total > 150)
+    {
+        return Err(Problem::bad("Limite di 150 partecipanti raggiunto."));
+    }
+    Ok(())
+}
+
 pub(super) async fn add_creatures_with_provider(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -221,9 +233,7 @@ pub(super) async fn add_creatures_with_provider(
         if let Some(progression) = &seed.creature_progression {
             super::creature_focus::validate_progression(tx, campaign, progression).await?;
         }
-        if seed.quantity + enc.participants.len() > 150 {
-            return Err(Problem::bad("Limite di 150 partecipanti raggiunto."));
-        }
+        ensure_capacity(enc, seed.quantity)?;
         let mut joined_row = None;
         if let Some(cid) = seed.controller {
             let controller = enc

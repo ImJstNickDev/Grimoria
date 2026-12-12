@@ -71,6 +71,52 @@ fn scene_quantity_dice_require_valid_source_ranges_and_exclude_fixed_quantities(
 }
 
 #[test]
+fn creature_scene_groups_have_stable_slot_edges_and_a_bounded_combined_maximum() {
+    let data = json!({"encounterScenes":{"paper-yard":{"version":1,"branches":{"arrivals":{
+        "kind":"introduceCreatures","slots":{
+            "first-guard":{"statBlock":{"target":"creature.paper-yard.guard"},
+                "quantityDice":{"count":2,"sides":6}},
+            "second-guard":{"statBlock":{"target":"creature.paper-yard.companion"},"quantity":88},
+        },
+    }}}}});
+    let validate =
+        |data: &Value| grimoria_compendium::domain_schema::validate_data("lore", data, "/data");
+    assert!(validate(&data).is_empty());
+    assert_eq!(
+        grimoria_compendium::domain_schema::references(&data),
+        vec![
+            (
+                "/encounterScenes/paper-yard/branches/arrivals/slots/first-guard/statBlock/target"
+                    .into(),
+                "creature.paper-yard.guard".into()
+            ),
+            (
+                "/encounterScenes/paper-yard/branches/arrivals/slots/second-guard/statBlock/target"
+                    .into(),
+                "creature.paper-yard.companion".into()
+            ),
+        ]
+    );
+    let mut overflow = data.clone();
+    overflow["encounterScenes"]["paper-yard"]["branches"]["arrivals"]["slots"]["second-guard"]["quantity"] =
+        json!(89);
+    assert!(
+        validate(&overflow)
+            .iter()
+            .any(|e| e.path.ends_with("/arrivals/slots"))
+    );
+    let mut bad_group = data;
+    let slots = bad_group["encounterScenes"]["paper-yard"]["branches"]["arrivals"]["slots"]
+        .as_object_mut()
+        .unwrap();
+    let member = slots.remove("second-guard").unwrap();
+    assert!(!validate(&bad_group).is_empty());
+    bad_group["encounterScenes"]["paper-yard"]["branches"]["arrivals"]["slots"]["Unstable/slot"] =
+        member;
+    assert!(!validate(&bad_group).is_empty());
+}
+
+#[test]
 fn a_vehicle_scene_import_requires_the_exact_vehicle_and_weapon_damage_type() {
     let data = fixture(VEHICLE);
     let pack = parse_pack(&data).expect("importable vehicle and custodian");

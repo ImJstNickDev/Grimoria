@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
+pub const MAX_CREATURES: i32 = 100;
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuantityDice {
@@ -24,6 +26,6 @@ impl QuantityDice {
         let max = count
             .checked_mul(i32::from(self.sides))?
             .checked_add(bonus)?;
-        (min >= 1 && max <= 100).then_some(min..=max)
+        (min >= 1 && max <= MAX_CREATURES).then_some(min..=max)
     }
 }

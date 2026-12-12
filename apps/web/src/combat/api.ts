@@ -27,11 +27,14 @@ export function readEncounter(campaignId: string, encounterId: string, signal: A
 export type CombatSceneSource = {releaseId: string; entryId: string; revision: number};
 export type CombatSceneContext = {source: CombatSceneSource; sourceName: string; encounterId: string};
 export type SceneDisposition = 'enemy' | 'ally' | 'neutral';
+type SceneQuantity =
+  | {quantity: number; quantityDice?: never; quantityRange?: never}
+  | {quantity?: never; quantityDice: {count: number; sides: number; bonus: number}; quantityRange: {min: number; max: number}};
 type SceneBranch = {
   sceneId: string; branchId: string; disposition: SceneDisposition | null;
 } & (
-  | {quantity: number; quantityDice?: never; quantityRange?: never}
-  | {quantity?: never; quantityDice: {count: number; sides: number; bonus: number}; quantityRange: {min: number; max: number}}
+  | (SceneQuantity & {kind?: 'introduceVehicle'})
+  | {kind: 'introduceCreatures'; slots: Record<string,SceneQuantity>; quantity?: never; quantityDice?: never; quantityRange?: never}
 );
 export type SceneBranchesView = {
   source: CombatSceneSource; encounterId: string; revision: number; branches: SceneBranch[];
