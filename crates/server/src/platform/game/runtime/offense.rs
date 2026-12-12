@@ -441,11 +441,12 @@ pub(super) async fn candidates(
         .filter(|i| i["quantity"].as_u64().unwrap_or(0) > 0)
         .filter_map(|i| reference(&i["reference"]))
         .collect();
-    let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(report)
-        .chain(super::rest_rules::rest_choice::temporary_training(
-            state, report, references,
-        ))
-        .collect();
+    let trained: BTreeSet<_> =
+        super::rest_rules::rest_choice::permanent_training(state, report, references)
+            .chain(super::rest_rules::rest_choice::temporary_training(
+                state, report, references,
+            ))
+            .collect();
     let categories: BTreeSet<_> = pins
         .iter()
         .filter(|p| p.kind == "proficiency" && trained.contains(&key(p)))
@@ -877,13 +878,14 @@ pub(super) async fn inventory_weapon_context(
         );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
-    let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(&sheet.report)
-        .chain(super::rest_rules::rest_choice::temporary_training(
-            &sheet.state,
-            &sheet.report,
-            &pins,
-        ))
-        .collect();
+    let trained: BTreeSet<_> =
+        super::rest_rules::rest_choice::permanent_training(&sheet.state, &sheet.report, &pins)
+            .chain(super::rest_rules::rest_choice::temporary_training(
+                &sheet.state,
+                &sheet.report,
+                &pins,
+            ))
+            .collect();
     let categories: Vec<_> = pins
         .iter()
         .filter(|pin| {

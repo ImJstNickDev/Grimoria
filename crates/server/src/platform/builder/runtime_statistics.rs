@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use grimoria_compendium::{
     builder::{
-        AppliedGrant, Benefit, DerivedValue, EntryRef, Proficiency, RuntimeSources,
-        RuntimeStatistics, derive_runtime_statistics, qualified_defenses,
+        AppliedGrant, Benefit, DerivedValue, EntryRef, RuntimeSources, RuntimeStatistics,
+        derive_runtime_statistics, qualified_defenses,
     },
     hit_points::Defense,
 };
@@ -51,14 +51,9 @@ pub(in crate::platform) fn project(
     references: &[SheetReference],
 ) -> RuntimeStatistics {
     let report = evaluation.unwrap_or(&Value::Null);
-    let grants = grants(report.get("grants"));
-    let proficiencies: Vec<Proficiency> = report
-        .pointer("/stats/proficiencies")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|value| decode(Some(value)))
-        .collect();
+    let mut grants = grants(report.get("grants"));
+    let proficiencies = crate::platform::game::effective_training(state, report, references);
+    crate::platform::game::apply_training_grants(state, report, references, &mut grants);
     let mut snapshot: BTreeMap<String, DerivedValue> = report
         .pointer("/stats/values")
         .and_then(Value::as_object)

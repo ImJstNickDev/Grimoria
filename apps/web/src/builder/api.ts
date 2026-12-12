@@ -157,6 +157,7 @@ export type Sheet = {
   id: string; accountId: string; name: string; status: Character['status']; mode: DraftMode;
   revision: number; build: BuildInput; state: SheetState; evaluation?: Evaluation | null; references: SheetReference[];
   runtimeStatistics?: RuntimeStatistics;
+  effectiveProficiencies?: DerivedProficiency[];
   history: {revision: number; actorId: string; action: string; details: Record<string, unknown>; createdAt: string}[];
   lifecycle?: SheetLifecycle;
   spellcasting?: SheetSpellcasting[];

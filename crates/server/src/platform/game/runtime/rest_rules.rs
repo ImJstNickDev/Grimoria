@@ -110,6 +110,9 @@ pub(super) enum Choice {
     RestChoice {
         plan: rest_choice::Plan,
     },
+    ReplaceRestProficiency {
+        plan: rest_choice::proficiency::Plan,
+    },
 }
 
 impl Choice {
@@ -166,6 +169,7 @@ impl Choice {
                 !classes.is_empty()
             }
             Self::RestChoice { plan } => visible(&plan.source) && visible(&plan.feature),
+            Self::ReplaceRestProficiency { plan } => visible(&plan.source),
             Self::RecoverSpellSlots { plan } => visible(&plan.source),
             Self::AcknowledgePreparation { sources } => {
                 sources.retain(|source| visible(&source.reference));
@@ -241,6 +245,9 @@ pub(super) enum Resolution {
         confirmed: bool,
         option: Option<String>,
         proficiencies: Vec<EntryRef>,
+    },
+    ReplaceRestProficiency {
+        selected: EntryRef,
     },
 }
 

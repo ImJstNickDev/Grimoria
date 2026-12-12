@@ -56,6 +56,8 @@ pub(super) struct Sheet {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_archive_for_catalog_review: bool,
     pub runtime_statistics: RuntimeStatistics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effective_proficiencies: Option<Value>,
     spellcasting: Vec<Spellcasting>,
     pub references: Vec<SheetReference>,
     history: Vec<History>,
@@ -75,6 +77,8 @@ pub(in crate::platform) struct SheetReference {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proficiency_category: Option<String>,
+    #[serde(skip)]
+    pub equipment_data: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_level: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -291,6 +295,18 @@ pub(super) async fn sheet(
         *applied = serialize(armor.value)?;
     }
     projection.redact_runtime_statistics(&mut runtime_statistics);
+    let effective_proficiencies =
+        if !mechanics_suspended && state.get("restProficiencyChoices").is_some() {
+            evaluation.as_ref().map(|report| {
+                let mut projected = serde_json::json!({"stats":{"proficiencies":
+                    crate::platform::game::effective_training(&state, report, &references)
+                }});
+                projection.redact_report(&mut projected);
+                std::mem::take(&mut projected["stats"]["proficiencies"])
+            })
+        } else {
+            None
+        };
     // Price and currency dependencies are projected on the quote itself.
     let mechanics = evaluation
         .as_ref()
@@ -357,6 +373,7 @@ pub(super) async fn sheet(
                 .iter()
                 .any(|row| row.character_id == Some(character)),
         runtime_statistics,
+        effective_proficiencies,
         spellcasting,
         references,
         history,
@@ -543,13 +560,21 @@ pub(in crate::platform) async fn sheet_references(
     is_dm: bool,
     character: Uuid,
 ) -> Result<Vec<SheetReference>> {
-    Ok(sqlx::query_as(include_str!("sheet_references.sql"))
+    let mut references: Vec<SheetReference> = sqlx::query_as(include_str!("sheet_references.sql"))
         .bind(campaign)
         .bind(account)
         .bind(is_dm)
         .bind(character)
         .fetch_all(&mut **tx)
-        .await?)
+        .await?;
+    for row in &mut references {
+        if row.equipment_data.as_ref().is_some_and(|data| {
+            grimoria_compendium::builder::is_skill_or_tool_proficiency(&row.kind, data)
+        }) {
+            row.proficiency_category = Some("tool".to_owned());
+        }
+    }
+    Ok(references)
 }
 
 pub(super) async fn project_state(

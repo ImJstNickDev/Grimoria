@@ -23,7 +23,7 @@
   }
 </script>
 <section class="choice" aria-labelledby={uid}>
-  <h4 id={uid}>{choice.kind === 'restChoice' || choice.kind === 'recoverSpellSlots' ? choice.plan.name : choiceName[choice.kind]}</h4>
+  <h4 id={uid}>{choice.kind === 'restChoice' || choice.kind === 'replaceRestProficiency' || choice.kind === 'recoverSpellSlots' ? choice.plan.name : choiceName[choice.kind]}</h4>
   {#if choice.kind === 'spendHitDice'}
     <p>Inserisci le facce dei dadi tirati al tavolo. La cura include il modificatore di Costituzione ({choice.constitutionModifier >= 0 ? '+' : ''}{choice.constitutionModifier}).</p>
     {#each choice.dice as die (die.resourceId)}
@@ -155,6 +155,25 @@
       {/if}
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Ho completato la Trance</label>
     {/if}
+  {:else if choice.kind === 'replaceRestProficiency'}
+    <p>Competenza attuale · <strong>{choice.plan.current.name}</strong></p>
+    {#if canResolve && choice.plan.candidates.length}
+      <label>Scegli una nuova competenza
+        <select bind:value={fields.replacement} disabled={busy}>
+          <option value="">Seleziona un’abilità o uno strumento</option>
+          {#each (['skill', 'tool'] as const) as category (category)}
+            {@const options = choice.plan.candidates.filter(row => row.category === category)}
+            {#if options.length}
+              <optgroup label={category === 'skill' ? 'Abilità' : 'Strumenti'}>
+                {#each options as option (referenceKey(option.reference))}
+                  <option value={referenceKey(option.reference)}>{option.name}</option>
+                {/each}
+              </optgroup>
+            {/if}
+          {/each}
+        </select>
+      </label>
+    {/if}
   {:else if choice.kind === 'prepareSpells'}
     <PrepareSpells classes={choice.classes} {canResolve} {busy} onResolve={submit} />
   {:else if choice.kind === 'acknowledgePreparation'}
@@ -169,10 +188,13 @@
         <button type="button" class="campaign-primary" disabled={busy || !resolution || (choice.kind === 'grantResourceful' && inspirationFull !== false)} onclick={() => resolution && submit?.(resolution)}>
           {choice.kind === 'acknowledgePreparation' ? 'Preparazione verificata'
             : choice.kind === 'meditateForKi' ? 'Ho meditato almeno 30 minuti'
-            : choice.kind === 'grantResourceful' ? 'Registra la concessione' : 'Conferma scelta'}
+            : choice.kind === 'grantResourceful' ? 'Registra la concessione'
+            : choice.kind === 'replaceRestProficiency' ? 'Sostituisci competenza' : 'Conferma scelta'}
         </button>
       {/if}
-      {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>Salta</button>{/if}
+      {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>
+        {choice.kind === 'replaceRestProficiency' ? 'Mantieni competenza' : 'Salta'}
+      </button>{/if}
       {#if !canResolve && !canSkip}<p class="campaign-muted">In attesa della scelta del giocatore.</p>{/if}
     </div>
   {/if}

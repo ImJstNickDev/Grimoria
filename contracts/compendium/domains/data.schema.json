@@ -3006,6 +3006,7 @@
         "transformation": {"$ref": "#/$defs/transformation"},
         "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
         "restSong": {"$ref":"#/$defs/restSong"},
+        "restProficiencyChoice": {"$ref": "#/$defs/restProficiencyChoice"},
         "d20Substitution": {"$ref":"#/$defs/d20Substitution"},
         "slotRecovery": {
           "$ref": "#/$defs/slotRecovery"
@@ -3144,6 +3145,9 @@
         "restChoice": {
           "$ref": "#/$defs/restChoice"
         },
+        "restProficiencyChoice": {
+          "$ref": "#/$defs/restProficiencyChoice"
+        },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
         },
@@ -3165,6 +3169,16 @@
           "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
+      "additionalProperties": false
+    },
+    "restProficiencyChoice": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "trigger": {"const": "longRestCompleted"},
+        "choiceGroup": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,95}$"}
+      },
+      "required": ["version", "trigger", "choiceGroup"],
       "additionalProperties": false
     },
     "restChoice": {

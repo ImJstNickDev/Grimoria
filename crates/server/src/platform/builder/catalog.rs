@@ -224,6 +224,31 @@ pub(super) async fn with_pins(
 enum Selection<'a> {
     Guided(Option<Uuid>),
     Exact(&'a [EntryRef]),
+    SkillOrTool(Uuid),
+}
+
+pub(in crate::platform) async fn proficiency_catalog(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+) -> Result<Vec<(Uuid, CatalogEntry)>> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SkillOrTool(character),
+        false,
+    )
+    .await?;
+    Ok(catalogue
+        .active
+        .into_values()
+        .chain(catalogue.pinned.into_values())
+        .filter(|row| matches!(row.engine.kind.as_str(), "skill" | "equipment"))
+        .map(|row| (row.release_id, row.engine))
+        .collect())
 }
 
 async fn resolve(
@@ -237,6 +262,9 @@ async fn resolve(
     let (character, kinds, references) = match selection {
         Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
         Selection::Exact(references) => (None, &[][..], references),
+        Selection::SkillOrTool(character) => {
+            (Some(character), &["skill", "equipment"][..], &[][..])
+        }
     };
     let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))

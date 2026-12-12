@@ -1,6 +1,7 @@
 SELECT e.pack_id, e.version AS pack_version, e.entry_id, e.release_id, e.revision,
        t.summary->>'name' AS name, e.source_name, e.kind,
        CASE WHEN e.kind='proficiency' THEN e.entry #>> '{data,category}' END AS proficiency_category,
+       CASE WHEN e.kind='equipment' THEN e.entry->'data' END AS equipment_data,
        CASE WHEN e.kind='spell' AND jsonb_typeof(e.entry #> '{data,level}')='number'
             THEN (e.entry #>> '{data,level}')::numeric::int END AS spell_level,
        CASE WHEN e.kind IN ('class','subclass') THEN e.entry #>> '{data,spellcasting,ability}' END AS casting_ability,

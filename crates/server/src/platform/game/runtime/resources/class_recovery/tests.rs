@@ -21,6 +21,7 @@ fn reference(pack: &str, entry: &str, revision: i32) -> SheetReference {
         source_name: String::new(),
         kind: entry.split('.').next().unwrap().into(),
         proficiency_category: None,
+        equipment_data: None,
         spell_level: None,
         casting_ability: None,
         casting_pact: false,

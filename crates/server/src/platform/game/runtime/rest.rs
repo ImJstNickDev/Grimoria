@@ -445,7 +445,11 @@ async fn declare(
             {
                 return Err(pending_requirement());
             }
-            let expired = previous.expire(input.kind, candidate.owner_joined_at);
+            let expired = previous.expire(
+                input.kind,
+                input.requirements_confirmed,
+                candidate.owner_joined_at,
+            );
             if !expired.is_empty() {
                 previous.save(&mut tx, campaign, sheet.character_id).await?;
                 expired_choices.extend(expired);
@@ -503,6 +507,11 @@ async fn declare(
             &mut outcome,
         )
         .await?;
+        if !input.requirements_confirmed {
+            outcome
+                .pending
+                .retain(|choice| !matches!(choice, Choice::ReplaceRestProficiency { .. }));
+        }
         if !outcome
             .pending
             .iter()
@@ -949,7 +958,9 @@ async fn character_view(
                 }
                 _ => true,
             };
-            let visible = acquired
+            let visible = (row.requirements_confirmed
+                || !matches!(choice, Choice::ReplaceRestProficiency { .. }))
+                && acquired
                 && choice.retain_resources(&visibility.resources)
                 && choice.retain_visible(&references)
                 && slot_recovery::refresh(&mut choice, &slot_plans)
@@ -1082,6 +1093,7 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         Choice::AcknowledgePreparation { .. }
         | Choice::PrepareSpells { .. }
         | Choice::GrantResourceful { .. }
+        | Choice::ReplaceRestProficiency { .. }
         | Choice::RestChoice { .. } => true,
     }
 }
@@ -1171,6 +1183,14 @@ async fn resolve(
     }
 
     let kind = read_kind(&row.kind)?;
+    if !skipped
+        && matches!(choice, Choice::ReplaceRestProficiency { .. })
+        && !row.requirements_confirmed
+    {
+        return Err(Problem::conflict(
+            "Conferma il completamento del riposo lungo prima di sostituire la competenza.",
+        ));
+    }
     let mut private = read_private(&mut tx, character).await?;
     if !skipped
         && let Choice::RecordD20Substitution { count, source, .. } = &choice
@@ -1204,6 +1224,7 @@ async fn resolve(
         (_, Resolution::RestChoice { proficiencies, .. }) => json!({
             "kind": "restChoice", "proficiencyCount": proficiencies.len(),
         }),
+        (_, Resolution::ReplaceRestProficiency { .. }) => json!({"kind":"replaceRestProficiency"}),
         (
             Choice::RecordD20Substitution { source, .. },
             Resolution::RecordD20Substitution { results },

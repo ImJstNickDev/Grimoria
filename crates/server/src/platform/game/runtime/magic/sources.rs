@@ -408,13 +408,14 @@ pub(super) async fn options(
         .map_err(|_| Problem::conflict("Il profilo dei danni acquisito non è valido."))?;
     let exceptions = components::acquired(tx, &pins, &sheet.report).await?;
     let form = casting_form(&sheet.state)?;
-    let trained: BTreeSet<_> = rest_rules::rest_choice::permanent_training(&sheet.report)
-        .chain(rest_rules::rest_choice::temporary_training(
-            &sheet.state,
-            &sheet.report,
-            &pins,
-        ))
-        .collect();
+    let trained: BTreeSet<_> =
+        rest_rules::rest_choice::permanent_training(&sheet.state, &sheet.report, &pins)
+            .chain(rest_rules::rest_choice::temporary_training(
+                &sheet.state,
+                &sheet.report,
+                &pins,
+            ))
+            .collect();
     let mut rows = Vec::new();
     for row in policies {
         let src = sources

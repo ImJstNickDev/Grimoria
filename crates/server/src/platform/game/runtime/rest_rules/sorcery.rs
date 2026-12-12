@@ -83,6 +83,7 @@ mod tests {
             source_name: String::new(),
             kind: String::new(),
             proficiency_category: None,
+            equipment_data: None,
             spell_level: None,
             casting_ability: None,
             casting_pact: false,

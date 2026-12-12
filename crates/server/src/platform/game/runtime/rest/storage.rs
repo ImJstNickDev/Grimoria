@@ -170,7 +170,12 @@ impl Progress {
             .any(|entry| entry.choice.blocks_next_rest())
     }
 
-    pub(super) fn expire(&mut self, next: RestKind, enrollment: OffsetDateTime) -> Vec<Uuid> {
+    pub(super) fn expire(
+        &mut self,
+        next: RestKind,
+        requirements_confirmed: bool,
+        enrollment: OffsetDateTime,
+    ) -> Vec<Uuid> {
         let mut expired = Vec::new();
         self.pending_choices.retain(|entry| {
             let superseded = match entry.choice {
@@ -178,6 +183,9 @@ impl Progress {
                 | Choice::RecordD20Substitution { .. }
                 | Choice::GrantResourceful { .. }
                 | Choice::RestChoice { .. } => next == RestKind::Long,
+                Choice::ReplaceRestProficiency { .. } => {
+                    next == RestKind::Long && requirements_confirmed
+                }
                 Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => {
                     next == RestKind::Long || self.kind == "short"
                 }

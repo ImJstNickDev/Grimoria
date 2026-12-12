@@ -39,6 +39,7 @@ export type PreparationChange = {class:EntryRef; prepared:EntryRef[]};
 export type RestChoiceIcon = 'leaf' | 'snowflake' | 'sprout' | 'sun';
 export type RestChoiceOption = {key: string; reference: EntryRef; name: string; description?: string; icon?: RestChoiceIcon};
 export type RestProficiency = {reference: EntryRef; name: string};
+type ReplaceableProficiency = RestProficiency & {category: 'skill' | 'tool'};
 export type RestChoicePlan = {
   source: EntryRef; feature: EntryRef; name: string; current: string | null; minimumLevel: number;
   options: RestChoiceOption[]; proficiencyCount: number; candidates: RestProficiency[];
@@ -60,10 +61,15 @@ export type Choice =
   | {kind: 'recordPortent'; count: number; source: EntryRef}
   | {kind: 'recordD20Substitution'; count: number; source: EntryRef; name: string}
   | {kind: 'restChoice'; plan: RestChoicePlan}
+  | {kind: 'replaceRestProficiency'; plan: {
+    source: EntryRef; group: string; name: string;
+    current: ReplaceableProficiency; candidates: ReplaceableProficiency[];
+  }}
   | {kind: 'prepareSpells'; classes:PreparationClass[]}
   | {kind: 'acknowledgePreparation'; sources: {reference: EntryRef; limit?: number}[]};
 export type Resolution =
   | {kind: 'restChoice'; confirmed: boolean; option: string | null; proficiencies: EntryRef[]}
+  | {kind: 'replaceRestProficiency'; selected: EntryRef}
   | {kind: 'prepareSpells'; changes:PreparationChange[]}
   | {kind: 'skip' | 'acknowledgePreparation' | 'meditateForKi' | 'grantResourceful'}
   | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
@@ -85,6 +91,7 @@ export const choiceName: Record<Choice['kind'], string> = {
   recordPortent: 'Portento',
   recordD20Substitution: 'Registrare i d20',
   restChoice: 'Scelta di riposo',
+  replaceRestProficiency: 'Sostituire una competenza',
   prepareSpells: 'Preparare gli incantesimi',
   acknowledgePreparation: 'Preparazione degli incantesimi',
 };
@@ -195,6 +202,10 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
       const proficiencies = selected.flatMap(key => references.get(key) ?? []);
       if (proficiencies.length !== selected.length || new Set(selected).size !== selected.length) return null;
       return {kind: choice.kind, confirmed, option, proficiencies};
+    }
+    case 'replaceRestProficiency': {
+      const selected = choice.plan.candidates.find(row => referenceKey(row.reference) === fields.replacement);
+      return selected ? {kind: choice.kind, selected: selected.reference} : null;
     }
     case 'prepareSpells': return null;
     case 'grantResourceful':
