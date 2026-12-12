@@ -526,10 +526,12 @@ fn validate_choice_changes(
         }
         if choice.options.iter().any(|option| {
             selected.contains(&option.id)
-                && option
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| catalog.find_active(entry).is_none())
+                && option.entry.as_ref().is_some_and(|entry| {
+                    catalog.find_active(entry).is_none()
+                        && !(option.authorized_printing
+                            && option.available
+                            && catalog.legacy_printing_overrides.contains(entry))
+                })
         }) {
             return Err(Problem::bad(
                 "Una nuova scelta non è disponibile nel Compendium attivo.",

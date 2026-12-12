@@ -1087,7 +1087,10 @@ impl<'a> Evaluation<'a> {
                     .catalog
                     .target(&source.reference, &entry.target)
                     .filter(|row| row.kind == "resource");
-                match (resource, self.resource_requirement(source, min_level, class.as_ref())) {
+                match (
+                    resource,
+                    self.resource_requirement(source, min_level, class.as_ref()),
+                ) {
                     (Some(resource), Some((min_level, class))) => {
                         let grant = PendingResource {
                             source,
@@ -1898,6 +1901,7 @@ impl<'a> Evaluation<'a> {
         let issues = self.option_issues(source, option, path, accepted);
         ChoiceOptionView {
             id: option.id.clone(),
+            authorized_printing: option.authorized_printing,
             entry: entry.map(|row| row.reference.clone()),
             thumbnail_url: None,
             spell_level: entry.and_then(dynamic_choices::spell_level),

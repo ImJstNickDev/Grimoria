@@ -446,6 +446,8 @@ pub struct ChoiceView {
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceOptionView {
     pub id: String,
+    #[serde(skip)]
+    pub authorized_printing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
