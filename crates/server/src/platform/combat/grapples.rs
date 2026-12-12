@@ -248,7 +248,10 @@ pub(super) async fn view(
             let mut row = json!({"id":link.effect_id,"holderId":link.holder_id,"holderName":holder["name"],
                 "canEscape":can_escape});
             match (&link.classic_source, link.escape_dc) {
-                (Some(_), None) => row["contest"] = json!(true),
+                (Some(origin), None) => {
+                    row["contest"] = json!(true);
+                    row["escapeSource"] = json!(origin.escape);
+                }
                 (None, Some(dc)) => row["escapeDc"] = json!(dc),
                 _ => return Err(Problem::internal()),
             }

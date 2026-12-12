@@ -1,6 +1,6 @@
 <script lang="ts">
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { ClassicGrapple, CombatParticipant } from './model';
+  import type { ClassicGrapple, ClassicGrappleLink, ClassicGrappleSource, CombatParticipant } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { participant, participants, session }: {
@@ -8,15 +8,15 @@
   } = $props();
 
   type Check = NonNullable<ClassicGrapple['attempt']>['target'];
-  const sources = $derived(session.view?.active?.classicGrappleSources);
-  const links = $derived((participant.grapples ?? []).filter(link => link.contest));
-  const eligible = $derived(participant.classicGrapple?.eligibleEffects ?? []);
+  const profiles = $derived(session.view?.active?.classicGrappleSources ?? []);
+  const links = $derived((participant.grapples ?? []).filter((link): link is ClassicGrappleLink => link.contest === true));
+  const eligible = $derived(participant.classicGrapple?.eligible ?? []);
   const attempt = $derived(participant.classicGrapple?.attempt);
   const holders = $derived(participants.filter(row => row.id !== participant.id && row.rowId && !row.dead));
   const action = $derived(participant.economy?.pools.some(pool => pool.id === 'action' && pool.available));
   const busy = $derived(session.busy || session.uncertain);
 
-  let effectId = $state('');
+  let binding = $state('');
   let holderId = $state('');
   let confirm = $state(false);
   let check = $state<'athletics' | 'acrobatics'>('athletics');
@@ -32,24 +32,36 @@
       : undefined;
   }
 
+  function same(a: ClassicGrappleSource, b: ClassicGrappleSource) {
+    return a.entryId === b.entryId && a.releaseId === b.releaseId && a.revision === b.revision;
+  }
+
+  function optionId(effect: typeof eligible[number]) {
+    return `${effect.effectId}/${effect.escape.releaseId}/${effect.escape.entryId}/${effect.escape.revision}`;
+  }
+
   async function bind(event: SubmitEvent) {
     event.preventDefault();
-    if (!sources || !eligible.includes(effectId) || !holders.some(row => row.id === holderId) || !confirm) return;
+    const effect = eligible.find(row => optionId(row) === binding);
+    const profile = effect && profiles.find(row => same(row.escape, effect.escape));
+    if (!effect || !profile || !holders.some(row => row.id === holderId) || !confirm) return;
     if (await session.command('bindClassicGrapple', {
-      participantId: participant.id, effectId, holderId, source: sources.grapple, confirm,
+      participantId: participant.id, effectId: effect.effectId, holderId,
+      source: profile.grapple, escapeSource: profile.escape, confirm,
     }, session.view?.active?.revision)) {
       confirm = false;
-      effectId = '';
+      binding = '';
       holderId = '';
     }
   }
 
-  async function begin(link: string) {
-    if (!sources || !links.some(row => row.id === link && row.canEscape) || !action || attempt) return;
+  async function begin(id: string) {
+    const link = links.find(row => row.id === id && row.canEscape);
+    if (!link || !action || attempt || !profiles.some(row => same(row.escape, link.escapeSource))) return;
     targetTotal = undefined;
     holderTotal = undefined;
     await session.command('beginClassicGrappleEscape', {
-      participantId: participant.id, effectId: link, source: sources.escape, check,
+      participantId: participant.id, effectId: link.id, source: link.escapeSource, check,
     }, session.view?.active?.revision);
   }
 
@@ -75,10 +87,12 @@
     {#if eligible.length && holders.length}
       <form class="cb-form" onsubmit={bind}>
         <label class="shell-field">Effetto Afferrato
-          <select bind:value={effectId} required>
+          <select bind:value={binding} required>
             <option value="">Scegli un effetto</option>
-            {#each eligible as id, index (id)}
-              <option value={id}>Afferrato {index + 1}</option>
+            {#each eligible as effect (optionId(effect))}
+              {@const name = participant.effects?.find(row => row.id === effect.effectId)?.name}
+              {@const profile = profiles.find(row => same(row.escape, effect.escape))}
+              <option value={optionId(effect)}>{name ?? 'Afferrato'} · {profile?.name}</option>
             {/each}
           </select>
         </label>
@@ -91,7 +105,7 @@
           </select>
         </label>
         <label><input type="checkbox" bind:checked={confirm} required /> Confermo la presa stabilita al tavolo</label>
-        <button class="shell-button" disabled={busy || !effectId || !holderId || !confirm}>Associa presa</button>
+        <button class="shell-button" disabled={busy || !binding || !holderId || !confirm}>Associa presa</button>
       </form>
     {/if}
     {#if links.length}
@@ -106,7 +120,7 @@
       <ul class="cb-list">
         {#each links as link (link.id)}
           <li>Afferrato da {link.holderName}
-            {#if !attempt && action && link.canEscape}
+            {#if !attempt && action && link.canEscape && profiles.some(row => same(row.escape, link.escapeSource))}
               <button type="button" class="shell-button" disabled={busy} onclick={() => begin(link.id)}>Tenta la fuga</button>
             {/if}
           </li>

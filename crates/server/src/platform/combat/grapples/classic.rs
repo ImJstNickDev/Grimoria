@@ -19,79 +19,149 @@ fn condition_reference() -> EntryRef {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Source {
     release_id: Uuid,
     revision: i32,
+    entry_id: String,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ClassicLink {
-    pub(super) grapple: Source,
+    grapple: Source,
+    pub(super) escape: Source,
     condition: EntryRef,
+    condition_release: Uuid,
 }
 
 impl ClassicLink {
     pub(super) fn matches(&self, effects: &game::effects::combat::Effects, effect: Uuid) -> bool {
-        effects.pinned_grappled_condition(effect, self.grapple.release_id, &self.condition)
+        effects.pinned_grappled_condition(effect, self.condition_release, &self.condition)
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::platform::combat) struct Sources {
-    grapple: Source,
-    escape: Source,
+    #[serde(flatten)]
+    origin: ClassicLink,
+    name: String,
+}
+
+fn entry_source(entry_id: String, release_id: Uuid, revision: i32) -> Source {
+    Source {
+        entry_id,
+        release_id,
+        revision,
+    }
 }
 
 pub(in crate::platform::combat) async fn sources(
     tx: &mut Tx<'_>,
     context: &Context<'_>,
-) -> Result<Option<Sources>> {
-    let rows: Vec<(String, Uuid, i32)> = sqlx::query_as(
-        "SELECT v.entry_id,v.release_id,v.revision
+) -> Result<Vec<Sources>> {
+    let rows: Vec<ProfileRow> = sqlx::query_as(include_str!("escape_profiles.sql"))
+        .bind(context.campaign)
+        .bind(context.actor.account_id)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut profiles: Vec<_> = rows.into_iter().map(ProfileRow::profile).collect();
+    if let Some(legacy) = legacy_profile(tx, context).await?
+        && !profiles
+            .iter()
+            .any(|row| row.origin.escape == legacy.origin.escape)
+    {
+        profiles.push(legacy);
+    }
+    Ok(profiles)
+}
+
+#[derive(sqlx::FromRow)]
+struct ProfileRow {
+    escape_id: String,
+    escape_release: Uuid,
+    escape_revision: i32,
+    grapple_id: String,
+    grapple_release: Uuid,
+    grapple_revision: i32,
+    condition_id: String,
+    condition_release: Uuid,
+    condition_pack: String,
+    condition_version: String,
+    condition_revision: i32,
+    name: String,
+}
+
+impl ProfileRow {
+    fn profile(self) -> Sources {
+        Sources {
+            name: self.name,
+            origin: ClassicLink {
+                grapple: entry_source(self.grapple_id, self.grapple_release, self.grapple_revision),
+                escape: entry_source(self.escape_id, self.escape_release, self.escape_revision),
+                condition_release: self.condition_release,
+                condition: EntryRef {
+                    pack_id: self.condition_pack,
+                    pack_version: self.condition_version,
+                    entry_id: self.condition_id,
+                    revision: self.condition_revision,
+                },
+            },
+        }
+    }
+}
+
+async fn legacy_profile(tx: &mut Tx<'_>, context: &Context<'_>) -> Result<Option<Sources>> {
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT v.entry_id,v.release_id
          FROM grimoria.catalog_visible_entries($1,$2,true) v
          WHERE v.pack_id=$3 AND v.version=$4 AND v.revision=$5 AND v.edition='2014' AND v.family='phb'
            AND ((v.entry_id IN ($6,$7) AND v.kind='action' AND v.entry->'data'->>'economy'='action')
                 OR (v.entry_id=$8 AND v.kind='condition'))
          ORDER BY v.entry_id",
     )
-    .bind(context.campaign)
-    .bind(context.actor.account_id)
-    .bind(PACK)
-    .bind(VERSION)
-    .bind(REVISION)
-    .bind(ESCAPE)
-    .bind(GRAPPLE)
-    .bind(CONDITION)
+    .bind(context.campaign).bind(context.actor.account_id).bind(PACK).bind(VERSION)
+    .bind(REVISION).bind(ESCAPE).bind(GRAPPLE).bind(CONDITION)
     .fetch_all(&mut **tx)
     .await?;
     match rows.as_slice() {
         [
-            (escape_id, escape_release, escape_rev),
-            (grapple_id, grapple_release, grapple_rev),
-            (condition_id, condition_release, _),
-        ] if escape_id == ESCAPE
-            && grapple_id == GRAPPLE
-            && condition_id == CONDITION
-            && escape_release == grapple_release
-            && grapple_release == condition_release =>
+            (escape, release),
+            (grapple, grapple_release),
+            (condition, condition_release),
+        ] if escape == ESCAPE
+            && grapple == GRAPPLE
+            && condition == CONDITION
+            && release == grapple_release
+            && release == condition_release =>
         {
             Ok(Some(Sources {
-                grapple: Source {
-                    release_id: *grapple_release,
-                    revision: *grapple_rev,
-                },
-                escape: Source {
-                    release_id: *escape_release,
-                    revision: *escape_rev,
+                name: "Fuga dalla presa (2014)".to_owned(),
+                origin: ClassicLink {
+                    grapple: entry_source(grapple.clone(), *release, REVISION),
+                    escape: entry_source(escape.clone(), *release, REVISION),
+                    condition: condition_reference(),
+                    condition_release: *release,
                 },
             }))
         }
         _ => Ok(None),
     }
+}
+
+async fn resolved_source(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    escape: &Source,
+) -> Result<ClassicLink> {
+    sources(tx, context)
+        .await?
+        .into_iter()
+        .map(|row| row.origin)
+        .find(|row| row.escape == *escape)
+        .ok_or_else(Problem::missing)
 }
 
 #[derive(Deserialize)]
@@ -101,6 +171,7 @@ struct Bind {
     holder_id: Uuid,
     effect_id: Uuid,
     source: Source,
+    escape_source: Source,
     confirm: bool,
 }
 
@@ -138,7 +209,7 @@ struct Requested {
     roll: Uuid,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Attempt {
     id: Uuid,
@@ -201,7 +272,7 @@ async fn live_link(
     stored: &Stored,
     participant: Uuid,
     effect: Uuid,
-    source: Source,
+    source: &ClassicLink,
 ) -> Result<Link> {
     let target = stored.enc.participant(participant)?;
     let link = links(target)?
@@ -209,10 +280,7 @@ async fn live_link(
         .find(|link| {
             link.effect_id == effect
                 && link.encounter_id == context.encounter
-                && link
-                    .classic_source
-                    .as_ref()
-                    .is_some_and(|origin| origin.grapple == source)
+                && link.classic_source.as_ref() == Some(source)
                 && link.escape_dc.is_none()
         })
         .ok_or_else(Problem::missing)?;
@@ -239,8 +307,8 @@ pub(in crate::platform::combat) async fn bind(
     let input: Bind = decode(value)?;
     let context = stored.context(scope);
     options::require_module_tx(tx, scope.campaign, "compendium").await?;
-    let sources = sources(tx, &context).await?.ok_or_else(Problem::missing)?;
-    if input.source != sources.grapple
+    let origin = resolved_source(tx, &context, &input.escape_source).await?;
+    if input.source != origin.grapple
         || input.participant_id == input.holder_id
         || !input.confirm
         || !stored.enc.active_visit()
@@ -251,10 +319,6 @@ pub(in crate::platform::combat) async fn bind(
     let target = stored.enc.participant(input.participant_id)?;
     let holder = stored.enc.participant(input.holder_id)?;
     let mut list = links(target)?;
-    let origin = ClassicLink {
-        grapple: sources.grapple,
-        condition: condition_reference(),
-    };
     if target["dead"] == true
         || target["rowId"].is_null()
         || !suppression::present(target)
@@ -277,7 +341,7 @@ pub(in crate::platform::combat) async fn bind(
     });
     store(target_mut(stored, input.participant_id)?, list)?;
     Ok(
-        json!({"effectId":input.effect_id,"holderId":input.holder_id,"source":sources.grapple,"_dmDetails":true}),
+        json!({"effectId":input.effect_id,"holderId":input.holder_id,"source":input.source,"_dmDetails":true}),
     )
 }
 
@@ -327,18 +391,17 @@ pub(in crate::platform::combat) async fn begin(
     let input: Begin = decode(value)?;
     let context = stored.context(scope);
     options::require_module_tx(tx, scope.campaign, "compendium").await?;
-    let sources = sources(tx, &context).await?.ok_or_else(Problem::missing)?;
+    let origin = resolved_source(tx, &context, &input.source).await?;
     let link = live_link(
         tx,
         &context,
         stored,
         input.participant_id,
         input.effect_id,
-        sources.grapple,
+        &origin,
     )
     .await?;
-    if input.source != sources.escape
-        || !current_turn(stored, input.participant_id)
+    if !current_turn(stored, input.participant_id)
         || attempt(stored.enc.participant(input.participant_id)?)?.is_some()
     {
         return Err(stale());
@@ -448,11 +511,10 @@ pub(in crate::platform::combat) async fn resolve(
     let input: Resolve = decode(value)?;
     let context = stored.context(scope);
     options::require_module_tx(tx, scope.campaign, "compendium").await?;
-    let sources = sources(tx, &context).await?.ok_or_else(Problem::missing)?;
     let target = stored.enc.participant(input.participant_id)?;
     let attempt = attempt(target)?.ok_or_else(stale)?;
+    let origin = resolved_source(tx, &context, &attempt.source).await?;
     if attempt.id != input.attempt_id
-        || attempt.source != sources.escape
         || attempt.session != context.session
         || attempt.frontier != context.frontier
         || !current_turn(stored, input.participant_id)
@@ -465,7 +527,7 @@ pub(in crate::platform::combat) async fn resolve(
         stored,
         input.participant_id,
         attempt.effect,
-        sources.grapple,
+        &origin,
     )
     .await?;
     if link.holder_id != attempt.holder {
@@ -544,20 +606,21 @@ pub(super) async fn reconcile(
             continue;
         };
         let target_id = required(target, "id")?;
-        let source = sources(tx, context).await?;
+        let profiles = sources(tx, context).await?;
+        let source = profiles
+            .iter()
+            .find(|row| row.origin.escape == attempt.source)
+            .map(|row| &row.origin);
         let link_live = links(target)?.iter().any(|link| {
             link.effect_id == attempt.effect
                 && link.holder_id == attempt.holder
-                && link
-                    .classic_source
-                    .as_ref()
-                    .is_some_and(|origin| source.is_some_and(|s| s.grapple == origin.grapple))
+                && source.is_some()
+                && link.classic_source.as_ref() == source
         });
         if !current_turn(stored, target_id)
             || attempt.session != context.session
             || attempt.frontier != context.frontier
             || !link_live
-            || !source.is_some_and(|s| s.escape == attempt.source)
         {
             retire(tx, context, attempt).await?;
             clear(&mut stored.enc.participants[index])?;
@@ -589,33 +652,36 @@ pub(in crate::platform::combat) async fn view(
     context: &Context<'_>,
     member: &Value,
     effects: &Value,
-    sources: Sources,
+    profiles: &[Sources],
 ) -> Result<Value> {
     if !effects.is_array() {
         return Ok(Value::Null);
     }
     let active = rules::creature_effects(tx, context, member).await?;
-    let origin = ClassicLink {
-        grapple: sources.grapple,
-        condition: condition_reference(),
-    };
     let bound = links(member)?;
-    let eligible: Vec<_> = effects
+    let mut eligible = Vec::new();
+    for effect in effects
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|row| uid(row, "id"))
-        .filter(|effect| {
-            !bound.iter().any(|link| link.effect_id == *effect) && origin.matches(&active, *effect)
-        })
-        .collect();
+    {
+        if bound.iter().any(|link| link.effect_id == effect) {
+            continue;
+        }
+        for profile in profiles {
+            if profile.origin.matches(&active, effect) {
+                eligible.push(json!({"effectId":effect,"escape":profile.origin.escape}));
+            }
+        }
+    }
     let pending = match attempt(member)? {
         Some(row) => json!({"id":row.id,"effectId":row.effect,"check":row.check,
             "target":status(tx, context, row.target_roll, row.check.stat()).await?,
             "holder":status(tx, context, row.holder_roll, EscapeCheck::Athletics.stat()).await?}),
         None => Value::Null,
     };
-    Ok(json!({"eligibleEffects":eligible,"attempt":pending}))
+    Ok(json!({"eligible":eligible,"attempt":pending}))
 }
 
 #[cfg(test)]
@@ -640,10 +706,9 @@ mod tests {
         let id = Uuid::new_v4();
         let release_id = Uuid::new_v4();
         let origin = ClassicLink {
-            grapple: Source {
-                release_id,
-                revision: REVISION,
-            },
+            grapple: entry_source(GRAPPLE.to_owned(), release_id, REVISION),
+            escape: entry_source(ESCAPE.to_owned(), release_id, REVISION),
+            condition_release: release_id,
             condition: condition_reference(),
         };
         let matching = json!({"id":id,"condition":"grappled","operational":true,
