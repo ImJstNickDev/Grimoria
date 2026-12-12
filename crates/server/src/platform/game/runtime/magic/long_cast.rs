@@ -125,10 +125,10 @@ pub(super) async fn finish(
     if combat.is_none() && recorded.is_some() {
         return Err(stale());
     }
-    let mut choice = selection.clone();
-    if let Some(material) = created_material {
-        choice.created_material = Some(material.clone());
-    }
+    let mut choice = created_material.map_or_else(
+        || selection.clone(),
+        |material| selection.with_created_material(material),
+    );
     choice.attestations.casting_time = true;
     choice.attestations.ritual_time = true;
     choice.recorded_action = recorded;

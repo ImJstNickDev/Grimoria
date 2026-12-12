@@ -127,6 +127,19 @@ pub(super) struct Selection {
     pub exception_reason: Option<String>,
 }
 
+impl Selection {
+    pub(super) fn with_created_material(&self, material: &CreatedMaterialSelection) -> Self {
+        let mut choice = self.clone();
+        if let Some(index) = material.part_index {
+            choice.material_parts.retain(|part| part.index != index);
+        } else {
+            choice.material_id = None;
+        }
+        choice.created_material = Some(material.clone());
+        choice
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ResourceCost {

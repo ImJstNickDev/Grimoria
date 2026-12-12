@@ -563,11 +563,7 @@ async fn command(
                         CastCommand::Confirm {
                             created_material: Some(material),
                             ..
-                        } => {
-                            let mut choice = selection.clone();
-                            choice.created_material = Some(material.clone());
-                            Some(choice)
-                        }
+                        } => Some(selection.with_created_material(material)),
                         _ => None,
                     };
                     let choice = alternative.as_ref().unwrap_or(selection);
