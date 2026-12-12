@@ -70,6 +70,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   let survivorStatus = 'eligible';
   let survivorSource = survivorReference;
   const survivorLog = [];
+  const survivorTalents = [];
   const survivorState = () => ({level: survivorLevel, hitDice: {count: survivorLevel + 1, sides: 6}});
 
   const rollId = '10000000-0000-4000-8000-000000000014';
@@ -109,6 +110,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         holder.maxHp = survivorMaximum;
         if (survivorStatus !== 'no-source') holder.reference = survivorSource;
         if (survivorStatus !== 'undeclared') holder.survivorAdvancement = survivorState();
+        if (survivorStatus !== 'undeclared' && survivorStatus !== 'no-talents') {
+          holder.survivorTalents = {
+            choices: survivorTalents,
+            openLevels: [2, 3].filter(level => level <= survivorLevel && !survivorTalents.some(row => row.level === level)),
+          };
+        }
         if (survivorStatus === 'dead') holder.dead = true;
         if (survivorStatus === 'summoned') holder.summonId = creatureId;
         if (survivorStatus === 'object') holder.transformedObject = true;
@@ -221,6 +228,20 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         survivorLog.unshift({id: command.commandId, kind:'combat.command', at:'2026-01-01T00:00:00Z',
           detail:{name:survivorName, operation:'advanceSurvivor', hitDieResult, before,
             after:{...survivorState(), maxHp: survivorMaximum}}});
+        break;
+      }
+      case 'chooseSurvivorTalent': {
+        assert.equal(scenario, 'survivor');
+        assert.equal(role, 'dm');
+        const { expectedLevel, level, choice, participantId, reference } = command.payload;
+        assert.equal(expectedLevel, survivorLevel);
+        assert.equal(participantId, holderId);
+        assert.deepEqual(reference, survivorSource);
+        assert.ok(level >= 2 && level <= survivorLevel);
+        assert.ok(!survivorTalents.some(recorded => recorded.level === level || recorded.choice.talent === choice.talent));
+        if (choice.talent === 'skillful') assert.ok(choice.skills.length === 2 && choice.skills[0] !== choice.skills[1]);
+        else assert.equal(choice.talent, 'resilience');
+        survivorTalents.push({level, choice});
         break;
       }
       case 'chooseSceneBranch':

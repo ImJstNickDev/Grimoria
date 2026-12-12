@@ -32,6 +32,7 @@
   import CreatureFormExit from './CreatureFormExit.svelte';
   import CreatureSidekick from './CreatureSidekick.svelte';
   import SurvivorAdvancement from './SurvivorAdvancement.svelte';
+  import SurvivorTalents from './SurvivorTalents.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession; revision: number;
@@ -136,6 +137,7 @@
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
 <SurvivorAdvancement {participant} {session} />
+<SurvivorTalents {participant} {session} />
 {#if participant.antimagicCone}<CreatureAntimagic {participant} {participants} {session} />{/if}
 {#if session.view?.active}
   {#key participant.id}

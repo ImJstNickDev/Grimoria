@@ -267,7 +267,14 @@ export type CombatParticipant = {
   creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
   sidekick?: { classSource: NonNullable<CreatureSeed['reference']>; level: 1 | 2; hitDice: { count: number; sides: number } };
   survivorAdvancement?: { level: 1 | 2 | 3; hitDice: { count: number; sides: number } };
+  survivorTalents?: {
+    openLevels: (2 | 3)[];
+    choices: { level: 2 | 3; choice: SurvivorTalentChoice }[];
+  };
 };
+export type SurvivorTalentChoice =
+  | { talent: 'resilience'; ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha' }
+  | { talent: 'skillful'; skills: [string, string] };
 export type CreatureEffectSave = {
   id: string;
   effectId: string;

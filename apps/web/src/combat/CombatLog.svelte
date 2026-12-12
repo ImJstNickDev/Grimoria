@@ -16,7 +16,7 @@
     visibility:'Visibilità aggiornata', setMode:'Modalità aggiornata', conclude:'Incontro concluso',
     chooseSceneBranch:'Ramo di scena scelto', applyVehicleDamage:'Danno al veicolo registrato', operateSiegeWeapon:'Azione dell’arma d’assedio registrata',
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
-    advanceSurvivor:'Sopravvissuto avanzato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
+    advanceSurvivor:'Sopravvissuto avanzato', chooseSurvivorTalent:'Talento del sopravvissuto registrato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
     moveCreatureSphere:'Movimento della sfera infuocata', resolveCreatureSphereEnd:'Sfera infuocata a fine turno',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',

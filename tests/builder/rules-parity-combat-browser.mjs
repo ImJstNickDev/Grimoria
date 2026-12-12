@@ -827,6 +827,67 @@ test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili'
   assert.equal(await observer.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
 });
 
+test('Talenti del sopravvissuto mostrano la scelta registrata e impediscono di ripeterla', async t => {
+  const { page, api } = await setup(t, 'dm', 'survivor', compact);
+  await page.getByRole('button', {name:new RegExp('^' + survivorName, 'u'), pressed:false}).click();
+  assert.equal(await page.getByRole('button', {name:/Scegli talento di livello/u}).count(), 0);
+
+  const dialog = page.getByRole('dialog', {name:'Scegli il talento del sopravvissuto'});
+  const advance = page.getByRole('dialog', {name:'Avanza il sopravvissuto'});
+  async function levelUp(level) {
+    await press(page, page.getByRole('button', {name:`Avanza al livello ${level}`}));
+    await advance.getByRole('spinbutton').fill('3');
+    await advance.getByRole('button', {name:'Registra avanzamento'}).click();
+    await advance.waitFor({state:'hidden'});
+  }
+  await levelUp(2);
+  const two = page.getByRole('button', {name:'Scegli talento di livello 2'});
+  await two.waitFor();
+  api.changeSurvivorStatus('no-talents');
+  await refreshCombat(page);
+  await two.waitFor({state:'hidden'});
+  api.changeSurvivorStatus('eligible');
+  await refreshCombat(page);
+  await press(page, two);
+  await awaitFocus(page, 'dialog[open] [aria-label="Chiudi"]');
+  await dialog.getByLabel('Talento').selectOption('resilience');
+  const submit = dialog.getByRole('button', {name:'Registra talento'});
+  assert.equal(await submit.isDisabled(), true);
+  await dialog.getByLabel('Tiro salvezza').selectOption('con');
+  await press(page, submit);
+  await dialog.waitFor({state:'hidden'});
+  const detail = page.getByRole('region', {name:'Talenti del sopravvissuto'});
+  await detail.getByText('Livello 2 · Resilienza · Costituzione').waitFor();
+  assert.equal(await two.count(), 0);
+  checkEnvelope(api.commands[1], api, 43, 'chooseSurvivorTalent', {
+    participantId:holderId, reference:survivorReference, expectedLevel:2, level:2,
+    choice:{talent:'resilience', ability:'con'},
+  });
+
+  await levelUp(3);
+  const three = page.getByRole('button', {name:'Scegli talento di livello 3'});
+  await press(page, three);
+  assert.equal(await dialog.getByRole('option', {name:'Resilienza'}).count(), 0);
+  await dialog.getByLabel('Prima abilità').selectOption('arcana');
+  assert.equal(await dialog.getByLabel('Seconda abilità').getByRole('option', {name:'Arcano'}).isDisabled(), true);
+  assert.equal(await submit.isDisabled(), true);
+  await dialog.getByLabel('Seconda abilità').selectOption('sleight-of-hand');
+  await press(page, submit);
+  await dialog.waitFor({state:'hidden'});
+  await detail.getByText('Livello 3 · Abile · Arcano, Rapidità di Mano').waitFor();
+  assert.equal(await three.count(), 0);
+  checkEnvelope(api.commands[3], api, 45, 'chooseSurvivorTalent', {
+    participantId:holderId, reference:survivorReference, expectedLevel:3, level:3,
+    choice:{talent:'skillful', skills:['arcana', 'sleight-of-hand']},
+  });
+
+  for (const role of ['player', 'other']) {
+    const viewer = await setup(t, role, 'survivor', desktop);
+    assert.equal(await viewer.page.getByRole('button', {name:/Scegli talento di livello/u}).count(), 0);
+    assert.doesNotMatch(JSON.stringify(viewer.api.reads[0].view), /survivorTalents/u);
+  }
+});
+
 test('Scatto segue la disponibilità e invia soltanto la modalità scelta', async t => {
   const { page, api } = await setup(t, 'player', 'dash', compact);
   await page.getByRole('button', {name: /^Azione bonus di /u}).click();
