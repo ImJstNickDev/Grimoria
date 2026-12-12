@@ -79,9 +79,10 @@
       if (scopeKey !== expectedScope) return;
       if (errorStatus(error) === 409) {
         try { await onUpdate(); } catch { /* The stale-context response remains visible. */ }
+        if (scopeKey !== expectedScope) return;
         await load();
       }
-      problem = dmError(error, 'Impossibile aggiornare la deroga di stampa.');
+      if (scopeKey === expectedScope) problem = dmError(error, 'Impossibile aggiornare la deroga di stampa.');
     } finally {
       writing = false;
     }

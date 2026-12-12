@@ -693,7 +693,7 @@
         {#snippet overrides()}
           {#if isDm && draft}
             <RuleOverrides {campaignId} {draftId} revision={draft.revision} {isDm} mode={draft.evaluation?.armorClassPolicy?.mode}
-              disabled={reading || writing !== null} onUpdate={(next) => accept(next)} />
+              disabled={reading || writing !== null} onUpdate={(next) => accept(next)} onPrintingUpdate={() => refreshDraft()} />
           {/if}
         {/snippet}
         {#snippet feedback()}

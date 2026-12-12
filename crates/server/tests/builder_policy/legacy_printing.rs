@@ -21,7 +21,9 @@ fn printings_book() -> Value {
         .find(|entry| entry["id"] == CLASS)
         .unwrap();
     class["data"]["levels"] = json!([
-        {"level":1},{"level":2},{"level":3},{"level":4,
+        {"level":1,"choices":[{"id":"ordinary-printing","min":0,"max":1,
+          "options":[{"id":"attempt","entry":{"target":OLDER}}]}]},
+        {"level":2},{"level":3},{"level":4,
           "choices":[{"id":"asi","min":1,"max":1,"options":[{"id":"increase","grants":[
             {"kind":"modifier","modifier":{"stat":"ability.dex","operation":"add","value":2}}
           ]}]}],
@@ -243,6 +245,65 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     assert_eq!(approved["revision"], allowed["revision"]);
     assert_eq!(option(asi(&allowed), OLDER).unwrap()["available"], true);
     assert!(option(asi(&allowed), LOCKED).is_none());
+    let alternative = asi(&allowed)["id"].as_str().unwrap();
+    let older_option = option(asi(&allowed), OLDER).unwrap()["id"].clone();
+    let ordinary = allowed["evaluation"]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| {
+            group["id"]
+                .as_str()
+                .is_some_and(|id| id.ends_with("/ordinary-printing"))
+        })
+        .unwrap();
+    assert!(option(ordinary, OLDER).is_none_or(|option| option["available"] == false));
+    let ordinary_id = ordinary["id"].as_str().unwrap();
+    let mut attempted = allowed["build"].clone();
+    attempted["choices"] = json!({(alternative):[older_option],(ordinary_id):["attempt"]});
+    let preview = format!("{draft}/evaluate");
+    let intention = |draft: &Value| json!({"revision":draft["revision"],"name":draft["name"],"build":attempted});
+    let evaluated = expect(
+        &app,
+        &user,
+        Method::POST,
+        &preview,
+        intention(&allowed),
+        StatusCode::OK,
+    )
+    .await;
+    let retained = &evaluated["evaluation"]["retainedChoices"];
+    assert_eq!(retained[alternative], json!([older_option]));
+    assert!(retained.get(ordinary_id).is_none());
+    let unchanged = expect(
+        &app,
+        &user,
+        Method::GET,
+        &draft,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(unchanged["revision"], allowed["revision"]);
+    assert_eq!(unchanged["build"], allowed["build"]);
+
+    let listing = expect(
+        &app,
+        &user,
+        Method::GET,
+        &path(campaign, "builder/catalog?kind=feat"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        !listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["reference"]["entryId"] == OLDER)
+    );
+
     let locked = expect(
         &app,
         &dm,
@@ -288,6 +349,30 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     )
     .await;
     assert!(option(asi(&restricted), OLDER).is_none());
+    assert_eq!(option(asi(&restricted), MODERN).unwrap()["available"], true);
+    expect(
+        &app,
+        &user,
+        Method::POST,
+        &preview,
+        intention(&allowed),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let rejected = expect(
+        &app,
+        &user,
+        Method::POST,
+        &preview,
+        intention(&restricted),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        rejected["evaluation"]["retainedChoices"]
+            .get(alternative)
+            .is_none()
+    );
     let regranted = expect(
         &app,
         &dm,
@@ -321,24 +406,6 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     assert!(option(asi(&rejoined), OLDER).is_none());
     assert!(option(asi(&rejoined), LOCKED).is_none());
 
-    // The member can see the exact decision only through the normal Builder
-    // projection while it is valid. It does not become a general catalog entry.
-    let listing = expect(
-        &app,
-        &user,
-        Method::GET,
-        &path(campaign, "builder/catalog?kind=feat"),
-        Value::Null,
-        StatusCode::OK,
-    )
-    .await;
-    assert!(
-        !listing["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["reference"]["entryId"] == OLDER)
-    );
     assert!(release.is_string());
 }
 

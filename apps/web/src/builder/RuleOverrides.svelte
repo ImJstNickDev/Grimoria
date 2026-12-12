@@ -8,7 +8,7 @@
   import LegacyPrintingOverrides from './LegacyPrintingOverrides.svelte';
   import './dm-controls.css';
 
-  let {campaignId, draftId, revision, isDm, mode, disabled = false, onUpdate}: {
+  let {campaignId, draftId, revision, isDm, mode, disabled = false, onUpdate, onPrintingUpdate}: {
     campaignId: string;
     draftId: string;
     revision: number;
@@ -16,6 +16,7 @@
     mode?: ArmorMode;
     disabled?: boolean;
     onUpdate: (draft: Draft) => void;
+    onPrintingUpdate: () => void | Promise<void>;
   } = $props();
 
   type OverrideCatalog = Awaited<ReturnType<typeof readOverrides>>;
@@ -142,6 +143,6 @@
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
     {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
     <LegacyPrintingOverrides {campaignId} scope={{kind:'draft', id:draftId}} {revision} {disabled}
-      onUpdate={async () => onUpdate(await readDraft(campaignId, draftId))} />
+      onUpdate={onPrintingUpdate} />
   </section>
 {/if}
