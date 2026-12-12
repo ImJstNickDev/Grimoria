@@ -8,6 +8,7 @@
   import HorizontalNavigation from '../ui/HorizontalNavigation.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CombatEncounter from './CombatEncounter.svelte';
+  import CampaignCreatedObjects from './CampaignCreatedObjects.svelte';
   import CombatSceneBranches from './CombatSceneBranches.svelte';
   import CombatSummons from './CombatSummons.svelte';
   import EnvironmentalSuppression from './EnvironmentalSuppression.svelte';
@@ -65,6 +66,9 @@
     {/if}
     {#if session.view && !session.view.mechanicsSuspended && compendiumAvailable}
       {#key campaignId}<EnvironmentalSuppression {campaignId} {revision} onchanged={() => session.refresh(true)} />{/key}
+    {/if}
+    {#if session.view && !session.view.mechanicsSuspended}
+      {#key campaignId}<CampaignCreatedObjects {campaignId} {combatRevision} {session} />{/key}
     {/if}
     {#if tab === 'library'}
       {#if !session.view?.mechanicsSuspended}

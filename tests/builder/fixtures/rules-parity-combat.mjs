@@ -82,6 +82,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   let sceneAuthorized = true;
   let sceneChosen = false;
   let mounted = false;
+  const objectCommands = [];
+  let objectSession = session;
+  let campaignObject = {
+    id: creatureId, name: 'Fiala di carta', position: 'Banco', revision: 1, elapsedMinutes: 2, remainingMinutes: 8,
+    state: 'available', encounterId: null, suppressionSources: {},
+  };
   let extraActionUsed = false;
   let revision = 40;
   let actionRevision = 12;
@@ -235,7 +241,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       if (role === 'dm') active.mounted = [{riderId:bearerId,mountId:holderId}];
       else if (role === 'player') bearer.mounted = true;
     }
-    return { membershipEpoch, sessionId: session, active };
+    return { membershipEpoch, sessionId: objectSession, active: objectSession ? active : undefined };
   }
 
   function apply(command) {
@@ -369,6 +375,11 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         reads.push({ search: url.search, view });
         return route.fulfill({ json: view });
       }
+      if (role === 'dm' && url.pathname === path + '/created-objects') {
+        const objects = scenario === 'created-object-campaign' ? [campaignObject] : [];
+        return route.fulfill({json:{sessionId:objectSession,membershipEpoch,casts:[],objects,
+          suppressionSources:objects.length ? [{id:itemId,title:'Zona di prova',casterId:null,casterName:'',suppressesSummons:true}] : []}});
+      }
       if (scenario === 'scene' || vehicleFixture) {
         if (url.pathname === path + '/catalog/language') return route.fulfill({json:{language:'it'}});
         if (url.pathname === path + '/catalog/search') {
@@ -456,6 +467,18 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       attackRequests.push(request.postDataJSON());
       return route.fulfill({json:{id:rollId}});
     }
+    if (request.method() === 'POST' && scenario === 'created-object-campaign' && url.pathname === path + '/created-objects') {
+      const command = request.postDataJSON();
+      objectCommands.push(command);
+      assert.equal(role, 'dm');
+      const { operation } = command;
+      assert.equal(operation.kind, 'move');
+      assert.equal(operation.objectId, creatureId);
+      campaignObject = {...campaignObject, position:operation.position, encounterId:operation.encounterId, revision:2,
+        state:operation.contactSourceIds.length ? 'absent' : 'available',
+        suppressionSources:operation.contactSourceIds.length ? {[itemId]:'absent'} : {}};
+      return route.fulfill({json:campaignObject});
+    }
     if (request.method() === 'POST' && url.pathname === path + '/combat/commands') {
       const command = request.postDataJSON();
       commands.push(command);
@@ -481,12 +504,14 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   });
 
   return {
-    commands, attackRequests, reads, sceneReads, communicationReads, communicationFormReads, unexpected, epoch: membershipEpoch, session,
+    commands, objectCommands, attackRequests, reads, sceneReads, communicationReads, communicationFormReads, unexpected,
+    epoch: membershipEpoch, session,
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
     authorizeScene(allowed) { sceneAuthorized = allowed; },
     authorizeCommunication(allowed) { communicationAuthorized = allowed; revision++; },
+    closeObjectSession() { objectSession = null; },
     changeCommunicationForm(state) { communicationFormState = state; revision++; },
     advanceEncounterRevision() { revision++; },
     changeSurvivorStatus(status) { survivorStatus = status; revision++; },

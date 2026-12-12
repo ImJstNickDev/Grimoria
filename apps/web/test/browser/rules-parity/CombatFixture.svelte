@@ -14,6 +14,7 @@
   const dm = query.get('role') === 'dm';
   const sceneMode = query.get('scene') === '1';
   const gripMode = query.get('grip') === '1';
+  const objectsMode = query.get('objects') === '1';
   const session = createCombatSession(() => campaignId);
   const encounter = $derived(session.view?.active);
   let scene = $state.raw<CombatSceneContext>();
@@ -40,6 +41,9 @@
   {:else}
     <CampaignCatalog {campaignId} canManage={dm} onOpenCombatScene={dm ? next => scene = next : undefined} />
   {/if}
+{:else if dm && objectsMode}
+  <CombatWorkspace {campaignId} {session} onSceneClose={() => {}} people={[]}
+    compendiumAvailable={false} {revision} combatRevision={0} rollsRevision={0} />
 {:else if dm}
   {#if encounter}
     <CombatEncounter {campaignId} {encounter} {session} people={[]} compendiumAvailable={false}

@@ -63,7 +63,8 @@ async function setup(t, role, scenario, viewport, lifecycle, vehicleFixture) {
   try {
     await Promise.all([
       page.goto(origin + '/test/browser/rules-parity/?role=' + role
-        + (['scene', 'vehicle'].includes(scenario) ? '&scene=1' : scenario === 'grip' ? '&grip=1' : ''), {
+        + (['scene', 'vehicle'].includes(scenario) ? '&scene=1' : scenario === 'grip' ? '&grip=1'
+          : scenario === 'created-object-campaign' ? '&objects=1' : ''), {
         waitUntil: 'domcontentloaded', timeout: 15_000,
       }),
       initialCombat,
@@ -934,6 +935,36 @@ test('Comunicazione del partecipante con lingue autorizzate e note consultive', 
   assert.equal(await player.page.getByText(/Lingua delle maree|Telepatia entro 30 piedi/u).count(), 0);
   assert.deepEqual(player.api.communicationReads, []);
   assert.deepEqual(player.api.communicationFormReads, []);
+});
+
+test('Oggetti creati nella campagna conservano il controllo dopo il trasferimento', async t => {
+  const { page, api } = await setup(t, 'dm', 'created-object-campaign', compact);
+  await page.getByText('Oggetti creati nella campagna', {exact:true}).click();
+  await page.getByRole('button', {name:'Sposta o collega'}).click();
+  const panel = page.getByRole('dialog', {name:'Sposta o collega l’oggetto'});
+  const confirm = panel.getByRole('button', {name:'Conferma'});
+  assert.equal(await confirm.isDisabled(), true);
+  await panel.getByLabel('Posizione', {exact:true}).fill('Piano di lavoro');
+  await panel.getByLabel('Collega a un incontro').selectOption(api.id);
+  await panel.getByLabel('Zona di prova', {exact:true}).check();
+  await panel.getByLabel('Ho verificato tutte le aree di antimagia nella posizione indicata').check();
+  await assertFits(page, panel);
+  await confirm.click();
+  await panel.waitFor({state:'hidden'});
+  await page.getByText(/Piano di lavoro · Temporaneamente assente/u).waitFor();
+  assert.equal(api.objectCommands.length, 1);
+  assert.deepEqual(api.objectCommands[0].operation, {
+    kind:'move',objectId:creatureId,encounterId:api.id,position:'Piano di lavoro',contactSourceIds:[itemId],
+  });
+  assert.equal(api.objectCommands[0].expectedObjectRevision, 1);
+  assert.equal(api.objectCommands[0].expectedSessionId, api.session);
+
+  api.closeObjectSession();
+  await refreshCombat(page);
+  await page.getByText(/Piano di lavoro · Temporaneamente assente/u).waitFor();
+  assert.equal(await page.getByRole('button', {name:'Sposta o collega'}).isDisabled(), true);
+  const player = await setup(t, 'player', 'created-object-campaign', compact);
+  assert.equal(await player.page.getByText('Oggetti creati nella campagna', {exact:true}).count(), 0);
 });
 
 test('Talenti del sopravvissuto mostrano la scelta registrata e impediscono di ripeterla', async t => {

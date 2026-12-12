@@ -1,14 +1,17 @@
 <script lang="ts">
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import type { CampaignCreatedObjectControls } from './created-objects';
   import type { CreatedObjectMaterial, Encounter } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { encounter, session }: { encounter: Encounter; session: CombatSession } = $props();
-  type Operation = 'materialize' | 'presence' | 'elapse' | 'dispel';
+  let { encounter, session, campaign }: {
+    encounter?: Encounter; session: CombatSession; campaign?: CampaignCreatedObjectControls;
+  } = $props();
+  type Operation = 'materialize' | 'presence' | 'elapse' | 'dispel' | 'move';
   const headings = {
     materialize: 'Registra l’oggetto creato', presence: 'Attesta la posizione in antimagia',
-    elapse: 'Registra il tempo trascorso', dispel: 'Registra la dissoluzione',
+    elapse: 'Registra il tempo trascorso', dispel: 'Registra la dissoluzione', move: 'Sposta o collega l’oggetto',
   };
   const states = {
     available: 'Disponibile', suppressed: 'Incantesimo soppresso', absent: 'Temporaneamente assente',
@@ -19,7 +22,7 @@
     gem: 'Gemma', 'adamantine-or-mithral': 'Adamantio o mithral',
   };
 
-  let editing = $state<{ kind: Operation; id: string; revision: number }>();
+  let editing = $state<{ kind: Operation; id: string; revision?: number }>();
   let name = $state('');
   let position = $state('');
   let extentFeet = $state<number>();
@@ -29,21 +32,30 @@
   let seen = $state(false);
   let outside = $state(false);
   let sourceId = $state('');
+  let destination = $state('');
+  let contactSourceIds = $state<string[]>([]);
+  let contactsAttested = $state(false);
 
-  const casts = $derived(encounter.createdObjects?.casts ?? []);
-  const objects = $derived(encounter.createdObjects?.objects ?? []);
+  const view = $derived(campaign ? campaign.view : encounter?.createdObjects);
+  const casts = $derived(view?.casts ?? []);
+  const objects = $derived(view?.objects ?? []);
   const cast = $derived(editing?.kind === 'materialize' ? casts.find(row => row.castId === editing?.id) : undefined);
-  const object = $derived(editing?.kind !== 'materialize' ? objects.find(row => row.id === editing?.id) : undefined);
-  const sources = $derived(encounter.suppressionSources ?? []);
+  const object = $derived(editing ? objects.find(row => row.id === editing?.id) : undefined);
+  const sources = $derived((campaign ? campaign.view?.suppressionSources : encounter?.suppressionSources) ?? []);
   const source = $derived(sources.find(row => row.id === sourceId));
   const inside = $derived(Boolean(object?.suppressionSources[sourceId]));
-  const busy = $derived(Boolean(session.busy || session.uncertain));
-  const stale = $derived(editing !== undefined && editing.revision !== encounter.revision);
+  const busy = $derived(Boolean(session.busy || session.uncertain || campaign?.busy || campaign?.uncertain));
+  const writable = $derived(campaign
+    ? Boolean(campaign.view?.sessionId && campaign.view.sessionId === session.view?.sessionId)
+    : encounter?.revision !== undefined);
+  const stale = $derived(editing !== undefined && (campaign
+    ? editing.kind !== 'materialize' && editing.revision !== object?.revision
+    : editing.revision !== encounter?.revision));
   const duration = $derived(cast && chosen.length
     ? Math.min(...cast.profile.materials.filter(row => chosen.includes(row.id)).map(row => row.durationMinutes))
     : undefined);
   const ready = $derived.by(() => {
-    if (!editing || busy || stale) return false;
+    if (!editing || busy || stale || !writable) return false;
     if (editing.kind === 'materialize') {
       return Boolean(cast && name.trim() && position.trim() && seen && outside && duration
         && integer(extentFeet, 1, cast.cubeFeet) && integer(distanceFeet, 0, cast.rangeFeet)
@@ -52,6 +64,9 @@
     if (!object || object.state === 'expired' || object.state === 'dispelled') return false;
     if (editing.kind === 'presence') return Boolean(source);
     if (editing.kind === 'elapse') return integer(elapsedMinutes, object.elapsedMinutes + 1, 4294967295);
+    if (editing.kind === 'move') return Boolean(position.trim() && contactsAttested
+      && (object.state !== 'absent' || position.trim() === object.position)
+      && (!destination || destination === encounter?.id));
     return true;
   });
 
@@ -59,10 +74,11 @@
     return value !== undefined && Number.isInteger(value) && value >= min && value <= max;
   }
   function open(kind: Operation, id: string) {
-    if (encounter.revision === undefined) return;
-    editing = {kind, id, revision: encounter.revision};
+    if (!writable) return;
+    const row = objects.find(object => object.id === id);
+    editing = {kind, id, revision: campaign ? row?.revision : encounter?.revision};
     name = '';
-    position = '';
+    position = kind === 'move' ? row?.position ?? '' : '';
     extentFeet = undefined;
     distanceFeet = undefined;
     elapsedMinutes = kind === 'materialize' ? 0 : undefined;
@@ -70,6 +86,9 @@
     seen = false;
     outside = false;
     sourceId = sources[0]?.id ?? '';
+    destination = row?.encounterId ?? '';
+    contactSourceIds = Object.keys(row?.suppressionSources ?? {});
+    contactsAttested = false;
   }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -80,33 +99,41 @@
           distanceFeet,elapsedMinutes,materials:[...chosen],seenShapeAndMaterials:seen,outsideAntimagic:outside}
       : kind === 'presence' ? {kind,objectId:id,sourceId,inside:!inside}
       : kind === 'elapse' ? {kind,objectId:id,elapsedMinutes}
+      : kind === 'move' ? {kind,objectId:id,encounterId:destination || null,position:position.trim(),contactSourceIds:[...contactSourceIds]}
       : {kind,objectId:id};
-    if (await session.command('createdObject', payload, revision, encounter.id)) editing = undefined;
+    const completed = campaign ? await campaign.submit(payload, revision)
+      : await session.command('createdObject', payload, revision, encounter?.id);
+    if (completed) editing = undefined;
   }
 </script>
 
 {#if casts.length || objects.length}
   <details class="cb-historical">
-    <summary>Oggetti creati</summary>
+    <summary>{campaign ? 'Oggetti creati nella campagna' : 'Oggetti creati'}</summary>
     <ul class="cb-list">
       {#each casts as row (row.castId)}
         <li><span>{row.name}</span>
-          <button type="button" class="shell-button" disabled={busy}
+          <button type="button" class="shell-button" disabled={busy || !writable}
             onclick={() => open('materialize', row.castId)}>Registra oggetto</button></li>
       {/each}
       {#each objects as row (row.id)}
         <li>
           <strong>{row.name}</strong> · {row.position} · {states[row.state]}
+          {#if campaign}<span> · {row.encounterId ? 'In incontro' : 'Fuori incontro'}</span>{/if}
           {#if row.state !== 'expired' && row.state !== 'dispelled'}
             <span> · {row.remainingMinutes} min rimanenti</span>
             <div class="cb-actions">
               {#if sources.length}
-                <button type="button" class="shell-button shell-plain" disabled={busy}
+                <button type="button" class="shell-button shell-plain" disabled={busy || !writable}
                   onclick={() => open('presence', row.id)}>Attesta posizione in antimagia</button>
               {/if}
-              <button type="button" class="shell-button shell-plain" disabled={busy}
+              {#if campaign}
+                <button type="button" class="shell-button shell-plain" disabled={busy || !writable}
+                  onclick={() => open('move', row.id)}>Sposta o collega</button>
+              {/if}
+              <button type="button" class="shell-button shell-plain" disabled={busy || !writable}
                 onclick={() => open('elapse', row.id)}>Registra tempo</button>
-              <button type="button" class="shell-button shell-plain" disabled={busy}
+              <button type="button" class="shell-button shell-plain" disabled={busy || !writable}
                 onclick={() => open('dispel', row.id)}>Registra dissoluzione</button>
             </div>
           {/if}
@@ -119,7 +146,15 @@
 {#if editing}
   <CompanionDialog title={headings[editing.kind]} onclose={() => { editing = undefined; }}>
     <form class="cb-form" onsubmit={submit}>
-      <CombatCommandStatus {session} onresolved={() => editing = undefined} />
+      {#if campaign}
+        {#if campaign.error}<p class="shell-alert" role="alert">{campaign.error}</p>{/if}
+        {#if campaign.uncertain}
+          <button class="shell-button" type="button" disabled={campaign.busy}
+            onclick={async () => { if (await campaign?.retry()) editing = undefined; }}>Verifica l’operazione</button>
+        {/if}
+      {:else}
+        <CombatCommandStatus {session} onresolved={() => editing = undefined} />
+      {/if}
       {#if stale}<p class="shell-alert" role="status">Riapri l’operazione per usare lo stato aggiornato.</p>{/if}
       <fieldset class="cb-form" disabled={busy || stale}>
         {#if cast}
@@ -151,6 +186,22 @@
           {:else if editing.kind === 'elapse'}
             <label class="shell-field">Minuti trascorsi dal lancio
               <input type="number" min={object.elapsedMinutes + 1} step="1" bind:value={elapsedMinutes} required /></label>
+          {:else if editing.kind === 'move'}
+            <label class="shell-field">Posizione<input bind:value={position} maxlength="240" required
+              readonly={object.state === 'absent'} /></label>
+            <label class="shell-field">Collega a un incontro<select bind:value={destination}>
+              <option value="">Fuori incontro</option>
+              {#if encounter}<option value={encounter.id}>{encounter.title}</option>{/if}
+            </select></label>
+            {#if sources.length}
+              <fieldset>
+                <legend>Fonti che raggiungono la posizione indicata</legend>
+                {#each sources as row (row.id)}
+                  <label><input type="checkbox" value={row.id} bind:group={contactSourceIds} /> {row.title}</label>
+                {/each}
+              </fieldset>
+            {/if}
+            <label><input type="checkbox" bind:checked={contactsAttested} /> Ho verificato tutte le aree di antimagia nella posizione indicata</label>
           {/if}
         {/if}
       </fieldset>

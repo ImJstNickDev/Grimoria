@@ -356,13 +356,7 @@ export type Encounter = {
   rows: InitiativeRow[];
   participants: CombatParticipant[];
   vehicles?: EncounterVehicle[];
-  createdObjects?: {
-    casts: {castId: string; castRevision: number; name: string; cubeFeet: number; rangeFeet: number;
-      profile: {materials: {id: CreatedObjectMaterial; durationMinutes: number}[]}}[];
-    objects: {id: string; name: string; position: string; remainingMinutes: number; elapsedMinutes: number;
-      state: 'available' | 'suppressed' | 'absent' | 'expired' | 'dispelled';
-      suppressionSources: Record<string, 'absent' | 'suppressed'>}[];
-  };
+  createdObjects?: CreatedObjectCollection;
   mounted?: { riderId: string; mountId: string }[];
   suspendedCreatures?: CombatParticipant[];
   log?: LogEvent[];
@@ -383,6 +377,14 @@ export type Encounter = {
   boundCreatureCalls?: { calls: BoundCreatureCall[]; candidates: BoundCallCandidate[]; transfers?: BoundCallTransfer[] };
 };
 export type CreatedObjectMaterial = 'vegetable' | 'stone-or-crystal' | 'precious-metal' | 'gem' | 'adamantine-or-mithral';
+export type CreatedObjectCollection = {
+  casts: {castId: string; castRevision: number; name: string; cubeFeet: number; rangeFeet: number;
+    profile: {materials: {id: CreatedObjectMaterial; durationMinutes: number}[]}}[];
+  objects: {id: string; name: string; position: string; remainingMinutes: number; elapsedMinutes: number;
+    state: 'available' | 'suppressed' | 'absent' | 'expired' | 'dispelled';
+    suppressionSources: Record<string, 'absent' | 'suppressed'>;
+    revision?: number; encounterId?: string | null}[];
+};
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {
   mechanicsSuspended?: boolean;
