@@ -2,11 +2,11 @@ use super::*;
 
 const PACK: &str = "qa.handbooks";
 const CLASS: &str = "class.leggio2014.shore-warden";
-const OLDER: &str = "feat.leggio2014.mist-trail";
+const OLDER: &str = "feat.leggio2014-feats.mist-trail";
 const MODERN: &str = "feat.leggio2024.mist-trail";
-const LOCKED: &str = "feat.leggio2014.high-watch";
-const HIDDEN: &str = "feat.leggio2014.closed-gate";
-const UNRELATED: &str = "feat.leggio2014.harbor-craft";
+const LOCKED: &str = "feat.leggio2014-feats.high-watch";
+const HIDDEN: &str = "feat.leggio2014-feats.closed-gate";
+const UNRELATED: &str = "feat.leggio2014-feats.harbor-craft";
 const ALREADY_OFFERED: &str = "feat.leggio2014.foam-sense";
 
 fn printings_book() -> Value {
