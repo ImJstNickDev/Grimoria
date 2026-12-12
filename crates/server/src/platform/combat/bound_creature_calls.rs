@@ -1,5 +1,6 @@
 //! An acquired item calls one already recorded participant. An absence is not a despawn.
 mod continuity;
+mod reformation;
 mod service;
 
 use super::{model::*, *};
@@ -90,6 +91,7 @@ struct Binding {
     absence: Option<Value>,
     #[sqlx(rename = "call_state")]
     call: Option<DbJson<Call>>,
+    life_state: Option<DbJson<reformation::Episode>>,
 }
 
 #[derive(Deserialize)]
@@ -133,7 +135,7 @@ fn unavailable() -> Problem {
 
 async fn bindings(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored) -> Result<Vec<Binding>> {
     Ok(sqlx::query_as(
-        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state
+        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state,life_state
          FROM grimoria.combat_bound_creature_calls WHERE campaign_id=$1 AND encounter_id=$2
          ORDER BY item_id",
     )
@@ -145,7 +147,7 @@ async fn bindings(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored) -> Result<Vec<
 
 async fn binding(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, item: Uuid) -> Result<Binding> {
     Ok(sqlx::query_as(
-        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state
+        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state,life_state
          FROM grimoria.combat_bound_creature_calls
          WHERE campaign_id=$1 AND encounter_id=$2 AND item_id=$3",
     )
@@ -689,6 +691,9 @@ pub(super) async fn command(
         return Err(Problem::forbidden());
     }
     match kind {
+        "attestBoundCreatureReformation" => {
+            reformation::attest(tx, scope, s, decode(input.clone())?).await
+        }
         "attestBoundCreatureElapsedTime" => {
             service::elapse(tx, scope, s, decode(input.clone())?).await
         }
@@ -767,6 +772,16 @@ pub(super) async fn on_death(
     event: Option<Uuid>,
 ) -> Result<bool> {
     service::on_death(tx, scope, s, participant, event).await
+}
+
+pub(super) async fn observe_creature_life(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &Stored,
+    participant: Uuid,
+    dead: bool,
+) -> Result<()> {
+    reformation::observe(tx, scope, s, participant, dead).await
 }
 
 pub(super) async fn regrouping_with_bearer(
@@ -907,6 +922,9 @@ pub(super) async fn projection(
             "callId":binding.call.as_ref().map(|call| call.id),
         });
         if viewer.is_none() {
+            if let Some(reformation) = reformation::project(binding, s) {
+                view["reformation"] = reformation;
+            }
             view["arrivalVisit"] = json!(binding.call.as_ref().and_then(|call| call.arrival_visit));
             view["requestedEncounterId"] = json!(
                 binding

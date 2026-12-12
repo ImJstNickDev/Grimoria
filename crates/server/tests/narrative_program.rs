@@ -6,6 +6,8 @@ mod combat;
 mod combat_bound_calls;
 #[path = "narrative_program/combat_bound_continuity.rs"]
 mod combat_bound_continuity;
+#[path = "narrative_program/combat_bound_reformation.rs"]
+mod combat_bound_reformation;
 #[path = "narrative_program/combat_bound_service.rs"]
 mod combat_bound_service;
 #[path = "narrative_program/combat_journeys.rs"]

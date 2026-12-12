@@ -8,6 +8,8 @@ pub(super) struct Profile {
     dismissal: Dismissal,
     ends_on: DeathRule,
     control: Controller,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reformation: Option<super::reformation::Profile>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -232,7 +234,7 @@ pub(super) async fn controllers(
     s: &Stored,
 ) -> Result<BTreeMap<Uuid, Uuid>> {
     let active_bindings: Vec<Binding> = sqlx::query_as(
-        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state
+        "SELECT item_id,creature_id,bearer_id,pins,attached,absence,call_state,life_state
          FROM grimoria.combat_bound_creature_calls WHERE campaign_id=$1 AND encounter_id=$2
            AND attached AND absence IS NULL AND call_state->>'state'='arrived'
            AND call_state->'presence' IS NOT NULL AND pins->'service' IS NOT NULL",

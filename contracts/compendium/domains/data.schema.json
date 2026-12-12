@@ -7127,7 +7127,16 @@
             "durationMinutes": {"type": "integer", "minimum": 1, "maximum": 4294967295},
             "dismissal": {"const": "action"},
             "endsOn": {"const": "bearerOrCreatureDeath"},
-            "control": {"const": "attestedBearer"}
+            "control": {"const": "attestedBearer"},
+            "reformation": {
+              "type": "object",
+              "properties": {
+                "withinMinutes": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+                "destinationLabel": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"}
+              },
+              "required": ["withinMinutes", "destinationLabel"],
+              "additionalProperties": false
+            }
           },
           "required": ["durationMinutes", "dismissal", "endsOn", "control"],
           "additionalProperties": false

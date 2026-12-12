@@ -183,6 +183,7 @@ pub(super) async fn apply(
         | "placeBoundCreatureCall"
         | "dismissBoundCreatureCall"
         | "attestBoundCreatureElapsedTime"
+        | "attestBoundCreatureReformation"
         | "transferBoundCreatureCall"
         | "detachBoundCreatureCall" => {
             detail = bound_creature_calls::command(tx, scope, s, kind, p).await?;
@@ -395,6 +396,15 @@ pub(super) async fn apply(
             }
             if matches!(kind, "creatureHp" | "creatureLife") {
                 let id = required(p, "participantId")?;
+                if kind == "creatureLife"
+                    && let (Some(before), Some(after)) = (
+                        detail["before"]["dead"].as_bool(),
+                        detail["after"]["dead"].as_bool(),
+                    )
+                    && before != after
+                {
+                    bound_creature_calls::observe_creature_life(tx, scope, s, id, after).await?;
+                }
                 summons::update_health(tx, scope, s, id).await?;
                 if s.enc
                     .participant(id)
