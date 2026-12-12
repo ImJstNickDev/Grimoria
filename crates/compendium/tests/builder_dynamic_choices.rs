@@ -1530,6 +1530,188 @@ fn a_new_release_does_not_make_an_existing_nonrepeatable_feat_available_again() 
     assert!(candidate(&distinct.reference).available);
 }
 
+fn feat_ability_fixture(
+    edition: &str,
+    data: Value,
+    strength: i32,
+) -> ([CatalogEntry; 2], BuilderInput) {
+    let mut class = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({
+            "hitDie": "d10",
+            "modifiers": [{"stat": "ability.str", "operation": "add", "value": strength - 18}],
+            "levels": [{"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}]
+        }),
+    );
+    let mut feat = entry("feat.demo.training", "demo.core", data);
+    class.edition = edition.into();
+    feat.edition = edition.into();
+    let mut input = BuilderInput {
+        classes: vec![class.reference.clone(); 2],
+        abilities: Some(AbilityAssignment {
+            method: AbilityMethod::PhysicalRolls,
+            scores: ["str", "dex", "con", "int", "wis", "cha"]
+                .into_iter()
+                .map(|name| (name.to_owned(), 18))
+                .collect(),
+        }),
+        ..BuilderInput::default()
+    };
+    let feat_key = feat.reference.key();
+    let catalog = [class, feat];
+    let result = evaluate(&catalog, &input);
+    let slot = result
+        .choices
+        .iter()
+        .find(|row| row.label == "Talento")
+        .unwrap();
+    input.choices.insert(slot.id.clone(), vec![feat_key]);
+    (catalog, input)
+}
+
+#[test]
+fn declared_feat_ability_cap_enforces_the_normal_choice_without_lowering_scores() {
+    let feat = json!({
+        "abilityIncreaseCap": 20,
+        "abilityOptions": [{"abilities": ["str", "dex"], "choose": 1, "increase": 1}]
+    });
+    assert!(grimoria_compendium::domain_schema::validate_data("feat", &feat, "").is_empty());
+    assert!(!grimoria_compendium::domain_schema::validate_data("background", &feat, "").is_empty());
+    for edition in ["2014", "2024"] {
+        for strength in [19, 20, 21] {
+            let (catalog, mut input) = feat_ability_fixture(edition, feat.clone(), strength);
+            let initial = evaluate(&catalog, &input);
+            let choice = initial
+                .choices
+                .iter()
+                .find(|row| row.id.ends_with("/ability-increase-1"))
+                .unwrap();
+            assert_eq!(
+                choice
+                    .options
+                    .iter()
+                    .find(|option| option.id == "str")
+                    .unwrap()
+                    .available,
+                strength == 19
+            );
+            input.choices.insert(choice.id.clone(), vec!["str".into()]);
+            let result = evaluate(&catalog, &input);
+            let accepted = strength == 19;
+            assert_eq!(
+                result.stats.values["ability.str"].value,
+                f64::from(if accepted { strength + 1 } else { strength })
+            );
+            assert_eq!(result.retained_choices.contains_key(&choice.id), accepted);
+            assert_eq!(
+                result
+                    .issues
+                    .iter()
+                    .any(|issue| issue.path == choice.id && issue.code == "ability_increase_cap"),
+                !accepted
+            );
+
+            input.choices.insert(choice.id.clone(), vec!["dex".into()]);
+            let changed = evaluate(&catalog, &input);
+            assert_eq!(
+                changed.stats.values["ability.str"].value,
+                f64::from(strength)
+            );
+            assert_eq!(changed.stats.values["ability.dex"].value, 19.0);
+            input.choices.remove(&choice.id);
+            let cleared = evaluate(&catalog, &input);
+            assert_eq!(cleared.stats.values["ability.dex"].value, 18.0);
+            assert!(!cleared.retained_choices.contains_key(&choice.id));
+        }
+    }
+    let mut epic = feat;
+    epic["abilityIncreaseCap"] = json!(30);
+    let (catalog, mut input) = feat_ability_fixture("2024", epic, 20);
+    let choice = evaluate(&catalog, &input)
+        .choices
+        .into_iter()
+        .find(|row| row.id.ends_with("/ability-increase-1"))
+        .unwrap();
+    input.choices.insert(choice.id, vec!["str".into()]);
+    assert_eq!(
+        evaluate(&catalog, &input).stats.values["ability.str"].value,
+        21.0
+    );
+}
+
+#[test]
+fn declared_feat_ability_cap_rejects_fixed_increases_and_supports_higher_printed_caps() {
+    let increase = json!({"stat": "ability.str", "operation": "add", "value": 1});
+    for (cap, start, allowed) in [
+        (Some(20), 19, true),
+        (Some(20), 20, false),
+        (Some(20), 21, false),
+        (Some(30), 20, true),
+        (Some(30), 29, true),
+        (Some(30), 30, false),
+        (None, 20, true),
+    ] {
+        let mut feat = json!({"modifiers": [increase.clone()]});
+        if let Some(cap) = cap {
+            feat["abilityIncreaseCap"] = json!(cap);
+        }
+        let (catalog, input) = feat_ability_fixture("2024", feat, start);
+        let slot = input.choices.keys().next().unwrap();
+        let result = evaluate(&catalog, &input);
+        assert_eq!(result.retained_choices.contains_key(slot), allowed);
+        assert_eq!(
+            result.stats.values["ability.str"].value,
+            f64::from(if allowed { start + 1 } else { start })
+        );
+        assert_eq!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.path == *slot && issue.code == "ability_increase_cap"),
+            !allowed
+        );
+    }
+    let (catalog, input) = feat_ability_fixture(
+        "2014",
+        json!({
+            "abilityIncreaseCap": 20,
+            "modifiers": [increase.clone()],
+            "grants": [{"kind": "modifier", "modifier": increase}]
+        }),
+        19,
+    );
+    let result = evaluate(&catalog, &input);
+    assert!(result.retained_choices.is_empty());
+    assert_eq!(result.stats.values["ability.str"].value, 19.0);
+}
+
+#[test]
+fn declared_feat_ability_cap_preserves_transcribed_acquisitions() {
+    let feat = json!({
+        "abilityIncreaseCap": 20,
+        "modifiers": [{"stat": "ability.str", "operation": "add", "value": 1}],
+        "abilityOptions": [{"abilities": ["dex", "con"], "choose": 1, "increase": 1}]
+    });
+    let (catalog, mut input) = feat_ability_fixture("2014", feat, 19);
+    let choice = evaluate(&catalog, &input)
+        .choices
+        .into_iter()
+        .find(|row| row.id.ends_with("/ability-increase-1"))
+        .unwrap();
+    input.choices.insert(choice.id.clone(), vec!["dex".into()]);
+    input.abilities = None;
+    input.transcribed_scores = ["str", "dex", "con", "int", "wis", "cha"]
+        .into_iter()
+        .zip([21, 21, 18, 18, 18, 18])
+        .map(|(name, score)| (name.to_owned(), score))
+        .collect();
+    let history = evaluate_advancement(&catalog, &input, 2);
+    assert_eq!(history.retained_choices, input.choices);
+    assert_eq!(history.stats.values["ability.str"].value, 21.0);
+    assert_eq!(history.stats.values["ability.dex"].value, 21.0);
+}
+
 #[test]
 fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
     use grimoria_compendium::builder::preparation_options_with_modifier;

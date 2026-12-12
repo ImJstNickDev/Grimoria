@@ -3818,6 +3818,11 @@
             "$ref": "#/$defs/abilityOption"
           }
         },
+        "abilityIncreaseCap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
         },

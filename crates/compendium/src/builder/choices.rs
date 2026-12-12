@@ -403,6 +403,16 @@ impl<'a> Evaluation<'a> {
             && (self.baseline == 0 || self.input.abilities.is_some())
     }
 
+    fn feat_ability_increase_cap(&self, source: &CatalogEntry) -> Option<u8> {
+        if source.kind != "feat" || (self.replay && self.level <= self.baseline) {
+            return None;
+        }
+        source.data["abilityIncreaseCap"]
+            .as_u64()
+            .and_then(|value| u8::try_from(value).ok())
+            .filter(|value| (1..=30).contains(value))
+    }
+
     fn origin_cap_issue(
         &self,
         source: &CatalogEntry,
@@ -525,6 +535,17 @@ impl<'a> Evaluation<'a> {
                 "feat_grant_unavailable",
                 "Una concessione obbligatoria di questo talento non è disponibile nei manuali attivi.",
             ));
+        }
+        if let Some(cap) = self.feat_ability_increase_cap(row) {
+            let fixed_increases = values(&row.data, "modifiers")
+                .iter()
+                .filter_map(origin::raw_increase)
+                .chain(
+                    values(&row.data, "grants")
+                        .iter()
+                        .filter_map(origin::grant_increase),
+                );
+            problems.extend(self.ability_cap_issue(path, &scores, cap, fixed_increases, [0.0; 6]));
         }
         if waive {
             problems.retain(|problem| {
@@ -1145,6 +1166,12 @@ impl<'a> Evaluation<'a> {
                         || rule.max <= rule.options.len()) =>
             {
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
+                if let Some(cap) = self.feat_ability_increase_cap(source) {
+                    rule.ability_increase_cap = Some(
+                        rule.ability_increase_cap
+                            .map_or(cap, |group| group.min(cap)),
+                    );
+                }
                 if let Some(selection) = rule.selection {
                     rule.step = Some(selection.step());
                     rule.label.get_or_insert_with(|| selection.label().into());
@@ -1256,10 +1283,6 @@ impl<'a> Evaluation<'a> {
             // A transcription records the score after past advances.
             return None;
         }
-        let mut increases = [0.0; 6];
-        for (index, amount) in option.grants.iter().filter_map(origin::grant_increase) {
-            increases[index] += amount;
-        }
         let mut previous = [0.0; 6];
         if let Some(selected) = self.retained.get(path).and_then(|values| values.first())
             && let Some(group) = self
@@ -1271,6 +1294,27 @@ impl<'a> Evaluation<'a> {
             for (index, amount) in old.grants.iter().filter_map(origin::grant_increase) {
                 previous[index] += amount;
             }
+        }
+        self.ability_cap_issue(
+            path,
+            scores,
+            cap,
+            option.grants.iter().filter_map(origin::grant_increase),
+            previous,
+        )
+    }
+
+    fn ability_cap_issue(
+        &self,
+        path: &str,
+        scores: &BTreeMap<String, i32>,
+        cap: u8,
+        modifiers: impl Iterator<Item = (usize, f64)>,
+        previous: [f64; 6],
+    ) -> Option<Diagnostic> {
+        let mut increases = [0.0; 6];
+        for (index, amount) in modifiers {
+            increases[index] += amount;
         }
         for (index, amount) in increases
             .into_iter()
