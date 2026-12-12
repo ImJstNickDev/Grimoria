@@ -211,6 +211,7 @@ pub(super) async fn catalog_definition(
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
             COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) tr
          WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6
+           AND NOT e.operational
            AND e.kind IN ('item','equipment','weapon','armor','shield','magic-item','currency')
            AND (r.campaign_id=$1 OR (r.campaign_id IS NULL AND EXISTS (
              SELECT FROM grimoria.campaign_catalog_entries p

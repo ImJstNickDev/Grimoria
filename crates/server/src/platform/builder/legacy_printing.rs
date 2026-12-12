@@ -244,6 +244,7 @@ async fn visible_printings(
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,COALESCE(
              (SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) label
          WHERE p.campaign_id=$1 AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+           AND NOT e.operational
            AND e.edition <> '2024' AND (e.edition='2014' OR r.homebrew)
            AND ($3::text IS NULL OR (e.pack_id,e.version,e.entry_id,e.revision)=($3,$4,$5,$6))
            AND grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
