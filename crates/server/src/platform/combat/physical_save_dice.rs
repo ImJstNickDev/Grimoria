@@ -223,7 +223,10 @@ pub(super) async fn guard_unhandled(
     confirmation: Attestation<'_>,
 ) -> Result<()> {
     let effects = projection(tx, stored, subject).await?;
-    if effects.physical_dice.is_some() || confirmation.expected_token.is_some() {
+    if effects.physical_dice.is_some()
+        || confirmation.expected_token.is_some()
+        || confirmation.expected_mode.is_some()
+    {
         return Err(Problem::conflict(
             "Questo percorso non può confermare i dadi fisici monouso.",
         ));
@@ -354,6 +357,10 @@ async fn preview(
     game::require_session(&mut tx, campaign, Some(stored.session)).await?;
     super::check_revision(stored.revision, input.expected_revision)?;
     let source = stored.enc.participant(input.participant_id)?;
+    if !super::suppression::present(source) || source["dead"] == true {
+        return Err(Problem::missing());
+    }
+
     let definition = creature_actions::physical_save_of(source, &input.action_id)?
         .ok_or_else(Problem::missing)?;
     let scope = super::Scope {
