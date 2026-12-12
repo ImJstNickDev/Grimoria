@@ -85,7 +85,7 @@ pub(super) async fn list(
     Path((campaign, character)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let (mut tx, dm) = dm_transaction(&db, &headers, campaign).await?;
+    let (mut tx, dm) = dm_transaction(&db, campaign, &headers).await?;
     options::require_module_tx(&mut tx, campaign, "character-builder").await?;
     let recipient = recipient(&mut tx, campaign, character).await?;
     let grants = grants(&mut tx, campaign, dm.id, character, &recipient).await?;
