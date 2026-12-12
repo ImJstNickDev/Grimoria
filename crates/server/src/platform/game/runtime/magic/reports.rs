@@ -127,9 +127,17 @@ pub(super) fn record(
             .as_array()
             .is_some_and(|ts| ts.iter().any(|t| t.as_u64() == Some(index as u64)))
     {
-        if effect["save"] == "automaticSuccess" {
-            entry["success"] = json!(true);
-            entry["noSaveDamage"] = effect["zeroOnSuccess"].clone();
+        let repeated = entries
+            .iter()
+            .any(|r| r["targetIndex"] == index && r["kind"] == "saveTotal");
+        match effect["save"].as_str() {
+            Some("automaticSuccess") => {
+                entry["success"] = json!(true);
+                entry["noSaveDamage"] = effect["zeroOnSuccess"].clone();
+            }
+            Some("disadvantage") => entry["rollMode"] = json!("disadvantage"),
+            Some("disadvantageFirst") if !repeated => entry["rollMode"] = json!("disadvantage"),
+            _ => {}
         }
     }
 
@@ -302,6 +310,11 @@ async fn save_receipts(
     if !actor.is_dm {
         return Err(Problem::forbidden());
     }
+    if !crate::platform::options::module_available_tx(&mut tx, campaign, "rtdungeon").await? {
+        return Ok(Json(
+            json!({"choices":[],"canRequest":false,"pending":false}),
+        ));
+    }
     let session = live_session(&mut tx, campaign)
         .await?
         .ok_or_else(Problem::missing)?;
@@ -363,6 +376,18 @@ async fn request_save(
     concentration::lock(&mut tx, campaign).await?;
     let session = input.expected_session_id;
     crate::platform::game::require_session(&mut tx, campaign, Some(session)).await?;
+    // Other Magic commands lock the caster before the cast. Requesting a
+    // save may lock that same character again when the caster is the target.
+    let caster: Uuid = sqlx::query_scalar(
+        "SELECT character_id FROM grimoria.magic_casts WHERE (id,campaign_id,session_id)=($1,$2,$3)",
+    )
+    .bind(cast)
+    .bind(campaign)
+    .bind(session)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(Problem::missing)?;
+    lock_sheets(&mut tx, campaign, caster, &actor, None, true).await?;
     let meta = CommandMeta {
         command_id: input.command_id,
         protocol_version: input.protocol_version,

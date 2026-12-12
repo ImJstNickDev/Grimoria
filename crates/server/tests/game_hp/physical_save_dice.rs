@@ -394,6 +394,7 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
     .await;
     let cast = Uuid::new_v4();
     let another_cast = Uuid::new_v4();
+    let concurrent_cast = Uuid::new_v4();
     for (id, name, alteration) in [
         (
             cast,
@@ -401,6 +402,11 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
             json!({"save":"disadvantageFirst","targets":[0]}),
         ),
         (another_cast, "altro-incantesimo", Value::Null),
+        (
+            concurrent_cast,
+            "incantesimo-concorrente",
+            json!({"save":"disadvantageFirst","targets":[0]}),
+        ),
     ] {
         let source = enter(&db, release, name, Value::Null).await;
         sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,save}',$3) WHERE release_id=$1 AND entry_id=$2")
@@ -419,6 +425,49 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":session,
         "expectedMembershipEpoch":gm["membershipEpoch"],"castRevision":1,"targetIndex":0})
     };
+    let concurrent_path = cast_save(concurrent_cast);
+    let picker = format!("{concurrent_path}?targetIndex=0");
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'rtdungeon',false)")
+        .bind(t.campaign).execute(&db).await.unwrap();
+    assert_eq!(t.get(&t.dm, &picker).await["canRequest"], false);
+    assert_eq!(
+        t.request(&t.dm, Method::POST, &concurrent_path, new_save())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "DELETE FROM grimoria.campaign_modules WHERE campaign_id=$1 AND module_id='rtdungeon'",
+    )
+    .bind(t.campaign)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(t.get(&t.dm, &picker).await["canRequest"], true);
+
+    let co_dm = t.get(&t.second_dm, &hp).await;
+    let magic = format!("/characters/{}/magic/commands", t.character);
+    let communication = command(
+        &co_dm,
+        json!({"kind":"report","intentId":concurrent_cast,
+        "intentRevision":1,"resultKind":"saveTotal","targetIndex":0,"total":13,"finalResult":false}),
+    );
+    let (requested, reported) = tokio::join!(
+        t.request(&t.dm, Method::POST, &concurrent_path, new_save()),
+        t.request(&t.second_dm, Method::POST, &magic, communication),
+    );
+    assert_eq!(reported.0, StatusCode::OK, "{}", reported.1);
+    assert!(
+        matches!(requested.0, StatusCode::OK | StatusCode::CONFLICT),
+        "{requested:?}"
+    );
+    let manual: Value = sqlx::query_scalar("SELECT result FROM grimoria.magic_casts WHERE id=$1")
+        .bind(concurrent_cast)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(manual["entries"][0]["rollMode"], "disadvantage");
+    assert!(manual["entries"][0]["linkedPhysicalSave"].is_null());
     let mistaken = t.post(&t.dm, &cast_save(another_cast), new_save()).await["rollId"].clone();
     let mistaken_path = format!(
         "/narrative/rolls/{}/{}",

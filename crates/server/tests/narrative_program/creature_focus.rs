@@ -2021,6 +2021,10 @@ async fn creature_concentration_spends_physical_dice_only_for_the_exact_subject_
         participant(&projected, "Secondo")["concentration"]["id"],
         *second_focus
     );
+    let second_detail = format!("/rolls/{}", remaining[0]["id"].as_str().unwrap());
+    let before_decision = f.api(&f.dm, Method::GET, &second_detail, None).await;
+    assert_eq!(before_decision.status(), StatusCode::OK);
+    assert!(body(before_decision).await["recipients"][0]["concentrationOutcome"].is_null());
     let decision = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
         "expectedMembershipEpoch":projected["membershipEpoch"],"expectedRevision":2,
         "action":"correct","total":11,"concentrationOutcome":"retained"});
