@@ -380,6 +380,10 @@ pub(in crate::platform) fn bonus_exit(state: &Value) -> Result<Option<Uuid>> {
         .map(|form| form.effect_id))
 }
 
+pub(in crate::platform::game) fn is_effective(state: &Value) -> bool {
+    Active::effective(state.get("transformation")).is_ok_and(|active| active.is_some())
+}
+
 pub(in crate::platform) fn melds_equipment(state: &Value) -> Result<bool> {
     Ok(Active::effective(state.get("transformation"))?
         .is_some_and(|active| active.definition.equipment == Gear::Melded))

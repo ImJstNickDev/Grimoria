@@ -202,7 +202,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     let mut field = None;
     if ending.starts_with("suppressed")
-        || matches!(ending, "completeSuppressed" | "objectDestroyed")
+        || matches!(
+            ending,
+            "completeSuppressed" | "objectDestroyed" | "objectCharacter"
+        )
     {
         field = Some(start_suppressor(&db, &table, &catalog, class, &cl).await);
     }
@@ -317,7 +320,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     if ending == "objectCharacter" {
         sqlx::query(
             "UPDATE grimoria.character_sheets
-            SET state=jsonb_set(state,'{effects}',(state->'effects')||$2)
+            SET state=jsonb_set(state,'{effects}',(state->'effects')||$2)||$3
             WHERE character_id=$1",
         )
         .bind(recipient)
@@ -326,6 +329,8 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
                 "description":"","concentration":false,"operational":true,
                 "exhaustion":{"level":4,"edition":"2014"}}]),
         )
+        .bind(json!({"abilityScores":{"strength":10,"dexterity":14,"constitution":10,
+            "intelligence":10,"wisdom":10,"charisma":10}}))
         .execute(&db)
         .await
         .unwrap();
@@ -683,13 +688,16 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         return;
     }
     let roller = if ending == "objectCharacter" {
+        let body = read_dm(&table, &format!("/characters/{recipient}/sheet")).await;
+        let body_armor = body["runtimeStatistics"]["values"]["armor.class"].clone();
+        assert_eq!(body_armor["value"], 12);
         let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
             "recipients":[recipient],"label":"Tiro sospeso dalla forma","kind":"save","stat":"wis","mode":"normal"});
         let (status, request) = table
             .request(&table.dm, Method::POST, "/narrative/rolls", Some(&input))
             .await;
         assert_eq!(status, 200, "{request}");
-        Some((input, request))
+        Some((input, request, body_armor))
     } else {
         None
     };
@@ -736,7 +744,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         return;
     }
     if let Some((source, field_caster)) = &field
-        && ending != "objectDestroyed"
+        && !object_target
     {
         if creature_target {
             check_suppressed_creature(&table, creature, &applied["effectId"], source).await;
@@ -768,7 +776,28 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         );
         assert_eq!(active["transformation"]["effectId"], applied["effectId"]);
         assert!(active["transformation"].get("form").is_none());
-        let (mut roll_input, roll) = roller.unwrap();
+        let (mut roll_input, roll, body_armor) = roller.unwrap();
+        let sheet = format!("/characters/{recipient}/sheet");
+        let armor = |sheet: Value| sheet["runtimeStatistics"]["values"]["armor.class"].clone();
+        let object_armor = armor(read_dm(&table, &sheet).await);
+        assert_eq!(object_armor["value"], 17);
+        let (source, _) = field.as_ref().unwrap();
+        let suppress = |enabled| {
+            json!({"kind":"setSuppression","sourceId":source,
+                "target":{"kind":"character"},"enabled":enabled})
+        };
+        effect_command(&table, &effects, suppress(true)).await;
+        assert_eq!(
+            read_dm(&table, &effects).await["transformation"]["suppressed"],
+            true
+        );
+        assert_eq!(armor(read_dm(&table, &sheet).await), body_armor);
+        effect_command(&table, &effects, suppress(false)).await;
+        assert_eq!(
+            read_dm(&table, &effects).await["transformation"]["effectId"],
+            applied["effectId"]
+        );
+        assert_eq!(armor(read_dm(&table, &sheet).await), object_armor);
         roll_input["commandId"] = json!(Uuid::new_v4());
         assert_eq!(
             table
@@ -843,6 +872,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         assert_eq!(body["life"]["state"], "healthy");
         let restored = read_dm(&table, &effects).await;
         assert!(restored["transformation"].is_null());
+        assert_eq!(armor(read_dm(&table, &sheet).await), body_armor);
         assert_eq!(restored["effects"][0]["id"], original_effect.to_string());
         let (status, answer) = table
             .request(&table.other, Method::PUT, &roll_route, Some(&recorded))

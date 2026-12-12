@@ -14,7 +14,7 @@ use crate::platform::{
     builder::storage::SheetReference,
     equipment_errata::EquipmentRule,
     game::{
-        BonusActionCapability, BonusActionOption, GameActor, Tx,
+        BonusActionCapability, BonusActionOption, GameActor, Tx, transformation,
         inventory::{self, Field},
     },
 };
@@ -653,7 +653,7 @@ pub(in crate::platform) fn apply_statistics(
             .then(|| alternative_armor(stats, state, pins, dexterity))
             .flatten();
         if unarmored
-            && state.get("transformation").is_some()
+            && transformation::is_effective(state)
             && let Some(natural) = stats.values.get("armor.class")
             && alternative
                 .as_ref()
