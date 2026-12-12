@@ -44,7 +44,7 @@
   type Actions<T> = Record<typeof fields[number]['key'], T>;
   type DetailGroup = typeof groups[number]['key'];
   type Details = Partial<Record<DetailGroup, Record<string, boolean>>>;
-  type CampaignPolicy = {revision: number; membershipEpoch: string; outsideSession: boolean; actions: Actions<boolean>; details?: Details};
+  type CampaignPolicy = {revision: number; membershipEpoch: string; outsideSession: boolean; legacyAsiFeats?: boolean; actions: Actions<boolean>; details?: Details};
   type CharacterPolicy = {revision: number; membershipEpoch: string; actions: Actions<boolean | null>; details?: Details};
 
   const campaignPolicyPath = $derived(`${campaignPath(campaignId)}/game/policy`);
@@ -57,6 +57,7 @@
   let actions = $state<Actions<boolean | null>>({currentHp: null, profile: null});
   let details = $state<Record<DetailGroup, Record<string, boolean>>>({hitPoints: {}, profileFields: {}, runtime: {}, inventory:{}});
   let outsideSession = $state(false);
+  let legacyAsiFeats = $state(false);
   let conflict = $state(false);
   let reading = $state(false);
   let writing = $state(false);
@@ -65,14 +66,18 @@
   let disposed = false;
   const dirty = $derived(saved !== null && (
     actions.currentHp !== saved.actions.currentHp || actions.profile !== saved.actions.profile
-    || ('outsideSession' in saved && outsideSession !== saved.outsideSession)
+    || ('outsideSession' in saved && (outsideSession !== saved.outsideSession
+      || legacyAsiFeats !== (saved.legacyAsiFeats ?? false)))
     || groups.some(group => group.fields.some(({key}) => details[group.key][key] !== saved?.details?.[group.key]?.[key]))
   ));
 
   function reset(next: CampaignPolicy | CharacterPolicy) {
     actions = {...next.actions};
     details = {hitPoints: {...next.details?.hitPoints}, profileFields: {...next.details?.profileFields}, runtime: {...next.details?.runtime}, inventory:{...next.details?.inventory}};
-    if ('outsideSession' in next) outsideSession = next.outsideSession;
+    if ('outsideSession' in next) {
+      outsideSession = next.outsideSession;
+      legacyAsiFeats = next.legacyAsiFeats ?? false;
+    }
     conflict = false;
   }
 
@@ -128,7 +133,7 @@
         body: {
           protocolVersion: 1, commandId: newCommandId(), expectedRevision: saved.revision, expectedMembershipEpoch: saved.membershipEpoch,
           actions: {...actions}, details: {hitPoints: {...details.hitPoints}, profileFields: {...details.profileFields}, runtime: {...details.runtime}, inventory:{...details.inventory}},
-          ...(!characterId && {outsideSession}),
+          ...(!characterId && {outsideSession, legacyAsiFeats}),
         },
       });
       if (disposed) return;
@@ -171,6 +176,17 @@
           <option value="false">Bloccate</option>
           <option value="true">Consentite secondo i permessi</option>
         </select>
+        <label for={heading + '-legacy-asi-feats'}>Talenti facoltativi del 2014</label>
+        <select id={heading + '-legacy-asi-feats'} value={String(legacyAsiFeats)} disabled={writing}
+          aria-describedby={heading + '-legacy-asi-feats-help'}
+          onchange={(event) => { legacyAsiFeats = event.currentTarget.value === 'true'; }}>
+          <option value="false">Disattivati</option>
+          <option value="true">Consentiti</option>
+        </select>
+        <p id={heading + '-legacy-asi-feats-help'} class="campaign-muted">
+          Ai livelli di classe della stampa 2014 che prevedono un aumento dei punteggi di caratteristica,
+          questa opzione permette di scegliere un talento al posto dell’aumento.
+        </p>
       {/if}
       <fieldset disabled={writing}>
         <legend>{characterId ? 'Deroghe ai permessi della campagna' : 'Permessi predefiniti dei giocatori'}</legend>
