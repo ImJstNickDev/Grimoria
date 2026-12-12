@@ -81,6 +81,24 @@
       "owner": "Combat",
       "documentation": "../../docs/combat-encounters.md"
     },
+    "survivorAdvancement": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/statBlock/properties/survivorAdvancement",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "survivorProficiencyTalents": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/statBlock/properties/survivorProficiencyTalents",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "conditionalWeaponGrip": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/conditionalWeaponGrip",
+      "owner": "Inventory, Combat and RTDungeon",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "spellIdentification": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellIdentification",
