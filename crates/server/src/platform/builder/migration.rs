@@ -6,7 +6,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use grimoria_compendium::builder::{BuilderInput, EntryRef};
+use grimoria_compendium::builder::{
+    BuilderInput, CatalogEntry, EntryRef, RestProficiencyOptions, is_skill_or_tool_proficiency,
+    rest_proficiency_profile,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -270,6 +273,13 @@ fn state_reference_paths(state: &Value) -> Vec<String> {
             );
         }
     }
+    if let Some(swaps) = state["restProficiencyChoices"].as_array() {
+        for index in 0..swaps.len() {
+            for field in ["source", "initial", "selected"] {
+                paths.push(format!("/restProficiencyChoices/{index}/{field}"));
+            }
+        }
+    }
     for (index, preparation) in state["restPreparedSpells"]
         .as_array()
         .into_iter()
@@ -479,6 +489,75 @@ fn remap_build(build: &mut BuilderInput, mapping: &Mapping) -> Result<()> {
     Ok(())
 }
 
+fn rest_proficiency_compatible(
+    source: &CatalogEntry,
+    group: &str,
+    initial: &CatalogEntry,
+    selected: &CatalogEntry,
+) -> bool {
+    let Ok(Some(profile)) = rest_proficiency_profile(&source.data) else {
+        return false;
+    };
+    matches!(source.kind.as_str(), "feature" | "trait")
+        && profile.group == group
+        && [initial, selected].into_iter().all(|target| {
+            is_skill_or_tool_proficiency(&target.kind, &target.data)
+                && match &profile.options {
+                    RestProficiencyOptions::Catalog => true,
+                    RestProficiencyOptions::Declared(options) => {
+                        let reference = &target.reference;
+                        let provider = &source.reference;
+                        let same_release = reference.pack_id == provider.pack_id
+                            && reference.pack_version == provider.pack_version;
+                        let dependency = source.dependencies.get(&reference.pack_id)
+                            == Some(&reference.pack_version);
+                        (same_release || dependency)
+                            && options
+                                .iter()
+                                .any(|option| option.target == reference.entry_id)
+                    }
+                }
+        })
+}
+
+fn validate_rest_proficiency_migration(
+    state: &Value,
+    mapping: &Mapping,
+    catalog: &catalog::ResolvedCatalog,
+) -> Result<()> {
+    for swap in state["restProficiencyChoices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let [source, initial, selected] = [
+            read_reference(&swap["source"])?,
+            read_reference(&swap["initial"])?,
+            read_reference(&swap["selected"])?,
+        ];
+        if !mapping
+            .values()
+            .any(|target| [&source, &initial, &selected].contains(&target))
+        {
+            continue;
+        }
+        let source = &catalog.find(&source).ok_or_else(selection_conflict)?.engine;
+        let initial = &catalog
+            .find(&initial)
+            .ok_or_else(selection_conflict)?
+            .engine;
+        let selected = &catalog
+            .find(&selected)
+            .ok_or_else(selection_conflict)?
+            .engine;
+        let group = swap["group"].as_str().ok_or_else(selection_conflict)?;
+        if !rest_proficiency_compatible(source, group, initial, selected) {
+            return Err(selection_conflict());
+        }
+    }
+    Ok(())
+}
+
 fn remap_state(
     state: &mut Value,
     mapping: &Mapping,
@@ -504,6 +583,25 @@ fn remap_state(
                     {
                         let target = labels.find_active(mapped).ok_or_else(selection_conflict)?;
                         *label = Value::String(target.metadata.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    // Alias evidence may mention authorized alternatives the sheet never acquired.
+    // Remap their exact keys when selected by the migration without treating them as acquisitions.
+    for swap in state
+        .get_mut("restProficiencyChoices")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        for field in ["initialAliases", "selectedAliases"] {
+            if let Some(aliases) = swap.get_mut(field).and_then(Value::as_array_mut) {
+                for alias in aliases {
+                    let reference = read_reference(alias)?;
+                    if let Some(mapped) = mapping.get(&reference) {
+                        *alias = storage::serialize(mapped)?;
                     }
                 }
             }
@@ -618,6 +716,7 @@ async fn apply(
     if sheet.mode == "guided" || sheet.evaluation.is_some() {
         let catalog =
             catalog::with_pins(&mut tx, campaign, sheet.account_id, owner_is_dm, character).await?;
+        validate_rest_proficiency_migration(&sheet.state, &mapping, &catalog)?;
         sheet.build.0.historical_references = prior
             .iter()
             .filter(|reference| !mapping.contains_key(*reference))
@@ -714,4 +813,115 @@ async fn apply(
     let response = storage::sheet(&mut tx, campaign, actor, true, character).await?;
     tx.commit().await?;
     Ok(Json(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference(id: &str, version: &str) -> EntryRef {
+        EntryRef {
+            pack_id: "fixture.forge".into(),
+            entry_id: id.into(),
+            pack_version: version.into(),
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn migration_retains_owned_rest_proficiency_pins_and_remaps_changed_aliases() {
+        let mut unrelated = json!({"level":1});
+        remap_state(&mut unrelated, &Mapping::new(), None).unwrap();
+        assert_eq!(unrelated, json!({"level":1}));
+        let source = reference("trait.fixture.training", "1.0.0");
+        let initial = reference("skill.fixture.listen", "1.0.0");
+        let selected = reference("equipment.fixture.forge-tools", "1.0.0");
+        let alias = reference("skill.fixture.hear", "1.0.0");
+        let mut state = json!({"restProficiencyChoices":[{
+            "source":source, "group":"training", "initial":initial, "selected":selected,
+            "initialAliases":[initial, alias], "selectedAliases":[selected]
+        }]});
+        let empty = BuilderInput::default();
+        assert_eq!(
+            references(&empty, &state, None).unwrap(),
+            BTreeSet::from([source.clone(), initial.clone(), selected.clone()])
+        );
+        let updated_source = reference(&source.entry_id, "2.0.0");
+        let updated_selected = reference(&selected.entry_id, "2.0.0");
+        remap_state(
+            &mut state,
+            &BTreeMap::from([
+                (source, updated_source.clone()),
+                (selected, updated_selected.clone()),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            references(&empty, &state, None).unwrap(),
+            BTreeSet::from([
+                updated_source.clone(),
+                initial.clone(),
+                updated_selected.clone()
+            ])
+        );
+        assert_eq!(
+            state["restProficiencyChoices"][0],
+            json!({
+                "source":updated_source,"group":"training","initial":initial,"selected":updated_selected,
+                "initialAliases":[initial,alias], "selectedAliases":[updated_selected]
+            })
+        );
+    }
+
+    #[test]
+    fn migration_requires_compatible_proficiency_source_and_targets() {
+        let row = |id: &str, kind: &str, data: Value| CatalogEntry {
+            reference: reference(id, "2.0.0"),
+            kind: kind.into(),
+            name: id.into(),
+            edition: "2024".into(),
+            homebrew: false,
+            data,
+            relations: Vec::new(),
+            dependencies: BTreeMap::new(),
+            selectable: true,
+        };
+        let mut source = row(
+            "trait.fixture.training",
+            "trait",
+            json!({
+                "restProficiencyChoice":{"version":1,"trigger":"longRestCompleted","choiceGroup":"training"},
+                "choices":[{"id":"training","min":1,"max":1,"selection":{"kind":"skillOrToolProficiency"}}]
+            }),
+        );
+        let initial = row("skill.fixture.listen", "skill", json!({"ability":"wis"}));
+        let tool = row(
+            "equipment.fixture.forge-tools",
+            "equipment",
+            json!({"category":"tool"}),
+        );
+        let category = row(
+            "equipment.fixture.generic-tools",
+            "equipment",
+            json!({"tags":["at"]}),
+        );
+        assert!(rest_proficiency_compatible(
+            &source, "training", &initial, &tool
+        ));
+        assert!(!rest_proficiency_compatible(
+            &source, "study", &initial, &tool
+        ));
+        assert!(!rest_proficiency_compatible(
+            &source, "training", &initial, &category
+        ));
+        source.data["choices"][0]["selection"] = Value::Null;
+        source.data["choices"][0]["options"] = json!([
+            {"id":"a","entry":{"target":initial.reference.entry_id},"grants":[{"kind":"proficiency","entry":{"target":initial.reference.entry_id}}]},
+            {"id":"b","entry":{"target":"skill.fixture.observe"},"grants":[{"kind":"proficiency","entry":{"target":"skill.fixture.observe"}}]}
+        ]);
+        assert!(!rest_proficiency_compatible(
+            &source, "training", &initial, &tool
+        ));
+    }
 }
