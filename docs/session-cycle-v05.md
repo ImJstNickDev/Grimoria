@@ -53,6 +53,8 @@ La milestone 28 seleziona #99, #100, #103, #384, #385, #420 e #454 dalla Develop
 
 ## Selezione v0.5.11 · Rules Parity
 
+Il perimetro dei quattordici pack comprende le dipendenze operative esterne e le loro transitive necessarie. Le alternative previste dalle fonti richiedono la scelta del Dungeon Master per il singolo ramo. Il contratto di copertura registra i criteri di inclusione, provenienza e qualifica. [Dipendenze operative](rules-coverage.md#citazioni-esterne-al-lock)
+
 La v0.5.11 assume il criterio di chiusura della #387 come requisito di pubblicazione. Il corpus iniziale comprende i quattordici archivi del lock Z8. La fotografia v0.5.10 censisce 15.742 obblighi, di cui 15.741 applicabili e sei qualificati L4. Restano 9.388 voci della coda da esaminare. Le decisioni del riesame precedente conservano il loro perimetro documentato. Il denominatore complessivo rimane indeterminato. [Aggregato v0.5.10](../contracts/rules/coverage-v0510.aggregate.json)
 
 La #457 comprende il censimento. Le famiglie iniziali riguardano Builder e varianti (#361, #468), risorse e riposi (#421–#425), creature e combattimento (#453, #455, #461, #466), oggetti (#456, #462, #465, #467), soppressioni e trasformazioni (#463, #464). La qualifica integrata verifica le interazioni, i percorsi con dado fisico, le migrazioni dalla v0.5.10 e le prove indipendenti per revisione e digest. Le fotografie, le attestazioni puntuali e i pack rimangono nel repository privato. [Milestone v0.5.11](https://github.com/ImJstNickDev/Grimoria/milestone/29) · [Qualifica integrata #469](https://github.com/ImJstNickDev/Grimoria/issues/469)
