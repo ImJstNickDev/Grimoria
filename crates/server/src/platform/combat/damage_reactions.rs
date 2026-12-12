@@ -264,10 +264,10 @@ pub(super) async fn resolve(
             action_id: &rule.id,
             action: &action,
             definition: rule.physical_save,
-            origin: Some(super::physical_save_dice::Origin::DamageReaction {
+            origin: super::physical_save_dice::Origin::DamageReaction {
                 source: input.participant_id,
                 opportunity: observed.id,
-            }),
+            },
         },
         input.physical_save,
     )

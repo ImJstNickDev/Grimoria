@@ -1,6 +1,6 @@
 use super::{
-    Result, Stored, Tx, Uuid, Value, creature_actions, damage_reactions, game, json, load,
-    model::uid, rules,
+    Result, Stored, Tx, Uuid, Value, creature_actions, creature_sphere, damage_reactions, game,
+    json, load, model::uid, rules,
 };
 use crate::platform::{Problem, builder::storage::combat_runtime};
 use axum::{
@@ -30,6 +30,8 @@ pub(super) enum Origin<'a> {
     Replacement(Uuid),
     EffectWindow(Uuid),
     DamageReaction { source: Uuid, opportunity: Uuid },
+    SphereRam { source: Uuid, concentration: Uuid },
+    SphereEnd(Uuid),
 }
 
 impl Origin<'_> {
@@ -46,6 +48,13 @@ impl Origin<'_> {
             } => json!({
                 "kind":"damageReaction","source":source,"id":opportunity,
             }),
+            Self::SphereRam {
+                source,
+                concentration,
+            } => json!({
+                "kind":"sphereRam","source":source,"concentration":concentration,"visit":context.frontier,
+            }),
+            Self::SphereEnd(id) => json!({"kind":"sphereEnd","id":id}),
         }
     }
 }
@@ -78,6 +87,8 @@ impl Subject<'_> {
             Origin::Replacement(id) => json!({"replacement":id}),
             Origin::EffectWindow(id) => json!({"effectWindow":id}),
             Origin::DamageReaction { opportunity, .. } => json!({"damageReaction":opportunity}),
+            Origin::SphereRam { concentration, .. } => json!({"sphereRam":concentration}),
+            Origin::SphereEnd(id) => json!({"sphereEnd":id}),
         };
         Ok(identity(
             "combat.physical-saving-throw.result.v1",
@@ -227,25 +238,6 @@ pub(super) async fn projection(
     offer(&state, subject)
 }
 
-pub(super) async fn guard_unhandled(
-    tx: &mut Tx<'_>,
-    stored: &Stored,
-    subject: Subject<'_>,
-    confirmation: Attestation<'_>,
-) -> Result<()> {
-    let member = stored.enc.participant(subject.participant)?;
-    let effects = projection(tx, member, subject).await?;
-    if effects.physical_dice.is_some()
-        || confirmation.expected_token.is_some()
-        || confirmation.expected_mode.is_some()
-    {
-        return Err(Problem::conflict(
-            "Questo percorso non può confermare i dadi fisici monouso.",
-        ));
-    }
-    Ok(())
-}
-
 /// An automatic failure has no physical receipt and spends no dice.
 pub(super) async fn confirm(
     tx: &mut Tx<'_>,
@@ -343,6 +335,8 @@ struct Preview {
     participant_id: Uuid,
     action_id: Option<String>,
     reaction_opportunity_id: Option<Uuid>,
+    sphere_concentration_id: Option<Uuid>,
+    sphere_opportunity_id: Option<Uuid>,
     target_ids: Vec<Uuid>,
     expected_revision: i32,
 }
@@ -379,21 +373,42 @@ async fn preview(
         return Err(Problem::bad("Seleziona i bersagli presenti nell’incontro."));
     }
     let targets: std::collections::BTreeSet<_> = input.target_ids.into_iter().collect();
-    let (definition, origin) = match (input.action_id.as_deref(), input.reaction_opportunity_id) {
-        (Some(action_id), None) => (
+    let sphere_end = input.sphere_opportunity_id;
+    let (definition, origin) = match (
+        input.action_id.as_deref(),
+        input.reaction_opportunity_id,
+        input.sphere_concentration_id,
+        sphere_end,
+    ) {
+        (Some(action_id), None, None, None) => (
             creature_actions::physical_save_of(source, action_id)?.ok_or_else(Problem::missing)?,
             Origin::Action {
                 source: input.participant_id,
                 action_id,
             },
         ),
-        (None, Some(opportunity)) => (
+        (None, Some(opportunity), None, None) => (
             damage_reactions::saving_throw(&stored.enc, source, opportunity, &targets)?,
             Origin::DamageReaction {
                 source: input.participant_id,
                 opportunity,
             },
         ),
+        (None, None, Some(concentration), None) if targets.len() == 1 => (
+            creature_sphere::preview_ram(&stored.enc, source, concentration)?,
+            Origin::SphereRam {
+                source: input.participant_id,
+                concentration,
+            },
+        ),
+        (None, None, None, Some(opportunity))
+            if targets.len() == 1 && targets.contains(&input.participant_id) =>
+        {
+            (
+                creature_sphere::preview_end(&stored.enc, opportunity, input.participant_id)?,
+                Origin::SphereEnd(opportunity),
+            )
+        }
         _ => return Err(Problem::bad("Seleziona una sola fonte del tiro salvezza.")),
     };
     let scope = super::Scope {
@@ -407,7 +422,9 @@ async fn preview(
         let member = stored.enc.participant(target)?;
         if !super::suppression::present(member)
             || member["dead"] == true
-            || (target == input.participant_id && !definition.can_target_source)
+            || (sphere_end.is_none()
+                && target == input.participant_id
+                && !definition.can_target_source)
         {
             return Err(Problem::missing());
         }

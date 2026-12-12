@@ -1,5 +1,5 @@
 //! Physical saves from a placed sphere supported by a creature's existing concentration.
-use super::{creature_action_results as physical, model::*, *};
+use super::{creature_action_results as physical, model::*, physical_save_dice, *};
 
 pub(super) const STATE_KEY: &str = "creatureSphereState";
 
@@ -148,8 +148,36 @@ pub(super) struct Move {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Ram {
     target_id: Uuid,
-    total: i32,
+    total: Option<i32>,
+    expected_physical_dice: Option<String>,
+    expected_mode: Option<physical_save_dice::Mode>,
     damage: Vec<u32>,
+}
+
+fn verify_movement(enc: &Encounter, sphere: &Sphere, participant: Uuid, visit: i32) -> Result<()> {
+    if !enc.active_visit()
+        || !enc.is_acting(participant)
+        || enc.legendary_window.is_some()
+        || enc.frontier != visit
+        || sphere.halted_visit == Some(visit)
+    {
+        return Err(Problem::conflict(
+            "La sfera non può muoversi in questa visita.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn preview_ram(
+    enc: &Encounter,
+    member: &Value,
+    concentration: Uuid,
+) -> Result<physical::Save> {
+    let sphere = active(member, enc.id)?
+        .filter(|sphere| sphere.concentration == concentration)
+        .ok_or_else(Problem::missing)?;
+    verify_movement(enc, &sphere, required(member, "id")?, enc.frontier)?;
+    Ok(sphere.effect.physical_save)
 }
 
 pub(super) async fn move_sphere(
@@ -175,16 +203,7 @@ pub(super) async fn move_sphere(
     if !(1..=sphere.effect.movement_feet).contains(&movement.distance_feet) {
         return Err(Problem::bad("La sfera non può percorrere quella distanza."));
     }
-    if !stored.enc.active_visit()
-        || !stored.enc.is_acting(participant)
-        || stored.enc.legendary_window.is_some()
-        || stored.enc.frontier != movement.visit
-        || sphere.halted_visit == Some(movement.visit)
-    {
-        return Err(Problem::conflict(
-            "La sfera non può muoversi in questa visita.",
-        ));
-    }
+    verify_movement(&stored.enc, &sphere, participant, movement.visit)?;
     let context = stored.context(scope);
     rules::payment(
         tx,
@@ -206,9 +225,20 @@ pub(super) async fn move_sphere(
                 action_id: &sphere.action_id,
                 action: &sphere.action,
                 definition: sphere.effect.physical_save,
-                origin: None,
+                origin: physical_save_dice::Origin::SphereRam {
+                    source: participant,
+                    concentration: sphere.concentration,
+                },
             },
-            physical::PhysicalSave::single(ram.target_id, ram.total, ram.damage),
+            physical::PhysicalSave::single(
+                physical::SavingThrow {
+                    target_participant_id: ram.target_id,
+                    total: ram.total,
+                    expected_physical_dice: ram.expected_physical_dice,
+                    expected_mode: ram.expected_mode,
+                },
+                ram.damage,
+            ),
         )
         .await?;
         sphere.halted_visit = Some(movement.visit);
@@ -272,6 +302,26 @@ fn current_opportunity(enc: &Encounter, pending: &EndOpportunity) -> bool {
     pending.visit == enc.frontier || pending.visit.checked_add(1) == Some(enc.frontier)
 }
 
+fn opportunity_index(enc: &Encounter, id: Uuid) -> Result<usize> {
+    enc.sphere_ends
+        .iter()
+        .position(|pending| pending.id == id && current_opportunity(enc, pending))
+        .ok_or_else(Problem::missing)
+}
+
+pub(super) fn preview_end(
+    enc: &Encounter,
+    opportunity: Uuid,
+    target: Uuid,
+) -> Result<physical::Save> {
+    let pending = &enc.sphere_ends[opportunity_index(enc, opportunity)?];
+    let definition = pending.sphere.effect.physical_save;
+    if pending.target != target || (target == pending.source && !definition.can_target_source) {
+        return Err(Problem::missing());
+    }
+    Ok(definition)
+}
+
 pub(super) fn end_views(enc: &Encounter) -> Vec<Value> {
     enc.sphere_ends
         .iter()
@@ -304,7 +354,9 @@ pub(super) struct ResolveEnd {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct EndRoll {
-    total: i32,
+    total: Option<i32>,
+    expected_physical_dice: Option<String>,
+    expected_mode: Option<physical_save_dice::Mode>,
     damage: Vec<u32>,
 }
 
@@ -322,14 +374,7 @@ pub(super) async fn resolve_end(
             "Ritorna al turno effettivo dell’incontro.",
         ));
     }
-    let index = stored
-        .enc
-        .sphere_ends
-        .iter()
-        .position(|pending| {
-            pending.id == input.opportunity_id && current_opportunity(&stored.enc, pending)
-        })
-        .ok_or_else(Problem::missing)?;
+    let index = opportunity_index(&stored.enc, input.opportunity_id)?;
     let opportunity = stored.enc.sphere_ends[index].clone();
     let qualified = opportunity.sphere.effect;
     let result = match (input.distance_feet <= qualified.radius_feet, input.result) {
@@ -345,9 +390,17 @@ pub(super) async fn resolve_end(
                         action_id: &opportunity.sphere.action_id,
                         action: &opportunity.sphere.action,
                         definition: qualified.physical_save,
-                        origin: None,
+                        origin: physical_save_dice::Origin::SphereEnd(opportunity.id),
                     },
-                    physical::PhysicalSave::single(opportunity.target, roll.total, roll.damage),
+                    physical::PhysicalSave::single(
+                        physical::SavingThrow {
+                            target_participant_id: opportunity.target,
+                            total: roll.total,
+                            expected_physical_dice: roll.expected_physical_dice,
+                            expected_mode: roll.expected_mode,
+                        },
+                        roll.damage,
+                    ),
                 )
                 .await?,
             )
@@ -355,7 +408,7 @@ pub(super) async fn resolve_end(
         (false, None) => None,
         _ => {
             return Err(Problem::bad(
-                "Registra il tiro fisico solo per il bersaglio entro l’area.",
+                "Registra l’esito del tiro salvezza solo per il bersaglio entro l’area.",
             ));
         }
     };

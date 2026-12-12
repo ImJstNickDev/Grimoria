@@ -67,14 +67,9 @@ pub(super) struct PhysicalSave {
 }
 
 impl PhysicalSave {
-    pub(super) fn single(target_participant_id: Uuid, total: i32, damage: Vec<u32>) -> Self {
+    pub(super) fn single(target: SavingThrow, damage: Vec<u32>) -> Self {
         Self {
-            targets: vec![SavingThrow {
-                target_participant_id,
-                total: Some(total),
-                expected_physical_dice: None,
-                expected_mode: None,
-            }],
+            targets: vec![target],
             damage,
         }
     }
@@ -84,9 +79,9 @@ impl PhysicalSave {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SavingThrow {
     pub(super) target_participant_id: Uuid,
-    total: Option<i32>,
-    expected_physical_dice: Option<String>,
-    expected_mode: Option<physical_save_dice::Mode>,
+    pub(super) total: Option<i32>,
+    pub(super) expected_physical_dice: Option<String>,
+    pub(super) expected_mode: Option<physical_save_dice::Mode>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -434,7 +429,7 @@ pub(super) struct SaveSource<'a> {
     pub action_id: &'a str,
     pub action: &'a Value,
     pub definition: Save,
-    pub origin: Option<physical_save_dice::Origin<'a>>,
+    pub origin: physical_save_dice::Origin<'a>,
 }
 
 pub(super) async fn saving_throws(
@@ -478,33 +473,18 @@ pub(super) async fn saving_throws(
             context,
             participant: entry.target_participant_id,
             ability: definition.ability,
-            origin: origin.unwrap_or(physical_save_dice::Origin::Action {
-                source: participant,
-                action_id,
-            }),
+            origin,
         };
         let confirmation = physical_save_dice::Attestation {
             total: entry.total,
             expected_token: entry.expected_physical_dice.as_deref(),
             expected_mode: entry.expected_mode,
         };
-        let receipt = if origin.is_some() {
+        let receipt =
             physical_save_dice::confirm(tx, &mut stored.enc.participants, subject, confirmation)
-                .await?
-        } else {
-            physical_save_dice::guard_unhandled(tx, stored, subject, confirmation).await?;
-            None
-        };
+                .await?;
         let target = target(stored, entry.target_participant_id)?;
-        let total = if origin.is_some() {
-            receipt.as_ref().map(|rolled| rolled.total)
-        } else {
-            Some(
-                entry
-                    .total
-                    .ok_or_else(|| Problem::bad("Registra il totale del tiro fisico."))?,
-            )
-        };
+        let total = receipt.as_ref().map(|rolled| rolled.total);
         let success = total.is_some_and(|total| total >= i32::from(definition.dc));
         let mut damage = raw.clone();
         let id = match (success, definition.success) {
@@ -540,7 +520,7 @@ pub(super) async fn saving_throws(
             "success":success,"damage":damage,"resultId":id});
         if let Some(receipt) = receipt {
             result["savingThrow"] = json!(receipt);
-        } else if origin.is_some() {
+        } else {
             result["automaticFailure"] = json!(true);
         }
         results.push(result);

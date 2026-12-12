@@ -1590,7 +1590,17 @@ async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_gran
     const RECHARGE: &str = "guide-the-ember";
     const GRANT_PATH: &str = "/statBlock/actionEconomy/flamingSphere/spell/target";
     let f = Fixture::new(&db).await;
-    let codex = catalog_fixture(&db, f.campaign).await;
+    let codex = installed(&db, f.campaign).await;
+    let character = f.players[0].character.unwrap();
+    for player in &f.players[..2] {
+        sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+            VALUES($1,$2,$3,'transcription','{}','{\"hitPoints\":{\"current\":18,\"maximum\":18}}') ON CONFLICT DO NOTHING")
+            .bind(player.character.unwrap()).bind(f.campaign).bind(player.id).execute(&db).await.unwrap();
+    }
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,effectLifecycle}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(codex).bind(SPELL_A).bind(json!({"version":1,"savingThrowAdvantages":["dex"],
+            "physicalRollBonus":{"scopes":["save"],"sign":"subtract","count":1,"sides":4,"consume":"nextEligibleRoll"}}))
+        .execute(&db).await.unwrap();
     let pack_key = Uuid::new_v4();
     let homebrew = Uuid::new_v4();
     sqlx::query("INSERT INTO grimoria.catalog_packs(id,pack_id,campaign_id) VALUES($1,'homebrew.test-glass',$2)")
@@ -1735,16 +1745,54 @@ async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_gran
     let receipt = body(result).await;
     assert_eq!(body(send(&f, &f.dm, &placed).await).await, receipt);
     let after_cast = snapshot(&f, &f.dm).await;
+    let target = &participant(&after_cast, "Viandante 0")["id"];
+    let penalize = async |target: &Value| {
+        apply(&f, &f.dm, "condition", json!({"participantId":target,"operation":"apply","effect":{
+            "name":"","description":"","reference":reference(SPELL_A),"concentration":false,"modifiers":[]
+        }})).await;
+    };
+    penalize(target).await;
+    penalize(source).await;
+    let after_cast = snapshot(&f, &f.dm).await;
     let caster = participant(&after_cast, "Custode");
     assert_eq!(caster["creatureActions"]["recharge"][0]["remaining"], 0);
     assert_eq!(caster["concentration"]["name"], SPHERE);
     assert_eq!(caster["concentration"]["roundsRemaining"], 10);
     assert_eq!(caster["creatureSphere"]["position"], "Porta blu");
     let concentration_id = &caster["concentration"]["id"];
-    let target = &participant(&after_cast, "Viandante 0")["id"];
-    let move_payload = |feet| {
+    let path = format!("{}/combat/saving-throws/preview", f.base);
+    let ram_query = |recipient: &Value| {
+        json!({"encounterId":after_cast["active"]["id"],
+        "expectedRevision":after_cast["active"]["revision"],"participantId":source,
+        "sphereConcentrationId":concentration_id,"targetIds":[recipient]})
+    };
+    let preview = async |query: Value| {
+        let response = call(&f.app, &f.dm, Method::POST, &path, Some(query)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body(response).await["targets"][0]["offer"].clone()
+    };
+    let restricted = call(
+        &f.app,
+        &f.players[0],
+        Method::POST,
+        &path,
+        Some(ram_query(target)),
+    )
+    .await;
+    assert_eq!(restricted.status(), StatusCode::NOT_FOUND);
+    let ram = preview(ram_query(target)).await;
+    let source_ram = preview(ram_query(source)).await;
+    assert_eq!(ram, preview(ram_query(target)).await);
+    assert_eq!(ram["mode"], "advantage");
+    let die = json!([{"sign":"subtract","count":1,"sides":4}]);
+    assert_eq!(ram["physicalDice"]["dice"], die);
+    let ram_token = &ram["physicalDice"]["token"];
+    let source_token = &source_ram["physicalDice"]["token"];
+    assert!(ram_token.is_string() && source_token.is_string() && ram_token != source_token);
+    let move_payload = |feet, token: &Value| {
         json!({"participantId":source,"concentrationId":concentration_id,"visit":visit,
-        "position":"Porta verde","distanceFeet":feet,"ram":{"targetId":target,"total":15,"damage":[7]}})
+        "position":"Porta verde","distanceFeet":feet,"ram":{"targetId":target,"total":15,"damage":[7],
+            "expectedMode":"advantage","expectedPhysicalDice":token}})
     };
     let controller = snapshot(&f, &f.players[0]).await;
     assert!(
@@ -1757,18 +1805,54 @@ async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_gran
         &controller,
         "Custode",
         "moveCreatureSphere",
-        move_payload(5),
+        move_payload(5, ram_token),
     );
     assert_eq!(
         send(&f, &f.players[0], &player_move).await.status(),
         StatusCode::FORBIDDEN
     );
-    let too_far = command(&after_cast, "moveCreatureSphere", move_payload(31));
+    let too_far = command(
+        &after_cast,
+        "moveCreatureSphere",
+        move_payload(31, ram_token),
+    );
     assert_eq!(
         send(&f, &f.dm, &too_far).await.status(),
         StatusCode::BAD_REQUEST
     );
-    apply(&f, &f.dm, "moveCreatureSphere", move_payload(5)).await;
+    let rejected = command(
+        &after_cast,
+        "moveCreatureSphere",
+        move_payload(5, source_token),
+    );
+    assert_eq!(
+        send(&f, &f.dm, &rejected).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(snapshot(&f, &f.dm).await, after_cast);
+    assert_eq!(ram, preview(ram_query(target)).await);
+    let movement = command(
+        &after_cast,
+        "moveCreatureSphere",
+        move_payload(5, ram_token),
+    );
+    let moved_result = send(&f, &f.dm, &movement).await;
+    assert_eq!(moved_result.status(), StatusCode::OK);
+    let moved_result = body(moved_result).await;
+    assert_eq!(body(send(&f, &f.dm, &movement).await).await, moved_result);
+    let ram_receipt: Value = sqlx::query_scalar(
+        "SELECT after_state#>'{ram,results,0,savingThrow}' FROM grimoria.game_events
+         WHERE campaign_id=$1 AND command_id=$2::uuid AND after_state ? 'ram'",
+    )
+    .bind(f.campaign)
+    .bind(movement["commandId"].as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(ram_receipt["id"].is_string());
+    assert_eq!(ram_receipt["total"], 15);
+    assert_eq!(ram_receipt["mode"], "advantage");
+    assert_eq!(ram_receipt["bonusDice"], die);
     let moved = snapshot(&f, &f.dm).await;
     let caster = participant(&moved, "Custode");
     assert_eq!(caster["creatureSphere"]["position"], "Porta verde");
@@ -1781,20 +1865,151 @@ async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_gran
     assert_eq!(damage["attackSource"], "notAttack");
     assert_eq!(damage["damage"], json!([{"type":"fire","amount":3}]));
     assert_eq!(damage["targetId"], *target);
-    let twice = command(&moved, "moveCreatureSphere", move_payload(5));
+    let twice = command(&moved, "moveCreatureSphere", move_payload(5, ram_token));
     assert_eq!(send(&f, &f.dm, &twice).await.status(), StatusCode::CONFLICT);
     apply(&f, &f.dm, "nextTurn", json!({})).await;
     let ended = snapshot(&f, &f.dm).await;
     let opportunity = &ended["active"]["creatureSphereEnds"][0];
     assert_eq!(opportunity["targetId"], *source);
-    let resolve = json!({"opportunityId":opportunity["id"],"distanceFeet":6});
-    apply(&f, &f.dm, "resolveCreatureSphereEnd", resolve.clone()).await;
+    let end_query = |view: &Value, id: &Value, target: &Value| {
+        json!({
+        "encounterId":view["active"]["id"],"expectedRevision":view["active"]["revision"],
+        "participantId":target,"sphereOpportunityId":id,"targetIds":[target]})
+    };
+    let wrong = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &path,
+        Some(end_query(&ended, &opportunity["id"], target)),
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
+    let end = preview(end_query(&ended, &opportunity["id"], source)).await;
+    let end_token = &end["physicalDice"]["token"];
+    assert!(end_token.is_string() && end_token != source_token);
+    assert_eq!(end["physicalDice"]["dice"], die);
+    let in_range = |token: &Value| {
+        command(
+            &ended,
+            "resolveCreatureSphereEnd",
+            json!({
+                "opportunityId":opportunity["id"],"distanceFeet":5,
+                "result":{"total":13,"damage":[9],"expectedMode":"advantage","expectedPhysicalDice":token}
+            }),
+        )
+    };
+    assert_eq!(
+        send(&f, &f.dm, &in_range(source_token)).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        end,
+        preview(end_query(&ended, &opportunity["id"], source)).await
+    );
+    let resolution = in_range(end_token);
+    let end_result = send(&f, &f.dm, &resolution).await;
+    assert_eq!(end_result.status(), StatusCode::OK);
+    let end_result = body(end_result).await;
+    assert_eq!(body(send(&f, &f.dm, &resolution).await).await, end_result);
+    let end_row: Value = sqlx::query_scalar(
+        "SELECT after_state#>'{result,results,0}' FROM grimoria.game_events
+         WHERE campaign_id=$1 AND command_id=$2::uuid AND after_state ? 'opportunityId'",
+    )
+    .bind(f.campaign)
+    .bind(resolution["commandId"].as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(end_row["savingThrow"]["id"].is_string());
+    assert_ne!(ram_receipt["id"], end_row["savingThrow"]["id"]);
+    assert_eq!(end_row["savingThrow"]["total"], 13);
+    assert_eq!(end_row["savingThrow"]["bonusDice"], die);
+    assert_eq!(end_row["success"], false);
+    assert_eq!(end_row["damage"], json!([{"type":"fire","amount":9}]));
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let second = snapshot(&f, &f.dm).await;
+    let pc_end = &second["active"]["creatureSphereEnds"][0];
+    assert_eq!(pc_end["targetId"], *target);
+    assert!(preview(end_query(&second, &pc_end["id"], target)).await["physicalDice"].is_null());
+    penalize(target).await;
+    let current = snapshot(&f, &f.dm).await;
+    assert!(
+        preview(end_query(&current, &pc_end["id"], target)).await["physicalDice"]["token"]
+            .is_string()
+    );
+    let outside = json!({"opportunityId":pc_end["id"],"distanceFeet":6});
+    apply(&f, &f.dm, "resolveCreatureSphereEnd", outside.clone()).await;
     let consumed = snapshot(&f, &f.dm).await;
-    let repeat = command(&consumed, "resolveCreatureSphereEnd", resolve);
+    let repeat = command(&consumed, "resolveCreatureSphereEnd", outside);
     assert_eq!(
         send(&f, &f.dm, &repeat).await.status(),
         StatusCode::NOT_FOUND
     );
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.character_sheets s
+         CROSS JOIN LATERAL jsonb_array_elements(s.state->'effects') effect
+         WHERE s.character_id=$1 AND effect ? 'physicalBonusNonce')",
+    )
+    .bind(character)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(preserved);
+    let automatic_target = &participant(&consumed, "Viandante 1")["id"];
+    penalize(automatic_target).await;
+    apply(&f, &f.dm, "condition", json!({
+        "participantId":automatic_target,"operation":"apply","effect":{
+            "name":"","description":"","condition":"paralyzed","concentration":false,"modifiers":[]
+        }
+    })).await;
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let final_turn = snapshot(&f, &f.dm).await;
+    let auto_opportunity = &final_turn["active"]["creatureSphereEnds"][0];
+    assert_eq!(auto_opportunity["targetId"], *automatic_target);
+    let automatic = preview(end_query(
+        &final_turn,
+        &auto_opportunity["id"],
+        automatic_target,
+    ))
+    .await;
+    assert_eq!(automatic["automaticFailure"], true);
+    assert!(automatic["physicalDice"].is_null());
+    let resolved = command(
+        &final_turn,
+        "resolveCreatureSphereEnd",
+        json!({
+            "opportunityId":auto_opportunity["id"],"distanceFeet":5,
+            "result":{"damage":[7],"expectedMode":automatic["mode"]}
+        }),
+    );
+    assert_eq!(send(&f, &f.dm, &resolved).await.status(), StatusCode::OK);
+    let automatic_result: Value = sqlx::query_scalar(
+        "SELECT after_state#>'{result,results,0}' FROM grimoria.game_events
+         WHERE campaign_id=$1 AND command_id=$2::uuid AND after_state ? 'opportunityId'",
+    )
+    .bind(f.campaign)
+    .bind(resolved["commandId"].as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(automatic_result["automaticFailure"], true);
+    assert!(automatic_result["savingThrow"].is_null());
+    assert!(automatic_result["total"].is_null());
+    assert_eq!(
+        automatic_result["damage"],
+        json!([{"type":"fire","amount":7}])
+    );
+    let still_unspent: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.character_sheets s
+         CROSS JOIN LATERAL jsonb_array_elements(s.state->'effects') effect
+         WHERE s.character_id=$1 AND effect ? 'physicalBonusNonce')",
+    )
+    .bind(f.players[1].character.unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(still_unspent);
     apply(
         &f,
         &f.dm,

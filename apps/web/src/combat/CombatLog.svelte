@@ -105,7 +105,7 @@
   }
 
   function savingThrows(data: Record<string, unknown>) {
-    const group = fields(data.physicalSave);
+    const group = fields(data.physicalSave ?? data.ram ?? data.result);
     const rows = Array.isArray(group.results) ? group.results.map(fields) : [data];
     return rows.flatMap(row => {
       const result = fields(row.savingThrow);

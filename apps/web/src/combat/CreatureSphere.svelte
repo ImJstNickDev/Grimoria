@@ -10,6 +10,9 @@
 <script lang="ts">
   import { abilityLabels } from '../builder/labels';
   import { damageTypes } from '../game/hp-model';
+  import { advantages } from '../narrative/rolls';
+  import { combatError } from './api';
+  import type { PhysicalSaveOffer } from './model';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
@@ -27,13 +30,18 @@
   let targetId = $state('');
   let total = $state<number>();
   let damage = $state<(number | undefined)[]>([]);
+  let preview = $state<{participantId: string; offer: PhysicalSaveOffer}>();
+  let previewError = $state('');
 
   const title = $derived(choice.kind === 'place' ? 'Lancia Sfera infuocata'
     : choice.kind === 'move' ? 'Muovi la sfera' : 'Sfera infuocata a fine turno');
   const save = $derived(choice.kind === 'move' ? choice.sphere.save
     : choice.kind === 'end' ? choice.opportunity.save : undefined);
-  const needsSave = $derived((choice.kind === 'move' && !!targetId)
-    || (choice.kind === 'end' && distance !== undefined && distance <= choice.opportunity.radiusFeet));
+  const saveTarget = $derived(choice.kind === 'move' ? targetId
+    : choice.kind === 'end' && distance !== undefined && distance <= choice.opportunity.radiusFeet
+      ? choice.opportunity.targetId : '');
+  const needsSave = $derived(!!saveTarget);
+  const offer = $derived(preview && preview.participantId === saveTarget ? preview.offer : undefined);
   const limits = $derived(save?.damage.map(({ type, dice }) => ({ type, dice,
     minimum: Math.max(0, dice.count + dice.bonus), maximum: Math.max(0, dice.count * dice.sides + dice.bonus) })) ?? []);
   const targets = $derived((session.view?.active?.participants ?? []).filter(row => !row.dead
@@ -43,7 +51,28 @@
   const minDistance = $derived(choice.kind === 'move' ? 1 : 0);
   const ready = $derived(within(distance, minDistance, maxDistance) && (choice.kind === 'end' || !!position.trim())
     && (choice.kind !== 'place' || (unoccupied && verbal && (!choice.previous || replace)))
-    && (!needsSave || (Number.isInteger(total) && limits.every((part, index) => within(damage[index], part.minimum, part.maximum)))));
+    && (!needsSave || (offer && (offer.automaticFailure || Number.isInteger(total))
+      && limits.every((part, index) => within(damage[index], part.minimum, part.maximum)))));
+
+  $effect(() => {
+    const current = session.view?.active, chosen = choice, target = saveTarget;
+    preview = undefined;
+    previewError = '';
+    total = undefined;
+    if (chosen.kind === 'place' || !target || !current
+      || typeof current.revision !== 'number' || revision !== current.revision) return;
+    const pending = new AbortController();
+    const source = chosen.kind === 'move' ? {sphereConcentrationId: chosen.sphere.concentrationId}
+      : {sphereOpportunityId: chosen.opportunity.id};
+    void session.previewSaves(current.id, participantId, source, [target], current.revision, pending.signal)
+      .then(reply => {
+        if (!pending.signal.aborted) preview = reply.targets.find(row => row.participantId === target);
+      })
+      .catch(cause => {
+        if (!pending.signal.aborted) previewError = combatError(cause, 'Impossibile verificare il tiro salvezza.');
+      });
+    return () => pending.abort();
+  });
 
   function within(value: number | undefined, minimum: number, maximum: number) {
     return value !== undefined && Number.isInteger(value) && value >= minimum && value <= maximum;
@@ -52,7 +81,9 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!ready || stale) return;
-    const result = needsSave ? { total, damage: limits.map((_, index) => damage[index]) } : undefined;
+    const result = needsSave && offer ? { total: offer.automaticFailure ? undefined : total,
+      expectedPhysicalDice: offer.physicalDice?.token, expectedMode: offer.mode,
+      damage: limits.map((_, index) => damage[index]) } : undefined;
     const detail = { position: position.trim(), distanceFeet: distance };
     let saved: boolean;
     if (choice.kind === 'place') {
@@ -100,16 +131,27 @@
       </label>
     {/if}
     {#if needsSave && save}
-      <label class="shell-field">Totale fisico · {abilityLabels[save.ability]} CD {save.dc}
-        <input type="number" step="1" bind:value={total} required />
-      </label>
+      <p class="shell-hint">Tiro salvezza di {abilityLabels[save.ability]} · CD {save.dc}</p>
+      {#if previewError}<p class="campaign-problem" role="alert">{previewError}</p>
+      {:else if !offer && !stale}<p class="shell-hint" role="status">Verifica del tiro salvezza…</p>
+      {:else if offer?.automaticFailure}<p>Fallimento automatico.</p>
+      {:else if offer}
+        <p class="shell-hint">{advantages[offer.mode]}
+          {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
+            · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
+          {/each}
+        </p>
+        <label class="shell-field">Totale fisico
+          <input type="number" step="1" bind:value={total} required />
+        </label>
+      {/if}
       {#each limits as part, index (index)}
         <NumberKeypad label={`${damageTypes[part.type]} · ${part.dice.count}d${part.dice.sides}${part.dice.bonus ? (part.dice.bonus > 0 ? '+' : '') + part.dice.bonus : ''}`}
           min={part.minimum} max={part.maximum} value={damage[index]} onchange={value => damage[index] = value} />
       {/each}
     {/if}
     <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || !ready}>
-      {choice.kind === 'place' ? 'Registra lancio' : choice.kind === 'move' ? 'Registra movimento' : needsSave ? 'Registra tiro salvezza' : 'Registra fuori area'}
+      {choice.kind === 'place' ? 'Registra lancio' : choice.kind === 'move' ? 'Registra movimento' : offer?.automaticFailure ? 'Registra fallimento' : needsSave ? 'Registra tiro salvezza' : 'Registra fuori area'}
     </button>
   </form>
 </CompanionDialog>

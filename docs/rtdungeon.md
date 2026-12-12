@@ -69,6 +69,8 @@ Per un effetto che concede un tiro a fine turno, la finestra identifica la creat
 
 Per le reazioni al danno, la conferma usa i bersagli dell’opportunità aperta dal danno registrato. Il tiro e gli eventuali danni o condizioni della reazione sono registrati insieme.
 
+L’urto di una sfera usa il bersaglio, la sfera attiva e il turno in corso. Il tiro a fine turno usa la propria opportunità. La conferma registra il danno e consuma il dado monouso disponibile insieme. Fuori area chiude l’opportunità senza tiro.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

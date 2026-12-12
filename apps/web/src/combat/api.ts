@@ -65,7 +65,8 @@ export function readEncounterLog(campaignId: string, encounterId: string, offset
   );
 }
 
-export type SavePreviewSource = {actionId: string} | {reactionOpportunityId: string};
+export type SavePreviewSource = {actionId: string} | {reactionOpportunityId: string}
+  | {sphereConcentrationId: string} | {sphereOpportunityId: string};
 
 export function previewCombatSaves(campaignId: string, encounterId: string, participantId: string,
     source: SavePreviewSource, targetIds: string[], expectedRevision: number, signal: AbortSignal) {
