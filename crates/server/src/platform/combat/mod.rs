@@ -489,6 +489,7 @@ async fn command(
             | "prepareItemAttackReplacement"
             | "cleanseItemCondition"
             | "bindCreatureCall"
+            | "reattestCreatureCall"
             | "scheduleBoundCreatureCall"
             | "placeBoundCreatureCall"
     ) {

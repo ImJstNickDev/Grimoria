@@ -5470,7 +5470,10 @@
       "additionalProperties": false
     },
     "magic-item": {
-      "dependentSchemas": {"spellbookStudy": {"required": ["charges", "attunement"], "properties": {"attunement": {"const": true}}}},
+      "dependentSchemas": {
+        "spellbookStudy": {"required": ["charges", "attunement"], "properties": {"attunement": {"const": true}}},
+        "boundCreatureCall": {"not": {"anyOf": [{"required": ["summon"]}, {"required": ["charges"]}]}}
+      },
       "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
       "type": "object",
       "properties": {

@@ -279,10 +279,10 @@ export type ItemConditionCleansing = {
   participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn';
   profile: { timing: 'action' | 'bonusAction'; rangeFeet: number; allowSelf: boolean; conditions: CleansableCondition[]; diseaseAtTable: boolean };
 };
-export type BoundCallState = 'bound' | 'absent' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable' | 'detached';
+export type BoundCallState = 'bound' | 'absent' | 'ready' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable' | 'detached';
 export type BoundCreatureCall = {
   itemId: string; itemRevision: number | null; itemName: string; participantId: string;
-  state: BoundCallState; callId: string | null; arrivalVisit?: number | null; canSchedule?: boolean;
+  state: BoundCallState; callId?: string | null; arrivalVisit?: number | null; canSchedule?: boolean; canReattest?: boolean;
   creatureId?: string; creatureName?: string; rangeFeet?: number;
   placement?: { position: string; distanceFeet: number; unoccupied: boolean } | null;
 };

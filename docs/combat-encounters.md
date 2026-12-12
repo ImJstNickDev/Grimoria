@@ -134,6 +134,8 @@ Il giocatore autorizzato conferma il richiamo durante il proprio turno e spende 
 
 Il Dungeon Master può terminare l’associazione e annullare una richiesta in sospeso. I richiami descritti qui operano nello stesso incontro con un portatore giocante. Cessazione a tempo, congedo, richiamo da parte di un PNG e ricostituzione dopo la morte richiedono i rispettivi contratti di gioco.
 
+Se l’esemplare cambia revisione, Il Dungeon Master può rinnovare le attestazioni sullo stesso portatore, esemplare e individuo. Il registro conserva le due revisioni e il rinnovo non riattiva richieste precedenti. Il giocatore vede la possibilità di richiamo e le proprie richieste finché ha accesso alla proprietà. L’assenza resta registrata anche dopo la chiusura dell’incontro e consente di riprendere la stessa creatura con il normale richiamo dalla Libreria.
+
 ## Contratti di integrazione
 
 Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.
