@@ -5,7 +5,8 @@
   import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
   import EntryFacts from '../../catalog/EntryFacts.svelte';
   import Icon from '../../ui/Icon.svelte';
-  import { coins, number, type Item, type Inventory, type Op } from './api';
+  import { coinSummary, coins, number, type Item, type Inventory, type Op, type SpellbookCopyPayment } from './api';
+  import { spellbookCopyKey, spellbookCopyOperation, spellbookCopyOptions } from './spellbook-copy';
 
   let {
     campaignId,
@@ -55,6 +56,17 @@
   const lastRecovery = $derived(lastCharge?.recovery?.trigger === result ? lastCharge?.recovery : undefined);
   let studyClass = $state(''), studyRemoved = $state(''), studyPrepared = $state('');
   const study = $derived(gear?.spellbookStudy?.find((plan) => referenceKey(plan.class) === studyClass) ?? gear?.spellbookStudy?.[0]);
+  let copyKey = $state(''), copyMinutes = $state<number | undefined>(),
+    copyPayment = $state<'' | SpellbookCopyPayment['kind']>('');
+  const copyOptions = $derived(spellbookCopyOptions(item));
+  const copy = $derived(copyOptions.find((option) => spellbookCopyKey(option) === copyKey));
+  function chooseCopy(key: string) {
+    copyKey = key;
+    copyMinutes = undefined;
+    copyPayment = '';
+    reason = '';
+    attest = false;
+  }
   const requiresTableOutcome = $derived(lastCharge?.table && (!lastCharge.sides || result === lastCharge.tableRollTrigger));
   let mergeId = $state(''),
     name = $state(''),
@@ -92,6 +104,7 @@
     ...(caps.use && timedEffect?.canDismiss ? [['dismissTimed', 'Dissolvi l’effetto']] : []),
     ...(view.isDm && caps.use && timedEffect?.pendingDawn ? [['timedDawn', 'Attesta l’alba']] : []),
     ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),
+    ...(copyOptions.length ? [['copySpellbook', 'Copia un incantesimo']] : []),
     ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
@@ -187,6 +200,10 @@
       if (removed && prepared) op = { kind: 'studySpellbook', itemId: item.id,
         class: study.class, removed: removed.reference, prepared: prepared.reference, studyConfirmed: true };
     }
+    if (action === 'copySpellbook')
+      op = spellbookCopyOperation(item, view.isDm, {
+        key: copyKey, completedMinutes: copyMinutes, payment: view.isDm ? copyPayment : 'wallet', reason, confirmed: attest,
+      });
     if (action === 'attestItemCurse' && view.isDm && gear?.canAttestItemCurse && reason.trim() && attest) {
       op = {kind: 'attestItemCurse', itemId: item.id, itemRevision: item.revision, reason: reason.trim()};
     }
@@ -372,6 +389,16 @@
   {#if gear?.magicallySuppressed}<p class="inv-notice">Proprietà magiche sospese.</p>{/if}
   {#if timedEffect?.pendingDawn}<p class="inv-notice">L’effetto torna disponibile all’alba.</p>{/if}
   {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
+  {#if gear?.spellbookRecording?.copiedSpells.length}
+    <details class="inv-disclosure">
+      <summary>Incantesimi trascritti</summary>
+      <ul>
+        {#each gear.spellbookRecording.copiedSpells as spell (referenceKey(spell.reference))}
+          <li>{spell.name} · Livello {spell.spellLevel}</li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
   {#snippet actionButton(key: string, title: string)}
     <button
       type="button"
@@ -389,6 +416,7 @@
         attest = false;
         studyRemoved = '';
         studyPrepared = '';
+        if (key === 'copySpellbook') chooseCopy('');
         quantity =
           key === 'correct' ? item.quantity : key === 'charges' ? (gear?.charges?.current ?? undefined) : 1;
         maximum = gear?.charges?.maximum;
@@ -507,6 +535,33 @@
     </select></label>
     <label class="inv-check"><input type="checkbox" bind:checked={attest} />Ho impugnato e studiato il grimorio per un minuto.</label>
     <p>La sostituzione consuma una carica dell’esemplare.</p>
+  {/if}
+  {#if action === 'copySpellbook' && copyOptions.length}
+    <label>Incantesimo e grimorio di origine<select value={copyKey} onchange={(event) => chooseCopy(event.currentTarget.value)}>
+      <option value="">Scegli un incantesimo</option>
+      {#each copyOptions as option (spellbookCopyKey(option))}
+        <option value={spellbookCopyKey(option)}>{option.name} · {option.sourceName}{option.mode === 'backup' ? ' · Copia di riserva' : ''}</option>
+      {/each}
+    </select></label>
+    {#if copy}
+      <dl class="inv-facts">
+        <div><dt>Tempo richiesto</dt><dd>{number.format(copy.minutes)} min</dd></div>
+        <div><dt>Costo previsto</dt><dd>{coinSummary(copy.cost)}</dd></div>
+        {#if !view.isDm}<div><dt>Pagamento</dt><dd>{copy.walletAffordable ? 'Dalla borsa' : 'Saldo della borsa insufficiente'}</dd></div>{/if}
+      </dl>
+      <label>Minuti completati<input type="number" inputmode="numeric" min={copy.minutes} max="4294967295" step="1" bind:value={copyMinutes} /></label>
+      {#if view.isDm}
+        <label>Pagamento<select bind:value={copyPayment}>
+          <option value="">Scegli come registrare il costo</option>
+          <option value="wallet" disabled={!copy.walletAffordable}>{copy.walletAffordable ? 'Dalla borsa' : 'Dalla borsa · saldo insufficiente'}</option>
+          <option value="attestedMaterials">Materiali già consumati al tavolo</option>
+        </select></label>
+        {#if copyPayment === 'attestedMaterials'}
+          <label>Motivazione<input maxlength="240" bind:value={reason} /></label>
+        {/if}
+      {/if}
+      <label class="inv-check"><input type="checkbox" bind:checked={attest} />Confermo che il personaggio ha completato la trascrizione.</label>
+    {/if}
   {/if}
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label

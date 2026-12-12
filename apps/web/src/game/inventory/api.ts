@@ -133,9 +133,40 @@ export type Gear = {
     removals: StudySpell[];
     candidates: StudySpell[];
   }[];
+  spellbookRecording?: SpellbookRecording | null;
   warnings?: string[];
 };
 type StudySpell = { reference: EntryRef; name: string; spellLevel: number };
+export type SpellbookCopyMode = 'copy' | 'backup';
+export type SpellbookCopyOption = Omit<StudySpell, 'reference'> & {
+  sourceItemId: string;
+  sourceItemRevision: number;
+  sourceName: string;
+  spell: EntryRef;
+  mode: SpellbookCopyMode;
+  minutes: number;
+  cost: Wallet;
+  walletAffordable: boolean;
+};
+export type SpellbookRecording = {
+  class: EntryRef;
+  canCopy: boolean;
+  copiedSpells: StudySpell[];
+  options: SpellbookCopyOption[];
+};
+export type SpellbookCopyPayment = { kind: 'wallet' } | { kind: 'attestedMaterials'; reason: string };
+export type SpellbookCopyOperation = {
+  kind: 'copySpellbookSpell';
+  itemId: string;
+  expectedItemRevision: number;
+  sourceItemId: string;
+  expectedSourceItemRevision: number;
+  class: EntryRef;
+  spell: EntryRef;
+  completedMinutes: number;
+  confirmed: true;
+  payment: SpellbookCopyPayment;
+};
 export type Item = {
   details?: {
     origin: { kind: string; label: string };
@@ -200,7 +231,18 @@ export type Preview = {
 export type ItemChange = {
   charges?: Charge & { lastCharge?: string };
   lastCharge?: string;
+  itemId?: string;
+  copyQuote?: SpellbookCopyDetails;
   _dmDetails?: Omit<ItemChange, '_dmDetails'>;
+};
+export type SpellbookCopyDetails = {
+  sourceItemId: string;
+  spell: EntryRef;
+  mode: SpellbookCopyMode;
+  minutes: number;
+  completedMinutes: number;
+  cost: Wallet;
+  payment: SpellbookCopyPayment['kind'];
 };
 export type Result = {
   commandId: string;

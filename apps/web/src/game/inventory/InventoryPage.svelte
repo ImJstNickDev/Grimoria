@@ -13,6 +13,7 @@
   import WalletFields from './WalletFields.svelte';
   import DepotFields from './DepotFields.svelte';
   import RewardFields from './RewardFields.svelte';
+  import { maySubmitSpellbookCopy, spellbookCopyReview } from './spellbook-copy';
   import {
     coins,
     coinSummary,
@@ -58,12 +59,16 @@
     error = $state(''),
     notice = $state('');
   let op = $state.raw<Op | null>(null),
-    confirmed = $state.raw<{ key: string; intent: Intent; preview: Preview; item?: Item } | null>(null),
+    confirmed = $state.raw<{
+      key: string; intent: Intent; preview: Preview; item?: Item;
+      copy?: NonNullable<ReturnType<typeof spellbookCopyReview>>;
+    } | null>(null),
     uncertain = $state(false);
   let reward = $state<Reward>(blankReward('grantItem')),
     recipients = $state<string[]>([]);
   const reads = latestRequest(),
     writes = latestRequest();
+  let inventoryScope = '';
   const item = $derived(view?.items.find((i) => i.id === selected)),
     deposit = $derived(view?.deposits.find((i) => i.id === selected));
   const pending = $derived(view?.offers.filter((o) => o.status === 'pending') ?? []);
@@ -86,6 +91,13 @@
         ? null
         : op,
   );
+  const copyUnauthorized = $derived(!!confirmed?.copy &&
+    !maySubmitSpellbookCopy(item, view?.isDm === true, confirmed.intent.operation));
+  const copyStale = $derived(!!confirmed?.copy && !uncertain &&
+    (view?.revision !== confirmed.intent.expectedRevision ||
+      view?.membershipEpoch !== confirmed.intent.expectedMembershipEpoch ||
+      view?.sessionId !== confirmed.intent.expectedSessionId ||
+      JSON.stringify(chosen) !== confirmed.key));
   const title = $derived(
     panel === 'wallet'
       ? 'Gestione della borsa'
@@ -147,9 +159,12 @@
       if (!req.current()) return;
       view = data;
       problem = '';
+      const copyOperation = confirmed?.copy ? confirmed.intent.operation
+        : chosen?.kind === 'copySpellbookSpell' ? chosen : null;
       if (
         (panel === 'item' && !data.items.some((i) => i.id === selected)) ||
-        (panel === 'deposit' && !data.deposits.some((d) => d.id === selected))
+        (panel === 'deposit' && !data.deposits.some((d) => d.id === selected)) ||
+        (copyOperation && !maySubmitSpellbookCopy(data.items.find((i) => i.id === selected), data.isDm, copyOperation))
       )
         close();
     } catch (e) {
@@ -166,9 +181,17 @@
   }
   $effect(() => {
     void revision;
-    void campaignId;
-    void characterId;
-    untrack(() => void load());
+    const scope = `${campaignId}/${characterId}`;
+    untrack(() => {
+      if (scope !== inventoryScope) {
+        inventoryScope = scope;
+        writes.cancel();
+        busy = false;
+        view = null;
+        close();
+      }
+      void load();
+    });
     return () => reads.cancel();
   });
   onDestroy(() => {
@@ -177,6 +200,9 @@
   });
   async function review() {
     if (!view || !chosen || busy) return;
+    const copying = chosen.kind === 'copySpellbookSpell';
+    if (copying && !maySubmitSpellbookCopy(item, view.isDm, chosen)) return;
+    const reviewedItem = item;
     const intent: Intent = {
       protocolVersion: 1,
       commandId: newCommandId(),
@@ -190,8 +216,15 @@
     error = '';
     try {
       const response = await submit(campaignId, characterId, intent, true, req.signal);
-      if (req.current())
-        confirmed = { key: JSON.stringify(chosen), intent, preview: response.preflight ?? {}, item };
+      if (!req.current()) return;
+      const preview = response.preflight ?? {};
+      if (copying && !maySubmitSpellbookCopy(item, view?.isDm === true, intent.operation)) return;
+      const copy = spellbookCopyReview(reviewedItem, !!view?.isDm, intent.operation, preview);
+      if (copying && !copy) {
+        error = 'Preventivo della trascrizione non disponibile.';
+        return;
+      }
+      confirmed = { key: JSON.stringify(intent.operation), intent, preview, item: reviewedItem, copy: copy ?? undefined };
     } catch (e) {
       if (req.current()) {
         error = builderError(e, 'Verifica del comando non riuscita.');
@@ -202,7 +235,7 @@
     }
   }
   async function commit() {
-    if (!confirmed || busy) return;
+    if (!confirmed || busy || copyUnauthorized || copyStale || (confirmed.copy && loading && !uncertain)) return;
     const req = writes.begin();
     busy = true;
     error = '';
@@ -261,6 +294,7 @@
     rechargeItem: 'Ricarica dell’esemplare',
     resolveLastCharge: 'Esito dell’ultima carica',
     studySpellbook: 'Studio del grimorio',
+    copySpellbookSpell: 'Trascrizione nel grimorio',
     dropCoins: 'Deposito delle monete',
     saveDefinition: 'Salvataggio nel Compendium',
   };
@@ -493,8 +527,8 @@
             onChange={updateOp}
           />{/if}
       </div>
-      {#if confirmed}
-        {@const change = confirmed.preview.changes?.[0]?.after}
+      {#if confirmed && !copyUnauthorized}
+        {@const change = confirmed.copy ? undefined : confirmed.preview.changes?.[0]?.after}
         {@const itemChange = change?._dmDetails ?? change}
         {@const lastCharge = itemChange?.lastCharge ?? itemChange?.charges?.lastCharge}
         {@const op = confirmed.intent.operation}
@@ -542,7 +576,7 @@
                 >{rewardLabel(a.reward)}</strong
               >
             </div>{/each}
-          {#if item}<div class="inv-fact">
+          {#if item && !confirmed.copy}<div class="inv-fact">
               <span>Oggetto</span><strong
                 >{item.name}{#if confirmed.intent.operation.quantity != null}
                   × {String(confirmed.intent.operation.quantity)}{/if}</strong
@@ -579,6 +613,18 @@
               {itemChange.charges.current} / {itemChange.charges.maximum}
             </strong></div>{/if}
           {/if}
+          {#if confirmed.copy}
+            <dl class="inv-facts">
+              <div><dt>Incantesimo</dt><dd>{confirmed.copy.spellName}</dd></div>
+              <div><dt>Grimorio di origine</dt><dd>{confirmed.copy.sourceName}</dd></div>
+              <div><dt>Grimorio di destinazione</dt><dd>{confirmed.copy.destinationName}</dd></div>
+              <div><dt>Tipo di trascrizione</dt><dd>{confirmed.copy.mode === 'backup' ? 'Copia di riserva' : 'Da un altro grimorio'}</dd></div>
+              <div><dt>Minuti completati / richiesti</dt><dd>{number.format(confirmed.copy.completedMinutes)} / {number.format(confirmed.copy.minutes)}</dd></div>
+              <div><dt>Costo verificato</dt><dd>{coinSummary(confirmed.copy.cost)}</dd></div>
+              <div><dt>Pagamento</dt><dd>{confirmed.copy.payment === 'wallet' ? 'Dalla borsa' : 'Materiali già consumati al tavolo'}</dd></div>
+            </dl>
+            {#if copyStale}<p role="status">L’inventario è cambiato. Verifica di nuovo la trascrizione.</p>{/if}
+          {/if}
           {#if lastCharge && lastChargeLabels[lastCharge]}
             <div class="inv-fact"><span>Ultima carica</span><strong>{lastChargeLabels[lastCharge]}</strong></div>
           {/if}
@@ -586,7 +632,9 @@
       {/if}
       {#if error}<p class="campaign-problem" role="alert">{error}</p>{/if}
       {#if confirmed || chosen}<footer class="inv-footer">
-          {#if confirmed}<button
+          {#if confirmed}
+            {#if confirmed.copy}<button type="button" class="shell-button" disabled={busy || uncertain} onclick={close}>Annulla</button>{/if}
+            <button
               type="button"
               class="shell-button"
               disabled={busy || uncertain}
@@ -594,7 +642,8 @@
                 confirmed = null;
                 error = '';
               }}>Modifica</button
-            ><button type="button" class="shell-button shell-primary" disabled={busy} onclick={commit}
+            ><button type="button" class="shell-button shell-primary"
+              disabled={busy || copyUnauthorized || copyStale || (confirmed.copy && loading && !uncertain)} onclick={commit}
               >{uncertain ? 'Riprova' : busy ? 'Registrazione…' : 'Conferma'}</button
             >
           {:else}<button
