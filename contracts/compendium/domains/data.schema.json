@@ -3849,6 +3849,7 @@
       "properties": {
         "version": {"const": 1},
         "damageType": {"$ref": "#/$defs/itemDamageType"},
+        "exclusiveGroup": {"type": "string", "maxLength": 96, "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"},
         "onHit": {"enum": ["moveFiveFeet", "rerollDamageDie", "reduceSpeedTenFeet"]},
         "onCritical": {"enum": ["attacksAgainstAdvantage", "extraTypedDamageDie", "targetAttackDisadvantage"]}
       },

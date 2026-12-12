@@ -7,13 +7,14 @@
     hit?: boolean; critical?: boolean;
     attackerSize?: HitFeatSize; targetSize?: HitFeatSize; spaceConfirmed?: boolean;
     rerollPart?: number; rerollSides?: number; oldFace?: number; newFace?: number; subtotalWithoutDie?: number;
-    extraPart?: number; extraSides?: number; extraFace?: number;
+    extraPart?: number; extraSides?: number; extraFace?: number; subtotalBeforeFloor?: number;
   };
   let { feats, parts, original, critical, onchange }: {
     feats: TypedHitFeat[]; parts: {type: DamageType; amount: number}[]; original: boolean; critical: boolean;
     onchange: (choices: TypedHitChoice[], complete: boolean) => void;
   } = $props();
   let drafts = $state<Record<string, Draft>>({});
+  let selectedSources = $state<Record<string, string>>({});
   const sizes: Record<HitFeatSize, string> = {
     tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
   };
@@ -23,10 +24,34 @@
   };
   function key(feat: TypedHitFeat) { return JSON.stringify(feat.source); }
   function matches(feat: TypedHitFeat) {
-    return parts.some(part => part.type === feat.profile.damageType && part.amount > 0);
+    return parts.some(part => part.type === feat.profile.damageType);
+  }
+  function automatic(feat: TypedHitFeat) {
+    return feat.criticalAvailable && (feat.profile.onCritical === 'attacksAgainstAdvantage'
+      || feat.profile.onCritical === 'targetAttackDisadvantage');
+  }
+  function mustSelectSource(options: TypedHitFeat[]) {
+    return options.filter(automatic).length > 1;
+  }
+  const grouped = $derived.by(() => {
+    const groups = new Map<string, TypedHitFeat[]>();
+    for (const feat of feats) {
+      const group = feat.profile.exclusiveGroup;
+      if (!group || !matches(feat)) continue;
+      const options = groups.get(group);
+      if (options) options.push(feat);
+      else groups.set(group, [feat]);
+    }
+    return groups;
+  });
+  function otherSourceSelected(feat: TypedHitFeat) {
+    const group = feat.profile.exclusiveGroup;
+    return !!group && (grouped.get(group)?.length ?? 0) > 1 && selectedSources[group] !== key(feat);
   }
   function setChoice(feat: TypedHitFeat, field: 'hit' | 'critical', checked: boolean) {
-    (drafts[key(feat)] ??= {})[field] = checked;
+    const id = key(feat);
+    if (drafts[id]) drafts[id][field] = checked;
+    else drafts[id] = {[field]: checked};
   }
   function die(sides: number | undefined, face: number | undefined): sides is number {
     return hpInteger(sides, 2) && sides <= 65_535 && hpInteger(face, 1) && face <= sides;
@@ -34,10 +59,17 @@
 
   const requested = $derived.by(() => {
     const choices: TypedHitChoice[] = [];
-    let complete = true;
+    let complete = [...grouped].every(([group, options]) =>
+      !mustSelectSource(options) || options.some(feat => key(feat) === selectedSources[group] && automatic(feat)));
     for (const feat of feats) {
+      if (otherSourceSelected(feat)) continue;
+      const group = feat.profile.exclusiveGroup;
+      const selectionRequired = group && mustSelectSource(grouped.get(group) ?? []);
       const draft = drafts[key(feat)];
-      if (!draft?.hit && !draft?.critical) continue;
+      if (!draft?.hit && !draft?.critical) {
+        if (selectionRequired && automatic(feat)) choices.push({source: feat.source});
+        continue;
+      }
       if (!matches(feat)) { complete = false; continue; }
       const choice: TypedHitChoice = {source: feat.source};
       if (draft.hit) {
@@ -66,23 +98,41 @@
         complete &&= !!choice.hit;
       }
       if (draft.critical) {
-        if (critical && original && feat.profile.onCritical === 'extraTypedDamageDie' && draft.extraPart !== undefined
-          && parts[draft.extraPart]?.type === feat.profile.damageType && die(draft.extraSides, draft.extraFace)) {
-          choice.extraCriticalDie = {part: draft.extraPart, sides: draft.extraSides, face: draft.extraFace!};
+        const selected = draft.extraPart === undefined ? undefined : parts[draft.extraPart];
+        if (critical && feat.criticalAvailable && original && feat.profile.onCritical === 'extraTypedDamageDie' && draft.extraPart !== undefined
+          && selected?.type === feat.profile.damageType && die(draft.extraSides, draft.extraFace)
+          && (selected.amount > 0 || (hpInteger(draft.subtotalBeforeFloor, -2_147_483_648) && draft.subtotalBeforeFloor <= 0))) {
+          choice.extraCriticalDie = {part: draft.extraPart, sides: draft.extraSides, face: draft.extraFace!,
+            subtotalBeforeFloor: selected.amount === 0 ? draft.subtotalBeforeFloor : undefined};
         }
         complete &&= !!choice.extraCriticalDie;
       }
-      if (choice.hit || choice.extraCriticalDie) choices.push(choice);
+      if (choice.hit || choice.extraCriticalDie || (selectionRequired && automatic(feat))) choices.push(choice);
     }
     return {choices, complete};
   });
   $effect(() => onchange(requested.choices, requested.complete));
 </script>
 
+{#each [...grouped] as [group, options] (group)}
+  {#if options.length > 1}
+    <label>Fonte di {options[0].name}
+      <select bind:value={selectedSources[group]} required={mustSelectSource(options)}>
+        <option value="">Scegli una fonte</option>
+        {#each options as feat (key(feat))}
+          {#if !mustSelectSource(options) || automatic(feat)}
+            <option value={key(feat)}>{feat.source.packId} · {feat.source.packVersion} · rev. {feat.source.revision}</option>
+          {/if}
+        {/each}
+      </select>
+    </label>
+  {/if}
+{/each}
+
 {#each feats as feat (key(feat))}
   {@const draft = drafts[key(feat)]}
   {@const hit = feat.profile.onHit}
-  {#if matches(feat) || draft?.hit || draft?.critical}
+  {#if !otherSourceSelected(feat) && (matches(feat) || draft?.hit || draft?.critical)}
     <fieldset class="hit-choices">
       <legend>{feat.name}</legend>
       {#if hit && feat.hitAvailable}
@@ -116,7 +166,7 @@
           {/if}
         </div>
       {/if}
-      {#if critical && feat.profile.onCritical === 'extraTypedDamageDie'}
+      {#if critical && feat.criticalAvailable && feat.profile.onCritical === 'extraTypedDamageDie'}
         <label><input type="checkbox" checked={!!draft?.critical} disabled={!draft?.critical && !original}
           onchange={(event) => setChoice(feat, 'critical', event.currentTarget.checked)} /> Registra il dado aggiuntivo del critico</label>
         {#if draft?.critical}
@@ -129,9 +179,12 @@
             </select></label>
             <label>Facce del dado <input type="number" min="2" step="1" bind:value={draft.extraSides} /></label>
             <label>Faccia tirata <input type="number" min="1" step="1" bind:value={draft.extraFace} /></label>
+            {#if draft.extraPart !== undefined && parts[draft.extraPart]?.amount === 0}
+              <label>Subtotale prima della soglia zero <input type="number" max="0" step="1" bind:value={draft.subtotalBeforeFloor} /></label>
+            {/if}
           </div>
         {/if}
-      {:else if critical && matches(feat) && feat.profile.onCritical}
+      {:else if critical && feat.criticalAvailable && matches(feat) && feat.profile.onCritical}
         <small>{feat.profile.onCritical === 'attacksAgainstAdvantage'
           ? 'Vantaggio agli attacchi contro il bersaglio fino al turno seguente dell’attaccante.'
           : 'Svantaggio agli attacchi del bersaglio fino al turno seguente dell’attaccante.'}</small>

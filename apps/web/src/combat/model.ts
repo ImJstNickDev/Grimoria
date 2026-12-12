@@ -148,8 +148,9 @@ export type RetaliationAttackRoll = {rollId: string; revision: number; attackerI
   critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null;
   retaliationEligible?: boolean; typedHitFeats?: TypedHitFeat[]};
 export type HitFeatSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
-export type TypedHitFeat = {source: EntryRef; name: string; hitAvailable: boolean; profile: {
+export type TypedHitFeat = {source: EntryRef; name: string; hitAvailable: boolean; criticalAvailable: boolean; profile: {
   version: 1; damageType: DamageType;
+  exclusiveGroup?: string;
   onHit?: 'moveFiveFeet' | 'rerollDamageDie' | 'reduceSpeedTenFeet';
   onCritical?: 'attacksAgainstAdvantage' | 'extraTypedDamageDie' | 'targetAttackDisadvantage';
 }};
@@ -157,7 +158,7 @@ export type TypedHitChoice = {source: EntryRef; hit?:
   {kind: 'moveFiveFeet'; attackerSize: HitFeatSize; targetSize: HitFeatSize; distanceFeet: 5; destinationUnoccupied: true}
   | {kind: 'rerollDamageDie'; part: number; sides: number; originalFace: number; newFace: number; subtotalWithoutDie?: number}
   | {kind: 'reduceSpeedTenFeet'};
-  extraCriticalDie?: {part: number; sides: number; face: number};
+  extraCriticalDie?: {part: number; sides: number; face: number; subtotalBeforeFloor?: number};
 };
 export type CreatureAttackCircumstances = {withinFiveFeet?: boolean; advantage: boolean; disadvantage: boolean};
 export type CreatureAttackMode = {mode: 'normal' | 'advantage' | 'disadvantage'; dice: 1 | 2; revision: number};

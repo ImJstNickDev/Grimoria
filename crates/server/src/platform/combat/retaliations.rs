@@ -466,7 +466,7 @@ pub(super) async fn unapplied_hits(
            AND r.attack_context#>>'{target,kind}'='creature'
            AND r.attack_context#>>'{target,encounterId}'=$3::uuid::text
            AND (r.attack_context->>'attackMode'='melee' AND r.attack_context#>>'{target,participantId}'=ANY($4)
-                OR t.attack_observed_visit=$5 AND r.attack_context#>>'{target,participantId}'=ANY($6))
+                OR t.attack_observed_visit BETWEEN 1 AND $5 AND r.attack_context#>>'{target,participantId}'=ANY($6))
            AND p->>'characterId'=t.character_id::text AND t.status='answered' AND t.attack_outcome IN ('hit','critical')
            AND NOT EXISTS (SELECT FROM grimoria.combat_narrative_attack_damage done WHERE done.roll_id=r.id)
          ORDER BY r.created_at DESC,r.id")
