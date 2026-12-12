@@ -3,7 +3,7 @@ use super::combat_bound_calls::checked;
 use super::*;
 
 const SOURCE: &str = "lore.paper-scenes.field-notes";
-const HIDDEN: &str = "creature.paper-scenes.folded-guardian";
+const HIDDEN: &str = "creature.paper-wilds.folded-guardian";
 const AVAILABLE: &str = "creature.paper-scenes.paper-companion";
 
 fn entry(id: &str, kind: &str, name: &str, data: Value) -> Value {
@@ -85,9 +85,13 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
         .unwrap();
     let mut hidden = creature(HIDDEN, 13, 9);
     hidden["availability"] = json!("operational");
+    hidden["source"] = json!("paper-wilds");
     let pack = json!({
         "manifest":{"schemaVersion":1,"id":"synthetic.paper-scenes","name":"Paper Scenes",
-         "version":"1.0.0","sources":[{"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"}],
+         "version":"1.0.0","sources":[
+            {"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"},
+            {"id":"paper-wilds","name":"Paper Wilds","edition":"2014","family":"test"}
+         ],
          "languages":["en"],"dependencies":[]},
         "entries":[
             entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
@@ -103,6 +107,28 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
             creature(AVAILABLE, 22, 16),
         ],
     });
+    let mut undeclared = pack.clone();
+    let removed = undeclared["manifest"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(removed["id"], "paper-wilds");
+    let rejected = checked(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(undeclared),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert!(rejected["errors"].as_array().unwrap().iter().any(|error| {
+        error["code"] == "unknown_source" && error["path"] == "/entries/1/source"
+    }));
     let release = install(&f, pack.clone()).await;
     select_lock(&f, json!([release])).await;
     for actor in [&f.dm, &f.players[0]] {
@@ -371,16 +397,17 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
     // Distinct packs cannot register the same catalog entry ID. Their scene
     // and branch keys can coincide, including with the same displayed names.
     let alternate_source = "lore.vellum-scenes.field-notes";
-    let alternate_hidden = "creature.vellum-scenes.folded-guardian";
+    let alternate_hidden = "creature.vellum-wilds.folded-guardian";
     let alternate_available = "creature.vellum-scenes.paper-companion";
     distinct["manifest"]["sources"][0]["id"] = json!("vellum-scenes");
-    for (row, id) in distinct["entries"].as_array_mut().unwrap().iter_mut().zip([
-        alternate_source,
-        alternate_hidden,
-        alternate_available,
+    distinct["manifest"]["sources"][1]["id"] = json!("vellum-wilds");
+    for (row, (id, source)) in distinct["entries"].as_array_mut().unwrap().iter_mut().zip([
+        (alternate_source, "vellum-scenes"),
+        (alternate_hidden, "vellum-wilds"),
+        (alternate_available, "vellum-scenes"),
     ]) {
         row["id"] = json!(id);
-        row["source"] = json!("vellum-scenes");
+        row["source"] = json!(source);
     }
     let scenes = &mut distinct["entries"][0]["data"]["encounterScenes"];
     scenes["at-the-door"]["branches"]["watch"]["statBlock"]["target"] = json!(alternate_hidden);

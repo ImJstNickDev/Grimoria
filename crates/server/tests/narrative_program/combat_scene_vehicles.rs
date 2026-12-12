@@ -4,7 +4,7 @@ use super::combat_scene_branches::{campaign, select_lock};
 use super::*;
 
 const SOURCE: &str = "lore.paper-tides.ferry-crossing";
-const PROVIDER: &str = "vehicle.paper-tides.paper-ferry";
+const PROVIDER: &str = "vehicle.paper-vessels.paper-ferry";
 
 async fn reject(f: &Fixture, actor: &Member, kind: &str, payload: Value, status: StatusCode) {
     let state = snapshot(f, actor).await;
@@ -50,10 +50,22 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
         .execute(&db)
         .await
         .unwrap();
-    let pack: Value = serde_json::from_str(include_str!(
+    let mut pack: Value = serde_json::from_str(include_str!(
         "../../../../contracts/compendium/domains/vehicle-scene.fixture.json"
     ))
     .unwrap();
+    pack["manifest"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"paper-vessels","name":"Paper Vessels","edition":"2014","family":"test",
+        }));
+    pack["entries"][1]["source"] = json!("paper-vessels");
+    pack["entries"][1]["id"] = json!(PROVIDER);
+    for branch in ["north-berth", "south-berth"] {
+        pack["entries"][2]["data"]["encounterScenes"][branch]["branches"]["introduce"]["vehicle"]
+            ["target"] = json!(PROVIDER);
+    }
     let installed = checked(
         call(
             &f.app,
