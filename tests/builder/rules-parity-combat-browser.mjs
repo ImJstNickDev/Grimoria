@@ -27,6 +27,7 @@ before(async () => {
     cacheDir: join(temporary, 'vite'),
     clearScreen: false,
     plugins: [svelte()],
+    optimizeDeps: { entries: ['test/browser/rules-parity/index.html'] },
     server: { host: '127.0.0.1', port: 0, watch: null, ws: false },
   });
   await vite.listen();
@@ -53,7 +54,9 @@ async function setup(t, role, scenario, viewport, continuity) {
     assert.deepEqual(errors, [], 'Client exceptions');
     assert.deepEqual(api.unexpected, [], 'Unmocked network or unexpected commands');
   });
-  await page.goto(origin + '/test/browser/rules-parity/?role=' + role);
+  await page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
+    waitUntil: 'domcontentloaded', timeout: 15_000,
+  });
   return { page, api };
 }
 
