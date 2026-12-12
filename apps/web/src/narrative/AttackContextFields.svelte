@@ -174,10 +174,11 @@
           <label for={handsId}>Mani usate nel tiro</label>
           <select id={handsId} bind:value={grip.hands}>
             <option value={undefined}>Attesta l’impugnatura</option>
-            <option value={1}>Una mano</option>
+            {#if attackWeapon?.gear?.weapon?.gripRequirement?.whileMounted}<option value={1}>Una mano</option>{/if}
             <option value={2}>Due mani</option>
           </select>
         </div>
+        {#if attackWeapon?.gear?.weapon?.gripRequirement?.whileMounted}
         <div class="shell-field">
           <label for={mountedId}>Posizione per questo tiro</label>
           <select id={mountedId} bind:value={grip.mountedAtTable}>
@@ -186,6 +187,7 @@
             <option value={false}>Fuori sella al tavolo</option>
           </select>
         </div>
+        {/if}
         <div class="shell-field">
           <label for={otherHandsId}>Mani occupate da altri oggetti</label>
           <select id={otherHandsId} bind:value={grip.otherHandsAtTable}

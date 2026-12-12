@@ -5414,7 +5414,7 @@
     "conditionalWeaponGrip": {
       "type": "object",
       "properties": {"hands": {"const": 2}, "whileMounted": {"const": 1}},
-      "required": ["hands", "whileMounted"],
+      "required": ["hands"],
       "additionalProperties": false
     },
     "weaponProfileDeclaration": {

@@ -490,21 +490,6 @@ pub(in crate::platform::game) async fn apply(
                     "Lo stato di equipaggiamento è già quello richiesto.",
                 ));
             }
-            if equipped && exception.is_none() {
-                let selected = mechanics::kind(&item.definition);
-                let conflict = items.iter().any(|other| {
-                    other.id != item.id
-                        && other.runtime["equipped"] == true
-                        && (selected == Some("shield") && two_handed(&other.definition)
-                            || two_handed(&item.definition)
-                                && mechanics::kind(&other.definition) == Some("shield"))
-                });
-                if conflict {
-                    return Err(Problem::conflict(
-                        "Libera la mano occupata prima di equipaggiare lo scudo o l’arma a due mani.",
-                    ));
-                }
-            }
             if equipped && let Some(kind @ ("armor" | "shield")) = mechanics::kind(&item.definition)
             {
                 // The old instance is removed within the same revision. Report only the explicit selection.
@@ -959,19 +944,4 @@ fn authorized_reason<'a>(actor: &GameActor, reason: Option<&'a str>) -> Result<O
         ));
     }
     Ok(Some(reason))
-}
-
-fn two_handed(definition: &Value) -> bool {
-    let data = mechanics::base_data(definition);
-    mechanics::kind(definition) == Some("weapon")
-        && !super::grip::profiled(data)
-        && resources::rows(&data["properties"]).any(|property| {
-            matches!(
-                property["target"].as_str(),
-                Some(
-                    "rule.phb-2024.itemproperty-two-handed"
-                        | "rule.phb-2014.itemproperty-two-handed"
-                )
-            )
-        })
 }

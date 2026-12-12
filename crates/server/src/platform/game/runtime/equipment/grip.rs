@@ -18,13 +18,14 @@ use crate::platform::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::platform::game::runtime) struct Requirement {
     hands: u8,
-    while_mounted: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    while_mounted: Option<u8>,
 }
 
 impl Requirement {
     pub(in crate::platform::game::runtime) fn minimum(self, mounted: bool) -> u8 {
         if mounted {
-            self.while_mounted
+            self.while_mounted.unwrap_or(self.hands)
         } else {
             self.hands
         }
@@ -37,7 +38,7 @@ pub(in crate::platform::game::runtime) fn profiled(data: &Value) -> bool {
 
 pub(in crate::platform::game::runtime) fn requirement(data: &Value) -> Option<Requirement> {
     let profile: Requirement = serde_json::from_value(data.get("gripRequirement")?.clone()).ok()?;
-    (profile.hands == 2 && profile.while_mounted == 1).then_some(profile)
+    (profile.hands == 2 && matches!(profile.while_mounted, None | Some(1))).then_some(profile)
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -114,15 +115,18 @@ pub(super) fn require(
         .ok_or_else(|| Problem::bad("Quest’arma non ha il profilo di impugnatura dichiarato."))?;
     let attestation = attestation
         .ok_or_else(|| Problem::conflict("Attesta l’impugnatura fisica per usare quest’arma."))?;
-    let (mounted, evidence) = match attestation.mounted_at_table {
-        Some(fact) => (Some(fact), "table"),
-        None if mounted => (Some(true), "encounter"),
-        None => (None, "unobserved"),
+    let (mounted, evidence) = match (rule.while_mounted, attestation.mounted_at_table) {
+        (None, _) => (None, "notApplicable"),
+        (_, Some(fact)) => (Some(fact), "table"),
+        (_, None) if mounted => (Some(true), "encounter"),
+        (_, None) => (None, "unobserved"),
     };
     if !(rule.minimum(mounted == Some(true))..=2).contains(&attestation.hands) {
-        return Err(Problem::conflict(
-            "L’impugnatura attestata non è disponibile in questa posizione.",
-        ));
+        return Err(Problem::conflict(if rule.while_mounted.is_some() {
+            "L’impugnatura attestata non è disponibile in questa posizione."
+        } else {
+            "Per attaccare con quest’arma servono due mani."
+        }));
     }
     let mut other_hands = OtherHands::default();
     for other in items
@@ -288,6 +292,41 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn fixed_grip_requires_two_free_hands_even_when_mounted() {
+        let weapon = item("weapon", json!({"gripRequirement":{"hands":2}}));
+        let shield = item("shield", json!({}));
+        let grip = |hands| {
+            Some(Attestation {
+                hands,
+                mounted_at_table: Some(true),
+                other_hands_at_table: None,
+            })
+        };
+        let state = json!({});
+        for mounted in [false, true] {
+            assert!(require(&weapon, &[], &state, &[], mounted, grip(1)).is_err());
+            let actual = require(&weapon, &[], &state, &[], mounted, grip(2))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (actual.hands, actual.mounted, actual.evidence),
+                (2, None, "notApplicable")
+            );
+            assert!(
+                require(
+                    &weapon,
+                    std::slice::from_ref(&shield),
+                    &state,
+                    &[],
+                    mounted,
+                    grip(2)
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]

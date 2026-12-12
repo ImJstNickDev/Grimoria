@@ -139,7 +139,7 @@ Il profilo dichiarato con `availability: "operational"` entra nell’incontro so
 
 ## Impugnatura condizionale
 
-`gripRequirement` dichiara `{ "hands": 2, "whileMounted": 1 }` su `weapon.data` o su un `weaponProfile`. Una variante con base acquisita eredita il requisito dall’esatta definizione base, a meno che il suo profilo dichiari esplicitamente il proprio. Il minimo a una mano richiede una posizione in sella attestata dal Dungeon Master. [Attestazione fisica e mani occupate](../../docs/combat-encounters.md#posizione-in-sella-e-impugnatura)
+`gripRequirement` dichiara `{ "hands": 2 }` per gli attacchi che richiedono due mani. Aggiungere `"whileMounted": 1` quando la fonte consente di attaccare a una mano in sella. Il campo si applica su `weapon.data` o su un `weaponProfile`. Una variante con base acquisita eredita il requisito dall’esatta definizione base, a meno che il suo profilo dichiari esplicitamente il proprio. Il minimo a una mano richiede una posizione in sella attestata dal Dungeon Master. [Attestazione fisica e mani occupate](../../docs/combat-encounters.md#posizione-in-sella-e-impugnatura)
 
 ## Estensioni per il lancio e gli effetti
 

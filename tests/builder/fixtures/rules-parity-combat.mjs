@@ -341,7 +341,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
               minimumHands,otherHandsUnverified:true,options:[{ability:'strength',attackMode:'melee',grip:'standard',
                 attackBonus:5,damage,available:true,requiredHands:minimumHands}]
             }}};
-          return route.fulfill({json:{items:[item]}});
+          const fixed = structuredClone(item);
+          fixed.id = candidateId;
+          fixed.name = 'Arma di prova a due mani';
+          fixed.gear.weapon.gripRequirement = {hands:2};
+          fixed.gear.weapon.minimumHands = 2;
+          fixed.gear.weapon.options[0].requiredHands = 2;
+          return route.fulfill({json:{items:[item, fixed]}});
         }
         return route.fulfill({ json: { items: [] } });
       }

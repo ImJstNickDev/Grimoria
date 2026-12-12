@@ -1689,6 +1689,16 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
     ))
     .unwrap();
     pack["entries"][0]["data"]["gripRequirement"] = json!({"hands":2,"whileMounted":1});
+    let mut fixed = pack["entries"][0].clone();
+    fixed["id"] = json!("weapon.balance.training-pole");
+    fixed["data"]["gripRequirement"] = json!({"hands":2});
+    let shield = json!({
+        "id":"shield.balance.training-shield","kind":"shield","source":"balance","revision":1,
+        "visibility":"public","translations":{"en":{"name":"Training shield","description":"Synthetic shield."}},
+        "data":{"armorBonus":2},"relations":[]
+    });
+    let entries = pack["entries"].as_array_mut().unwrap();
+    entries.extend([fixed, shield]);
     let release = success(
         call(
             &f.app,
@@ -1790,6 +1800,38 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
         roll_with_armor(selected, grip, allocated, None).await
     };
     let hands = |hands| Some(json!({"hands":hands}));
+    let fixed = grant("weapon.balance.training-pole").await;
+    let shield = grant("shield.balance.training-shield").await;
+    change(json!({"kind":"equip","itemId":base,"equipped":false})).await;
+    for (first, second) in [(&shield, &fixed), (&fixed, &shield)] {
+        change(json!({"kind":"equip","itemId":first,"equipped":true})).await;
+        change(json!({"kind":"equip","itemId":second,"equipped":true})).await;
+        assert_eq!(item(&shield).await["gear"]["equipped"], true);
+        let gear = item(&fixed).await;
+        assert_eq!(gear["gear"]["equipped"], true);
+        assert_eq!(
+            gear["gear"]["weapon"]["gripRequirement"],
+            json!({"hands":2})
+        );
+        assert_eq!(
+            roll(&fixed, hands(2), false).await.status(),
+            StatusCode::CONFLICT
+        );
+        change(json!({"kind":"equip","itemId":shield,"equipped":false})).await;
+        assert_eq!(
+            roll(
+                &fixed,
+                Some(json!({"hands":1,"mountedAtTable":true})),
+                false
+            )
+            .await
+            .status(),
+            StatusCode::CONFLICT
+        );
+        success(roll(&fixed, hands(2), false).await).await;
+        change(json!({"kind":"equip","itemId":fixed,"equipped":false})).await;
+    }
+    change(json!({"kind":"equip","itemId":base,"equipped":true})).await;
     assert_eq!(item(&base).await["gear"]["weapon"]["minimumHands"], 2);
     assert_eq!(
         roll(&base, hands(1), false).await.status(),

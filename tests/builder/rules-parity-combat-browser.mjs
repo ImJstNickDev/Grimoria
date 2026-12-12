@@ -146,7 +146,14 @@ test('Posizione in sella e mani attestate nel tiro fisico del Dungeon Master', a
   await form.getByLabel('Chi tira').selectOption({label:'Lina Cartografa'});
   await form.getByLabel('Bersaglio del tiro').selectOption('creature:' + holderId);
   await form.getByText('Circostanze del tiro').click();
-  await form.getByLabel('Arma impugnata',{exact:true}).selectOption(itemId);
+  const weapon = form.getByLabel('Arma impugnata',{exact:true});
+  await weapon.selectOption({label:'Arma di prova a due mani'});
+  const fixedGrip = form.getByLabel('Mani usate nel tiro',{exact:true});
+  await fixedGrip.waitFor();
+  assert.equal(await fixedGrip.locator('option[value="1"]').count(),0);
+  assert.equal(await form.getByLabel('Posizione per questo tiro',{exact:true}).count(),0);
+  await fixedGrip.selectOption({label:'Due mani'});
+  await weapon.selectOption(itemId);
   await form.getByLabel('Titolo della richiesta').fill('Colpo di prova in sella');
   const send = form.getByRole('button',{name:'Invia richiesta',exact:true});
   assert.equal(await send.isDisabled(),true);

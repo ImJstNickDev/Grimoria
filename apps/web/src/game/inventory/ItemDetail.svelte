@@ -259,7 +259,7 @@
 <div class="inv-fields">
   {#if item.description}<p class="inv-description">{item.description}</p>{/if}
   {#if weapon?.gripRequirement}
-    <p class="shell-hint">Due mani fuori sella · Una mano è sufficiente in sella</p>
+    <p class="shell-hint">{weapon.gripRequirement.whileMounted ? 'Per attaccare servono due mani fuori sella o una in sella.' : 'Per attaccare servono due mani.'}</p>
   {/if}
   {#if weapon?.options && weapon.options.length > 1}
     <label

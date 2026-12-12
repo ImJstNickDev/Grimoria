@@ -81,7 +81,7 @@ export type Weapon = {
   rangeFeet: number | null;
   longRangeFeet: number | null;
   allocation?: { total: number; armor: number | null; held: boolean; trigger: 'firstAttackOnOwnTurn' | 'attackAction' } | null;
-  gripRequirement?: { hands: 2; whileMounted: 1 } | null;
+  gripRequirement?: { hands: 2; whileMounted?: 1 } | null;
   gripAttackMode?: 'melee' | 'ranged' | null;
   minimumHands?: 1 | 2 | null;
   otherHandsUnverified?: boolean;
