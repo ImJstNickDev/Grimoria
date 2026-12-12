@@ -248,6 +248,7 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",
       "durationAnchor": "caster",
+      "recast": ["replaceActive"],
       "owner": "Combat, Magic and Effects",
       "documentation": "../../docs/combat-encounters.md"
     },
@@ -439,6 +440,13 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/help",
       "owner": "Combat and RTDungeon"
+    },
+    "chargeEventAmount": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/charges/properties/amount",
+      "events": ["dawn", "daily"],
+      "owner": "Inventory",
+      "documentation": "../../docs/inventory-economy.md"
     },
     "chargeRecoveryRoll": {
       "version": 1,

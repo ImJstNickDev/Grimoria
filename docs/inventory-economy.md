@@ -50,7 +50,7 @@ Combat potrà leggere statistiche e disponibilità dalla proiezione effettiva. U
 
 ## Ricariche, ultimo utilizzo e studio dei grimori
 
-Il Dungeon Master può attestare un’alba o un recupero giornaliero previsto dalla definizione dell’oggetto. Dal dettaglio dell’esemplare, scegliere **Attesta la ricarica**, indicare il progressivo dell’evento confermato al tavolo e inserire il totale del tiro fisico, incluso l’eventuale modificatore. Grimoria verifica l’intervallo della formula e applica il recupero fino al massimo di cariche dell’esemplare. Il progressivo già attestato resta registrato dopo un trasferimento. Un riposo ordinario segue le proprie regole di recupero.
+Il Dungeon Master può attestare un’alba o un recupero giornaliero previsto dalla definizione dell’oggetto. Dal dettaglio dell’esemplare, scegliere **Attesta la ricarica**, indicare il progressivo dell’evento confermato al tavolo. Per una ricarica fissa Grimoria usa la quantità dichiarata dall’oggetto. Se la ricarica richiede un dado, inserire il totale del tiro fisico con il modificatore previsto. Il server verifica il valore e limita il recupero alla capienza residua dell’esemplare. Il progressivo già attestato resta registrato dopo un trasferimento. Un riposo ordinario segue le proprie regole di recupero.
 
 Quando una spesa esaurisce le cariche, Grimoria applica le conseguenze deterministiche dichiarate. Con un esito fisico o deciso al tavolo, l’esemplare rimane nell’inventario con l’azione **Risolvi l’ultima carica**. Il Dungeon Master attesta gli esiti al tavolo. La distruzione conserva l’identità e lo storico dell’esemplare. La perdita della proprietà a cariche conserva l’oggetto fisico.
 
