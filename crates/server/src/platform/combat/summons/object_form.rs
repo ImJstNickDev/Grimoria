@@ -141,6 +141,8 @@ pub(in crate::platform) async fn materialize(
         initiative: form.profile.initiative,
         max_active: None,
         range_feet: form.range_feet,
+        requires_visible_space: false,
+        shares_resistance: false,
         ends_at_zero: form.profile.ends_at_zero,
         ends_on_death: true,
         persists_between_encounters: true,
@@ -152,6 +154,8 @@ pub(in crate::platform) async fn materialize(
     };
     let placement = Placement {
         position: ground.context,
+        // The cast already attested the target object. No separate placement was selected.
+        visible_to_caster: None,
         distance_feet: form.distance_feet,
         unoccupied: true,
     };
