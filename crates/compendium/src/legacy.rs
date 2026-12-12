@@ -189,6 +189,13 @@ static EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32
         .expect("validated consolidated alpha.11 equipment errata bindings")
     });
 
+static WAVE_13_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.13.consolidated.1.json"
+    ))
+    .expect("validated alpha.13 legacy-bindings")
+});
+
 static WAVE_12_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
@@ -279,6 +286,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         PARITY_CONSOLIDATED_1 => &PARITY_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_11_CONSOLIDATED_1 => &PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_12 => &WAVE_12_BINDINGS,
+        PARITY_WAVE_13 => &WAVE_13_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -536,6 +544,41 @@ mod tests {
             equipment_revision("official.dmg", "1.6.0-alpha.12", item, 1),
             None
         );
+    }
+
+    #[test]
+    fn wave_13_general_bindings_require_the_qualified_pack_and_revision() {
+        let revised = "official.phb-2024";
+        for resource in [
+            "resource.phb-2024.cleric-channel-divinity-1-1",
+            "resource.phb-2024.druid-wild-shape-1-1",
+        ] {
+            assert_eq!(revision(revised, PARITY_WAVE_13, resource, 1), Some(1));
+            assert_eq!(revision(revised, PARITY_WAVE_13, resource, 2), None);
+            assert_eq!(
+                revision("official.phb-2014", PARITY_WAVE_13, resource, 1),
+                None
+            );
+            assert_eq!(
+                revision(revised, "1.6.0-alpha.13.consolidated.2", resource, 1),
+                None
+            );
+        }
+        for entry in [
+            "spell.phb-2024.n-3-haste",
+            "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+        ] {
+            assert_eq!(revision(revised, PARITY_WAVE_13, entry, 17), None);
+        }
+        let classic = "official.phb-2014";
+        let disease = "condition.phb-2014.disease-filth-fever";
+        assert_eq!(revision(classic, PARITY_WAVE_12, disease, 13), Some(3));
+        assert_eq!(revision(classic, PARITY_WAVE_13, disease, 13), None);
+        assert_eq!(revision(classic, PARITY_WAVE_13, disease, 14), Some(3));
+        let fighter = "class.phb-2014.fighter";
+        assert_eq!(revision(classic, PARITY_WAVE_12, fighter, 13), Some(3));
+        assert_eq!(revision(classic, PARITY_WAVE_13, fighter, 13), None);
+        assert_eq!(revision(classic, PARITY_WAVE_13, fighter, 14), None);
     }
 
     #[test]
