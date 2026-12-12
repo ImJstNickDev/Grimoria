@@ -84,7 +84,7 @@ impl CheckRoll {
     pub(in crate::platform) fn validate(&self, roll_kind: &str) -> Result<()> {
         let allowed = match self {
             Self::Task { task } => matches!(roll_kind, "skill" | "ability") && valid_task(task),
-            Self::Tool { tool } => roll_kind == "custom" && valid_tool(tool),
+            Self::Tool { tool } => tool_check(roll_kind) && valid_tool(tool),
         };
         if !allowed {
             return Err(Problem::bad(
@@ -93,6 +93,10 @@ impl CheckRoll {
         }
         Ok(())
     }
+}
+
+fn tool_check(kind: &str) -> bool {
+    matches!(kind, "skill" | "ability" | "custom")
 }
 
 fn valid_task(task: &str) -> bool {
@@ -329,7 +333,7 @@ fn matching(s: &Stored, roll: HelpRoll<'_>) -> Vec<Uuid> {
             }
             Match::Skill { stat } => roll.kind == "skill" && roll.stat == Some(stat.as_str()),
             Match::Tool { tool } => {
-                roll.kind == "custom"
+                tool_check(roll.kind)
                     && roll
                         .check
                         .is_some_and(|c| c["kind"] == "tool" && c["tool"] == *tool)

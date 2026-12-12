@@ -867,7 +867,7 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
         StatusCode::CONFLICT
     );
 
-    apply(&f, &f.dm, "grantHelp", grant_tool).await;
+    apply(&f, &f.dm, "grantHelp", grant_tool.clone()).await;
     let granted_again = snapshot(&f, ally).await;
     let pc = granted_again["active"]["participants"]
         .as_array()
@@ -892,6 +892,108 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
     for _ in 0..3 {
         apply(&f, &f.dm, "nextTurn", json!({})).await;
     }
+    let typed_check = json!({
+        "abilityScores":{"strength":10,"dexterity":16,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10},
+        "effects":[
+            {"id":Uuid::new_v4(),"operational":true,
+                "lifecycle":{"version":1,"condition":{"kind":"poisoned","edition":"2024"}}},
+            {"id":Uuid::new_v4(),"operational":true,"reference":{
+                "packId":"test.help","packVersion":"1.0.0","entryId":"effect.test.tool-die","revision":1
+            },"lifecycle":{"version":1,"physicalRollBonus":{"scopes":["abilityCheck"],"count":1,"sides":4}}}
+        ]
+    });
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(ally_character)
+        .bind(typed_check)
+        .execute(&db)
+        .await
+        .unwrap();
+    apply(&f, &f.dm, "grantHelp", grant_tool.clone()).await;
+    for _ in 0..2 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let overlap = snapshot(&f, &f.dm).await;
+    let mut second_helper = grant_tool;
+    second_helper["participantId"] = participant(&overlap, "Viandante 2")["id"].clone();
+    apply(&f, &f.dm, "grantHelp", second_helper).await;
+    let overlap = snapshot(&f, &f.dm).await;
+    assert_eq!(overlap["active"]["help"].as_array().unwrap().len(), 2);
+
+    let unrelated_tool = new_help_roll(
+        &f,
+        "skill",
+        "skill.sleight-of-hand",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"tool","tool":"Attrezzi della fucina"})),
+    )
+    .await;
+    let unrelated = help_roll_detail(&f, ally, &unrelated_tool).await;
+    assert!(unrelated["recipients"][0].get("helpId").is_none());
+    assert_eq!(unrelated["recipients"][0]["mode"], "disadvantage");
+    let ordinary = help_roll_change(&f, ally, &unrelated, None, "answer").await;
+    assert_eq!(
+        f.api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{unrelated_tool}/{ally_character}"),
+            Some(ordinary)
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        snapshot(&f, &f.dm).await["active"]["help"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let structured_tool = new_help_roll(
+        &f,
+        "ability",
+        "dex",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"tool","tool":"Attrezzi del fogliame"})),
+    )
+    .await;
+    let pending = help_roll_detail(&f, ally, &structured_tool).await;
+    let facts = &pending["recipients"][0];
+    assert_eq!(facts["helpId"], overlap["active"]["help"][0]["id"]);
+    assert_eq!(facts["modifier"], 3.0);
+    assert_eq!(facts["mode"], "normal");
+    assert_eq!(
+        facts["bonusDice"],
+        json!([{"count":1,"sides":4,"sign":"add"}])
+    );
+    let answer = help_roll_change(&f, ally, &pending, Some(&facts["helpId"]), "answer").await;
+    let path = format!("/rolls/{structured_tool}/{ally_character}");
+    let response = f.api(ally, Method::PUT, &path, Some(answer.clone())).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let receipt = body(response).await;
+    let retry = f.api(ally, Method::PUT, &path, Some(answer)).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, receipt);
+    let settled = help_roll_detail(&f, ally, &structured_tool).await;
+    assert_eq!(settled["recipients"][0]["helpApplied"], true);
+    assert_eq!(settled["recipients"][0]["total"], 12);
+    assert_eq!(settled["recipients"][0]["bonusDice"], facts["bonusDice"]);
+    assert!(
+        snapshot(&f, &f.dm).await["active"]["help"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state-'effects' WHERE character_id=$1")
+        .bind(ally_character)
+        .execute(&db)
+        .await
+        .unwrap();
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+
     let task = "Sollevare l’argano";
     let mut grant_task = grant(json!({"kind":"task","task":task}));
     grant_task["source"]["entryId"] = json!(legacy);

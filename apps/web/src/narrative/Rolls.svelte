@@ -41,6 +41,7 @@
     deadline = $state(saved?.deadline ?? ''),
     adjustment = $state(saved?.adjustment ?? 0),
     notice = $state(saved?.notice ?? defaultNotice());
+  let helpCheck = $state<'task' | 'tool'>(saved?.helpCheck ?? 'task');
   let helpTask = $state(saved?.helpTask ?? '');
   let helpTool = $state(saved?.helpTool ?? '');
   let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
@@ -69,6 +70,7 @@
         publicDc,
         deadline,
         adjustment,
+        helpCheck,
         helpTask,
         helpTool,
         attackTarget: $state.snapshot(attackTarget),
@@ -78,6 +80,8 @@
       };
   });
   const write = commandWriter();
+  const abilityCheck = $derived(kind === 'skill' || kind === 'ability');
+  const toolCheck = $derived(kind === 'custom' || (abilityCheck && helpCheck === 'tool'));
   const stat = $derived(
     kind === 'skill'
       ? 'skill.' + skill
@@ -147,8 +151,8 @@
         mode,
         dc: kind === 'attack' ? null : dc ?? null,
         publicDc: kind !== 'attack' && dc != null && publicDc,
-        helpContext: ((kind === 'skill' || kind === 'ability') && helpTask.trim()) ? { kind: 'task', task: helpTask.trim() }
-          : kind === 'custom' && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() } : undefined,
+        helpContext: toolCheck && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() }
+          : abilityCheck && !toolCheck && helpTask.trim() ? { kind: 'task', task: helpTask.trim() } : undefined,
         attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
         adjustment,
@@ -233,10 +237,16 @@
             </select>
           </label>
         {/if}
-        {#if kind === 'skill' || kind === 'ability'}
-          <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
-        {:else if kind === 'custom'}
+        {#if abilityCheck}
+          <label>Contesto per Aiutare<select bind:value={helpCheck}>
+            <option value="task">Compito</option>
+            <option value="tool">Strumento</option>
+          </select></label>
+        {/if}
+        {#if toolCheck}
           <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
+        {:else if abilityCheck}
+          <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
         {/if}
         <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
         <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>

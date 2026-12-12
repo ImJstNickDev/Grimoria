@@ -32,6 +32,7 @@ export interface Drafts {
     publicDc: boolean;
     deadline: string;
     adjustment: number;
+    helpCheck?: 'task' | 'tool';
     helpTask?: string;
     helpTool?: string;
     attackTarget?: AttackTarget;
