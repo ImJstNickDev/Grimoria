@@ -89,6 +89,9 @@ export type Attestations = {
   castingTime?: boolean; armorTraining?: boolean; sequenceComplete?: boolean;
   noCastingAbility?: boolean; trackedCreaturePresent?: boolean;
 };
+export type CreatedMaterialSelection = {
+  objectId: string; objectRevision: number; partIndex?: number; attested: boolean;
+};
 
 export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
@@ -100,6 +103,7 @@ export type CastSelection = {
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   materialParts?: MaterialPartSelection[];
+  createdMaterial?: CreatedMaterialSelection;
   attestations: Attestations; metamagic: EntryRef[]; turnPool?: string; recordedAction?: string; reactionId?: string; exceptionReason?: string;
 };
 
@@ -139,6 +143,8 @@ export type CastPreview = {
   payment: {pool?: string; available?: boolean; recorded?: string | null; recordedOptions?: {id: string; name?: string}[]} | null;
   materialCost: {id: string; quantity: number} | null;
   materialBreakdown?: MaterialBreakdown[];
+  createdMaterial?: CreatedMaterialSelection;
+  interruptionReason?: string;
   deferredMaterial?: {status:'pending'|'settled'; timing: 'effectEnd' | 'laterUse'; quantity:number; fromInventory:boolean} | null;
   expectedTurn: Turn | null;
   concentrationId: string | null;
@@ -203,7 +209,8 @@ export type CastOperation =
   | {kind: 'prepare'; selection: CastSelection; expectedTurn: Turn | null; expectedConcentrationId: string | null}
   | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number; contactThroughout?: boolean}
   | {kind: 'beginLongCast'; intentId: string; intentRevision: number; replaceConcentration: boolean}
-  | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean; recordedAction?: string; contactThroughout?: boolean}
+  | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean;
+    recordedAction?: string; contactThroughout?: boolean; createdMaterial?: CreatedMaterialSelection}
   | {kind: 'settleMaterial'; intentId: string; intentRevision: number; eventAttested: true}
   | {kind: 'finishDelayed'; intentId: string; intentRevision: number; abandon: boolean;
     nextTurnAttested: boolean; recordedAction?: string; contactThroughout?: boolean}

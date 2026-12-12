@@ -385,7 +385,7 @@ export type CreatedObjectCollection = {
   objects: {id: string; name: string; position: string; remainingMinutes: number; elapsedMinutes: number;
     state: 'available' | 'suppressed' | 'absent' | 'expired' | 'dispelled';
     suppressionSources: Record<string, 'absent' | 'suppressed'>;
-    revision?: number; encounterId?: string | null}[];
+    revision?: number; encounterId?: string | null; materialUse?: 'failsSpell'}[];
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

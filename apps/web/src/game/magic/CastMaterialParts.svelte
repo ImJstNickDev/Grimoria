@@ -2,9 +2,9 @@
   import { formatCoins } from '../../catalog/money';
   import type { CastMaterial, MaterialBreakdown, MaterialPart, MaterialPartSelection } from './api';
 
-  let {parts, items, selected, breakdown, recipients, onchange}: {
+  let {parts, items, selected, breakdown, recipients, onchange, createdPart}: {
     parts: MaterialPart[]; items: CastMaterial[][]; selected: MaterialPartSelection[];
-    breakdown: MaterialBreakdown[]; recipients: number; onchange: (part: MaterialPartSelection) => void;
+    breakdown: MaterialBreakdown[]; recipients: number; onchange: (part: MaterialPartSelection) => void; createdPart?: number;
   } = $props();
 </script>
 
@@ -24,7 +24,9 @@
         <p>{!consumed ? 'Si conserva al lancio' : ''}{!consumed && part.cost ? ' · ' : ''}
           {#if part.cost}Valore minimo {lotSize === 1 ? 'per unità' : `per ${lotSize} unità`} · {formatCoins({[part.cost.currency]: part.cost.amount})}{/if}</p>
       {/if}
-      {#if part.item}
+      {#if createdPart === index}
+        <p>Origine Creazione attestata al tavolo.</p>
+      {:else if part.item}
         <label>Unità dall’inventario
           <select aria-label={'Inventario per ' + part.description} value={choice?.itemId ?? ''}
             onchange={event => onchange({index, itemId: event.currentTarget.value || undefined})}>

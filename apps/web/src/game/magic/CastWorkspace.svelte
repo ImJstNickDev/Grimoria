@@ -7,17 +7,21 @@
   import { readEffects } from '../effects-api';
   import { damageTypes, type DamageType, type HitPointContext } from '../hp-model';
   import { ApiError, errorMessage } from '../../ui/api';
+  import { readCreatedObjects } from '../../combat/created-objects';
+  import type { CreatedObjectCollection } from '../../combat/model';
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
   import {
     castCommand, previewCast, readCastOptions, readMagicSheet, readSavingThrowReceipts, requestCastSavingThrow, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
     type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection, type SavingThrowReceipt,
+    type CreatedMaterialSelection,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
   } from './presentation';
   import CastMaterialParts from './CastMaterialParts.svelte';
+  import CreatedMaterialPicker from './CreatedMaterialPicker.svelte';
   import CastDamageFields from './CastDamageFields.svelte';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
@@ -65,6 +69,8 @@
   let component = $state('');
   let requiredFocusId = $state('');
   let materialParts = $state<MaterialPartSelection[]>([]);
+  let createdOrigin = $state<CreatedMaterialSelection>();
+  let creationObjects = $state.raw<CreatedObjectCollection['objects']>([]);
   let recordedAction = $state<string | undefined>();
   let turnPool = $state<string | undefined>();
   let consumeOptionalMaterial = $state(false);
@@ -100,6 +106,11 @@
   const damageUpcast = $derived((meta?.kind === 'twinned' ? preview?.option.damageUpcast : undefined) ?? chosen?.damageUpcast);
   const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
   const material = $derived(components?.material);
+  const activeMaterial = $derived(record?.status === 'casting' ? record.preview.option.components.material : material);
+  const canChooseCreatedMaterial = $derived(Boolean(isDm && activeMaterial));
+  const createdReady = $derived(!createdOrigin || Boolean(createdOrigin.attested
+    && (!activeMaterial?.parts?.length || createdOrigin.partIndex !== undefined)
+    && creationObjects.some(row => row.id === createdOrigin?.objectId && row.revision === createdOrigin?.objectRevision)));
   const usesMaterialParts = $derived(Boolean(chosen?.components.material?.parts?.length));
   const perRecipientMaterial = $derived(Boolean(chosen?.components.material?.perRecipientIncludingCaster));
   const activeOption = $derived((readingPreview ? chosen : preview?.option) ?? chosen);
@@ -231,13 +242,36 @@
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: !usesMaterialParts && component.startsWith('material/') ? component.slice(9) : undefined,
-      materialParts: usesMaterialParts && materialParts.length ? materialParts : undefined,
+      materialParts: usesMaterialParts && materialParts.length
+        ? materialParts.filter(row => row.index !== createdOrigin?.partIndex) : undefined,
+      createdMaterial: canChooseCreatedMaterial && createdReady ? createdOrigin : undefined,
       consumeOptionalMaterial, metamagic: meta ? [meta.reference] : [], recordedAction, turnPool, reactionId,
       metaChoices: metaTargetLimit > 0 ? {targetIndices:metaTargetIndices} :
         meta?.kind === 'transmuted' ? {fromDamage:damageOrigin || undefined, toDamage:toDamage || undefined} : undefined,
       exceptionReason: chosen.mode === 'dmException' && exceptionReason.trim() ? exceptionReason.trim() : undefined,
     };
   });
+
+  $effect(() => {
+    const id = campaignId;
+    void reload;
+    if (!canChooseCreatedMaterial) return;
+    const controller = new AbortController();
+    void readCreatedObjects(id, controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        creationObjects = result.objects.filter(row => row.state === 'available' && row.materialUse === 'failsSpell');
+      }
+    }).catch(() => { if (!controller.signal.aborted) creationObjects = []; });
+    return () => controller.abort();
+  });
+
+  function chooseCreatedMaterial(value?: CreatedMaterialSelection) {
+    createdOrigin = value;
+    if (value) {
+      component = '';
+      requiredFocusId = '';
+    }
+  }
 
   function selectSource(key: string) {
     source = key;
@@ -250,6 +284,7 @@
     option = first ? castOptionKey(first) : '';
     component = '';
     materialParts = [];
+    createdOrigin = undefined;
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
       occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
@@ -271,6 +306,7 @@
     fromDamage = ''; toDamage = '';
     component = '';
     materialParts = [];
+    createdOrigin = undefined;
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
       occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
@@ -302,6 +338,7 @@
     markedTargets = storedOption?.targetScope === 'self' ? [] : config.targets.filter(target => target !== describedTarget);
     consumeOptionalMaterial = Boolean(config.consumeOptionalMaterial);
     materialParts = config.materialParts ?? [];
+    createdOrigin = isDm ? config.createdMaterial : undefined;
     attestations = {...config.attestations};
     recordedAction = config.recordedAction ?? undefined;
     turnPool = config.turnPool ?? undefined;
@@ -427,6 +464,8 @@
     const normalize = (value: CastSelection) =>
       JSON.stringify([castOptionKey(value), value.summonVariant ?? null, value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
+        value.createdMaterial ? [value.createdMaterial.objectId,value.createdMaterial.objectRevision,
+          value.createdMaterial.partIndex ?? null,value.createdMaterial.attested] : null,
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
           'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility', 'trackedCreaturePresent'] as const)
           .map(key => Boolean(value.attestations[key])),
@@ -449,7 +488,8 @@
     const context = options;
     const current = preview;
     const chosen = selection;
-    if (busy || !context || !current || !chosen || !context.canCast) return;
+    if (busy || !context || !current || !chosen || !context.canCast || !createdReady
+      || action === 'announce' && chosen.createdMaterial) return;
     if (action === 'beginLongCast') {
       if (missingAllocation || !current.longCasting?.canBegin
         || (current.longCasting.replacesConcentration && !longReplacementConfirmed)) return;
@@ -522,7 +562,8 @@
   async function finishCasting(abandon: boolean) {
     const current = record;
     const context = options ?? runtime;
-    if (busy || !context || (current?.status !== 'delayed' && current?.status !== 'casting')) return;
+    if (busy || !context || (current?.status !== 'delayed' && current?.status !== 'casting')
+      || !abandon && current.status === 'casting' && !createdReady) return;
     busy = true;
     error = '';
     try {
@@ -530,7 +571,8 @@
       const finish = {intentId:current.id, intentRevision:current.intentRevision,
         abandon, recordedAction: abandon ? undefined : finalAction,
         contactThroughout: !abandon && current.preview.spellIdentification ? contactThroughout : undefined};
-      const receipt = await send(current.status === 'casting' ? {kind:'finishLongCast', ...finish, elapsedAttested}
+      const receipt = await send(current.status === 'casting' ? {kind:'finishLongCast', ...finish, elapsedAttested,
+          createdMaterial: !abandon && canChooseCreatedMaterial ? createdOrigin : undefined}
         : {kind:'finishDelayed', ...finish, nextTurnAttested}, options.revision);
       record = {...current, status:receipt.status, intentRevision:receipt.intentRevision};
       onCommitted();
@@ -735,7 +777,8 @@
 
 {#if record && record.status !== 'prepared'}
   <div class="resolution">
-    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted' ? 'Lancio interrotto'
+    <h3 tabindex="-1" bind:this={focusedHeading}>{record.status === 'interrupted'
+      ? record.preview.createdMaterial || record.preview.interruptionReason === 'createdMaterial' ? 'Lancio fallito' : 'Lancio interrotto'
       : record.status === 'announced' ? 'Lancio annunciato' : record.status === 'delayed' ? 'Lancio ritardato'
       : record.status === 'casting' ? 'Lancio in corso' : 'Lancio confermato'}</h3>
     {#if record.status !== 'casting'}<CastSummary preview={record.preview} {record} />{/if}
@@ -745,6 +788,10 @@
     {#if record.status === 'casting'}
       <p class="support">Mantieni la concentrazione e segui il tempo e le azioni richiesti al tavolo. Puoi riaprire questo lancio dal registro della sessione.</p>
       <label class="check"><input type="checkbox" bind:checked={elapsedAttested} /> Confermo di aver completato il tempo e le azioni richiesti mantenendo la concentrazione.</label>
+      {#if canChooseCreatedMaterial}
+        <CreatedMaterialPicker objects={creationObjects} parts={activeMaterial?.parts} selected={createdOrigin}
+          onchange={chooseCreatedMaterial} />
+      {/if}
       {#if recordedFinalAction}
         <label class="check"><input type="checkbox" checked={Boolean(finalAction)}
           onchange={event => { finalAction = event.currentTarget.checked ? recordedFinalAction : undefined; }} />
@@ -752,7 +799,8 @@
       {/if}
       <div class="actions">
         <button type="button" class="shell-button" disabled={busy} onclick={() => finishCasting(true)}>Interrompi</button>
-        <button type="button" class="shell-button shell-primary" disabled={busy || !elapsedAttested || (record.preview.spellIdentification && !contactThroughout)} onclick={() => finishCasting(false)}>Completa lancio</button>
+        <button type="button" class="shell-button shell-primary" disabled={busy || !elapsedAttested || !createdReady
+          || (record.preview.spellIdentification && !contactThroughout)} onclick={() => finishCasting(false)}>Completa lancio</button>
       </div>
       <CastSummary preview={record.preview} {record} />
     {:else if record.status === 'announced'}
@@ -969,7 +1017,7 @@
         {#if metamagicOptions.length}
           <label><span>Metamagia <span class="optional">facoltativo</span></span>
             <select aria-label="Metamagia" bind:value={metamagic} onchange={() => {
-              component = ''; materialParts = []; recordedAction = undefined; turnPool = undefined;
+              component = ''; materialParts = []; createdOrigin = undefined; recordedAction = undefined; turnPool = undefined;
               chosenMetaTargets = []; fromDamage = ''; toDamage = ''; damageScalingComponent = undefined;
             }}>
               <option value="">Nessuna</option>
@@ -1060,11 +1108,16 @@
               }} />
                 {material.consumptionTiming === 'effectEnd' ? 'Consuma la componente quando termina l’effetto.' : 'Consuma la componente.'}</label>
             {/if}
+            {#if canChooseCreatedMaterial}
+              <CreatedMaterialPicker objects={creationObjects} parts={material?.parts} selected={createdOrigin}
+                onchange={chooseCreatedMaterial} />
+            {/if}
             {#if material?.parts?.length}
               <CastMaterialParts parts={material.parts} items={options.materialPartItems ?? []} selected={materialParts}
                 breakdown={readingPreview ? [] : preview?.materialBreakdown ?? []} recipients={materialRecipients}
+                createdPart={createdOrigin?.partIndex}
                 onchange={updateMaterialPart} />
-            {:else if material && requiresMaterial}
+            {:else if material && requiresMaterial && !createdOrigin}
               {#if material.description}<p class="material-name">{material.description}</p>{/if}
               {#if material.cost}<p class="support">Valore richiesto · {formatCoins({[material.cost.currency]: material.cost.amount})}</p>{/if}
               {#if material.consumptionTiming}<p class="support">Consumo · {materialTiming[material.consumptionTiming]}</p>{/if}
@@ -1156,12 +1209,12 @@
           {#if preview.longCasting.replacesConcentration && !mightReplaceConcentration}
             <label class="check"><input type="checkbox" bind:checked={replaceForLongCast} /> Confermo che iniziare il lancio terminerà la concentrazione attuale.</label>
           {/if}
-          <button type="button" class="shell-button" disabled={busy || readingPreview || !options.canCast || missingAllocation
+          <button type="button" class="shell-button" disabled={busy || readingPreview || !options.canCast || missingAllocation || !createdReady
             || !preview.longCasting.canBegin || (preview.longCasting.replacesConcentration && !longReplacementConfirmed)}
             onclick={() => store('beginLongCast')}>Inizia e registra</button>
         </details>
       {/if}
-      {#if options.sessionId && !reactionId && movement !== 'reaction'}
+      {#if options.sessionId && !reactionId && movement !== 'reaction' && !createdOrigin}
         <details class="cast-window">
           <summary>Finestra per una reazione</summary>
           <p>Annunciare il lancio impegna il costo e permette al Dungeon Master di aprire un intervento pertinente.</p>
@@ -1186,11 +1239,11 @@
         <div class="actions">
           <button type="button" class="shell-button" disabled={busy} onclick={cancel}>Annulla</button>
           {#if !reactionId}
-            <button type="button" class="shell-button shell-plain" disabled={busy || readingPreview || !preview || !options.canCast}
+            <button type="button" class="shell-button shell-plain" disabled={busy || readingPreview || !preview || !options.canCast || !createdReady}
               onclick={() => store('prepare')}>Salva bozza</button>
           {/if}
           <button type="button" class="shell-button shell-primary"
-            disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration) || (preview.spellIdentification && !contactThroughout)}
+            disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || !createdReady || (preview.replacesConcentration && !replaceConcentration) || (preview.spellIdentification && !contactThroughout)}
             onclick={() => store('confirm')}>Conferma lancio</button>
         </div>
       </footer>
