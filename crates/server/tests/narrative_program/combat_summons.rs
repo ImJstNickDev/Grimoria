@@ -560,6 +560,147 @@ async fn summoned_items_preserve_instance_uses_control_and_turns(db: PgPool) {
     );
 }
 
+async fn placement_cost_state(
+    db: &PgPool,
+    campaign: Uuid,
+    character: Uuid,
+    item_id: Uuid,
+    cast_id: Uuid,
+    concentration_id: Uuid,
+) -> Value {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+            'item', (SELECT to_jsonb(i) FROM grimoria.inventory_items i WHERE i.id=$3),
+            'cast', (SELECT to_jsonb(c) FROM grimoria.magic_casts c WHERE c.id=$4),
+            'concentration', (SELECT to_jsonb(f) FROM grimoria.character_concentrations f WHERE f.id=$5),
+            'sheet', (SELECT to_jsonb(s) FROM grimoria.character_sheets s WHERE s.campaign_id=$1 AND s.character_id=$2),
+            'summons', (SELECT count(*) FROM grimoria.combat_summons s WHERE s.campaign_id=$1)
+        )",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(item_id)
+    .bind(cast_id)
+    .bind(concentration_id)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn summon_visibility_is_distinct_from_free_space_and_precedes_costs(db: PgPool) {
+    let (f, release, definition, view) = setup_with_pack(&db, "dismiss", |pack| {
+        for entry in pack["entries"].as_array_mut().unwrap() {
+            if entry["id"] == SPELL || entry["id"] == ITEM {
+                entry["data"]["summon"]["requiresVisibleSpace"] = json!(true);
+            }
+        }
+    })
+    .await;
+    let owner = &f.players[0];
+    let character = owner.character.unwrap();
+    let epoch: Uuid =
+        serde_json::from_value(snapshot(&f, owner).await["membershipEpoch"].clone()).unwrap();
+    let encounter: Uuid = serde_json::from_value(view["active"]["id"].clone()).unwrap();
+    let session: Uuid = serde_json::from_value(view["sessionId"].clone()).unwrap();
+    let concentration_id = Uuid::new_v4();
+    let cast_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.character_concentrations
+            (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+         VALUES($1,$2,$3,$4,$5,1,'2024')",
+    )
+    .bind(f.campaign)
+    .bind(character)
+    .bind(concentration_id)
+    .bind(release)
+    .bind(SPELL)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.magic_casts
+            (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,encounter_id,spell_release_id)
+         VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8,$9)",
+    )
+    .bind(cast_id)
+    .bind(f.campaign)
+    .bind(character)
+    .bind(epoch)
+    .bind(session)
+    .bind(json!({"spell":reference(SPELL)}))
+    .bind(json!({"concentrationAfter":concentration_id}))
+    .bind(encounter)
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    let item_id = item(&db, &f, 0, &definition).await;
+    apply(
+        &f,
+        &f.dm,
+        "attestSummonProperty",
+        json!({"characterId":character,"itemId":item_id,"itemRevision":1,"propertyPresent":true}),
+    )
+    .await;
+
+    let before = snapshot(&f, &f.dm).await;
+    let costs = placement_cost_state(
+        &db,
+        f.campaign,
+        character,
+        item_id,
+        cast_id,
+        concentration_id,
+    )
+    .await;
+    let item_request = summon_item(Some(character), item_id, 2);
+    let cast_request = json!({
+        "source":{"kind":"cast","castId":cast_id,"castRevision":1},
+        "placement":placement(),"initiativeTotal":19,
+    });
+    let missing_sight = placement();
+    let mut denied_sight = placement();
+    denied_sight["visibleToCaster"] = json!(false);
+    let mut occupied = placement();
+    occupied["unoccupied"] = json!(false);
+    occupied["visibleToCaster"] = json!(true);
+    for seed in [&item_request, &cast_request] {
+        for (invalid, expected_message) in [
+            (&missing_sight, "vede lo spazio scelto"),
+            (&denied_sight, "vede lo spazio scelto"),
+            (&occupied, "uno spazio libero entro la distanza"),
+        ] {
+            let mut request = (*seed).clone();
+            request["placement"] = (*invalid).clone();
+            let response = send(&f, &f.dm, &command(&before, "summon", request)).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert!(body(response).await.to_string().contains(expected_message));
+            assert_eq!(snapshot(&f, &f.dm).await["active"], before["active"]);
+            assert_eq!(
+                placement_cost_state(
+                    &db,
+                    f.campaign,
+                    character,
+                    item_id,
+                    cast_id,
+                    concentration_id
+                )
+                .await,
+                costs,
+            );
+        }
+    }
+    let mut item_request = item_request;
+    item_request["placement"]["visibleToCaster"] = json!(true);
+    let mut cast_request = cast_request;
+    cast_request["placement"]["visibleToCaster"] = json!(true);
+    apply(&f, &f.dm, "summon", item_request).await;
+    apply(&f, &f.dm, "summon", cast_request).await;
+    assert_eq!(summons(&snapshot(&f, &f.dm).await).len(), 2);
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn ended_concentration_revokes_control_without_deleting_the_creature(db: PgPool) {
