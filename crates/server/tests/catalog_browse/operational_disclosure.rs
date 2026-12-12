@@ -22,6 +22,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     const UNACQUIRED: &str = "class.scope.unacquired";
     const ITEM: &str = "magic-item.scope.private-relic";
     const SHARED: &str = "feature.scope.shared-recollection";
+    const AMBIGUOUS: &str = "magic-item.scope.ambiguous-relic";
     let class = |slug, name, targets: &[&str]| {
         entry(
             "class",
@@ -47,9 +48,23 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         "Shared Recollection",
         json!({}),
     );
-    for row in [&mut relic, &mut shared] {
+    let mut ambiguous = entry(
+        "magic-item",
+        SRC,
+        "ambiguous-relic",
+        "Ambiguous Relic",
+        json!({}),
+    );
+    for row in [&mut relic, &mut shared, &mut ambiguous] {
         row["visibility"] = json!("dm");
         row["availability"] = json!("operational");
+    }
+    let mut left = class("left", "First Class", &[ITEM, SHARED]);
+    let levels = left["data"]["levels"].as_array_mut().unwrap();
+    for (level, quantity) in [(3, 1), (4, 2)] {
+        levels.push(json!({"level":level,"grants":[
+            {"kind":"entry","entry":{"target":AMBIGUOUS},"quantity":quantity}
+        ]}));
     }
     let release = install(
         &app,
@@ -59,11 +74,12 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
             "1.0.0",
             vec![source(SRC, "2024", "demo")],
             vec![
-                class("left", "First Class", &[ITEM, SHARED]),
+                left,
                 class("right", "Other Class", &[SHARED]),
                 class("unacquired", "Unused Class", &[ITEM]),
                 relic,
                 shared,
+                ambiguous,
                 entry(
                     "species",
                     SRC,
@@ -140,6 +156,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     );
     assert_eq!(page["grants"].as_array().unwrap().len(), 3);
     assert!(!page.to_string().contains(UNACQUIRED));
+    assert!(!page.to_string().contains(AMBIGUOUS));
     let operation = |page: &Value, source: &str, target: &str, revealed| {
         let row = page["grants"]
             .as_array()
@@ -162,6 +179,17 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         request(&app, &owner, Method::PUT, &scoped, stale).await.0,
         StatusCode::NOT_FOUND
     );
+    for index in [2, 3] {
+        let mut ambiguous = operation(&page, LEFT, ITEM, true);
+        ambiguous["target"]["entryId"] = json!(AMBIGUOUS);
+        ambiguous["path"] = json!(format!("/levels/{index}/grants/0/entry/target"));
+        assert_eq!(
+            request(&app, &owner, Method::PUT, &scoped, ambiguous)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
     assert_eq!(
         request(
             &app,
