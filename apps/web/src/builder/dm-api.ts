@@ -91,6 +91,29 @@ export const changeLegacyPrinting = (campaignId: string, scope: LegacyPrintingSc
     advancementId: scope.kind === 'advancement' ? scope.window : null, operation,
   }});
 
+type LanguagePermissionPin = {
+  permission: {choiceId: string; optionId: string; source: EntryRef; language: EntryRef};
+  sourceReleaseId: string;
+  languageReleaseId: string;
+};
+export type LanguagePermissionOperation =
+  | ({kind: 'authorize'; reason: string} & LanguagePermissionPin)
+  | {kind: 'revoke'; id: string};
+export type LanguagePermissionPage = {
+  revision: number;
+  membershipEpoch: string;
+  candidates: (LanguagePermissionPin & {choiceName: string; languageName: string})[];
+  decisions: (LanguagePermissionPin & {id: string; reason: string; revoked: boolean})[];
+};
+const languagePermissionPath = (campaignId: string, draftId: string) =>
+  `${draftPath(campaignId, draftId)}/language-permissions`;
+export const readLanguagePermissions = (campaignId: string, draftId: string, signal?: AbortSignal) =>
+  api<LanguagePermissionPage>(languagePermissionPath(campaignId, draftId), {signal});
+export const changeLanguagePermission = (campaignId: string, draftId: string, page: LanguagePermissionPage, operation: LanguagePermissionOperation) =>
+  api<LanguagePermissionPage>(languagePermissionPath(campaignId, draftId), {method: 'POST', body: {
+    revision: page.revision, expectedMembershipEpoch: page.membershipEpoch, operation,
+  }});
+
 export type AdvancementInput = {revision: number; advancementId: string; build: BuildInput; constitutionModifier?: number};
 export type AdvancementPreview = {
   evaluation: Evaluation;

@@ -114,6 +114,8 @@ Se un oggetto già posseduto manca nel Compendium, il giocatore ne registra nome
 
 **Competenze e Maestria.** Una scelta di abilità può concedere la competenza o la Maestria secondo il grado già posseduto. L’anteprima valuta prima le competenze ordinarie del livello e mostra il beneficio effettivo. Nell’avanzamento di una scheda trascritta, il server usa il grado registrato e le acquisizioni successive. Il livello di registrazione delimita la riproduzione delle scelte precedenti. Se per una nuova scelta condizionale il grado non è documentato e il Builder non può ricavarlo dalle acquisizioni, l’opzione riporta la verifica mancante.
 
+**Permessi linguistici.** Il Dungeon Master può autorizzare con motivazione una lingua dichiarata nella scelta di una bozza guidata. Il giocatore la trova fra le opzioni e la seleziona entro la quota del gruppo. Il permesso identifica la bozza, la singola opzione e le release esatte della fonte e della lingua. La revoca prima dell’attivazione libera la selezione ancora pendente. La lingua già acquisita resta legata alla scheda e alla sua provenienza. Il comando riguarda la creazione guidata. Le nuove richieste durante l’avanzamento restano da qualificare.
+
 **Punteggi di caratteristica.** Nella creazione guidata ogni giocatore sceglie il metodo per il proprio personaggio. Giocatori della stessa campagna possono scegliere metodi diversi.
 
 | Metodo | Come si ottengono i sei punteggi base |
