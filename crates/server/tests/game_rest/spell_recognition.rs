@@ -220,7 +220,7 @@ async fn spell_recognition_uses_versioned_class_equivalences_and_combines_roll_m
         "manifest":manifest(other_pack,"recognition-variants","2024",json!([{"id":base_pack,"version":"1.0.0"}])),
         "entries":[
             entry(equivalent,"recognition-variants","class","Reader",json!({"levels":[{"level":1}]}),
-                json!([{"kind":"equivalentTo","target":base}])),
+                json!([{"kind":"revisionOf","target":base}])),
             entry(unrelated,"recognition-variants","class","Reader",json!({"levels":[{"level":1}]}),json!([])),
         ]})).await;
     table.activate_releases(&[base_release, variants]).await;

@@ -12,7 +12,7 @@ WITH RECURSIVE candidates AS MATERIALIZED (
     SELECT source.release_id,source.entry_id,target.release_id AS other_release,target.entry_id AS other_entry
     FROM candidates source JOIN grimoria.catalog_relations rel USING(release_id,entry_id)
     JOIN candidates target ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
-    WHERE rel.kind IN ('revisionOf','equivalentTo')
+    WHERE rel.kind='revisionOf'
 ), edges AS (
     SELECT * FROM equivalences
     UNION
