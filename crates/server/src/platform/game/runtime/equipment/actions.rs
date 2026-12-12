@@ -80,7 +80,7 @@ pub(in crate::platform::game) enum Operation {
         item_id: Uuid,
         event: charges::RecoveryEvent,
         occurrence: u32,
-        physical_total: u32,
+        physical_total: Option<u32>,
     },
     ResolveLastCharge {
         item_id: Uuid,

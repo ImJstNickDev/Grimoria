@@ -146,13 +146,28 @@ fn recovery_event(rule: &Value) -> Option<RecoveryEvent> {
     serde_json::from_value(rule["recharge"].clone()).ok()
 }
 
-fn recovery_rule(rule: &Value) -> Option<(RecoveryEvent, RecoveryRoll)> {
-    if rule.get("amount").is_some() {
-        return None;
-    }
-    let formula: RecoveryRoll = serde_json::from_value(rule["recoveryRoll"].clone()).ok()?;
-    formula.limits()?;
-    Some((recovery_event(rule)?, formula))
+enum EventRecovery {
+    Rolled(RecoveryRoll),
+    Fixed(u32),
+}
+
+fn recovery_rule(rule: &Value) -> Option<(RecoveryEvent, EventRecovery)> {
+    let event = recovery_event(rule)?;
+    let recovery = match (rule.get("amount"), rule.get("recoveryRoll")) {
+        (None, Some(value)) => {
+            let formula: RecoveryRoll = serde_json::from_value(value.clone()).ok()?;
+            formula.limits()?;
+            EventRecovery::Rolled(formula)
+        }
+        (Some(value), None) => {
+            let amount = u32::try_from(value.as_u64()?)
+                .ok()
+                .filter(|amount| *amount > 0)?;
+            EventRecovery::Fixed(amount)
+        }
+        _ => return None,
+    };
+    Some((event, recovery))
 }
 
 fn last_use(value: &Value) -> Option<LastUse> {
@@ -162,14 +177,23 @@ fn last_use(value: &Value) -> Option<LastUse> {
 }
 
 pub(super) fn recovery_view(item: &Item) -> Option<Value> {
-    let (event, roll) = recovery_rule(&charge_rule(&item.definition))?;
+    let (event, recovery) = recovery_rule(&charge_rule(&item.definition))?;
     let latest = last_occurrence(item, event);
-    let (minimum, maximum) = roll.limits()?;
-    Some(json!({
-        "event":event,"roll":roll,"minimum":minimum,"maximum":maximum,"lastOccurrence":latest,
+    let mut view = json!({
+        "event":event,"lastOccurrence":latest,
         "available":!blocked(item) && item.runtime["charges"]["current"].as_u64()
             .zip(item.runtime["charges"]["maximum"].as_u64()).is_some_and(|(current, cap)| current < cap)
-    }))
+    });
+    match recovery {
+        EventRecovery::Rolled(roll) => {
+            let (minimum, maximum) = roll.limits()?;
+            view["roll"] = json!(roll);
+            view["minimum"] = json!(minimum);
+            view["maximum"] = json!(maximum);
+        }
+        EventRecovery::Fixed(amount) => view["amount"] = json!(amount),
+    }
+    Some(view)
 }
 
 pub(super) fn pending_view(item: &Item) -> Option<Value> {
@@ -202,7 +226,8 @@ fn pool(item: &Item, name: &str, reveal_reference: bool) -> Option<Pool> {
         return None;
     }
     let rule = charge_rule(&item.definition);
-    let require_attestation = rule.get("recoveryRoll").is_some() || blocked(item);
+    let require_attestation =
+        rule.get("recoveryRoll").is_some() || recovery_rule(&rule).is_some() || blocked(item);
     resources::inventory_charge_pool(
         item.id,
         name,
@@ -384,10 +409,10 @@ pub(super) async fn recharge_item(
     item: &Item,
     event: RecoveryEvent,
     occurrence: u32,
-    total: u32,
+    total: Option<u32>,
 ) -> Result<(Value, Value)> {
-    let (declared, roll) = recovery_rule(&charge_rule(&item.definition)).ok_or_else(|| {
-        Problem::bad("Questo esemplare non prevede una ricarica con tiro fisico.")
+    let (declared, recovery) = recovery_rule(&charge_rule(&item.definition)).ok_or_else(|| {
+        Problem::bad("Questo esemplare non prevede una ricarica a un evento dichiarato.")
     })?;
     if event != declared || occurrence == 0 {
         return Err(Problem::bad(
@@ -399,21 +424,35 @@ pub(super) async fn recharge_item(
             "L’evento è già stato registrato per questo esemplare.",
         ));
     }
-    roll.validate(Some(total))?;
+    let amount = match (recovery, total) {
+        (EventRecovery::Rolled(roll), total) => roll.validate(total)?,
+        (EventRecovery::Fixed(amount), None) => amount,
+        (EventRecovery::Fixed(_), Some(_)) => {
+            return Err(Problem::bad(
+                "Questa ricarica usa il valore fisso della fonte.",
+            ));
+        }
+    };
     let pool = pool(item, "", false)
         .filter(|pool| pool.current < pool.maximum && !blocked(item))
         .ok_or_else(|| Problem::conflict("L’esemplare non può recuperare cariche."))?;
     let mut runtime = item.runtime.clone();
     let next = pool
         .current
-        .saturating_add(u64::from(total))
+        .saturating_add(u64::from(amount))
         .min(pool.maximum);
     runtime["charges"]["current"] = json!(next);
     runtime["lastChargeRecovery"] = json!({"event":event,"occurrence":occurrence});
     save_runtime(tx, campaign, item.id, &runtime).await?;
+    let mut after = json!({"itemId":item.id,"charges":runtime["charges"],"event":event,"occurrence":occurrence});
+    if let Some(total) = total {
+        after["physicalTotal"] = json!(total);
+    } else {
+        after["fixedAmount"] = json!(amount);
+    }
     Ok((
         json!({"itemId":item.id,"charges":item.runtime["charges"]}),
-        json!({"itemId":item.id,"charges":runtime["charges"],"event":event,"occurrence":occurrence,"physicalTotal":total}),
+        after,
     ))
 }
 

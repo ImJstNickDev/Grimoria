@@ -114,12 +114,12 @@ export type Gear = {
   };
   rechargeEvent?: {
     event: 'dawn' | 'daily';
-    roll: { count: number; sides: number; bonus: number };
-    minimum: number;
-    maximum: number;
     lastOccurrence: number;
     available: boolean;
-  };
+  } & (
+    | { roll: { count: number; sides: number; bonus: number }; minimum: number; maximum: number }
+    | { amount: number }
+  );
   lastChargeResolution?: {
     sides: number | null;
     table: boolean;

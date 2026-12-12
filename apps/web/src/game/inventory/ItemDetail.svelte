@@ -155,9 +155,13 @@
       op = {kind: 'attune', itemId: item.id, attuned: true, overrideReason: reason.trim()};
     }
     if (action === 'recharge' && recharge?.available && occurrence != null && Number.isInteger(occurrence)
-      && occurrence > recharge.lastOccurrence && occurrence <= 0xffffffff && result != null
-      && Number.isInteger(result) && result >= recharge.minimum && result <= recharge.maximum) {
-      op = { kind: 'rechargeItem', itemId: item.id, event: recharge.event, occurrence, physicalTotal: result };
+      && occurrence > recharge.lastOccurrence && occurrence <= 0xffffffff) {
+      const command = { kind: 'rechargeItem', itemId: item.id, event: recharge.event, occurrence };
+      if ('amount' in recharge) {
+        op = command;
+      } else if (result != null && Number.isInteger(result) && result >= recharge.minimum && result <= recharge.maximum) {
+        op = { ...command, physicalTotal: result };
+      }
     }
     if (action === 'invokeTimed' && timedEffect?.available && attest)
       op = { kind: 'invokeItemEffect', itemId: item.id,
@@ -461,12 +465,16 @@
       max="4294967295" step="1" bind:value={occurrence} /></label>
   {/if}
   {#if action === 'recharge' && recharge}
-    {@const formula = recharge.roll}
-    {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
     <label>{rechargeNames[recharge.event]} · Progressivo dell’evento<input
       type="number" min={recharge.lastOccurrence + 1} max="4294967295" step="1" bind:value={occurrence} /></label>
-    <label>Totale del tiro fisico ({formula.count}d{formula.sides}{bonus})<input
-      type="number" min={recharge.minimum} max={recharge.maximum} step="1" bind:value={result} /></label>
+    {#if 'amount' in recharge}
+      <p>Cariche previste dalla fonte: {recharge.amount}</p>
+    {:else}
+      {@const formula = recharge.roll}
+      {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
+      <label>Totale del tiro fisico ({formula.count}d{formula.sides}{bonus})<input
+        type="number" min={recharge.minimum} max={recharge.maximum} step="1" bind:value={result} /></label>
+    {/if}
   {/if}
   {#if action === 'lastCharge' && lastCharge}
     {#if lastCharge.sides}<label>Risultato del tiro fisico (d{lastCharge.sides})<input

@@ -298,6 +298,74 @@ async fn wallet_preview_transfer_retry_exact_change_and_race(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn fixed_dawn_uses_the_declared_amount_and_an_independent_occurrence(db: PgPool) {
+    let table = Table::new(db).await;
+    let dm = &table.dm;
+    let owner = &table.first;
+    let grant = |balance: u32| {
+        json!({"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+            "item":{"name":"Riserva sintetica","initialCharges":balance,
+                "mechanics":{"kind":"magic-item","data":{"charges":{"maximum":5,"recharge":"dawn","amount":2}}}}}})
+    };
+    let a = table.ok(dm, owner, grant(4)).await["itemId"].clone();
+    let b = table.ok(dm, owner, grant(1)).await["itemId"].clone();
+    let event = |item: &Value, occurrence: u32| json!({"kind":"rechargeItem","itemId":item,"event":"dawn","occurrence":occurrence});
+    let gear = |view: &Value, id: &Value| {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap()["gear"]
+            .clone()
+    };
+    let before = table.view(owner, owner).await;
+    assert_eq!(
+        gear(&before, &a)["rechargeEvent"],
+        json!({"event":"dawn","amount":2,"lastOccurrence":0,"available":true})
+    );
+    let denied = table.intent(owner, owner, event(&a, 1)).await;
+    assert_eq!(
+        table.submit(owner, owner, denied, false).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let mut supplied = event(&a, 1);
+    supplied["physicalTotal"] = json!(2);
+    let invalid = table.intent(dm, owner, supplied).await;
+    assert_eq!(
+        table.submit(dm, owner, invalid, false).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let fixed = table.intent(dm, owner, event(&a, 1)).await;
+    let (status, preview) = table.submit(dm, owner, fixed.clone(), true).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(
+        preview["preflight"]["changes"][0]["after"]["charges"]["current"],
+        5
+    );
+    assert_eq!(
+        gear(&table.view(owner, owner).await, &a)["charges"]["current"],
+        4
+    );
+    let accepted = table.submit(dm, owner, fixed.clone(), false).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{}", accepted.1);
+    assert_eq!(table.submit(dm, owner, fixed, false).await, accepted);
+    let updated = table.view(owner, owner).await;
+    assert_eq!(gear(&updated, &a)["charges"]["current"], 5);
+    assert_eq!(gear(&updated, &b)["charges"]["current"], 1);
+    let duplicate = table.intent(dm, owner, event(&a, 1)).await;
+    assert_eq!(
+        table.submit(dm, owner, duplicate, false).await.0,
+        StatusCode::CONFLICT
+    );
+    table.ok(dm, owner, event(&b, 1)).await;
+    let updated = table.view(owner, owner).await;
+    assert_eq!(gear(&updated, &b)["charges"]["current"], 3);
+    assert_eq!(gear(&updated, &b)["rechargeEvent"]["lastOccurrence"], 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn physical_recharge_and_last_charge_are_per_instance_and_retry_safe(db: PgPool) {
     let table = Table::new(db).await;
     let dm = &table.dm;
