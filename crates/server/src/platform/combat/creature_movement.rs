@@ -59,8 +59,11 @@ impl Profile {
         let mut rates = BTreeMap::new();
         let mut ambiguous = BTreeSet::new();
         let mut hover = false;
-        let block = &participant["statBlock"];
-        for row in block["movement"].as_array().into_iter().flatten() {
+        let printed = participant["statBlock"]["movement"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        for row in printed.clone() {
             if row["mode"] == "hover" && row["equals"] == "fly" {
                 hover = true;
             }
@@ -77,11 +80,18 @@ impl Profile {
             }
         }
         rates.retain(|mode, _| !ambiguous.contains(mode));
-        // Existing encounter rows keep the Dungeon Master's scalar walking override. A
-        // transformed participant instead uses its current block, which may omit walking.
+        // The scalar can also be the first stamped rate copied when the participant was
+        // created. On an ambiguous block that copy cannot attest the Dungeon Master's choice.
+        // A transformed participant uses only its current block.
         let transformed = participant.get("formOriginalBlock").is_some()
             && participant["transformation"]["suspended"].is_null();
-        if !transformed && let Some(walk) = feet(&participant["speedFeet"]) {
+        if !transformed
+            && let Some(walk) = feet(&participant["speedFeet"])
+            && (!ambiguous.contains(&Mode::Walk)
+                || !printed
+                    .clone()
+                    .any(|rate| rate["mode"] == "walk" && feet(&rate["feet"]) == Some(walk)))
+        {
             rates.insert(Mode::Walk, Rate::Feet(walk));
             ambiguous.remove(&Mode::Walk);
         }
@@ -111,10 +121,9 @@ impl Profile {
     }
 
     pub(super) fn speeds(&self, statistics: &RuntimeStatistics) -> BTreeMap<Mode, Speed> {
-        MODES
-            .into_iter()
-            .filter_map(|mode| {
-                let base = self.base.get(&mode).copied();
+        self.base
+            .iter()
+            .filter_map(|(&mode, &base)| {
                 let current = statistics.values.get(mode.stat())?.value;
                 Some((mode, Speed { base, current }))
             })
@@ -139,7 +148,7 @@ impl Profile {
 }
 
 pub(super) struct Speed {
-    pub base: Option<f64>,
+    pub base: f64,
     pub current: f64,
 }
 
@@ -201,6 +210,23 @@ mod tests {
             vec![("movement.fly", 60.0)]
         );
         assert!(!profile.hover);
+    }
+
+    #[test]
+    fn copied_scalar_does_not_resolve_conflicting_stamped_walk_speeds() {
+        let mut participant = json!({"speedFeet":40,"statBlock":{"movement":[
+            {"mode":"walk","feet":40}, {"mode":"walk","feet":20}
+        ]}});
+        let profile = Profile::read(&participant);
+        assert_eq!(profile.statistics().count(), 0);
+        assert!(profile.unresolved.contains(&Mode::Walk));
+        participant["speedFeet"] = json!(35);
+        let profile = Profile::read(&participant);
+        assert_eq!(
+            profile.statistics().collect::<Vec<_>>(),
+            vec![("movement.walk", 35.0)]
+        );
+        assert!(profile.unresolved.is_empty());
     }
 
     #[test]

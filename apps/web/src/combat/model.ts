@@ -73,7 +73,7 @@ export type CombatEffect = {
 export type MovementMode = 'walk' | 'fly' | 'climb' | 'swim' | 'burrow';
 export type MovementBudget = { mode: MovementMode; maximum: number; remaining: number; available: boolean; dashBonusAtTable: boolean; restriction?: string | null };
 export type CreatureMovement = {
-  speeds: { mode: MovementMode; baseFeet: number | null; feet: number }[];
+  speeds: { mode: MovementMode; baseFeet: number; feet: number }[];
   hover: boolean;
   notes: string[];
   unresolvedModes: MovementMode[];

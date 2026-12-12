@@ -227,7 +227,7 @@ mod tests {
         let speeds = BTreeMap::from([(
             MovementMode::Fly,
             Speed {
-                base: Some(60.0),
+                base: 60.0,
                 current: 60.0,
             },
         )]);
@@ -662,7 +662,7 @@ impl Economy {
 
     fn feet_for_budget(&self, speed: &Speed) -> u32 {
         if self.mode == Mode::Manual {
-            speed.base.unwrap_or_default() as u32
+            speed.base as u32
         } else {
             speed.current as u32
         }

@@ -196,7 +196,7 @@
   <dl class="cb-stat-facts">
     {#if movement?.speeds.length}
       <div><dt>Velocità</dt><dd>{movement.speeds.map(rate =>
-        `${movementLabels[rate.mode]} ${movementText(rate.feet)}${rate.baseFeet !== null && rate.baseFeet !== rate.feet
+        `${movementLabels[rate.mode]} ${movementText(rate.feet)}${rate.baseFeet !== rate.feet
           ? ` (base ${movementText(rate.baseFeet)})` : ''}`).join(' · ')}</dd></div>
     {:else if !movement && printedSpeeds.length}
       <div><dt>Velocità</dt><dd>{printedSpeeds.join(' · ')}</dd></div>
