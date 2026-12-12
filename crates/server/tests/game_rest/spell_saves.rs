@@ -75,7 +75,7 @@ async fn exercise(
         .execute(&db).await.unwrap();
     sqlx::query(
         "INSERT INTO grimoria.character_hp_rules(campaign_id,character_id,configuration)
-        SELECT $1,id,CASE WHEN id=$4 THEN '{\"mode\":\"manual\"}'::jsonb ELSE $3 END
+        SELECT $1,id,CASE WHEN id=$4 THEN jsonb_set($3,'{mode}',to_jsonb('manual'::text)) ELSE $3 END
         FROM grimoria.characters WHERE id=ANY($2)",
     )
     .bind(table.campaign)
