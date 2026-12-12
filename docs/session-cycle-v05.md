@@ -59,6 +59,8 @@ La #457 comprende il censimento. Le famiglie iniziali riguardano Builder e varia
 
 La #471 copre le tabelle con risultati fisici, soglie aperte, intestazioni composte e lacune negli intervalli. Il risultato consultato conserva la revisione del manuale e le condizioni applicabili del tavolo. [Qualifica delle tabelle](https://github.com/ImJstNickDev/Grimoria/issues/471)
 
+Per i livelli di classe della stampa 2014, Il Dungeon Master può abilitare i talenti facoltativi nei permessi di campagna. Il Content Pack indica il gruppo di aumento delle caratteristiche interessato. Il giocatore seleziona un solo beneficio. La migrazione 0092 lascia l’opzione disattivata nelle campagne esistenti. Cambiarla modifica le scelte disponibili alle nuove acquisizioni. Le scelte già confermate conservano fonte e revisione. [Contratto del Builder](../contracts/compendium/README.md)
+
 ## Contratti trasversali
 
 - Tutti i dadi sono fisici. Il giocatore sceglie azioni e bersagli e risolve gli attacchi al tavolo. Il Dungeon Master decide esiti, eccezioni e danni applicati. La scheda rende consultabili armi e maestrie. La futura [economia del turno](#combattimento) può tracciare azione, azione bonus e reazione.
