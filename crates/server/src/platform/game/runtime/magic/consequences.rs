@@ -126,6 +126,8 @@ pub(super) struct RecipientRow {
     pub(super) antimagic_protected: bool,
     #[serde(skip)]
     pub(super) token: Uuid,
+    #[serde(skip)]
+    pub(super) manual_damage: bool,
 }
 
 impl Cast {
@@ -313,6 +315,7 @@ impl Cast {
             return Ok(Vec::new());
         }
         let mut rows: Vec<RecipientRow> = sqlx::query_as("SELECT c.id AS character_id,c.name,s.revision,
+            COALESCE(hp.configuration->>'mode'='manual',false) AS manual_damage,
             grimoria.character_reveal_target(c.reveal_target_id,m.joined_at) AS token,
             f.effect_id IS NOT NULL AS applied,
             s.state#>'{magicSuppression,character}' AS magic_zones,
@@ -323,6 +326,7 @@ impl Cast {
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
             JOIN grimoria.accounts a ON a.id=c.account_id
             LEFT JOIN grimoria.magic_cast_effects f ON f.cast_id=$2 AND f.character_id=c.id
+            LEFT JOIN grimoria.character_hp_rules hp ON (hp.campaign_id,hp.character_id)=(c.campaign_id,c.id)
             WHERE c.campaign_id=$1 AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
             ORDER BY c.name,c.id").bind(campaign).bind(cast).fetch_all(&mut **tx).await?;
         if self.form_reselection().is_some()

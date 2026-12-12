@@ -179,7 +179,7 @@ async fn view(
                     s.character_id == cast.character_id,
                 ) && recipients::Budget::permits(budget.as_ref(), "character", s.character_id)
                 {
-                    targets.push(json!({"kind":"character","id":s.character_id,"revision":s.revision,"name":s.name,"settled":receipt("character",s.character_id),"damageProtection":protection("character",s.character_id),"antimagicProtected":s.antimagic_protected}));
+                    targets.push(json!({"kind":"character","id":s.character_id,"revision":s.revision,"name":s.name,"settled":receipt("character",s.character_id),"damageProtection":protection("character",s.character_id),"antimagicProtected":s.antimagic_protected,"manualDamage":s.manual_damage}));
                 }
             }
             for c in &creatures {
@@ -189,7 +189,7 @@ async fn view(
                     || eligible(declared, &Target::Creature { id }, false))
                     && recipients::Budget::permits(budget.as_ref(), "creature", id)
                 {
-                    targets.push(json!({"kind":"creature","id":id,"encounterId":c["encounterId"],"revision":c["expectedRevision"],"name":c["name"],"settled":receipt("creature",id),"damageProtection":protection("creature",id),"antimagicProtected":cast.blocks_creature(id)}));
+                    targets.push(json!({"kind":"creature","id":id,"encounterId":c["encounterId"],"revision":c["expectedRevision"],"name":c["name"],"settled":receipt("creature",id),"damageProtection":protection("creature",id),"antimagicProtected":cast.blocks_creature(id),"manualDamage":c["manualDamage"]}));
                 }
             }
             if let Some(limit) = recipient_limit(declared)

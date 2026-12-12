@@ -75,13 +75,15 @@ async fn exercise(
         .execute(&db).await.unwrap();
     sqlx::query(
         "INSERT INTO grimoria.character_hp_rules(campaign_id,character_id,configuration)
-        SELECT $1,id,$3 FROM grimoria.characters WHERE id=ANY($2)",
+        SELECT $1,id,CASE WHEN id=$4 THEN '{\"mode\":\"manual\"}'::jsonb ELSE $3 END
+        FROM grimoria.characters WHERE id=ANY($2)",
     )
     .bind(table.campaign)
     .bind(vec![caster, recipient])
     .bind(json!({
         "mode":"assisted","defenses":[{"type":"fire","kind":"resistance","applicability":"always"}]
     }))
+    .bind(caster)
     .execute(&db)
     .await
     .unwrap();
@@ -209,6 +211,8 @@ async fn exercise(
             .unwrap()
     };
     let hp = format!("/characters/{recipient}/hp");
+    assert_eq!(target(caster)["manualDamage"], true);
+    assert_eq!(target(recipient)["manualDamage"], false);
     let prior = request(&table, &table.dm, Method::GET, &hp, None, 200).await;
     assert_eq!(
         prior["hitPoints"],
@@ -273,6 +277,17 @@ async fn exercise(
     changed["operation"]["parts"][0]["amount"] = json!(11);
     request(&table, &table.dm, Method::POST, &hp, Some(&changed), 409).await;
 
+    let caster_hp = format!("/characters/{caster}/hp");
+    let rejected = request(
+        &table,
+        &table.dm,
+        Method::POST,
+        &caster_hp,
+        Some(&command(target(caster), "original", succeeded)),
+        409,
+    )
+    .await;
+    assert_eq!(rejected["error"]["code"], "manual_damage_required");
     let mut final_at_table = command(target(caster), "final", 3);
     final_at_table["castResult"]
         .as_object_mut()
@@ -282,7 +297,7 @@ async fn exercise(
         &table,
         &table.dm,
         Method::POST,
-        &format!("/characters/{caster}/hp"),
+        &caster_hp,
         Some(&final_at_table),
         200,
     )

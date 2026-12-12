@@ -373,6 +373,7 @@ export function applyCastEffect(campaign: string, cast: string, options: CastEff
 
 export type CastHealthTarget = {
   id: string; name: string; revision: number;
+  manualDamage?: boolean;
   settled?: {amount: number; commandId: string; effectiveAmount?: number; saveOutcome?: SpellSaveOutcome} | null;
   damageProtection?: 'pending' | 'prevented' | null;
   antimagicProtected?: boolean;

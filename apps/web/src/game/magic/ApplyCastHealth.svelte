@@ -40,7 +40,9 @@
   const editKey = $derived(result && target ? `${view?.castRevision}/${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
   const amount = $derived(edit?.key === editKey ? edit.amount : result?.reportedTotal);
   const saveDamage = $derived(result?.saveDamage);
-  const saveOutcome = $derived(saveDamage && saveChoice?.key === editKey ? saveChoice.outcome : undefined);
+  const manualSaveDamage = $derived(!!saveDamage && !!target?.manualDamage);
+  const saveOutcome = $derived(saveDamage && !manualSaveDamage && saveChoice?.key === editKey ? saveChoice.outcome : undefined);
+  const damageBasis = $derived(manualSaveDamage ? 'final' : basis);
   const parts = $derived.by(() => {
     if (saveDamage && saveOutcome) {
       return [{type: saveDamage.type, reported: saveDamage.failed, amount: saveDamage[saveOutcome]}];
@@ -50,9 +52,9 @@
     return [...sums].map(([type, reported]) => ({type, reported,
       amount: (typedEdit?.key === editKey ? typedEdit.amounts[type] : undefined) ?? reported}));
   });
-  const validParts = $derived(parts.every(part => hpInteger(part.amount) && (basis === 'final' || part.amount <= part.reported))
+  const validParts = $derived(parts.every(part => hpInteger(part.amount) && (damageBasis === 'final' || part.amount <= part.reported))
     && hpInteger(parts.reduce((sum, part) => sum + part.amount, 0)));
-  const typedOperation = $derived(parts.length && validParts ? damageDraft(basis, parts, false) : null);
+  const typedOperation = $derived(parts.length && validParts ? damageDraft(damageBasis, parts, false) : null);
   const completed = $derived((view?.results ?? []).flatMap(row => row.targets.flatMap(recipient =>
     recipient.settled ? [{row, recipient, ...recipient.settled}] : [])));
 
@@ -178,7 +180,9 @@
           <p>Destinatario · <strong>{target.name}</strong></p>
         {/if}
         {#if recipients.length}
-          {#if saveDamage}
+          {#if saveDamage && manualSaveDamage}
+            <p>Tiro salvezza su {spellAbility(saveDamage.ability)} · {saveDamage.failed} se fallito, {saveDamage.succeeded} se riuscito, prima delle difese.</p>
+          {:else if saveDamage}
             <label>Tiro salvezza su {spellAbility(saveDamage.ability)}
               <select value={saveOutcome ?? ''} disabled={busy || !target} onchange={event => {
                 const outcome = event.currentTarget.value;
@@ -197,7 +201,8 @@
           {/if}
           {#if parts.length}
             <label>Danni registrati
-              <select bind:value={basis} disabled={busy || !target || !!saveOutcome}>
+              <select value={damageBasis} disabled={busy || !target || !!saveOutcome || manualSaveDamage}
+                onchange={event => {basis = event.currentTarget.value === 'final' ? 'final' : 'original';}}>
                 <option value="original">Prima delle difese</option>
                 <option value="final">Danni finali al tavolo</option>
               </select>
@@ -207,7 +212,7 @@
                 <div class="reported"><span>{damageTypes[part.type]} · comunicato</span><strong>{part.reported}</strong></div>
                 <label>{damageTypes[part.type]} da applicare
                   <input type="number" value={Number.isFinite(part.amount) ? part.amount : ''} min="0"
-                    max={basis === 'original' ? part.reported : maxHitPoints}
+                    max={damageBasis === 'original' ? part.reported : maxHitPoints}
                     step="1" inputmode="numeric" required disabled={busy || !target || !!saveOutcome}
                     oninput={event => typedEdit = {key: editKey, amounts: {
                       ...(typedEdit?.key === editKey ? typedEdit.amounts : {}), [part.type]: event.currentTarget.valueAsNumber,
