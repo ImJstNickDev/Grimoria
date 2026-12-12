@@ -476,7 +476,7 @@ async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
-    let mut provider = creature(AVAILABLE, 22, 16);
+    let mut provider = creature(HIDDEN, 22, 16);
     provider["source"] = json!("paper-wilds");
     provider["availability"] = json!("operational");
     let release = install(&f, json!({
@@ -489,9 +489,9 @@ async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
         "entries":[
             entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
                 "in-the-yard":{"version":1,"branches":{
-                    "arrivals":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},
+                    "arrivals":{"kind":"introduceCreature","statBlock":{"target":HIDDEN},
                         "quantityDice":{"count":2,"sides":6},"disposition":"enemy"},
-                    "patrol":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},"quantity":2,"disposition":"ally"},
+                    "patrol":{"kind":"introduceCreature","statBlock":{"target":HIDDEN},"quantity":2,"disposition":"ally"},
                 }},
             }})),
             provider,
@@ -629,7 +629,7 @@ async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
             "dice":{"count":2,"sides":6,"bonus":0},"total":total,
         })
     );
-    let provider = json!({"releaseId":release,"entryId":AVAILABLE,"revision":1});
+    let provider = json!({"releaseId":release,"entryId":HIDDEN,"revision":1});
     assert_eq!(choice["origin"]["provider"], provider);
     let participants = after["active"]["participants"].as_array().unwrap();
     assert_eq!(participants.len(), 145 + total);
@@ -653,7 +653,7 @@ async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
         public["active"]["participants"],
         player["active"]["participants"]
     );
-    for private in [AVAILABLE, "quantityRoll", "quantityDice", "sceneChoices"] {
+    for private in [HIDDEN, "quantityRoll", "quantityDice", "sceneChoices"] {
         assert!(!public.to_string().contains(private));
     }
 }
