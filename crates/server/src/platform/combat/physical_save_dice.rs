@@ -103,14 +103,14 @@ pub(super) struct Offer {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Receipt {
     id: Uuid,
-    total: i32,
+    pub(super) total: i32,
     mode: Mode,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     bonus_dice: Vec<BonusDie>,
 }
 
 pub(super) struct Attestation<'a> {
-    pub total: i32,
+    pub total: Option<i32>,
     pub expected_token: Option<&'a str>,
     pub expected_mode: Option<Mode>,
 }
@@ -237,6 +237,7 @@ pub(super) async fn guard_unhandled(
     Ok(())
 }
 
+/// An automatic failure has no physical receipt and spends no dice.
 pub(super) async fn confirm(
     tx: &mut Tx<'_>,
     participants: &mut [Value],
@@ -262,6 +263,9 @@ pub(super) async fn confirm(
     if offered.automatic_failure {
         return Ok(None);
     }
+    let total = confirmation
+        .total
+        .ok_or_else(|| Problem::bad("Registra il totale del tiro fisico."))?;
     let consumed = effects::consume_next_physical_dice(
         &mut state.state,
         CheckScope::Save,
@@ -285,7 +289,7 @@ pub(super) async fn confirm(
     }
     let receipt = Receipt {
         id: subject.result_key()?,
-        total: confirmation.total,
+        total,
         mode: offered.mode,
         bonus_dice: offered.bonus_dice,
     };

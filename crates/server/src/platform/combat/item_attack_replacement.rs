@@ -275,9 +275,9 @@ pub(super) async fn resolve(
                 .as_i64()
                 .and_then(|total| i32::try_from(total).ok())
                 .ok_or_else(Problem::internal)?;
-            (total, Some(receipt))
+            (Some(total), Some(receipt))
         }
-        (None, None, Some(total)) if (-1000..=1000).contains(&total) => {
+        (None, None, total) if total.is_none_or(|value| (-1000..=1000).contains(&value)) => {
             let receipt = physical_save_dice::confirm(
                 tx,
                 &mut stored.enc.participants,
@@ -293,9 +293,9 @@ pub(super) async fn resolve(
                     expected_mode: input.expected_mode,
                 },
             )
-            .await?
-            .map(|receipt| json!(receipt));
-            (total, receipt)
+            .await?;
+            let total = receipt.as_ref().map(|rolled| rolled.total);
+            (total, receipt.map(|receipt| json!(receipt)))
         }
         _ => {
             return Err(Problem::bad(
@@ -304,7 +304,7 @@ pub(super) async fn resolve(
         }
     };
     let target = target_present(stored, pending.target_participant_id)?;
-    let succeeded = total >= pending.save_dc;
+    let succeeded = total.is_some_and(|total| total >= pending.save_dc);
     let (result_id, damage) = creature_action_results::replacement_damage(
         tx,
         &context,
@@ -332,6 +332,8 @@ pub(super) async fn resolve(
         "conditionEffectId":condition_effect,"_dmDetails":true});
     if let Some(receipt) = receipt {
         result["savingThrow"] = receipt;
+    } else {
+        result["automaticFailure"] = json!(true);
     }
     sqlx::query("UPDATE grimoria.combat_item_attack_replacements SET resolution=$2 WHERE id=$1")
         .bind(pending.id)

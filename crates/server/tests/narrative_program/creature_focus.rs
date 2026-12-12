@@ -2085,18 +2085,21 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
         "title":"Soffio sintetico","mode":"hidden","characters":[character,f.players[1].character],
         "creatures":[
             {"name":"Origine","kind":"enemy","quantity":1,"reference":{"releaseId":release,"entryId":CREATURE,"revision":1}},
-            {"name":"Creatura bersaglio","kind":"enemy","quantity":1,"maxHp":24,"armorClass":10}
+            {"name":"Creatura bersaglio","kind":"enemy","quantity":1,"maxHp":24,"armorClass":10},
+            {"name":"Creatura automatica","kind":"enemy","quantity":1,"maxHp":24,"armorClass":10}
         ]
     })).await;
     let view = snapshot(&f, &f.dm).await;
     let source = &participant(&view, "Origine")["id"];
     let npc = &participant(&view, "Creatura bersaglio")["id"];
     let pc = &participant(&view, "Viandante 0")["id"];
+    let automatic = &participant(&view, "Creatura automatica")["id"];
     for (name, total) in [
         ("Origine", 20),
         ("Viandante 0", 15),
         ("Viandante 1", 10),
         ("Creatura bersaglio", 5),
+        ("Creatura automatica", 3),
     ] {
         apply(
             &f,
@@ -2109,7 +2112,7 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
         .await;
     }
     apply(&f, &f.dm, "startTurns", json!({})).await;
-    for target in [pc, npc] {
+    for target in [pc, npc, automatic] {
         apply(&f, &f.dm, "condition", json!({"participantId":target,"operation":"apply","effect":{
             "name":"","description":"","reference":reference(SPELL_A),"concentration":false,"modifiers":[]
         }})).await;
@@ -2123,10 +2126,19 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
         }}),
     )
     .await;
+    apply(
+        &f,
+        &f.dm,
+        "condition",
+        json!({"participantId":automatic,"operation":"apply","effect":{
+            "name":"","description":"","condition":"paralyzed","concentration":false,"modifiers":[]
+        }}),
+    )
+    .await;
     let current = snapshot(&f, &f.dm).await;
     let preview_path = format!("{}/combat/saving-throws/preview", f.base);
     let query = json!({"encounterId":current["active"]["id"],"expectedRevision":current["active"]["revision"],
-        "participantId":source,"actionId":"glass-wave","targetIds":[pc,npc]});
+        "participantId":source,"actionId":"glass-wave","targetIds":[pc,npc,automatic]});
     let private = call(
         &f.app,
         &f.players[0],
@@ -2163,6 +2175,8 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
     let person = get_offer(pc);
     assert_eq!(creature["mode"], "normal");
     assert_eq!(person["mode"], "advantage");
+    assert_eq!(get_offer(automatic)["automaticFailure"], true);
+    assert!(get_offer(automatic)["physicalDice"].is_null());
     assert_eq!(
         creature["physicalDice"]["dice"],
         json!([{"count":1,"sides":4,"sign":"subtract"}])
@@ -2182,7 +2196,8 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
                 "visit":participant(&current,"Origine")["creatureActions"]["visit"],
                 "physicalSave":{"targets":[
                     {"targetParticipantId":pc,"total":13,"expectedPhysicalDice":person_token,"expectedMode":"advantage"},
-                    {"targetParticipantId":npc,"total":14,"expectedPhysicalDice":npc_token,"expectedMode":mode}
+                    {"targetParticipantId":npc,"total":14,"expectedPhysicalDice":npc_token,"expectedMode":mode},
+            {"targetParticipantId":automatic,"total":99}
                 ],"damage":[7]}
             }),
         )
@@ -2220,6 +2235,23 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
     assert_eq!(result[0]["damage"], json!([{"type":"force","amount":7}]));
     assert_eq!(result[1]["damage"], json!([]));
     assert!(result[1]["resultId"].is_null());
+    assert_eq!(result[2]["automaticFailure"], true);
+    assert_eq!(result[2]["success"], false);
+    assert!(result[2]["total"].is_null());
+    assert!(result[2]["savingThrow"].is_null());
+    assert_eq!(result[2]["damage"], json!([{"type":"force","amount":7}]));
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.combat_encounters e
+          CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') participant
+          CROSS JOIN LATERAL jsonb_array_elements(participant->'ruleEffects') effect
+          WHERE e.campaign_id=$1 AND participant->>'id'=$2 AND effect ? 'physicalBonusNonce')",
+    )
+    .bind(f.campaign)
+    .bind(automatic.as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(preserved);
     let owner_event: Value = sqlx::query_scalar(
         "SELECT after_state FROM grimoria.game_events
         WHERE character_id=$1 AND command_id=$2::uuid AND kind='character.physical_save_recorded'",
@@ -2253,6 +2285,6 @@ async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_t
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
 }

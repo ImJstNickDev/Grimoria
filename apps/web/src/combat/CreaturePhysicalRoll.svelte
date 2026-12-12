@@ -103,7 +103,8 @@
         && (choice.kind !== 'attack' || !choice.grapple
           || (within(distanceFeet, 0, choice.grapple.rangeFeet) && (!hit || !!selectedSize || !!targetSize)))
         && (choice.kind !== 'attack' || choice.rangeFeet === undefined || within(distanceFeet, 0, choice.rangeFeet))
-      : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id]))
+      : targets.length > 0 && targets.every(id => offers[id]?.automaticFailure
+        || (saves[id] !== undefined && Number.isInteger(saves[id])))
         && (choice.kind !== 'save' || (!offersLoading && !offersError && targets.every(id => offers[id])))
         && (choice.kind !== 'damageReaction' || areaConfirmed))
   );
@@ -112,7 +113,8 @@
     event.preventDefault();
     if (!ready || stale || concentration === null) return;
     const physicalSave = {
-      targets: targets.map(id => ({ targetParticipantId: id, total: saves[id],
+      targets: targets.map(id => ({ targetParticipantId: id,
+        total: offers[id]?.automaticFailure ? undefined : saves[id],
         expectedPhysicalDice: offers[id]?.physicalDice?.token, expectedMode: offers[id]?.mode })),
       damage: limits.map((_, index) => damage[index]),
     };
@@ -210,8 +212,10 @@
                 {/each}
               </small>
             {/if}
-            <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1"
-              disabled={choice.kind === 'save' && (offersLoading || !offer)} bind:value={saves[target.id]} /></label>
+            {#if !offer?.automaticFailure}
+              <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1"
+                disabled={choice.kind === 'save' && (offersLoading || !offer)} bind:value={saves[target.id]} /></label>
+            {/if}
           {/if}
         {/each}
       </fieldset>

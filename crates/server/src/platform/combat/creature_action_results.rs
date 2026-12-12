@@ -71,7 +71,7 @@ impl PhysicalSave {
         Self {
             targets: vec![SavingThrow {
                 target_participant_id,
-                total,
+                total: Some(total),
                 expected_physical_dice: None,
                 expected_mode: None,
             }],
@@ -84,7 +84,7 @@ impl PhysicalSave {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SavingThrow {
     pub(super) target_participant_id: Uuid,
-    total: i32,
+    total: Option<i32>,
     expected_physical_dice: Option<String>,
     expected_mode: Option<physical_save_dice::Mode>,
 }
@@ -496,7 +496,16 @@ pub(super) async fn saving_throws(
             None
         };
         let target = target(stored, entry.target_participant_id)?;
-        let success = entry.total >= i32::from(definition.dc);
+        let total = if supported {
+            receipt.as_ref().map(|rolled| rolled.total)
+        } else {
+            Some(
+                entry
+                    .total
+                    .ok_or_else(|| Problem::bad("Registra il totale del tiro fisico."))?,
+            )
+        };
+        let success = total.is_some_and(|total| total >= i32::from(definition.dc));
         let mut damage = raw.clone();
         let id = match (success, definition.success) {
             (true, Success::None) => {
@@ -527,10 +536,12 @@ pub(super) async fn saving_throws(
                 )
             }
         };
-        let mut result = json!({"targetId":entry.target_participant_id,"total":entry.total,
+        let mut result = json!({"targetId":entry.target_participant_id,"total":total,
             "success":success,"damage":damage,"resultId":id});
         if let Some(receipt) = receipt {
             result["savingThrow"] = json!(receipt);
+        } else if supported {
+            result["automaticFailure"] = json!(true);
         }
         results.push(result);
     }

@@ -29,8 +29,9 @@
   const selectedTarget = $derived(encounter.participants.find(member => member.id === resolution?.targetId));
   const stale = $derived(revision !== encounter.revision);
   const busy = $derived(session.busy || session.uncertain);
+  const automaticFailure = $derived(resolution?.physicalSaveOffer?.automaticFailure === true);
   const saveSucceeded = $derived(resolution?.recordPhysicalSave
-    ? physicalSaveTotal === undefined ? null : physicalSaveTotal >= resolution.dc
+    ? automaticFailure ? false : physicalSaveTotal === undefined ? null : physicalSaveTotal >= resolution.dc
     : resolution?.recordedSaveSucceeded ?? null);
   const needsDamage = $derived(saveSucceeded !== null && (!saveSucceeded || resolution?.successDamage === 'half'));
   const limits = $derived((resolution?.damage ?? []).map(({type,dice}) => ({
@@ -45,7 +46,7 @@
     && within(attackNumber, 1, attackCount ?? 0)
     && within(distanceFeet, 0, source.rangeFeet) && source.payments[paymentIndex]);
   const canResolve = $derived(resolution && selectedTarget && !selectedTarget.dead
-    && (resolution.recordPhysicalSave ? within(physicalSaveTotal, -1000, 1000) : saveSucceeded !== null)
+    && (resolution.recordPhysicalSave ? automaticFailure || within(physicalSaveTotal, -1000, 1000) : saveSucceeded !== null)
     && (!needsDamage || limits.every((part,index) => within(damageTotals[index], part.min, part.max))));
 
   function openSource(item: ItemReplacementSource) {
@@ -82,7 +83,7 @@
     event.preventDefault();
     if (!resolution || !canResolve || stale || busy) return;
     if (await session.command('resolveItemAttackReplacement', {
-      replacementId: resolution.id, physicalSaveTotal,
+      replacementId: resolution.id, physicalSaveTotal: automaticFailure ? undefined : physicalSaveTotal,
       expectedPhysicalDice: resolution.physicalSaveOffer?.physicalDice?.token,
       expectedMode: resolution.physicalSaveOffer?.mode, damageTotals: needsDamage ? [...damageTotals] : [],
     }, revision)) close();
@@ -149,7 +150,9 @@
               {/each}
             </small>
           {/if}
-          <label class="shell-field">Totale fisico del tiro salvezza<input type="number" step="1" min="-1000" max="1000" bind:value={physicalSaveTotal} required /></label>
+          {#if !automaticFailure}
+            <label class="shell-field">Totale fisico del tiro salvezza<input type="number" step="1" min="-1000" max="1000" bind:value={physicalSaveTotal} required /></label>
+          {/if}
         {/if}
         {#if needsDamage}
           {#each limits as part, index (part.type)}

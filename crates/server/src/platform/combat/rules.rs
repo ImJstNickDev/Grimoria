@@ -110,8 +110,8 @@ struct LifeInput {
 struct CreatureEffectSaveInput {
     participant_id: Uuid,
     opportunity_id: Uuid,
-    dc: i32,
-    total: i32,
+    dc: Option<i32>,
+    total: Option<i32>,
     expected_physical_dice: Option<String>,
     expected_mode: Option<physical_save_dice::Mode>,
 }
@@ -465,13 +465,12 @@ pub(super) async fn command(
                 ));
             }
             let effects = Effects::read(participant.get("ruleEffects"))?;
-            let link = effect_saves::consume_creature(
+            let link = effect_saves::lock_creature(
                 tx,
                 context.encounter,
                 input.participant_id,
                 input.opportunity_id,
                 &effects,
-                (input.dc, input.total),
             )
             .await?;
             let receipt = physical_save_dice::confirm(
@@ -490,7 +489,15 @@ pub(super) async fn command(
                 },
             )
             .await?;
-            let success = input.total >= input.dc;
+            let (dc, total, success) = if let Some(rolled) = &receipt {
+                let dc = input
+                    .dc
+                    .ok_or_else(|| Problem::bad("Indica la Classe Difficoltà del tiro."))?;
+                (Some(dc), Some(rolled.total), rolled.total >= dc)
+            } else {
+                (None, None, false)
+            };
+            effect_saves::complete_creature(tx, input.opportunity_id, dc, total).await?;
             if success {
                 edit_effect(
                     tx,
@@ -502,9 +509,11 @@ pub(super) async fn command(
                 .await?;
             }
             let mut outcome = json!({"participantId":input.participant_id,"opportunityId":input.opportunity_id,
-                "effectId":link.effect_id,"dc":input.dc,"total":input.total,"success":success,"_dmDetails":true});
+                "effectId":link.effect_id,"dc":dc,"total":total,"success":success,"_dmDetails":true});
             if let Some(receipt) = receipt {
                 outcome["savingThrow"] = json!(receipt);
+            } else {
+                outcome["automaticFailure"] = json!(true);
             }
             Ok(outcome)
         }

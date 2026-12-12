@@ -168,9 +168,12 @@
     event.preventDefault();
     if (!editing || !effect || stale) return;
     if (editing === 'resolveCreatureEffectSave') {
-      if (!opportunity || unavailable || saveDc === undefined || saveTotal === undefined) return;
+      if (!opportunity || unavailable) return;
+      const automatic = opportunity.physicalSaveOffer?.automaticFailure;
+      if (!automatic && (saveDc === undefined || saveTotal === undefined)) return;
       if (await session.command(editing, {
-        participantId: participant.id, opportunityId: opportunity.id, dc: saveDc, total: saveTotal,
+        participantId: participant.id, opportunityId: opportunity.id,
+        dc: automatic ? undefined : saveDc, total: automatic ? undefined : saveTotal,
         expectedPhysicalDice: opportunity.physicalSaveOffer?.physicalDice?.token,
         expectedMode: opportunity.physicalSaveOffer?.mode,
       }, openedRevision)) close();
@@ -326,21 +329,24 @@
       <form class="cb-form" onsubmit={submit}>
         {#if editing === 'resolveCreatureEffectSave' && opportunity}
           {@const offer = opportunity.physicalSaveOffer}
-          <p>Registra il tiro fisico di {abilityLabels[opportunity.ability]}.</p>
-          {#if offer?.automaticFailure}<small>Fallimento automatico previsto.</small>
-          {:else if offer}
-            <small>{advantages[offer.mode]}
-              {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
-                · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
-              {/each}
-            </small>
+          {#if offer?.automaticFailure}
+            <p>Il tiro salvezza di {abilityLabels[opportunity.ability]} fallisce automaticamente.</p>
+          {:else}
+            <p>Registra il tiro fisico di {abilityLabels[opportunity.ability]}.</p>
+            {#if offer}
+              <small>{advantages[offer.mode]}
+                {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
+                  · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
+                {/each}
+              </small>
+            {/if}
+            <label class="shell-field">Classe Difficoltà
+              <input required type="number" step="1" min="0" max="2147483647" bind:value={saveDc} />
+            </label>
+            <label class="shell-field">Totale del tiro
+              <input required type="number" step="1" min="-2147483648" max="2147483647" bind:value={saveTotal} />
+            </label>
           {/if}
-          <label class="shell-field">Classe Difficoltà
-            <input required type="number" step="1" min="0" max="2147483647" bind:value={saveDc} />
-          </label>
-          <label class="shell-field">Totale del tiro
-            <input required type="number" step="1" min="-2147483648" max="2147483647" bind:value={saveTotal} />
-          </label>
         {/if}
         {#if editing === 'anchorEffect'}
           <label class="shell-field">Round residui <input required type="number" min="1" max="999" bind:value={rounds} /></label>
@@ -361,7 +367,9 @@
         <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || stale || unavailable
           || ((editing === 'anchorEffect' || editing === 'resumeEffect') && !anchorParticipantId)}>
           {editing === 'endEffect' ? 'Conferma conclusione' : editing === 'resumeEffect' ? 'Riprendi conteggio'
-            : editing === 'resolveCreatureEffectSave' ? 'Conferma totale' : 'Salva durata'}
+            : editing === 'resolveCreatureEffectSave'
+              ? opportunity?.physicalSaveOffer?.automaticFailure ? 'Conferma fallimento' : 'Conferma totale'
+              : 'Salva durata'}
         </button>
       </form>
     {/if}

@@ -109,8 +109,9 @@
     const rows = Array.isArray(group.results) ? group.results.map(fields) : [data];
     return rows.flatMap(row => {
       const result = fields(row.savingThrow);
-      if (typeof result.total !== 'number') return [];
       const name = encounter.participants.find(participant => participant.id === row.targetId)?.name;
+      if (row.automaticFailure === true) return [[name, 'Fallimento automatico'].filter(Boolean).join(' · ')];
+      if (typeof result.total !== 'number') return [];
       const dice = Array.isArray(result.bonusDice) ? result.bonusDice.map(fields).flatMap(die =>
         typeof die.count === 'number' && typeof die.sides === 'number'
           ? [`${die.sign === 'subtract' ? '−' : '+'}${die.count}d${die.sides}`] : []) : [];

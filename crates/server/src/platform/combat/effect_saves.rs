@@ -227,22 +227,42 @@ pub(super) async fn creature_windows(
     Ok(windows)
 }
 
-pub(super) async fn consume_creature(
+pub(super) async fn lock_creature(
     tx: &mut Tx<'_>,
     encounter: Uuid,
     participant: Uuid,
     window: Uuid,
     effects: &Effects,
-    (dc, total): (i32, i32),
 ) -> Result<EffectSave> {
     let link: DbJson<EffectSave> = sqlx::query_scalar(
-        "UPDATE grimoria.effect_turn_saves SET dc=$4,total=$5,status='resolved'
+        "SELECT link FROM grimoria.effect_turn_saves
          WHERE id=$1 AND encounter_id=$2 AND participant_id=$3 AND character_id IS NULL AND status='open'
-         RETURNING link",
-    ).bind(window).bind(encounter).bind(participant).bind(dc).bind(total)
+         FOR UPDATE",
+    ).bind(window).bind(encounter).bind(participant)
      .fetch_optional(&mut **tx).await?.ok_or_else(stale_effect_save)?;
     if effects.save_for(link.effect_id).as_ref() != Some(&link.0) {
         return Err(stale_effect_save());
     }
     Ok(link.0)
+}
+
+pub(super) async fn complete_creature(
+    tx: &mut Tx<'_>,
+    window: Uuid,
+    dc: Option<i32>,
+    total: Option<i32>,
+) -> Result<()> {
+    let updated = sqlx::query(
+        "UPDATE grimoria.effect_turn_saves SET dc=$2,total=$3,status='resolved'
+         WHERE id=$1 AND status='open'",
+    )
+    .bind(window)
+    .bind(dc)
+    .bind(total)
+    .execute(&mut **tx)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(stale_effect_save());
+    }
+    Ok(())
 }

@@ -629,6 +629,47 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
             .flatten()
             .any(|condition| condition == "poisoned")
     );
+
+    for _ in 0..3 {
+        combat(&table, "nextTurn", json!({})).await;
+    }
+    combat(&table, "condition", effect(&creature)).await;
+    combat(
+        &table,
+        "condition",
+        json!({"participantId":creature,"operation":"apply",
+        "effect":{"condition":"paralyzed"}}),
+    )
+    .await;
+    let active = combat_view(&table).await;
+    let mut automatic = attempt(&creature, 10);
+    automatic["itemRevision"] =
+        active["active"]["itemAttackReplacements"]["available"][0]["itemRevision"].clone();
+    combat(&table, "prepareItemAttackReplacement", automatic).await;
+    let active = combat_view(&table).await;
+    let opportunity = &active["active"]["itemAttackReplacements"]["pending"][0];
+    assert_eq!(opportunity["physicalSaveOffer"]["automaticFailure"], true);
+    assert!(opportunity["physicalSaveOffer"]["physicalDice"].is_null());
+    combat(
+        &table,
+        "resolveItemAttackReplacement",
+        json!({
+            "replacementId":opportunity["id"],"physicalSaveTotal":99,"damageTotals":[12]
+        }),
+    )
+    .await;
+    let persisted: Value = sqlx::query_scalar(
+        "SELECT resolution FROM grimoria.combat_item_attack_replacements WHERE id=$1::uuid",
+    )
+    .bind(opportunity["id"].as_str().unwrap())
+    .fetch_one(&table.db)
+    .await
+    .unwrap();
+    assert_eq!(persisted["automaticFailure"], true);
+    assert_eq!(persisted["succeeded"], false);
+    assert!(persisted["savingThrow"].is_null());
+    assert!(persisted["total"].is_null());
+    assert_eq!(persisted["damage"], json!([{"type":"cold","amount":12}]));
 }
 
 #[sqlx::test(migrations = false)]
