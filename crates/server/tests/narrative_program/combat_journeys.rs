@@ -656,9 +656,10 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
             .unwrap();
     let entry = "action.codex.assist";
     let legacy = "action.codex.legacy-assist";
+    // Keep an independently selected classic profile visible alongside PHB 2024.
     sqlx::query(
         "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
-         VALUES ($1,'classic','Codice classico','2014','phb')",
+         VALUES ($1,'classic','Codice classico','2014','demo')",
     )
     .bind(release)
     .execute(&db)
