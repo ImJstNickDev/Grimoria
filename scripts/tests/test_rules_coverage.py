@@ -137,6 +137,33 @@ class RulesCoverageTests(unittest.TestCase):
         report = self.audit()
         self.assertEqual(report["obligations"][0]["level"], "L3")
 
+    def test_proof_registry_revision_must_be_an_integer_at_each_stage(self):
+        for proof, previous in zip(self.proofs, ("L1", "L2", "L3", "L3"), strict=True):
+            for invalid in (True, 1.0):
+                with self.subTest(proof=proof["id"], revision=invalid):
+                    proof["references"][0]["revision"] = invalid
+                    row = self.audit()["obligations"][0]
+                    self.assertEqual((row["level"], row["missingProofs"]), (previous, [proof["id"]]))
+                    proof["references"][0]["revision"] = 1
+
+    def test_malformed_obligation_cannot_enter_the_census_as_revision_one(self):
+        self.configuration["obligations"][0]["references"][0]["revision"] = True
+        with self.assertRaisesRegex(ValueError, "revision"):
+            self.audit()
+
+    def test_source_dispositions_bind_typed_revisions_in_both_receipts(self):
+        proof = self.proofs[3]
+        name = "source-review.json"
+        receipt = json.loads((self.artifacts / name).read_bytes())
+        receipt["entries"][0]["reference"][-1] = True
+        proof["artifact"] = self.artifact(name, receipt)
+        self.assertEqual(self.audit()["obligations"][0]["missingProofs"], [proof["id"]])
+        review, representation = self.represented_entity()
+        representation["reference"][-1] = True
+        review["artifact"] = self.artifact("representation.json", representation)
+        entity = next(row for row in self.audit()["entities"] if row["entry"] == review["entry"])
+        self.assertEqual(entity["status"], "stale")
+
     def test_receipt_requires_numeric_version_revision_and_process_status(self):
         proof = self.proofs[2]
         name = proof["artifact"]["path"]

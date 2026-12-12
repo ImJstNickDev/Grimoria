@@ -64,6 +64,8 @@ def test_run_matches(run, scope):
 def source_review_matches(artifact, scope, entries, fingerprints):
     expected = set(scope.get("sourceChecks", []))
     facts = artifact["facts"]
+    if any(len(row["reference"]) != 4 or type(row["reference"][3]) is not int for row in artifact["entries"]):
+        return False
     reviewed_entries = {tuple(row["reference"]): row["digest"] for row in artifact["entries"]}
     if not expected or len(facts) != len(expected) or {row["id"] for row in facts} != expected:
         return False
@@ -421,8 +423,8 @@ def represented_source_review(location, root, entry_key, fingerprint, archive, r
     passages = artifact.get("representationPassages")
     return (type(artifact.get("schemaVersion")) is int and artifact["schemaVersion"] == 1
             and artifact.get("kind") == "represented-source-review"
-            and artifact.get("reference") == list(entry_key) and artifact.get("digest") == fingerprint
-            and artifact.get("archiveSha256") == archive and artifact.get("representedBy") == representations
+            and same_json(artifact.get("reference"), list(entry_key)) and artifact.get("digest") == fingerprint
+            and artifact.get("archiveSha256") == archive and same_json(artifact.get("representedBy"), representations)
             and isinstance(passages, dict) and bool(passages)
             and all(isinstance(locator, str) and "#" in locator and isinstance(digest, str)
                     and re.fullmatch(r"[a-f0-9]{64}", digest) for locator, digest in passages.items()))

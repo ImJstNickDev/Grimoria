@@ -17,7 +17,7 @@ import tempfile
 from zipfile import ZipFile
 
 from rules_coverage_inventory import entity_digest, obligation_digest, reconcile
-from rules_coverage_evidence import exact_entry, field, qualification
+from rules_coverage_evidence import exact_entry, field, qualification, refs as exact_references
 from rules_coverage_sources import reviewed_sources
 
 LEVELS = ("L0", "L1", "L2", "L3", "L4")
@@ -155,8 +155,14 @@ def has_field(value, pointer):
         return False
 
 
-def exact_references(row):
-    return {(ref["pack"], ref["version"], ref["entry"], ref["revision"]) for ref in row["references"]}
+def matches_requirement(proof, stage, obligation_id, references, archives):
+    if (not proof or proof["level"] != stage or proof["obligation"] != obligation_id
+            or proof["result"] != "passed" or proof.get("archives") != archives):
+        return False
+    try:
+        return exact_references(proof) == references
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def reference_archives(references, packs):
@@ -186,11 +192,7 @@ def evaluate(obligation, entries, proofs, packs, artifact_root):
     for previous, stage in zip(LEVELS[1:], LEVELS[2:]):
         required = requirements.get(stage, [])
         incomplete = [proof_id for proof_id in required
-                      if proofs.get(proof_id, {}).get("level") != stage
-                      or proofs[proof_id]["obligation"] != obligation["id"]
-                      or proofs[proof_id]["result"] != "passed"
-                      or exact_references(proofs[proof_id]) != references
-                      or proofs[proof_id].get("archives") != archives]
+                      if not matches_requirement(proofs.get(proof_id), stage, obligation["id"], references, archives)]
         if stage == "L4" and level == previous and len(incomplete) < len(required):
             fingerprints = {ref: entity_digest(exact_entry(entries, ref)) for ref in references}
             selected_archives = {f"{pack}@{version}": row["sha256"] for (pack, version), row in packs.items()}
