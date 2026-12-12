@@ -116,6 +116,15 @@ async fn earned_reserve_levels_preserve_independent_and_spent_balances(db: PgPoo
     .await;
     assert_eq!(status, StatusCode::CREATED, "{sheet}");
     let character: Uuid = serde_json::from_value(sheet["id"].clone()).unwrap();
+    let (status, session) = request(
+        &fixture.app,
+        &fixture.dm,
+        Method::POST,
+        &format!("/api/v1/campaigns/{}/sessions", fixture.campaign),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{session}");
     let runtime_path = format!("{}/{character}/runtime", fixture.characters());
     let read = || {
         request(
