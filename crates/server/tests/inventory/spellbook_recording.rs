@@ -377,12 +377,28 @@ async fn recording_is_paid_per_copy_and_study_uses_only_the_written_instance(db:
             .await;
     }
     let runtime = format!("characters/{}/runtime", owner.character);
-    let (_, prepared) = table
+    let (status, prepared) = table
         .request(owner, Method::GET, &runtime, Value::Null)
         .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    assert_eq!(prepared["preparedSpells"], json!([]));
+    let before_study = table.view(owner, owner).await;
     assert_eq!(
-        prepared["preparedSpells"][0]["prepared"],
-        json!([reference(PREPARED)])
+        row(&before_study, &book)["gear"]["spellbookStudy"][0]["removals"][0]["reference"],
+        reference(PREPARED)
+    );
+    let magic_options = format!("characters/{}/magic/options", owner.character);
+    assert_eq!(
+        table
+            .request(
+                owner,
+                Method::POST,
+                &magic_options,
+                json!({"spell":reference(COPY)})
+            )
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
     let wrong_copy = table.intent(owner, owner, activation(&backup)).await;
     assert_eq!(
@@ -390,9 +406,10 @@ async fn recording_is_paid_per_copy_and_study_uses_only_the_written_instance(db:
         StatusCode::CONFLICT
     );
     table.ok(owner, owner, activation(&book)).await;
-    let (_, prepared) = table
+    let (status, prepared) = table
         .request(owner, Method::GET, &runtime, Value::Null)
         .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
     assert_eq!(
         prepared["preparedSpells"][0]["prepared"],
         json!([reference(COPY)])
