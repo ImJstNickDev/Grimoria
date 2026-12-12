@@ -104,7 +104,10 @@ export type Benefit = {
   modifier?: {stat: string; operation: string; value: number};
 };
 export type Grant = {source: EntryRef; level: number; benefit: Benefit; alsoGrantedBy?: {source: EntryRef; level: number}[]};
-export type GrantedSpell = {entry: EntryRef; source: EntryRef; name: string; sourceName?: string; spellLevel?: number | null};
+export type GrantedSpell = {
+  entry: EntryRef; source: EntryRef; name: string; sourceName?: string; spellLevel?: number | null;
+  grantPath?: string; grantLevel?: number;
+};
 export type ArmorMode = 'manual' | 'assisted' | 'automatic';
 export type DraftPolicy = {armorClass?: number | null; acceptArmorClassSuggestion?: boolean};
 export type ArmorClassPolicy = {mode: ArmorMode; rule: string; suggestedValue: number | null; appliedValue: number | null; corrected: boolean};

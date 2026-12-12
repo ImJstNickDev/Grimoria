@@ -302,11 +302,12 @@
 {#each mainRanks as rank (rank)}
   <section class="spell-rank" aria-labelledby={uid + '-rank-' + rank}>
     <h3 id={uid + '-rank-' + rank}>{spellRankLabel(rank)}</h3>
-    {#each grants.filter(grant => (grant.spellLevel ?? null) === rank) as grant (referenceKey(grant.source) + ':' + referenceKey(grant.entry) + ':' + grant.ownerKey)}
+    {#each grants.filter(grant => (grant.spellLevel ?? null) === rank) as grant (referenceKey(grant.source) + ':' + referenceKey(grant.entry) + ':' + grant.ownerKey + ':' + (grant.grantPath ?? ''))}
       <div class="spell-grant">
         {@render spellLink(grant)}
         <small class="campaign-muted">
           {grant.prepared ? 'Sempre preparato' : 'Concesso'} · {sourceName(grant)}{grant.owner && grant.owner !== sourceName(grant) ? ` · ${grant.owner}` : ''}
+          {#if grant.grantLevel} · Livello {grant.grantLevel}{/if}
           {grant.releasesPreparation ? ' · Libera un posto di preparazione' : ''}
         </small>
       </div>
