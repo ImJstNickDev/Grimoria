@@ -5,7 +5,7 @@
   import { readEntry } from '../../catalog/api';
   import type { ConcentrationTarget, DeclaredEffectModifier, EffectInput, ExhaustionSource, ReductionProfile, RuntimeEffect } from '../effects-api';
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
-  import { describeEffectModifier, effectModifierLabels, reductionRestoration, reductionTargets } from './effect-model';
+  import { describeEffectModifier, effectModifierLabels, reductionAmountBounds, reductionRestoration, reductionTargets, validReductionAmount } from './effect-model';
 
   let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, canSubmit = true, concentrationTargets = [], exhaustionSources = [], activeEffects = []}: {
     campaignId: string; initial?: RuntimeEffect; busy: boolean;
@@ -26,6 +26,11 @@
   let areaSourceKey = $state('');
   let reduction = $state<{source: string; profile: ReductionProfile}>();
   const reductionProfile = $derived(sourceMode === 'catalog' && reference && reduction?.source === referenceKey(reference) ? reduction?.profile : undefined);
+  const sameReductionSource = $derived(sourceMode === 'catalog' && reference != null && original?.reference != null
+    && referenceKey(reference) === referenceKey(original.reference));
+  function correctionProfile(stored?: ReductionProfile) {
+    return sameReductionSource ? stored ?? reductionProfile : reductionProfile;
+  }
   const causeCandidates = $derived(activeEffects.filter(effect => effect.reference?.entryId === reductionProfile?.blockingEffect?.target
     && effect.reference != null && effect.condition === reductionProfile?.blockingCondition));
   let causeEffectId = $state(original?.declaredModifiers.find(modifier => modifier.kind === 'restReduction')?.causeEffectId ?? '');
@@ -63,12 +68,11 @@
   const duplicate = $derived(modifiers.some(mod => mod.kind === modifierKind &&
     (!('damageType' in mod) || mod.damageType === (damageType || null))));
   const canInsert = $derived(!duplicate && (modifierKind === 'restReduction'
-    ? !!reductionProfile && !modifiers.length && Number.isSafeInteger(amount) && amount! > 0
-      && amount! <= (reductionProfile.maximumAmount ?? 4294967295)
+    ? !!reductionProfile && !modifiers.length && validReductionAmount(amount, reductionProfile)
       && (!reductionProfile.blockingEffect || causeCandidates.some(effect => effect.id === causeEffectId))
     : !numeric || (Number.isSafeInteger(amount) && !!amount && Math.abs(amount) <= bound)));
   const validReductions = $derived(modifiers.every(mod => mod.kind !== 'restReduction'
-    || (Number.isSafeInteger(mod.amount) && mod.amount > 0 && mod.amount <= (mod.profile?.maximumAmount ?? 4294967295))));
+    || ((sameReductionSource || reductionProfile != null) && validReductionAmount(mod.amount, correctionProfile(mod.profile)))));
 
   onMount(() => heading?.focus({preventScroll: true}));
 
@@ -198,8 +202,10 @@
     {#each modifiers as mod, index}
       <div class="modifier"><span>{describeEffectModifier(mod)}</span><button type="button" aria-label={'Rimuovi ' + describeEffectModifier(mod)} onclick={() => modifiers.splice(index, 1)}>Rimuovi</button></div>
       {#if mod.kind === 'restReduction' && original}
+        {@const bounds = reductionAmountBounds(correctionProfile(mod.profile))}
         <label>Correggi l’entità osservata
-          <input type="number" step="1" min="1" max={mod.profile?.maximumAmount ?? 4294967295}
+          {#if bounds.hint}<small>{bounds.hint}</small>{/if}
+          <input type="number" step="1" min={bounds.min} max={bounds.max} required
             value={mod.amount} oninput={event => mod.amount = event.currentTarget.valueAsNumber} />
         </label>
       {/if}
@@ -209,9 +215,11 @@
         {#if key !== 'restReduction' || reductionProfile}<option value={key}>{title}</option>{/if}
       {/each}</select></label>
       {#if modifierKind === 'restReduction' && reductionProfile}
+        {@const bounds = reductionAmountBounds(reductionProfile)}
         <p>{reductionTargets[reductionProfile.stat]} · {reductionRestoration[reductionProfile.restoration]}</p>
         <label>Entità della riduzione osservata
-          <input type="number" step="1" min="1" max={reductionProfile.maximumAmount ?? 4294967295} bind:value={amount} />
+          {#if bounds.hint}<small>{bounds.hint}</small>{/if}
+          <input type="number" step="1" min={bounds.min} max={bounds.max} bind:value={amount} />
         </label>
         {#if reductionProfile.blockingEffect}
           <label>Condizione che ha causato la riduzione

@@ -19,6 +19,20 @@ export const reductionRestoration = {
   sourceConditionEnds: 'Termina insieme alla condizione associata',
   manual: 'Termina secondo i requisiti della fonte',
 } satisfies Record<ReductionProfile['restoration'], string>;
+
+export function reductionAmountBounds(profile?: ReductionProfile) {
+  const min = profile?.minimumAmount ?? 1;
+  const max = profile?.maximumAmount ?? 4294967295;
+  const hint = profile?.maximumAmount !== undefined ? `Da ${min} a ${max}`
+    : profile?.minimumAmount !== undefined ? `Almeno ${min}` : undefined;
+  return {min, max, hint};
+}
+
+export function validReductionAmount(amount: number | undefined, profile?: ReductionProfile) {
+  const {min, max} = reductionAmountBounds(profile);
+  return amount !== undefined && Number.isSafeInteger(amount) && amount >= min && amount <= max;
+}
+
 export const exhaustionCauseLabels = {
   dehydration: 'Disidratazione', malnutrition: 'Denutrizione', suffocation: 'Soffocamento',
 } satisfies Record<ExhaustionCause, string>;

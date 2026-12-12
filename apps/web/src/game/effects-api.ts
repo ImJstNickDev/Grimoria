@@ -9,6 +9,7 @@ export type ReductionProfile = {
   stat: ReductionTarget;
   restoration: 'shortOrLong' | 'long' | 'longOutsideSource' | 'longAfterSourceCondition' | 'sourceConditionEnds' | 'manual';
   minimum?: number;
+  minimumAmount?: number;
   maximumAmount?: number;
   blockingCondition?: string;
   blockingEffect?: {target: string};
