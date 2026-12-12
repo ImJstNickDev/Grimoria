@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import {
+  attemptId, bearerId, callId, candidateId, creatureId, effectId, holderId, itemId, itemLabel,
+  mockCombat, privateCreature, sources,
+} from './fixtures/rules-parity-combat.mjs';
+
+const web = fileURLToPath(new URL('../../apps/web/', import.meta.url));
+const desktop = { width: 1280, height: 900 };
+const compact = { width: 390, height: 760 };
+const output = process.env.GRIMORIA_RULES_BROWSER_RECORD;
+let temporary, vite, origin, browser;
+
+before(async () => {
+  temporary = await mkdtemp(join(tmpdir(), 'grimoria-rules-browser-'));
+  if (output) await mkdir(output, { recursive: true });
+  vite = await createServer({
+    root: web,
+    configFile: false,
+    cacheDir: join(temporary, 'vite'),
+    clearScreen: false,
+    plugins: [svelte()],
+    server: { host: '127.0.0.1', port: 0, watch: null, ws: false },
+  });
+  await vite.listen();
+  origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+  console.log('Chromium ' + browser.version() + ', Vite loopback, risposte HTTP sintetiche');
+});
+
+after(async () => {
+  await browser?.close();
+  await vite?.close();
+  if (temporary) await rm(temporary, { recursive: true, force: true });
+});
+
+async function setup(t, role, scenario, viewport) {
+  const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const api = await mockCombat(context, origin, role, scenario);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(4500);
+  t.after(async () => {
+    await context.close();
+    assert.deepEqual(errors, [], 'Client exceptions');
+    assert.deepEqual(api.unexpected, [], 'Unmocked network or unexpected commands');
+  });
+  await page.goto(origin + '/test/browser/rules-parity/?role=' + role);
+  return { page, api };
+}
+
+function checkEnvelope(command, api, revision, kind, payload) {
+  assert.match(command.commandId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
+  assert.deepEqual(command, {
+    protocolVersion: 1, commandId: command.commandId,
+    expectedMembershipEpoch: api.epoch, expectedSessionId: api.session,
+    encounterId: api.id, expectedRevision: revision, kind, payload,
+  });
+}
+
+async function press(page, target) {
+  await target.focus();
+  await page.keyboard.press('Enter');
+}
+
+async function awaitFocus(page, selector) {
+  await page.waitForFunction(value => document.activeElement?.matches(value), selector);
+}
+
+async function assertFits(page, target) {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  const width = page.viewportSize().width;
+  assert.ok(box && box.x >= -1 && box.x + box.width <= width + 1, JSON.stringify(box));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+}
+
+async function record(page, name) {
+  if (!output) return;
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({path: join(output, name + '.png'), animations: 'disabled'});
+}
+
+const recall = page => page.getByRole('region', {name: 'Richiamo di creature legate'});
+const dialog = page => page.getByRole('dialog', {name: 'Richiamo di una creatura legata'});
+const confirm = parent => parent.getByRole('button', {name: 'Conferma', exact: true});
+
+test('Richiamo del giocatore compatto, tastiera, revisione e singolo invio', async t => {
+  const { page, api } = await setup(t, 'player', 'recall', compact);
+  const open = recall(page).getByRole('button', {name: 'Richiama', exact: true});
+  await open.waitFor();
+  assert.match(await recall(page).textContent(), /Anello del vetraio/u);
+  assert.doesNotMatch(await page.locator('body').textContent(), /riservato|Associa creatura|Conferma collocazione/u);
+  const view = api.reads[0].view;
+  assert.equal(view.active.boundCreatureCalls.calls[0].creatureId, undefined);
+  assert.deepEqual(view.active.boundCreatureCalls.candidates, []);
+
+  await press(page, open);
+  const modal = dialog(page);
+  await modal.getByText('Spendi un’azione.', {exact: false}).waitFor();
+  await awaitFocus(page, 'dialog[open] [aria-label="Chiudi"]');
+  await page.keyboard.press('Tab');
+  await awaitFocus(page, 'dialog[open] button[type="submit"]');
+  await assertFits(page, modal);
+  await record(page, 'richiamo-player-390');
+  api.moveActionRevision();
+  const reread = page.waitForResponse(response => new URL(response.url()).searchParams.get('scope') === 'active');
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:combat-changed')));
+  const outcome = await (await reread).json();
+  assert.equal(outcome.active.participants[0].economy.revision, 13);
+  try {
+    await modal.getByText(/stato del combattimento è cambiato/u).waitFor();
+  } catch (error) {
+    t.diagnostic('Stato del dialogo dopo la rilettura: ' + await page.locator('dialog').allTextContents());
+    throw error;
+  }
+  assert.equal(await confirm(modal).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({state: 'detached'});
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Richiama');
+  assert.equal(api.commands.length, 0);
+
+  await press(page, open);
+  const pending = api.holdNextWrite();
+  await press(page, confirm(modal));
+  const command = await pending.requested;
+  try {
+    assert.equal(await confirm(modal).isDisabled(), true);
+    assert.equal(api.commands.length, 1);
+    checkEnvelope(command, api, 13, 'scheduleBoundCreatureCall',
+      { itemId, itemRevision: 5, participantId: bearerId });
+  } finally {
+    pending.reply();
+  }
+  await recall(page).getByText(/in attesa del prossimo turno/u).waitFor();
+  await modal.waitFor({state: 'hidden'});
+  assert.equal(await open.count(), 0);
+  assert.ok(api.reads.some(read => read.search === '?scope=active'));
+});
+
+test('Richiamo riservato del Dungeon Master e attestazioni di associazione e collocazione', async t => {
+  const { page, api } = await setup(t, 'dm', 'recall', desktop);
+  const section = recall(page);
+  await section.getByText(privateCreature, {exact: false}).waitFor();
+  assert.equal(await section.getByRole('button', {name: 'Richiama', exact: true}).count(), 0);
+  const modal = dialog(page);
+  await section.getByRole('button', {name: 'Associa creatura'}).click();
+  await modal.getByRole('combobox', {name: /^Creatura/u}).selectOption(holderId);
+  await modal.getByRole('checkbox', {name: /indossa l’esemplare/u}).check();
+  await confirm(modal).click();
+  assert.equal(api.commands.length, 0);
+  await modal.getByRole('checkbox', {name: /già legata/u}).check();
+  await confirm(modal).click();
+  assert.equal(api.commands.length, 0);
+  await modal.getByRole('checkbox', {name: /Affido la creatura al portatore/u}).check();
+  await confirm(modal).click();
+  await section.getByText(/Fibbia del ceramista.*Creatura presente/u).waitFor();
+  await modal.waitFor({state: 'hidden'});
+  checkEnvelope(api.commands[0], api, 40, 'bindCreatureCall', {
+    itemId: candidateId, itemRevision: 2, participantId: bearerId, creatureId: holderId,
+    wearerConfirmed: true, associationConfirmed: true, controlConfirmed: true,
+  });
+
+  await section.getByRole('button', {name: 'Conferma collocazione'}).click();
+  await modal.getByLabel('Posizione').fill('  Ai piedi del ponte  ');
+  const distance = modal.getByRole('spinbutton', {name: /Distanza dal portatore/u});
+  await distance.fill('61');
+  await modal.getByRole('checkbox', {name: /spazio è libero/u}).check();
+  await confirm(modal).click();
+  assert.equal(await distance.evaluate(control => control.validity.rangeOverflow), true);
+  assert.equal(api.commands.length, 1);
+  await distance.fill('45');
+  await record(page, 'richiamo-dm-1280');
+  await confirm(modal).click();
+  await section.getByText(/Richiamo risolto/u).waitFor();
+  await modal.waitFor({state: 'hidden'});
+  assert.equal(api.placements, 1);
+  assert.equal(api.reads[0].view.active.boundCreatureCalls.calls[0].creatureId, creatureId);
+  checkEnvelope(api.commands[1], api, 41, 'placeBoundCreatureCall', {
+    itemId, callId, placement: { position: 'Ai piedi del ponte', distanceFeet: 45, unoccupied: true },
+  });
+
+  await section.getByRole('button', {name: 'Registra il tempo trascorso'}).click();
+  await modal.getByText('Minuti registrati 15 di 60.').waitFor();
+  const minutes = modal.getByRole('spinbutton', {name: /Minuti complessivi di gioco/u});
+  await minutes.fill('15');
+  await confirm(modal).click();
+  assert.equal(await minutes.evaluate(control => control.validity.rangeUnderflow), true);
+  assert.equal(api.commands.length, 2);
+  await minutes.fill('60');
+  await record(page, 'servizio-dm-1280');
+  await confirm(modal).click();
+  await section.getByText(/Servizio scaduto/u).waitFor();
+  await modal.waitFor({state: 'hidden'});
+  checkEnvelope(api.commands[2], api, 42, 'attestBoundCreatureElapsedTime', {
+    itemId, callId, elapsedMinutes: 60,
+  });
+});
+
+test('Congedo del portatore compatto, disponibilità e dati riservati', async t => {
+  const { page, api } = await setup(t, 'player', 'dismiss', compact);
+  const section = recall(page);
+  await section.getByText(/Richiamo risolto/u).waitFor();
+  assert.equal(api.reads[0].view.active.boundCreatureCalls.calls[0].presence, undefined);
+  assert.equal(await section.getByRole('button', {name: 'Registra il tempo trascorso'}).count(), 0);
+  await press(page, section.getByRole('button', {name: 'Congeda'}));
+  const modal = dialog(page);
+  await modal.getByText('Spendi un’azione e congeda la creatura.').waitFor();
+  await assertFits(page, modal);
+  await record(page, 'congedo-player-390');
+  await press(page, confirm(modal));
+  await modal.waitFor({state: 'hidden'});
+  await section.getByText(/Richiamo indisponibile/u).waitFor();
+  assert.equal(await section.getByRole('button', {name: 'Congeda'}).count(), 0);
+  checkEnvelope(api.commands[0], api, 12, 'dismissBoundCreatureCall', {
+    itemId, callId, itemRevision: 5, participantId: bearerId,
+  });
+});
+
+test('Stato del personaggio estraneo privo delle superfici riservate', async t => {
+  const { page, api } = await setup(t, 'other', 'recall', compact);
+  await page.getByRole('region', {name: 'Combattimento'}).waitFor();
+  assert.equal(await recall(page).count(), 0);
+  assert.doesNotMatch(JSON.stringify(api.reads[0].view), /Anello del vetraio|quarzo riservato/u);
+  assert.equal(api.commands.length, 0);
+});
+
+test('Richiamo con risposta incerta ripete lo stesso comando', async t => {
+  const { page, api } = await setup(t, 'player', 'recall', compact);
+  await recall(page).getByRole('button', {name: 'Richiama', exact: true}).click();
+  const modal = dialog(page);
+  const pending = api.holdNextWrite();
+  await confirm(modal).click();
+  const first = await pending.requested;
+  pending.reply(503);
+  await modal.getByRole('alert').getByText(/esito dell’operazione è da verificare/u).waitFor();
+  assert.equal(await confirm(modal).isDisabled(), true);
+  await modal.getByRole('button', {name: 'Verifica l’operazione'}).click();
+  await recall(page).getByText(/in attesa del prossimo turno/u).waitFor();
+  assert.equal(api.commands.length, 2);
+  assert.deepEqual(api.commands[1], first);
+  await modal.waitFor({state: 'hidden'});
+});
+
+const grapple = page => page.getByRole('region', {name: 'Prese con prova contrapposta'});
+
+test('Prese 2014 compatte, dettaglio, prova fisica e risposta aggiornata', async t => {
+  const { page, api } = await setup(t, 'dm', 'grapple', compact);
+  const order = page.getByRole('region', {name: 'Iniziativa', exact: true});
+  const profile = page.getByRole('region', {name: 'Partecipante selezionato'});
+  const section = grapple(page);
+  await press(page, order.getByRole('button', {name: /^Lina Cartografa/u}));
+  await profile.getByRole('heading', {name: 'Lina Cartografa'}).waitFor();
+  await awaitFocus(page, '.cb-participant[aria-label="Partecipante selezionato"]');
+  const bind = section.getByRole('button', {name: 'Associa presa'});
+  assert.equal(await bind.isDisabled(), true);
+  const binding = section.getByRole('combobox', {name: /^Effetto Afferrato/u});
+  await binding.getByRole('option', {name: /Manuale dell’Atelier/u}).waitFor({state: 'attached'});
+  await binding.selectOption({label: 'Afferrato · Compendio del Porto'});
+  await section.getByRole('combobox', {name: /^Afferratore/u}).selectOption(holderId);
+  assert.equal(await bind.isDisabled(), true);
+  await section.getByRole('checkbox', {name: /Confermo la presa/u}).check();
+  await press(page, bind);
+  await section.getByText('Afferrato da Custode di terracotta').waitFor();
+  checkEnvelope(api.commands[0], api, 40, 'bindClassicGrapple', {
+    participantId: bearerId, effectId, holderId, source: sources[1].grapple,
+    escapeSource: sources[1].escape, confirm: true,
+  });
+
+  await page.getByRole('button', {name: 'Iniziativa', exact: true}).click();
+  await press(page, order.getByRole('button', {name: /^Custode di terracotta/u}));
+  await profile.getByRole('heading', {name: 'Custode di terracotta'}).waitFor();
+  assert.equal(await section.count(), 0);
+  await page.getByRole('button', {name: 'Iniziativa', exact: true}).click();
+  await press(page, order.getByRole('button', {name: /^Lina Cartografa/u}));
+  await awaitFocus(page, '.cb-participant[aria-label="Partecipante selezionato"]');
+  await section.getByLabel('Prova dell’afferrato').selectOption('acrobatics');
+  await press(page, section.getByRole('button', {name: 'Tenta la fuga'}));
+  await section.getByText(/In attesa di una risposta valida/u).waitFor();
+  checkEnvelope(api.commands[1], api, 41, 'beginClassicGrappleEscape', {
+    participantId: bearerId, effectId, source: sources[1].escape, check: 'acrobatics',
+  });
+
+  const finish = section.getByRole('button', {name: 'Risolvi la prova contrapposta'});
+  const physical = section.getByRole('spinbutton', {name: /Totale fisico di Atletica/u});
+  await physical.fill('14');
+  assert.equal(await finish.isDisabled(), true);
+  api.answer();
+  await press(page, section.getByRole('button', {name: 'Aggiorna risposte'}));
+  await section.getByText(/Risposta registrata/u).waitFor();
+  await physical.fill('14.5');
+  assert.equal(await finish.isDisabled(), true);
+  await physical.fill('14');
+  await assertFits(page, finish);
+  await record(page, 'prese-dm-390');
+  await press(page, finish);
+  await section.waitFor({state: 'hidden'});
+  checkEnvelope(api.commands[2], api, 42, 'resolveClassicGrappleEscape', {
+    participantId: bearerId, attemptId, target: { kind: 'requestedRoll', revision: 13 },
+    holder: { kind: 'physicalTotal', total: 14 },
+  });
+  assert.equal(api.commands.length, 3);
+});
+
+test('Prese 2014 assenti dalla proiezione del giocatore', async t => {
+  const { page, api } = await setup(t, 'player', 'grapple', desktop);
+  await page.getByRole('region', {name: 'Combattimento'}).waitFor();
+  assert.equal(await grapple(page).count(), 0);
+  assert.doesNotMatch(JSON.stringify(api.reads[0].view), /classicGrapple|eligibleEffects/u);
+});

@@ -238,7 +238,7 @@
         <p>Confermi la rimozione del legame con questo esemplare?</p>
       {/if}
       {#if stale}<p role="status">Lo stato del combattimento è cambiato. Riapri la conferma.</p>{/if}
-      <CombatCommandStatus {session} />
+      <CombatCommandStatus {session} onresolved={() => form = undefined} />
       <button type="submit" class="shell-button" disabled={busy || stale}>Conferma</button>
     </form>
   </CompanionDialog>
