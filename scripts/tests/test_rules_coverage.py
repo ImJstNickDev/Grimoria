@@ -173,6 +173,23 @@ class RulesCoverageTests(unittest.TestCase):
         self.assertEqual(after["obligations"][0]["mode"], "interactive")
         self.assertEqual(after["obligations"][0]["missingProofs"], ["sentinel-source-review"])
 
+    def test_damaged_artifact_marks_only_its_own_requirement_obsolete(self):
+        for index in (2, 3):
+            proof = self.proofs[index]
+            with self.subTest(proof=proof["id"]):
+                original = proof["artifact"]
+                proof["artifact"] = {**original, "sha256": "f" * 64}
+                result = self.audit()["obligations"][0]
+                self.assertEqual(result["level"], "L3")
+                self.assertEqual(result["missingProofs"], [proof["id"]])
+                proof["artifact"] = original
+
+        missing_record = self.proofs.pop()
+        remaining = self.proofs[-1]
+        (self.artifacts / remaining["artifact"]["path"]).unlink()
+        result = self.audit()["obligations"][0]
+        self.assertEqual(result["missingProofs"], sorted([remaining["id"], missing_record["id"]]))
+
     def test_evidence_from_an_interacting_obligation_cannot_qualify_this_obligation(self):
         other = dict(self.configuration["obligations"][0], id="foundry.other", interactions=["foundry.sentinel"])
         self.configuration["obligations"][0]["interactions"] = [other["id"]]
