@@ -101,6 +101,45 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" createdb -U grimoria --maintenance-db=grimoria_test grimoria_builder_test
           bash tests/builder/run.sh
 
+      - name: Prepara la revisione esatta per i collaudi locali
+        id: qualification-source
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.labels.*.name, 'area: release')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qualification-source
+          persist-credentials: false
+
+      - name: Compila server e Compendium per la qualifica del corpus
+        if: steps.qualification-source.outcome == 'success'
+        working-directory: qualification-source
+        env:
+          GRIMORIA_REVISION: ${{ github.event.pull_request.head.sha }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          test "$(git rev-parse HEAD)" = "$GRIMORIA_REVISION"
+          cargo build --locked -p grimoria-server -p grimoria-compendium --bin grimoria-server --bin grimoria-compendium
+          out="$RUNNER_TEMP/native-qualification"
+          mkdir "$out"
+          for program in grimoria-server grimoria-compendium; do
+            install -s -m 755 "$CARGO_TARGET_DIR/debug/$program" "$out/$program"
+          done
+          git rev-parse HEAD > "$out/commit"
+          git rev-parse 'HEAD^{tree}' > "$out/tree"
+          rustc -Vv > "$out/rustc"
+          (cd "$out" && sha256sum grimoria-server grimoria-compendium commit tree rustc > SHA256SUMS)
+
+      - name: Conserva i binari per il replay privato
+        if: steps.qualification-source.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-qualification-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/native-qualification/
+          if-no-files-found: error
+          retention-days: 3
+
   web:
     name: Client web
     runs-on: ubuntu-latest
