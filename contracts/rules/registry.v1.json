@@ -252,6 +252,13 @@
       "unchanged": "The initial qualified damage is independent of the saving throw. Apply the full typed roll before defenses without a saveOutcome.",
       "documentation": "../../docs/magic-conditions.md"
     },
+    "boundCreatureCall": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/boundCreatureCall",
+      "trigger": "nextBearersTurn",
+      "owner": "Combat and Inventory",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "creatureSummon": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",
