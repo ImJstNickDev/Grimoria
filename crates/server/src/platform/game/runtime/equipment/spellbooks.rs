@@ -213,15 +213,17 @@ async fn options(
             .await?;
         let candidates: Vec<_> = spells
             .into_iter()
-            .filter_map(|spell| {
-                let reference = spell.reference();
-                (!retained.contains(&reference)).then_some(StudyChoice {
-                    reference,
-                    name: spell.name,
-                    spell_level: spell.level,
-                    release_id: spell.release_id,
-                    requires_attuned_source: rule["extendsClassList"] == true && !spell.native,
+            .filter(|spell| {
+                !retained.iter().any(|reference| {
+                    reference.pack_id == spell.pack_id && reference.entry_id == spell.entry_id
                 })
+            })
+            .map(|spell| StudyChoice {
+                reference: spell.reference(),
+                name: spell.name,
+                spell_level: spell.level,
+                release_id: spell.release_id,
+                requires_attuned_source: rule["extendsClassList"] == true && !spell.native,
             })
             .collect();
         if !candidates.is_empty() {

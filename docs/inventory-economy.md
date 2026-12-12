@@ -56,4 +56,6 @@ Quando una spesa esaurisce le cariche, Grimoria applica le conseguenze determini
 
 Per sostituire una magia preparata, equipaggiare il proprio grimorio e verificare la sintonia. In **Studia il grimorio** scegliere la magia da sostituire e una di quelle ammesse nel libro. Confermare di avere impugnato e studiato il grimorio per un minuto. Il server verifica le selezioni, il limite della classe, la scuola quando prevista e addebita una carica dell’esemplare nello stesso aggiornamento. Le magie ottenute da una fonte indipendente rimangono accessibili secondo le regole di quella fonte. Per i libri che estendono la lista della classe durante la sintonia, la disponibilità della magia non nativa segue l’esatto esemplare che ha permesso la sostituzione.
 
+Lo studio richiede una magia diversa da quelle già preparate per la classe. Le versioni e le revisioni di una stessa voce dello stesso pacchetto contano come un’unica magia ai fini della scelta. Una sostituzione valida acquisisce il riferimento esatto dichiarato dal grimorio.
+
 Le revisioni dei pack con le nuove dichiarazioni espongono i comandi corrispondenti. L’adozione delle release e l’eventuale aggiornamento di una singola acquisizione seguono il percorso del Compendium. I saldi degli esemplari già posseduti rimangono dati storici indipendenti dalla capienza iniziale della nuova definizione.

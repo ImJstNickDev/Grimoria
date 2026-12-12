@@ -9,6 +9,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     let pack_id = "official.phb-2024";
     let pack = Uuid::new_v4();
     let release = Uuid::new_v4();
+    let historical_release = Uuid::new_v4();
     let class = "class.phb-2024.glass-scholar";
     let other_class = "class.phb-2024.loom-scholar";
     let slots = "progression.phb-2024.study-slots";
@@ -21,6 +22,8 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     let b = "magic-item.phb-2024.loom-codex";
     let reference =
         |entry| json!({"entryId":entry,"packId":pack_id,"packVersion":"1.0.0","revision":1});
+    let historical_former =
+        json!({"entryId":former,"packId":pack_id,"packVersion":"0.9.0","revision":1});
     let caster = json!({"spellcasting":{"ability":"int","slots":[{"level":1,"progression":{"target":slots}}],
         "castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}});
     let book = |school: Option<&str>, spells: &[&str]| {
@@ -37,24 +40,27 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         .execute(&table.db)
         .await
         .unwrap();
-    sqlx::query(
-        "INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
-                 VALUES ($1,$2,$3,'1.0.0','Sintetico','{}',repeat('0',64))",
-    )
-    .bind(release)
-    .bind(pack)
-    .bind(pack_id)
-    .execute(&table.db)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
-                 VALUES ($1,'study','Fonte sintetica','2024','phb')",
-    )
-    .bind(release)
-    .execute(&table.db)
-    .await
-    .unwrap();
+    for (release, version) in [(release, "1.0.0"), (historical_release, "0.9.0")] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
+                     VALUES ($1,$2,$3,$4,'Sintetico','{}',repeat('0',64))",
+        )
+        .bind(release)
+        .bind(pack)
+        .bind(pack_id)
+        .bind(version)
+        .execute(&table.db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+                     VALUES ($1,'study','Fonte sintetica','2024','phb')",
+        )
+        .bind(release)
+        .execute(&table.db)
+        .await
+        .unwrap();
+    }
     sqlx::query(
         "INSERT INTO grimoria.campaign_catalog_locks (campaign_id,ruleset) VALUES ($1,'2024')",
     )
@@ -84,7 +90,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         (
             a,
             "magic-item",
-            book(Some("abjuration"), &[shared, wrong, high]),
+            book(Some("abjuration"), &[shared, wrong, high, former]),
         ),
         (b, "magic-item", book(None, &[shared, alternate])),
     ] {
@@ -97,6 +103,28 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
                      VALUES ($1,$2,'en',$2,'Contenuto sintetico','{}')")
             .bind(release).bind(id).execute(&table.db).await.unwrap();
     }
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+         SELECT $2,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry
+         FROM grimoria.catalog_entries WHERE release_id=$1 AND entry_id=$3",
+    )
+    .bind(release)
+    .bind(historical_release)
+    .bind(former)
+    .execute(&table.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_translations (release_id,entry_id,language,name,description,aliases)
+         SELECT $2,entry_id,language,name,description,aliases
+         FROM grimoria.catalog_translations WHERE release_id=$1 AND entry_id=$3",
+    )
+    .bind(release)
+    .bind(historical_release)
+    .bind(former)
+    .execute(&table.db)
+    .await
+    .unwrap();
     for (from, relationship, to) in [
         (class, "/spellcasting/slots/0/progression/target", slots),
         (
@@ -109,6 +137,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         (a, "/spellbookStudy/spells/0/target", shared),
         (a, "/spellbookStudy/spells/1/target", wrong),
         (a, "/spellbookStudy/spells/2/target", high),
+        (a, "/spellbookStudy/spells/3/target", former),
         (b, "/spellbookStudy/classes/0/target", class),
         (b, "/spellbookStudy/spells/0/target", shared),
         (b, "/spellbookStudy/spells/1/target", alternate),
@@ -116,7 +145,12 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         sqlx::query("INSERT INTO grimoria.catalog_relations(release_id,entry_id,kind,target_release_id,target_entry_id) VALUES($1,$2,$3,$1,$4)")
             .bind(release).bind(from).bind(relationship).bind(to).execute(&table.db).await.unwrap();
     }
-    for entry in [class, other_class, former, shared] {
+    for (entry, release) in [
+        (class, release),
+        (other_class, release),
+        (former, historical_release),
+        (shared, release),
+    ] {
         sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
                      VALUES ($1,$2,$3,$4,'character-test',$5,$6,1)")
             .bind(Uuid::new_v4()).bind(table.campaign).bind(owner.account).bind(owner.character)
@@ -124,7 +158,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     }
     let class_key = |id| format!("{id}@{pack_id}@1.0.0@1/spells-prepared");
     let report = json!({"spellSelectionTracks":{
-        (class_key(class)):[reference(former)], (class_key(other_class)):[reference(shared)]
+        (class_key(class)):[historical_former], (class_key(other_class)):[reference(shared)]
     }});
     sqlx::query("UPDATE grimoria.character_sheets SET mode='guided',build=$2,evaluation=$3,state=state||$4 WHERE character_id=$1")
         .bind(owner.character).bind(json!({"classes":[reference(class),reference(other_class)]})).bind(report)
@@ -135,7 +169,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     let second = table.ok(dm, owner, assign(b)).await["itemId"].clone();
     let choice = |item: &Value, spell, confirmed| {
         json!({"kind":"studySpellbook","itemId":item,"class":reference(class),
-        "removed":reference(former),"prepared":reference(spell),"studyConfirmed":confirmed})
+        "removed":historical_former,"prepared":reference(spell),"studyConfirmed":confirmed})
     };
     let inaccessible = table
         .intent(owner, owner, choice(&first, shared, true))
@@ -165,6 +199,10 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     };
     let view = table.view(owner, owner).await;
     assert_eq!(
+        gear(&view, &first)["spellbookStudy"][0]["removals"][0]["reference"],
+        historical_former
+    );
+    assert_eq!(
         gear(&view, &first)["spellbookStudy"][0]["candidates"]
             .as_array()
             .unwrap()
@@ -183,7 +221,7 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
             .len(),
         2
     );
-    for spell in [wrong, high, alternate] {
+    for spell in [wrong, high, alternate, former] {
         let forbidden = table
             .intent(owner, owner, choice(&first, spell, true))
             .await;
@@ -192,6 +230,13 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
             StatusCode::CONFLICT
         );
     }
+    let repeated_spell = table
+        .intent(owner, owner, choice(&first, former, true))
+        .await;
+    assert_eq!(
+        table.submit(owner, owner, repeated_spell, true).await.0,
+        StatusCode::CONFLICT
+    );
     let unconfirmed = table
         .intent(owner, owner, choice(&first, shared, false))
         .await;
