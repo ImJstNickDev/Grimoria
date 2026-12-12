@@ -162,7 +162,8 @@ async fn item_models_list_visible_exact_variants_and_reject_direct_grants(db: Pg
     assert_eq!(visible_to_owner["variants"][1]["target"], HIDDEN);
     let concrete_path =
         format!("{catalog}/{PUBLIC}?releaseId={current}&revision=1&includeLinks=true");
-    assert!(get(&app, &player, &concrete_path).get("variants").is_none());
+    let concrete = get(&app, &player, &concrete_path).await;
+    assert!(concrete.get("variants").is_none());
 
     assert_eq!(
         request(&app, &owner, Method::POST, &inventory, prior).await,
