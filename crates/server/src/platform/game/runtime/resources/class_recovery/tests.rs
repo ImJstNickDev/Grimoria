@@ -1,5 +1,7 @@
 use super::{
-    super::{WILD_RESURGENCE, active_capability, entry_reference, visible_pools},
+    super::{
+        SlotToWildShapeTurn, WILD_RESURGENCE, active_capability, entry_reference, visible_pools,
+    },
     LEGACY_KI, LEGACY_KI_POINTS, LEGACY_SORCEROUS_RESTORATION, LEGACY_SORCERY_POINTS, RestKind,
     SheetReference,
 };
@@ -186,6 +188,7 @@ fn legacy_ki_waits_for_meditation_after_either_rest() {
                 &pins,
                 choice,
                 resolution,
+                SlotToWildShapeTurn::Physical,
             )
             .unwrap();
             assert_eq!(
