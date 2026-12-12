@@ -12,6 +12,8 @@ use uuid::Uuid;
 mod class_recovery;
 #[path = "game_rest/invocation_casting.rs"]
 mod invocation_casting;
+#[path = "game_rest/proficiency_choice.rs"]
+mod proficiency_choice;
 #[path = "game_rest/qualified.rs"]
 mod qualified;
 #[path = "game_rest/resource_recovery.rs"]
