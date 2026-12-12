@@ -128,8 +128,15 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub(super) fn with_created_material(&self, material: &CreatedMaterialSelection) -> Self {
+    pub(super) fn with_created_material(
+        &self,
+        material: &CreatedMaterialSelection,
+        requires_focus: bool,
+    ) -> Self {
         let mut choice = self.clone();
+        if !requires_focus {
+            choice.focus_id = None;
+        }
         if let Some(index) = material.part_index {
             choice.material_parts.retain(|part| part.index != index);
         } else {

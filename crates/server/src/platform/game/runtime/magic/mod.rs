@@ -563,7 +563,10 @@ async fn command(
                         CastCommand::Confirm {
                             created_material: Some(material),
                             ..
-                        } => Some(selection.with_created_material(material)),
+                        } => Some(selection.with_created_material(
+                            material,
+                            prepared.option.required_focus.is_some(),
+                        )),
                         _ => None,
                     };
                     let choice = alternative.as_ref().unwrap_or(selection);

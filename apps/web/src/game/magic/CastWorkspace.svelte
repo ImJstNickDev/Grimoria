@@ -267,10 +267,7 @@
 
   function chooseCreatedMaterial(value?: CreatedMaterialSelection) {
     createdOrigin = value;
-    if (value) {
-      component = '';
-      requiredFocusId = '';
-    }
+    if (value) component = '';
   }
 
   function selectSource(key: string) {

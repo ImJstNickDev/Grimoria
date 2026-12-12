@@ -172,6 +172,7 @@ pub(super) async fn validate_created(
     actor: &GameActor,
     material: &Value,
     selection: &Selection,
+    requires_focus: bool,
 ) -> Result<()> {
     let Some(created) = &selection.created_material else {
         return Ok(());
@@ -183,7 +184,7 @@ pub(super) async fn validate_created(
     if material.is_null()
         || composite != created.part_index.is_some()
         || selection.material_id.is_some()
-        || selection.focus_id.is_some()
+        || (selection.focus_id.is_some() && !requires_focus)
         || !created.attested
     {
         return Err(Problem::bad(

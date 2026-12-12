@@ -325,7 +325,15 @@ pub(super) async fn evaluate(
         missing.push("Conferma l’uso delle mani per le componenti richieste.");
     }
     let material = &option.components["material"];
-    materials::validate_created(tx, campaign, actor, material, selection).await?;
+    materials::validate_created(
+        tx,
+        campaign,
+        actor,
+        material,
+        selection,
+        option.required_focus.is_some(),
+    )
+    .await?;
     let created = selection.created_material.as_ref();
     let mut material_cost = None;
     if selection.consume_optional_material && material["optionalConsumption"] != true {

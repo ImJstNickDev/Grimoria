@@ -17,6 +17,8 @@ const WARD: &str = "spell.antimagic-fixture.test-ward";
 const SHORT: &str = "spell.antimagic-fixture.test-short-attempt";
 const LONG: &str = "spell.antimagic-fixture.test-long-attempt";
 const POWDER: &str = "item.antimagic-fixture.test-powder";
+const TOOL_CLASS: &str = "class.antimagic-fixture.test-craft";
+const TOOL: &str = "equipment.antimagic-fixture.test-tool";
 
 async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: Uuid) -> Uuid {
     let grants: Vec<_> = [
@@ -63,6 +65,19 @@ async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: 
             }),
         ),
         entry(POWDER, "item", json!({"weightLb":1})),
+        entry(
+            TOOL,
+            "equipment",
+            json!({"category":"tool","weightLb":1,
+            "semanticTags":["grimoria:focus/artisan-tool"]}),
+        ),
+        entry(
+            TOOL_CLASS,
+            "class",
+            json!({"levels":[{"level":1}],"spellcasting":{"ability":"wis",
+            "castPolicy":{"version":1,"edition":"2014","ritual":"none",
+                "focusTags":["grimoria:focus/artisan-tool"],"requiredFocus":{"proficientTool":true}}}}),
+        ),
         entry(
             STILL,
             "rule",
@@ -665,6 +680,27 @@ async fn created_material_trial(db: PgPool, long: bool) {
     .await
     .unwrap();
 
+    let tool = Uuid::new_v4();
+    if !long {
+        sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+            VALUES ($1,$2,$3,$4,'character-test',$5,$6,1)")
+            .bind(Uuid::new_v4()).bind(table.campaign).bind(table.player.id).bind(character)
+            .bind(release).bind(TOOL_CLASS).execute(&db).await.unwrap();
+        sqlx::query("UPDATE grimoria.character_sheets SET build=$2,evaluation=evaluation||$3,state=state||$4 WHERE character_id=$1")
+            .bind(character).bind(json!({"classes":[reference(TOOL_CLASS)]}))
+            .bind(json!({"spellSelectionTracks":{
+                format!("{TOOL_CLASS}@demo.antimagic-fixture@1.0.0@1/spells-prepared"):[reference(SHORT)]}}))
+            .bind(json!({"resources":[
+                {"id":slot,"kind":"spellSlot","slotLevel":2,"maximum":2,"current":2},
+                {"id":uses,"kind":"class","key":RESOURCE,"reference":reference(RESOURCE),"maximum":2,"current":2}
+            ]})).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition,runtime)
+            VALUES ($1,$2,$3,1,$4,$5)")
+            .bind(tool).bind(table.campaign).bind(character)
+            .bind(json!({"name":"Attrezzo di prova","reference":reference(TOOL),"mechanics":{
+                "kind":"equipment","releaseId":release,"data":{"category":"tool","semanticTags":["grimoria:focus/artisan-tool"]}}}))
+            .bind(json!({"equipped":true})).execute(&db).await.unwrap();
+    }
     let created = cast(&table, character, slot, "slot", 2).await;
     let manifest = campaign_edit(&table, &table.dm, None, json!({
         "kind":"materialize","castId":created["intentId"],"castRevision":created["intentRevision"],
@@ -685,17 +721,26 @@ async fn created_material_trial(db: PgPool, long: bool) {
         )
         .await;
     assert_eq!(status, 200, "{options}");
+    let spent_pool = if long { uses } else { slot };
     let option = options["options"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["mode"] == "resource")
+        .find(|row| row["resourceId"] == json!(spent_pool))
         .unwrap();
     assert_eq!(option["edition"], if long { "2024" } else { "2014" });
+    if !long {
+        assert_eq!(option["source"], reference(TOOL_CLASS));
+        assert_eq!(option["requiredFocus"]["proficientTool"], true);
+    }
     let typed = |revision| json!({"objectId":object_id,"objectRevision":revision,"partIndex":0,"attested":true});
     let mut selection = json!({"spell":option["spell"],"source":option["source"],"mode":"resource","level":option["level"],
-        "resourceId":uses,"grantChoiceId":option["grantChoiceId"],"attestations":{"hands":true},
+        "resourceId":spent_pool,"grantChoiceId":option["grantChoiceId"],"attestations":{"hands":true},
         "materialParts":[{"index":1,"itemId":powder}]});
+    if !long {
+        selection["focusId"] = json!(tool);
+        selection["attestations"]["toolProficiency"] = json!(true);
+    }
     let req_preview = async |actor: &Actor, selection: &Value| {
         table
             .request(
@@ -719,6 +764,14 @@ async fn created_material_trial(db: PgPool, long: bool) {
     let (status, valid) = req_preview(&table.dm, &selection).await;
     assert_eq!(status, 200, "{valid}");
     assert_eq!(valid["createdMaterial"]["objectId"], object_id);
+    if !long {
+        assert_eq!(valid["ready"], true, "{valid}");
+        let mut missing_tool = selection.clone();
+        missing_tool.as_object_mut().unwrap().remove("focusId");
+        let (status, incomplete) = req_preview(&table.dm, &missing_tool).await;
+        assert_eq!(status, 200, "{incomplete}");
+        assert_eq!(incomplete["ready"], false);
+    }
     let mut missing_other_part = selection.clone();
     missing_other_part["materialParts"] = json!([]);
     let (_, incomplete) = req_preview(&table.dm, &missing_other_part).await;
@@ -758,7 +811,7 @@ async fn created_material_trial(db: PgPool, long: bool) {
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["id"] == json!(uses))
+            .find(|row| row["id"] == json!(spent_pool))
             .unwrap()["current"]
             .as_i64()
             .unwrap();

@@ -127,7 +127,10 @@ pub(super) async fn finish(
     }
     let mut choice = created_material.map_or_else(
         || selection.clone(),
-        |material| selection.with_created_material(material),
+        |material| {
+            selection
+                .with_created_material(material, snapshot["option"]["requiredFocus"].is_object())
+        },
     );
     choice.attestations.casting_time = true;
     choice.attestations.ritual_time = true;
