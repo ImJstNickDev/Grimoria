@@ -406,6 +406,12 @@ async fn update(
             if encounter.is_some() {
                 return Err(Problem::bad("Lo spostamento appartiene alla campagna."));
             }
+            let position = text(position, 240)?;
+            if object.state() == "absent" && object.position != position {
+                return Err(Problem::conflict(
+                    "L’oggetto assente non può essere spostato.",
+                ));
+            }
             if let Some(destination) = encounter_id {
                 let available: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT FROM grimoria.combat_encounters
@@ -430,7 +436,7 @@ async fn update(
                     contacts.insert(id, effect);
                 }
             }
-            object.position = text(position, 240)?;
+            object.position = position;
             object.contacts = contacts;
             row.encounter_id = encounter_id;
         }

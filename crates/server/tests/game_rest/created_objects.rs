@@ -295,6 +295,17 @@ async fn a_campaign_object_survives_encounter_changes_and_requires_a_current_dm_
     .await;
     assert_eq!(moved["state"], "absent");
     let elapsed = moved["elapsedMinutes"].clone();
+    campaign_edit(
+        &table,
+        &table.dm,
+        Some(3),
+        json!({
+            "kind":"move","objectId":id,"encounterId":null,"position":"Altrove",
+            "contactSourceIds":[]
+        }),
+        409,
+    )
+    .await;
 
     let opened = fight_command(
         &table,
