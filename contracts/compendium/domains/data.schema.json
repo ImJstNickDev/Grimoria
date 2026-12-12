@@ -4670,6 +4670,7 @@
               "enum": [
                 "negates",
                 "half",
+                "unchanged",
                 "custom"
               ]
             }

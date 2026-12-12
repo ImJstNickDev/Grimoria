@@ -268,7 +268,8 @@ impl CastResultLink {
         {
             return Err(stale());
         }
-        if let Some(outcome) = self.save_outcome {
+        let original = matches!(decision.damage.as_ref(), Some((DamageBasis::Original, _)));
+        if self.save_outcome.is_some() || (original && saving_throw::independent_damage(&cast)) {
             if self.cast_revision != Some(cast.revision) {
                 return Err(stale());
             }
@@ -279,7 +280,7 @@ impl CastResultLink {
             let rule = saving_throw::Damage::for_result(&cast, entry)?.ok_or_else(|| {
                 Problem::bad("Il tiro salvezza richiede la risoluzione al tavolo.")
             })?;
-            rule.require_amount(outcome, *basis, parts)?;
+            rule.require_amount(self.save_outcome, *basis, parts)?;
         } else if let Some((basis, parts)) = &decision.damage {
             if let Some(components) = entry.get("damageComponents") {
                 if self.cast_revision != Some(cast.revision) {

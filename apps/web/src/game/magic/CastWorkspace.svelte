@@ -154,9 +154,12 @@
   const eligibleDamage = $derived(elements.filter(type => chosen?.metaProfile?.damageTypes.includes(type)));
   const damageOrigin = $derived(fromDamage || eligibleDamage[0]);
   const damageProfile = $derived(record?.preview.option.damageProfile ?? []);
-  const sharedDamageReported = $derived(Boolean(damageProfile.length && record?.result?.entries?.some(entry => entry.kind === 'damage')));
-  const defaultResultKind = $derived(record?.preview.option.formula?.kind
-    ?? (damageProfile.length ? sharedDamageReported ? 'saveTotal' : 'damage' : 'quantity'));
+  const reportedDamage = $derived(record?.result?.entries?.some(entry => entry.kind === 'damage') ?? false);
+  const sharedDamageReported = $derived(damageProfile.length > 0 && reportedDamage);
+  const independentSavePending = $derived(record?.preview.option.savingThrow?.success === 'unchanged'
+    && !record?.result?.entries?.some(entry => entry.kind === 'saveTotal'));
+  const defaultResultKind = $derived(independentSavePending && reportedDamage ? 'saveTotal'
+    : record?.preview.option.formula?.kind ?? (damageProfile.length ? sharedDamageReported ? 'saveTotal' : 'damage' : 'quantity'));
   const activeResultKind = $derived(resultKind || defaultResultKind);
   const saveTargetIndex = $derived(activeResultKind !== 'saveTotal' ? undefined
     : resultTarget === '' ? record?.preview.targets.length === 1 ? 0 : undefined : Number(resultTarget));
@@ -606,10 +609,11 @@
       const targetIndex = linked ? saveTargetIndex
         : reportingComponents || resultTarget === '' ? undefined : Number(resultTarget);
       const kind = activeResultKind;
+      const firstIndependentDamage = kind === 'damage' && independentSavePending && !reportedDamage;
       const dice = !reportingComponents && mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
       const missed = dice && kind === 'attackTotal' ? attackMissed : undefined;
       const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
-        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed, damageComponents: components,
+        targetIndex, resultKind: kind, finalResult: !moreResults && !firstIndependentDamage, dice, missed, damageComponents: components,
         saveReceipt: linked ? {rollId: linked.rollId, revision: linked.revision} : undefined} as const;
       const receipt = await send(operation, context.revision);
       const entry = {kind, total, targetIndex, dice, missed, linkedPhysicalSave: Boolean(linked)};
@@ -617,7 +621,7 @@
       record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
         result: recorded};
       result = undefined;
-      if (components) { damageComponents = undefined; resultKind = ''; }
+      if (components || firstIndependentDamage) { damageComponents = undefined; resultKind = ''; }
       includeDice = false; rollDice = []; attackMissed = false;
       onCommitted();
     } catch (cause) {
@@ -675,7 +679,7 @@
 
   function validResult(total: number | undefined, current: CastPreview): total is number {
     const formula = current.option.formula;
-    const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null);
+    const [minimum, maximum] = rollBounds(activeResultKind === formula?.kind ? formula : null);
     return total != null && Number.isInteger(total) && total >= minimum && total <= maximum;
   }
 
@@ -747,7 +751,7 @@
       </div>
     {:else if record.status === 'confirmed'}
       {@const formula = record.preview.option.formula}
-      {@const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null)}
+      {@const [minimum, maximum] = rollBounds(activeResultKind === formula?.kind ? formula : null)}
       <form class="cast-result" onsubmit={event => {event.preventDefault(); void report();}}>
         {#if reportingComponents}
           {#key record.id}<CastDamageFields profile={damageProfile} {busy} bind:results={damageComponents} />{/key}

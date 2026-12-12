@@ -39,9 +39,11 @@ export type MagicRoll = {kind: 'damage' | 'healing'; count: number; sides: numbe
 export type DamageRoll = Omit<MagicRoll, 'kind'> & {types: Exclude<DamageType, 'generic'>[]};
 export type CastDamageComponent = {type: Exclude<DamageType, 'generic'>; total: number; dice?: PhysicalDie[]};
 export type MagicTime = {amount?: number; unit?: string; kind?: string; trigger?: string};
-export type SavingThrow = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; success: 'negates' | 'half' | 'custom'};
+export type SavingThrow = {
+  ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; success: 'negates' | 'half' | 'unchanged' | 'custom';
+};
 export type SaveDamage = Omit<SavingThrow, 'success'> & {
-  success: 'negates' | 'half'; edition: '2014' | '2024'; type: Exclude<DamageType, 'generic'>;
+  success: Exclude<SavingThrow['success'], 'custom'>; edition: '2014' | '2024'; type: Exclude<DamageType, 'generic'>;
   failed: number; succeeded: number;
 };
 

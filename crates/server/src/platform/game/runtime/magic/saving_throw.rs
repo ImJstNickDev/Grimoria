@@ -18,6 +18,7 @@ pub(super) struct SavingThrow {
 enum Success {
     Negates,
     Half,
+    Unchanged,
     Custom,
 }
 
@@ -39,6 +40,12 @@ impl Outcome {
 
 pub(super) fn declaration(data: &Value) -> Option<SavingThrow> {
     serde_json::from_value(data.get("save")?.clone()).ok()
+}
+
+pub(super) fn independent_damage(cast: &Cast) -> bool {
+    cast.spell_definition()
+        .and_then(|(data, _)| declaration(data))
+        .is_some_and(|save| matches!(save.success, Success::Unchanged))
 }
 
 #[derive(Serialize)]
@@ -63,6 +70,7 @@ impl Damage {
         let succeeded = match (edition, save.success) {
             (_, Success::Negates) => 0,
             (Edition::Classic | Edition::Revised, Success::Half) => rolled / 2,
+            (_, Success::Unchanged) => rolled,
             (_, Success::Custom) => return None,
         };
         Some(Self {
@@ -114,18 +122,23 @@ impl Damage {
 
     pub(super) fn require_amount(
         &self,
-        outcome: Outcome,
+        outcome: Option<Outcome>,
         basis: DamageBasis,
         parts: &[DamagePart],
     ) -> Result<()> {
-        let amount = match outcome {
-            Outcome::Failed => self.failed,
-            Outcome::Succeeded => self.succeeded,
+        let amount = match (self.save.success, outcome) {
+            (Success::Unchanged, None) => self.failed,
+            (Success::Unchanged, Some(_)) => {
+                return Err(Problem::bad(
+                    "Questo danno è indipendente dal tiro salvezza.",
+                ));
+            }
+            (_, Some(Outcome::Failed)) => self.failed,
+            (_, Some(Outcome::Succeeded)) => self.succeeded,
+            (_, None) => return Err(Problem::bad("Conferma l’esito del tiro salvezza.")),
         };
         if basis != DamageBasis::Original {
-            return Err(Problem::bad(
-                "Usa l’esito del tiro salvezza con i danni prima delle difese.",
-            ));
+            return Err(Problem::bad("Usa i danni prima delle difese."));
         }
         if parts
             != [DamagePart {
@@ -134,7 +147,7 @@ impl Damage {
             }]
         {
             return Err(Problem::bad(
-                "Tipo o quantità non corrispondono all’esito del tiro salvezza.",
+                "Tipo o quantità non corrispondono al danno previsto.",
             ));
         }
         Ok(())
@@ -183,17 +196,45 @@ mod tests {
                 amount: 5,
             };
             assert!(
-                rule.require_amount(Outcome::Succeeded, DamageBasis::Original, &[part])
+                rule.require_amount(Some(Outcome::Succeeded), DamageBasis::Original, &[part])
                     .is_ok()
             );
             assert!(
-                rule.require_amount(Outcome::Succeeded, DamageBasis::Final, &[part])
+                rule.require_amount(Some(Outcome::Succeeded), DamageBasis::Final, &[part])
                     .is_err()
             );
             assert!(
-                rule.require_amount(Outcome::Failed, DamageBasis::Original, &[part])
+                rule.require_amount(Some(Outcome::Failed), DamageBasis::Original, &[part])
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn independent_damage_preserves_the_full_roll_without_selecting_a_save_outcome() {
+        for edition in [Edition::Classic, Edition::Revised] {
+            let rule = Damage::new(
+                declaration(&json!({"save":{"ability":"int","success":"unchanged"}})).unwrap(),
+                edition,
+                DamageType::Psychic,
+                11,
+            )
+            .unwrap();
+            let part = DamagePart {
+                damage_type: Some(DamageType::Psychic),
+                amount: 11,
+            };
+            assert_eq!(rule.failed, rule.succeeded);
+            assert!(
+                rule.require_amount(None, DamageBasis::Original, &[part])
+                    .is_ok()
+            );
+            for outcome in [Outcome::Failed, Outcome::Succeeded] {
+                assert!(
+                    rule.require_amount(Some(outcome), DamageBasis::Original, &[part])
+                        .is_err()
+                );
+            }
         }
     }
 

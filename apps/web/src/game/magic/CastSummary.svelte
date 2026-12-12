@@ -110,7 +110,8 @@
       <div><dt>Tiro salvezza</dt><dd>{[
         spell.savingThrow ? spellAbility(spell.savingThrow.ability) : '',
         spell.savingThrow?.success === 'half' ? 'Danni dimezzati se riesce' :
-          spell.savingThrow?.success === 'negates' ? 'Annulla l’esito dichiarato se riesce' : '',
+          spell.savingThrow?.success === 'negates' ? 'Annulla l’esito dichiarato se riesce' :
+          spell.savingThrow?.success === 'unchanged' ? 'Il tiro riguarda gli altri effetti' : '',
         alteration?.save === 'disadvantage' ? 'Svantaggio' :
           alteration?.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
           alteration?.save === 'automaticSuccess' ? 'Successo automatico' : '',
