@@ -488,6 +488,7 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
             .method(method)
             .uri(path)
             .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
             .body(Body::empty())
             .unwrap();
         app.clone().oneshot(command)
