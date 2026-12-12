@@ -546,6 +546,11 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
                 VALUES($1,$2,$3,1,$4,$5)")
         .bind(item).bind(table.campaign).bind(target).bind(definition)
         .bind(json!({"charges":{"current":2,"maximum":3}})).execute(&db).await.unwrap();
+    let inventory = format!("/characters/{target}/inventory");
+    let inv = get(&table, &table.dm, &inventory).await;
+    assert_eq!(inv["items"][0]["gear"]["magicallySuppressed"], false);
+    assert_eq!(inv["items"][0]["gear"]["charges"]["current"], 2);
+
     effect_command(
         &table,
         &path,
@@ -553,7 +558,6 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
         "target":{"kind":"item","itemId":item},"enabled":true}),
     )
     .await;
-    let inventory = format!("/characters/{target}/inventory");
     let inv = get(&table, &table.dm, &inventory).await;
     assert_eq!(inv["items"][0]["gear"]["magicallySuppressed"], true);
     assert_eq!(inv["items"][0]["gear"]["charges"]["current"], 2);
