@@ -142,7 +142,7 @@ pub(super) async fn attack(
     if !roll.hit {
         return Ok(status("miss"));
     }
-    if rules::immune_to_condition(member, "restrained")? {
+    if rules::immune_to_condition(tx, member, "restrained").await? {
         return Ok(status("immune"));
     }
     let effect_id = rules::apply_web_restraint(tx, context, member).await?;

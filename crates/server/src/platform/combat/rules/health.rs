@@ -55,10 +55,6 @@ mod tests {
             "immunities":[{"target":"condition.phb-2024.condition-poisoned"}, {"target":"damage-type.phb-2024.damagetype-acid"}],
             "vulnerabilities":[{"target":"damage-type.phb-2024.damagetype-cold"}]
         }}});
-        assert_eq!(
-            condition_immunity(&creature, "poisoned", Default::default()).unwrap(),
-            ConditionImmunity::Applies
-        );
         assert_eq!(rules(&creature).unwrap().defenses.len(), 3);
         let operation = decode(json!({"kind":"damage","basis":"original","parts":[
             {"type":"fire","amount":4},{"type":"poison","amount":1},{"type":"acid","amount":19},{"type":"cold","amount":2}
@@ -68,83 +64,29 @@ mod tests {
     }
 
     #[test]
-    fn mind_blank_condition_protection_requires_current_effect_evidence() {
-        let mut creature = json!({"statBlock":{"defenses":{"immunities":[
-            {"target":"condition.phb-2024.condition-charmed","qualifier":"withMindBlank"}
-        ]}}});
-        let status =
-            |creature: &Value| condition_immunity(creature, "charmed", Default::default()).unwrap();
-        assert_eq!(status(&creature), ConditionImmunity::Unresolved);
-        assert_eq!(
-            condition_immunity(
-                &creature,
-                "charmed",
-                ConditionEvidence {
-                    mind_blank_active: Some(false),
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
-            ConditionImmunity::DoesNotApply
-        );
-        creature["ruleEffects"] = json!([{
-            "id":"a0000000-0000-4000-8000-000000000001",
-            "reference":{"packId":"official.phb-2024","packVersion":"1.0.0",
-                         "entryId":"spell.phb-2024.n-8-mind-blank","revision":1},
+    fn observed_defense_effect_requires_the_operational_release_and_revision() {
+        let entry = "spell.stained-glass.saffron-veil";
+        let release = uuid::Uuid::from_u128(2);
+        let mut rows = json!([{
+            "id":uuid::Uuid::from_u128(1),
+            "reference":{"packId":"demo.stained-glass","packVersion":"1.0.0",
+                         "entryId":entry,"revision":1},
             "operational":true
         }]);
-        assert_eq!(status(&creature), ConditionImmunity::Unresolved);
-        creature["ruleEffects"][0]["sourceReleaseId"] =
-            json!("a0000000-0000-4000-8000-000000000002");
-        assert_eq!(status(&creature), ConditionImmunity::Applies);
-        assert!(
-            condition_immunity(
-                &creature,
-                "charmed",
-                ConditionEvidence {
-                    mind_blank_active: Some(false),
-                    ..Default::default()
-                },
-            )
-            .is_err()
-        );
-        creature["ruleEffects"][0]["suppressedBy"] =
-            json!(["a0000000-0000-4000-8000-000000000003"]);
-        assert_eq!(status(&creature), ConditionImmunity::DoesNotApply);
-        assert_eq!(
-            condition_immunity(&creature, "frightened", Default::default()).unwrap(),
-            ConditionImmunity::DoesNotApply
-        );
-    }
-
-    #[test]
-    fn vampire_master_exception_keeps_unknown_and_distinguishes_the_actual_source() {
-        let mut creature = json!({"statBlock":{"defenses":{"immunities":[
-            {"target":"condition.phb-2024.condition-charmed","qualifier":"exceptVampireMaster"}
-        ]}}});
-        let status = |creature: &Value, source| {
-            condition_immunity(
-                creature,
-                "charmed",
-                ConditionEvidence {
-                    from_vampire_master: source,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
+        let state = |rows: &Value, id, revision| {
+            effects::combat::Effects::read(Some(rows))
+                .unwrap()
+                .operational_entry_active(id, entry, revision)
         };
-        assert_eq!(status(&creature, None), ConditionImmunity::Unresolved);
-        assert_eq!(
-            status(&creature, Some(true)),
-            ConditionImmunity::DoesNotApply
-        );
-        assert_eq!(status(&creature, Some(false)), ConditionImmunity::Applies);
-        creature["statBlock"]["defenses"]["immunities"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"target":"condition.phb-2014.condition-charmed"}));
-        assert_eq!(status(&creature, None), ConditionImmunity::Applies);
-        assert_eq!(status(&creature, Some(true)), ConditionImmunity::Applies);
+        assert_eq!(state(&rows, release, 1), None);
+        rows[0]["sourceReleaseId"] = json!(release);
+        assert_eq!(state(&rows, uuid::Uuid::from_u128(9), 1), None);
+        assert_eq!(state(&rows, release, 2), None);
+        assert_eq!(state(&rows, release, 1), Some(true));
+        rows[0]["suppressedBy"] = json!([uuid::Uuid::from_u128(3)]);
+        assert_eq!(state(&rows, release, 1), Some(false));
+        rows[0]["operational"] = json!(false);
+        assert_eq!(state(&rows, release, 1), None);
     }
 
     #[test]
@@ -276,6 +218,7 @@ use std::collections::BTreeMap;
 use grimoria_compendium::hit_points::{Applicability, DamageType, Defense, DefenseKind, HitPoints};
 use serde_json::{Value, json};
 
+use super::Tx;
 use crate::platform::{
     Problem, Result,
     game::{
@@ -427,16 +370,37 @@ pub(super) enum ConditionImmunity {
     Unresolved,
 }
 
-#[derive(Default)]
-pub(super) struct ConditionEvidence {
-    pub mind_blank_active: Option<bool>,
-    pub from_vampire_master: Option<bool>,
+#[derive(Clone, Copy, Default)]
+pub(super) enum ConditionEvidence<'a> {
+    #[default]
+    Unspecified,
+    EffectState(&'a str, bool),
+    RoleSource(&'a str, bool),
 }
 
-pub(super) fn condition_immunity(
+impl ConditionEvidence<'_> {
+    pub(super) fn is_supplied(self) -> bool {
+        !matches!(self, Self::Unspecified)
+    }
+
+    fn applies_to(self, predicate: &Value) -> bool {
+        match self {
+            Self::EffectState(target, _) => {
+                predicate["kind"] == "whileEffectActive" && predicate["effect"]["target"] == target
+            }
+            Self::RoleSource(role, _) => {
+                predicate["kind"] == "exceptRoleSource" && predicate["role"] == role
+            }
+            Self::Unspecified => false,
+        }
+    }
+}
+
+pub(super) async fn condition_immunity(
+    tx: &mut Tx<'_>,
     participant: &Value,
     condition: &str,
-    evidence: ConditionEvidence,
+    evidence: ConditionEvidence<'_>,
 ) -> Result<ConditionImmunity> {
     let block = participant["statBlock"]
         .get("statBlock")
@@ -445,7 +409,8 @@ pub(super) fn condition_immunity(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| {
+        .enumerate()
+        .filter(|(_, entry)| {
             entry["target"].as_str().is_some_and(|target| {
                 target.starts_with("condition.")
                     && target
@@ -455,29 +420,55 @@ pub(super) fn condition_immunity(
                         == Some(condition)
             })
         });
+    if evidence.is_supplied()
+        && !matching
+            .clone()
+            .any(|(_, entry)| evidence.applies_to(&entry["predicate"]))
+    {
+        return Err(Problem::bad(
+            "L’attestazione non riguarda una difesa della condizione selezionata.",
+        ));
+    }
     if matching
         .clone()
-        .any(|entry| entry.as_object().is_some_and(|fields| fields.len() == 1))
+        .any(|(_, entry)| entry.as_object().is_some_and(|fields| fields.len() == 1))
     {
         return Ok(ConditionImmunity::Applies);
     }
     let mut unresolved = false;
-    for entry in matching {
-        let applies = match entry["qualifier"].as_str() {
-            Some("withMindBlank") => {
-                let effects = effects::combat::Effects::read(participant.get("ruleEffects"))?;
-                let observed = effects.mind_blank_active();
-                if observed
-                    .zip(evidence.mind_blank_active)
-                    .is_some_and(|(left, right)| left != right)
-                {
-                    return Err(Problem::bad(
-                        "L’attestazione contraddice lo stato osservato di Vuoto Mentale.",
-                    ));
+    for (index, entry) in matching {
+        let predicate = &entry["predicate"];
+        let applies = match predicate["kind"].as_str() {
+            Some("whileEffectActive") => {
+                let binding = defense_effect_binding(tx, participant, index, entry).await?;
+                if let Some((release, entry_id, revision)) = binding {
+                    let effects = effects::combat::Effects::read(participant.get("ruleEffects"))?;
+                    let observed = effects.operational_entry_active(release, &entry_id, revision);
+                    let attested = match evidence {
+                        ConditionEvidence::EffectState(target, active) if target == entry_id => {
+                            Some(active)
+                        }
+                        _ => None,
+                    };
+                    if observed
+                        .zip(attested)
+                        .is_some_and(|(left, right)| left != right)
+                    {
+                        return Err(Problem::bad(
+                            "L’attestazione contraddice lo stato osservato dell’effetto.",
+                        ));
+                    }
+                    observed.or(attested)
+                } else {
+                    None
                 }
-                observed.or(evidence.mind_blank_active)
             }
-            Some("exceptVampireMaster") => evidence.from_vampire_master.map(|matches| !matches),
+            Some("exceptRoleSource") => match evidence {
+                ConditionEvidence::RoleSource(role, same_actor) if predicate["role"] == role => {
+                    Some(!same_actor)
+                }
+                _ => None,
+            },
             _ => None,
         };
         match applies {
@@ -491,6 +482,31 @@ pub(super) fn condition_immunity(
     } else {
         ConditionImmunity::DoesNotApply
     })
+}
+
+async fn defense_effect_binding(
+    tx: &mut Tx<'_>,
+    participant: &Value,
+    index: usize,
+    entry: &Value,
+) -> Result<Option<(uuid::Uuid, String, i32)>> {
+    let Ok(source) =
+        serde_json::from_value::<super::super::model::Reference>(participant["reference"].clone())
+    else {
+        return Ok(None);
+    };
+    let index = index.to_string();
+    let edge = format!("/statBlock/defenses/immunities/{index}/predicate/effect/target");
+    Ok(sqlx::query_as(
+        "SELECT effect.release_id,effect.entry_id,effect.revision
+         FROM grimoria.catalog_relations link
+         JOIN grimoria.catalog_entries source ON (source.release_id,source.entry_id)=(link.release_id,link.entry_id)
+         JOIN grimoria.catalog_entries effect ON (effect.release_id,effect.entry_id)=(link.target_release_id,link.target_entry_id)
+         WHERE (source.release_id,source.entry_id,source.revision,link.kind)=($1,$2,$3,$4)
+           AND source.entry #> ARRAY['data','statBlock','defenses','immunities',$5] = $6
+           AND link.target_entry_id=$7 AND effect.kind IN ('spell','effect')",
+    ).bind(source.release_id).bind(source.entry_id).bind(source.revision).bind(edge)
+        .bind(index).bind(entry).bind(entry["predicate"]["effect"]["target"].as_str()).fetch_optional(&mut **tx).await?)
 }
 
 fn phase_transition(

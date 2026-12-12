@@ -281,7 +281,7 @@ pub(super) async fn resolve(
                 .iter_mut()
                 .find(|member| model::uid(member, "id") == Some(target))
                 .ok_or_else(Problem::missing)?;
-            if rules::immune_to_condition(recipient, effect.condition.code())? {
+            if rules::immune_to_condition(tx, recipient, effect.condition.code()).await? {
                 continue;
             }
             let change = rules::edit_effect(tx, context, recipient, Edit::ApplyTimed(

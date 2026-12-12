@@ -131,20 +131,23 @@ bloccata dal profilo, ammessa da un'eccezione verificata oppure lasciata in
 attesa che Il Dungeon Master decida. I comandi automatici restituiscono
 `manual_condition_required` quando il criterio rimane indeterminato.
 
-Per una difesa che dipende da Vuoto Mentale, il server usa l'effetto 2024
-operativo vincolato alla release e il suo stato di soppressione. In assenza
-di riscontri, Il Dungeon Master può attestare se l'effetto è attivo. Per
-l'eccezione del famiglio vampirico, Il Dungeon Master indica il padrone e
-la fonte della condizione mediante gli ID dei partecipanti all'incontro.
-La condizione è ammessa dall'eccezione quando i due ID coincidono.
+Il pack può usare `whileEffectActive` per indicare un riferimento a un
+incantesimo o a un effetto del Compendium. L'importazione risolve il
+riferimento nel pacchetto o nelle dipendenze dichiarate. In combattimento
+contano l'istanza operativa della release e revisione esatte e il suo stato
+di soppressione. Se lo stato manca, Il Dungeon Master può attestarlo nel
+pannello Condizioni ed effetti. Il predicato `exceptRoleSource` indica il
+ruolo dell'origine che fa eccezione. Il Dungeon Master associa il ruolo a
+un partecipante e indica la fonte della condizione. L'eccezione si applica
+quando le due identità coincidono.
 
-Il comando `condition` accetta `defenseAttestation` con i campi
-`kind: "mindBlank"` e `active`, oppure con `kind: "vampireMaster"`,
-`masterId` ed `effectSourceId`. L'attestazione richiede `reason` e
-che Il Dungeon Master autorizzi il comando. La deroga
-`overrideImmunity` conserva la propria motivazione. I due comandi di
-decisione sono alternativi. La validazione al tavolo richiede una nuova
-revisione delle definizioni e prove sulla build che usa quelle revisioni.
+Il comando `condition` accetta `defenseAttestation` con `kind: "effectState"`,
+`effectTarget` e `active`, oppure con `kind: "roleSource"`, `role`,
+`roleParticipantId` ed `effectSourceId`. L'attestazione richiede la
+motivazione `reason` e rimane nel registro privato del Dungeon Master.
+La deroga `overrideImmunity` richiede una propria motivazione ed è
+alternativa all'attestazione. La qualifica richiede prove sulle revisioni
+delle definizioni pubblicate per il candidato.
 
 Finché un effetto impedisce il recupero dei PF, una cura registrata lascia invariato il totale. I PF temporanei si concedono e assorbono danno normalmente. Il Dungeon Master può correggere esplicitamente il totale nella scheda. Consumare una pozione impegna l’esemplare anche a cura impedita. Un riposo lungo continua a consolidare gli altri recuperi. Un 20 naturale contro morte registra il recupero impedito e conserva i contatori precedenti, che Il Dungeon Master può correggere secondo l’esito al tavolo.
 

@@ -136,35 +136,43 @@ struct ConditionInput {
     deny_unknown_fields
 )]
 enum ConditionDefenseAttestation {
-    MindBlank {
+    EffectState {
+        effect_target: String,
         active: bool,
     },
-    VampireMaster {
-        master_id: Uuid,
+    RoleSource {
+        role: String,
+        role_participant_id: Uuid,
         effect_source_id: Uuid,
     },
 }
 
 impl ConditionDefenseAttestation {
-    fn evidence(&self, participants: &[Value], target: Uuid) -> Result<health::ConditionEvidence> {
-        let mut evidence = health::ConditionEvidence::default();
-        match *self {
-            Self::MindBlank { active } => evidence.mind_blank_active = Some(active),
-            Self::VampireMaster {
-                master_id,
+    fn evidence(
+        &self,
+        participants: &[Value],
+        target: Uuid,
+    ) -> Result<health::ConditionEvidence<'_>> {
+        Ok(match self {
+            Self::EffectState {
+                effect_target,
+                active,
+            } => health::ConditionEvidence::EffectState(effect_target, *active),
+            Self::RoleSource {
+                role,
+                role_participant_id,
                 effect_source_id,
             } => {
-                if master_id == target {
+                if *role_participant_id == target {
                     return Err(Problem::bad(
-                        "Il padrone deve essere distinto dal famiglio.",
+                        "Il partecipante che ricopre il ruolo deve essere distinto dal bersaglio.",
                     ));
                 }
-                participant_index(participants, master_id)?;
-                participant_index(participants, effect_source_id)?;
-                evidence.from_vampire_master = Some(master_id == effect_source_id);
+                participant_index(participants, *role_participant_id)?;
+                participant_index(participants, *effect_source_id)?;
+                health::ConditionEvidence::RoleSource(role, role_participant_id == effect_source_id)
             }
-        }
-        Ok(evidence)
+        })
     }
 }
 
@@ -173,26 +181,26 @@ mod condition_attestation_tests {
     use super::*;
 
     #[test]
-    fn master_and_effect_origin_use_distinct_live_participant_identifiers() {
-        let [familiar, master, stranger, missing] = [1_u128, 2, 3, 4].map(Uuid::from_u128);
-        let encounter = [familiar, master, stranger].map(|id| json!({"id":id}));
-        let evidence = |master_id, effect_source_id| {
-            ConditionDefenseAttestation::VampireMaster {
-                master_id,
+    fn role_and_effect_origin_use_live_participant_identifiers() {
+        let [target, custodian, stranger, missing] = [1_u128, 2, 3, 4].map(Uuid::from_u128);
+        let encounter = [target, custodian, stranger].map(|id| json!({"id":id}));
+        let evidence = |role_participant_id, effect_source_id| {
+            let attestation = ConditionDefenseAttestation::RoleSource {
+                role: "crystal-custodian".to_owned(),
+                role_participant_id,
                 effect_source_id,
-            }
-            .evidence(&encounter, familiar)
+            };
+            attestation.evidence(&encounter, target).map(|evidence| {
+                matches!(
+                    evidence,
+                    health::ConditionEvidence::RoleSource("crystal-custodian", true)
+                )
+            })
         };
-        assert_eq!(
-            evidence(master, master).unwrap().from_vampire_master,
-            Some(true)
-        );
-        assert_eq!(
-            evidence(master, stranger).unwrap().from_vampire_master,
-            Some(false)
-        );
-        assert!(evidence(familiar, master).is_err());
-        assert!(evidence(master, missing).is_err());
+        assert!(evidence(custodian, custodian).unwrap());
+        assert!(!evidence(custodian, stranger).unwrap());
+        assert!(evidence(target, custodian).is_err());
+        assert!(evidence(custodian, missing).is_err());
     }
 }
 
@@ -737,8 +745,12 @@ fn condition_needs_attestation() -> Problem {
     )
 }
 
-pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> Result<bool> {
-    match health::condition_immunity(participant, condition, Default::default())? {
+pub(super) async fn immune_to_condition(
+    tx: &mut Tx<'_>,
+    participant: &Value,
+    condition: &str,
+) -> Result<bool> {
+    match health::condition_immunity(tx, participant, condition, Default::default()).await? {
         health::ConditionImmunity::Applies => Ok(true),
         health::ConditionImmunity::DoesNotApply => Ok(false),
         health::ConditionImmunity::Unresolved => Err(condition_needs_attestation()),
@@ -772,7 +784,7 @@ pub(super) async fn apply_item_replacement_condition(
     member: &mut Value,
     condition: grimoria_compendium::rules::timed_items::FailedCondition,
 ) -> Result<Option<Uuid>> {
-    if immune_to_condition(member, condition.key())? {
+    if immune_to_condition(tx, member, condition.key()).await? {
         return Ok(None);
     }
     let detail = edit_effect(
@@ -959,9 +971,14 @@ async fn check_creature_effect_source(
     participant: &Value,
     edit: &Edit,
     override_immunity: bool,
-    evidence: health::ConditionEvidence,
+    evidence: health::ConditionEvidence<'_>,
 ) -> Result<()> {
     if uid(participant, "characterId").is_some() {
+        if evidence.is_supplied() {
+            return Err(Problem::bad(
+                "L’attestazione richiede la difesa di una creatura.",
+            ));
+        }
         return Ok(());
     }
     let (Edit::Apply(effect) | Edit::ApplyTimed(effect, _) | Edit::Correct(_, effect)) = edit
@@ -994,7 +1011,7 @@ async fn check_creature_effect_source(
         .and_then(|id| id.split('.').next_back()?.strip_prefix("condition-"));
     let condition = effect["condition"].as_str().or(qualified_condition);
     if !override_immunity && let Some(condition) = condition {
-        match health::condition_immunity(participant, condition, evidence)? {
+        match health::condition_immunity(tx, participant, condition, evidence).await? {
             health::ConditionImmunity::Applies => {
                 return Err(Problem::conflict(
                     "La creatura è immune a questa condizione. Registra una deroga motivata se il tavolo decide di applicarla.",
@@ -1003,6 +1020,10 @@ async fn check_creature_effect_source(
             health::ConditionImmunity::Unresolved => return Err(condition_needs_attestation()),
             health::ConditionImmunity::DoesNotApply => {}
         }
+    } else if evidence.is_supplied() {
+        return Err(Problem::bad(
+            "Seleziona la condizione cui si riferisce l’attestazione.",
+        ));
     }
     Ok(())
 }

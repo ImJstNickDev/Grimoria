@@ -107,3 +107,221 @@ async fn private_transitions_and_familiar_control_follow_the_enrolled_character(
         StatusCode::NOT_FOUND
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evidence_private(
+    db: PgPool,
+) {
+    const EFFECT: &str = "effect.stained-glass.saffron-veil";
+    const ROLE: &str = "crystal-custodian";
+    let f = Fixture::new(&db).await;
+    let player = &f.players[0];
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/condition-defenses.fixture.json"
+    ))
+    .unwrap();
+    let mut broken = pack.clone();
+    broken["entries"].as_array_mut().unwrap().remove(1);
+    let missing = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        Some(broken),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body(missing).await["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["code"] == "unresolved_reference"
+                    && entry["path"]
+                        == "/entries/0/data/statBlock/defenses/immunities/0/predicate/effect/target"
+            })
+    );
+    let installed = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        Some(pack),
+    )
+    .await;
+    let status = installed.status();
+    let installed = body(installed).await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let release: Uuid = serde_json::from_value(installed["releaseId"].clone()).unwrap();
+    assert_eq!(
+        call(
+            &f.app,
+            &f.dm,
+            Method::PUT,
+            &format!("{}/catalog/lock", f.base),
+            Some(json!({"ruleset":"2024","releaseIds":[release],"expectedReleaseIds":[]})),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert!(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({}))
+        )
+        .await
+        .status()
+        .is_success()
+    );
+    apply(&f, &f.dm, "startEncounter", json!({
+        "title":"Vetrata","mode":"public","characters":[player.character],"creatures":[
+            {"name":"Prisma","quantity":1,"kind":"familiar","visibility":{"initiative":true,"conditions":true},
+             "reference":{"entryId":"creature.stained-glass.prism-keeper","releaseId":release,"revision":1}},
+            {"name":"Custode segreto","quantity":1,"kind":"enemy","maxHp":12},
+            {"name":"Estraneo segreto","quantity":1,"kind":"enemy","maxHp":12}
+        ]
+    })).await;
+    let dm_view = snapshot(&f, &f.dm).await;
+    let id = |name| -> Uuid {
+        let participant = dm_view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap();
+        serde_json::from_value(participant["id"].clone()).unwrap()
+    };
+    let prism = id("Prisma");
+    let custodian = id("Custode segreto");
+    let stranger = id("Estraneo segreto");
+    let encounter: Uuid = serde_json::from_value(dm_view["active"]["id"].clone()).unwrap();
+    let mut payload = json!({"participantId":prism,"operation":"apply",
+        "effect":{"condition":"poisoned","name":"Avvelenato"}});
+    let unknown = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
+    assert_eq!(unknown.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        body(unknown).await["error"]["code"],
+        "manual_condition_required"
+    );
+    payload["defenseAttestation"] = json!({"kind":"roleSource","role":"unrelated-role",
+        "roleParticipantId":custodian,"effectSourceId":stranger});
+    payload["reason"] = json!("Origine verificata al tavolo");
+    assert_eq!(
+        send(&f, &f.dm, &command(&dm_view, "condition", payload.clone()))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    payload["defenseAttestation"]["role"] = json!(ROLE);
+    let player_view = snapshot(&f, player).await;
+    assert_eq!(
+        send(
+            &f,
+            player,
+            &command(&player_view, "condition", payload.clone())
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    let immune = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
+    assert_eq!(immune.status(), StatusCode::CONFLICT);
+    assert_eq!(body(immune).await["error"]["code"], "conflict");
+    payload["defenseAttestation"]["effectSourceId"] = json!(custodian);
+    payload["effect"] = json!({"condition":"frightened","name":"Spaventato"});
+    let absolute = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
+    assert_eq!(absolute.status(), StatusCode::CONFLICT);
+    assert_eq!(body(absolute).await["error"]["code"], "conflict");
+    payload["effect"] = json!({"condition":"poisoned","name":"Avvelenato"});
+    apply(&f, &f.dm, "condition", payload.clone()).await;
+    let history_path = format!("{}/combat/{encounter}/history", f.base);
+    let history = body(call(&f.app, &f.dm, Method::GET, &history_path, None).await).await;
+    assert!(history["items"].as_array().unwrap().iter().any(|row| {
+        row["detail"]["defenseAttestation"] == payload["defenseAttestation"]
+            && row["detail"]["reason"] == payload["reason"]
+    }));
+    assert_eq!(
+        call(&f.app, player, Method::GET, &history_path, None)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let projected = snapshot(&f, player).await.to_string();
+    for private in [
+        prism.to_string(),
+        custodian.to_string(),
+        stranger.to_string(),
+        ROLE.into(),
+        "Origine verificata al tavolo".into(),
+        "defenseAttestation".into(),
+    ] {
+        assert!(
+            !projected.contains(&private),
+            "received private field {private}"
+        );
+    }
+
+    let charm = json!({"participantId":prism,"operation":"apply",
+        "effect":{"condition":"charmed","name":"Affascinato"}});
+    let dm_view = snapshot(&f, &f.dm).await;
+    let unknown = send(&f, &f.dm, &command(&dm_view, "condition", charm.clone())).await;
+    assert_eq!(unknown.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        body(unknown).await["error"]["code"],
+        "manual_condition_required"
+    );
+    // Seed a serialized operational record to isolate exact binding and suppression from spell casting.
+    let mut active = json!([{"id":Uuid::new_v4(),"name":"Velo di zafferano","operational":true,
+        "sourceReleaseId":release,"reference":{"entryId":EFFECT,"packId":"homebrew.stained-glass",
+        "packVersion":"1.0.0","revision":1}}]);
+    async fn seed_effects(
+        db: &PgPool,
+        campaign: Uuid,
+        encounter: Uuid,
+        target: Uuid,
+        effects: &Value,
+    ) {
+        sqlx::query(
+            "UPDATE grimoria.combat_encounters SET state=jsonb_set(state,'{participants}',(
+            SELECT jsonb_agg(CASE WHEN entry->>'id'=$3::uuid::text
+                THEN jsonb_set(entry,'{ruleEffects}',$4::jsonb) ELSE entry END ORDER BY pos)
+            FROM jsonb_array_elements(state->'participants') WITH ORDINALITY AS member(entry,pos)))
+            WHERE campaign_id=$1 AND id=$2",
+        )
+        .bind(campaign)
+        .bind(encounter)
+        .bind(target)
+        .bind(effects)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    seed_effects(&db, f.campaign, encounter, prism, &active).await;
+    let protected = send(&f, &f.dm, &command(&dm_view, "condition", charm.clone())).await;
+    assert_eq!(protected.status(), StatusCode::CONFLICT);
+    assert_eq!(body(protected).await["error"]["code"], "conflict");
+    let mut contradicts = charm.clone();
+    contradicts["defenseAttestation"] =
+        json!({"kind":"effectState","effectTarget":EFFECT,"active":false});
+    contradicts["reason"] = json!("Il velo risulterebbe assente");
+    assert_eq!(
+        send(&f, &f.dm, &command(&dm_view, "condition", contradicts))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    active[0]["suppressedBy"] = json!([Uuid::new_v4()]);
+    seed_effects(&db, f.campaign, encounter, prism, &active).await;
+    apply(&f, &f.dm, "condition", charm).await;
+}

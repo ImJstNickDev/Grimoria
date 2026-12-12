@@ -665,7 +665,7 @@ async fn attach(
                 )
                 .await?;
             if let Some(code) = active.condition_code(effect)
-                && rules::immune_to_condition(participant, &code)?
+                && rules::immune_to_condition(tx, participant, &code).await?
             {
                 return Err(Problem::conflict(
                     "La creatura è immune a questa condizione.",

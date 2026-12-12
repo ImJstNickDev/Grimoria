@@ -138,14 +138,18 @@ impl Effects {
         super::condition_modes(&self.0, key)
     }
 
-    pub(in crate::platform) fn mind_blank_active(&self) -> Option<bool> {
+    pub(in crate::platform) fn operational_entry_active(
+        &self,
+        release: Uuid,
+        entry_id: &str,
+        revision: i32,
+    ) -> Option<bool> {
         let mut observed = None;
         for effect in &self.0 {
             if effect.operational
-                && effect.source_release_id.is_some()
+                && effect.source_release_id == Some(release)
                 && effect.reference.as_ref().is_some_and(|reference| {
-                    reference.pack_id == "official.phb-2024"
-                        && reference.entry_id == "spell.phb-2024.n-8-mind-blank"
+                    reference.entry_id == entry_id && reference.revision == revision
                 })
             {
                 if !effect.suppressed() {

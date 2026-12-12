@@ -7,9 +7,9 @@
   import { damageTypeKeys, damageTypes, type DamageType } from '../hp-model';
   import { describeEffectModifier, effectModifierLabels, reductionRestoration, reductionTargets } from './effect-model';
 
-  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, concentrationTargets = [], exhaustionSources = [], activeEffects = []}: {
+  let {campaignId, initial, busy, onapply, oncancel, nameSuggestion, showHeading = true, canSubmit = true, concentrationTargets = [], exhaustionSources = [], activeEffects = []}: {
     campaignId: string; initial?: RuntimeEffect; busy: boolean;
-    nameSuggestion?: string; showHeading?: boolean;
+    nameSuggestion?: string; showHeading?: boolean; canSubmit?: boolean;
     concentrationTargets?: ConcentrationTarget[]; exhaustionSources?: ExhaustionSource[];
     activeEffects?: RuntimeEffect[];
     onapply: (input: EffectInput) => void; oncancel: () => void;
@@ -136,7 +136,7 @@
   }
 
   function submit() {
-    if (busy || adding || !validExhaustion || !validReductions || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
+    if (busy || !canSubmit || adding || !validExhaustion || !validReductions || (sourceMode === 'catalog' && !reference) || !name.trim()) return;
     onapply({name: name.trim(), description: description.trim(), concentration: !exhaustionEdition && (concentration || Boolean(link)),
       modifiers: exhaustionEdition ? [] : [...modifiers], ...(sourceMode === 'catalog' ? {reference} : {}),
       ...(!exhaustionEdition && link ? {concentrationId: link} : {}),
@@ -232,7 +232,7 @@
       <button type="button" disabled={modifiers.length >= 12} onclick={() => adding = true}>Aggiungi modificatore</button>
     {/if}
     {/if}
-    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={!validExhaustion || !validReductions || adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
+    <div class="buttons"><button class="shell-button shell-primary" type="submit" disabled={!canSubmit || !validExhaustion || !validReductions || adding || !name.trim() || (sourceMode === 'catalog' && !reference)}>{initial ? 'Salva correzione' : 'Conferma applicazione'}</button>
       <button type="button" class="shell-button" onclick={oncancel}>Annulla</button></div>
   </fieldset>
 </form>

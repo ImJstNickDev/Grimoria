@@ -5775,10 +5775,41 @@
         "nonmagicalAttackInDimLightOrDarkness"
       ]
     },
-    "conditionDefenseQualifier": {
-      "enum": [
-        "withMindBlank",
-        "exceptVampireMaster"
+    "conditionDefensePredicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "whileEffectActive"},
+            "effect": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(spell|effect)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["spell", "effect"]
+                }
+              },
+              "additionalProperties": false,
+              "required": ["target"]
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "effect"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "exceptRoleSource"},
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "maxLength": 80
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "role"]
+        }
       ]
     },
     "defenses": {
@@ -5822,6 +5853,9 @@
               },
               "qualifier": {
                 "type": "string"
+              },
+              "predicate": {
+                "$ref": "#/$defs/conditionDefensePredicate"
               }
             },
             "additionalProperties": false,
@@ -5838,7 +5872,7 @@
             "then": {
               "properties": {
                 "qualifier": {
-                  "$ref": "#/$defs/conditionDefenseQualifier"
+                  "not": {}
                 }
               }
             },
@@ -5846,6 +5880,9 @@
               "properties": {
                 "qualifier": {
                   "$ref": "#/$defs/damageDefenseQualifier"
+                },
+                "predicate": {
+                  "not": {}
                 }
               }
             }

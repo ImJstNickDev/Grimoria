@@ -273,7 +273,7 @@
     <CombatPools {participant} {session} isDm />
   </section>
 {/if}
-<CombatEffects {campaignId} {participant} {participants} {session} />
+<CombatEffects {campaignId} {participant} {participants} {session} catalogLinks={detail?.links} />
 
 {#if selectedAbility}
   <CompanionDialog title={selectedAbility.name} onclose={() => selectedAbility = undefined}>

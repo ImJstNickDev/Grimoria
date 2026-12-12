@@ -322,7 +322,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         )
         .await?;
     if let Some(code) = effects.condition_code(effect.command)
-        && rules::immune_to_condition(target, &code)?
+        && rules::immune_to_condition(tx, target, &code).await?
     {
         return Err(Problem::conflict(
             "La creatura è immune a questa condizione.",

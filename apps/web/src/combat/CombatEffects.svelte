@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import type { CatalogLink } from '../catalog/api';
   import { abilityLabels } from '../builder/labels';
   import { describeEffectModifier } from '../game/runtime/effect-model';
   import EffectEditor from '../game/runtime/EffectEditor.svelte';
@@ -11,8 +12,11 @@
   import type { CombatEffect, CombatParticipant, CreatureEffectSave, EffectDuration } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, participant, participants, session }: {
+  type DefensePredicate = {kind: 'whileEffectActive'; effect: {target: string}} | {kind: 'exceptRoleSource'; role: string};
+
+  let { campaignId, participant, participants, session, catalogLinks = [] }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession;
+    catalogLinks?: CatalogLink[];
   } = $props();
 
   const conditionNames: Record<string, string> = {
@@ -31,6 +35,11 @@
   let saveTotal = $state<number | undefined>();
   let effect = $state<CombatEffect>();
   let condition = $state('');
+  let defenseChoice = $state('');
+  let effectState = $state<'' | 'active' | 'inactive'>('');
+  let roleParticipantId = $state('');
+  let effectSourceId = $state('');
+  let defenseReason = $state('');
   let rounds = $state<number | undefined>(1);
   let anchor = $state<EffectDuration['anchor']>('activatorReturn');
   let anchorParticipantId = $state('');
@@ -52,6 +61,51 @@
       : editing === 'magicSuppression' || editing === 'magicPresence' ? 'Soppressione magica' : 'Termina effetto');
   const suppressors = $derived(session.view?.active?.suppressionSources ?? []);
   const summonSuppressors = $derived(suppressors.filter(source => source.suppressesSummons));
+  const conditionDefenses = $derived.by(() => {
+    const stored = participant.statBlock;
+    const block = (stored?.statBlock ?? stored) as typeof stored;
+    const defenses = block?.defenses as {immunities?: {target: string; predicate?: DefensePredicate}[]} | undefined;
+    if (!condition || participant.characterId || !Array.isArray(defenses?.immunities)) return [];
+    return defenses.immunities.filter(entry => typeof entry?.target === 'string'
+      && entry.target.startsWith('condition.') && entry.target.endsWith(`.condition-${condition}`));
+  });
+  const defenseOptions = $derived.by(() => {
+    const options = new Map<string, {predicate: DefensePredicate; label: string}>();
+    for (const {predicate} of conditionDefenses) {
+      if (predicate?.kind === 'whileEffectActive') {
+        const target = predicate.effect.target;
+        const name = catalogLinks.find(link => link.target === target)?.name ?? target;
+        options.set(`effect:${target}`, {predicate, label: `Stato di ${name}`});
+      } else if (predicate?.kind === 'exceptRoleSource') {
+        options.set(`role:${predicate.role}`, {predicate, label: `Origine · ${predicate.role.replaceAll('-', ' ')}`});
+      }
+    }
+    return Array.from(options);
+  });
+  const defense = $derived(defenseOptions.find(([key]) => key === defenseChoice)?.[1].predicate);
+  const overrideImmunity = $derived(defenseChoice === 'override' && conditionDefenses.length > 0);
+  const defenseAttestation = $derived.by(() => {
+    if (defense?.kind === 'whileEffectActive' && effectState) {
+      return {kind: 'effectState', effectTarget: defense.effect.target, active: effectState === 'active'};
+    }
+    if (defense?.kind === 'exceptRoleSource'
+      && participants.some(entry => entry.id === roleParticipantId && entry.id !== participant.id)
+      && participants.some(entry => entry.id === effectSourceId)) {
+      return {kind: 'roleSource', role: defense.role, roleParticipantId, effectSourceId};
+    }
+  });
+  const canApply = $derived(!defenseChoice || ((!!defenseAttestation || overrideImmunity) && !!defenseReason.trim()));
+
+  function resetDefenseEvidence() {
+    effectState = '';
+    roleParticipantId = '';
+    effectSourceId = '';
+    defenseReason = '';
+  }
+  function resetDefense() {
+    defenseChoice = '';
+    resetDefenseEvidence();
+  }
 
   async function openSave(entry: CombatEffect, next: CreatureEffectSave) {
     opportunity = next;
@@ -64,6 +118,7 @@
     effect = selected;
     editing = next;
     condition = selected?.condition ?? '';
+    resetDefense();
     rounds = selected?.duration?.roundsRemaining ?? 1;
     anchor = selected?.duration?.anchor ?? 'activatorReturn';
     const currentAnchor = selected?.duration?.anchorParticipantId;
@@ -81,10 +136,13 @@
     && !participant.effectSaves?.some(window => window.id === opportunity?.id));
   function close() { editing = undefined; }
   async function apply(input: EffectInput) {
+    if (!canApply || stale || session.busy || session.uncertain) return;
     const operation = editing === 'correct' ? 'correct' : 'apply';
     if (await session.command('condition', {
       participantId: participant.id, effectId: effect?.id, operation, expectedSheetRevision: openedSheetRevision,
       effect: { ...input, ...(condition ? { condition } : {}) },
+      ...(defenseAttestation ? {defenseAttestation, reason: defenseReason.trim()} : {}),
+      ...(overrideImmunity ? {overrideImmunity, reason: defenseReason.trim()} : {}),
     }, openedRevision)) close();
   }
   async function setSuppression(operation: SetSuppression) {
@@ -201,14 +259,55 @@
     {:else if editing === 'apply' || editing === 'correct'}
       {#if !participant.characterId}
         <label class="shell-field">Condizione
-          <select bind:value={condition} disabled={session.busy || session.uncertain}>
+          <select bind:value={condition} onchange={resetDefense} disabled={session.busy || session.uncertain}>
             <option value="">Effetto personalizzato</option>
             {#each Object.entries(conditionNames) as [value, label]}<option {value}>{label}</option>{/each}
           </select>
         </label>
       {/if}
+      {#if conditionDefenses.length}
+        <fieldset class="cb-form" disabled={session.busy || session.uncertain || stale}>
+          <legend>Immunità alla condizione</legend>
+          <label class="shell-field">Verifica della difesa
+            <select bind:value={defenseChoice} onchange={resetDefenseEvidence}>
+              <option value="">Usa lo stato dell’incontro</option>
+              {#each defenseOptions as [key, option] (key)}<option value={key}>{option.label}</option>{/each}
+              <option value="override">Registra una deroga</option>
+            </select>
+          </label>
+          {#if defense?.kind === 'whileEffectActive'}
+            <label class="shell-field">Stato dell’effetto
+              <select bind:value={effectState}>
+                <option value="">Scegli lo stato</option>
+                <option value="active">Attivo</option>
+                <option value="inactive">Assente o soppresso</option>
+              </select>
+            </label>
+          {:else if defense?.kind === 'exceptRoleSource'}
+            <label class="shell-field">Partecipante con il ruolo indicato
+              <select bind:value={roleParticipantId}>
+                <option value="">Scegli il partecipante</option>
+                {#each participants.filter(entry => entry.id !== participant.id) as entry (entry.id)}
+                  <option value={entry.id}>{entry.name}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="shell-field">Partecipante da cui proviene la condizione
+              <select bind:value={effectSourceId}>
+                <option value="">Scegli l’origine</option>
+                {#each participants as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
+              </select>
+            </label>
+          {/if}
+          {#if defense || overrideImmunity}
+            <label class="shell-field">{overrideImmunity ? 'Motivo della deroga' : 'Motivo dell’attestazione'}
+              <input bind:value={defenseReason} maxlength="500" />
+            </label>
+          {/if}
+        </fieldset>
+      {/if}
       <EffectEditor {campaignId} {initial} busy={session.busy || session.uncertain || stale} onapply={apply} oncancel={close}
-        nameSuggestion={conditionNames[condition]} showHeading={false} />
+        canSubmit={canApply} nameSuggestion={conditionNames[condition]} showHeading={false} />
     {:else}
       <form class="cb-form" onsubmit={submit}>
         {#if editing === 'resolveCreatureEffectSave' && opportunity}

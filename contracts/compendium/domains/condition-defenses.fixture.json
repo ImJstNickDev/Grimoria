@@ -1,0 +1,145 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "homebrew.stained-glass",
+    "name": "Stained Glass",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "stained-glass",
+        "name": "Stained Glass",
+        "family": "homebrew",
+        "edition": "2024"
+      }
+    ],
+    "languages": [
+      "en"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "creature.stained-glass.prism-keeper",
+      "kind": "creature",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Custode del prisma",
+          "description": "Original Homebrew fixture for conditional creature defenses."
+        }
+      },
+      "data": {
+        "statBlock": {
+          "size": "small",
+          "type": "construct",
+          "armorClass": 11,
+          "hitPoints": 9,
+          "movement": [
+            {
+              "mode": "walk",
+              "feet": 25
+            }
+          ],
+          "defenses": {
+            "immunities": [
+              {
+                "target": "condition.stained-glass.condition-charmed",
+                "predicate": {
+                  "kind": "whileEffectActive",
+                  "effect": {
+                    "target": "effect.stained-glass.saffron-veil"
+                  }
+                }
+              },
+              {
+                "target": "condition.stained-glass.condition-poisoned",
+                "predicate": {
+                  "kind": "exceptRoleSource",
+                  "role": "crystal-custodian"
+                }
+              },
+              {
+                "target": "condition.stained-glass.condition-frightened",
+                "predicate": {
+                  "kind": "exceptRoleSource",
+                  "role": "crystal-custodian"
+                }
+              },
+              {
+                "target": "condition.stained-glass.condition-frightened"
+              }
+            ]
+          }
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "effect.stained-glass.saffron-veil",
+      "kind": "effect",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Velo di zafferano",
+          "description": "Original Homebrew fixture for conditional creature defenses."
+        }
+      },
+      "data": {
+        "effectLifecycle": {
+          "version": 1,
+          "endOnDamage": true
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "condition.stained-glass.condition-charmed",
+      "kind": "condition",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Affascinato",
+          "description": "Original Homebrew fixture for conditional creature defenses."
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "condition.stained-glass.condition-poisoned",
+      "kind": "condition",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Avvelenato",
+          "description": "Original Homebrew fixture for conditional creature defenses."
+        }
+      },
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "condition.stained-glass.condition-frightened",
+      "kind": "condition",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Spaventato",
+          "description": "Original Homebrew fixture for conditional creature defenses."
+        }
+      },
+      "data": {},
+      "relations": []
+    }
+  ]
+}
