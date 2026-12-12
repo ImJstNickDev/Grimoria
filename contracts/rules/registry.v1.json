@@ -465,6 +465,18 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy",
       "owner": "Inventory and Rest"
     },
+    "spellbookRecording": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy/properties/recording",
+      "owner": "Inventory",
+      "documentation": "../../docs/inventory-economy.md"
+    },
+    "spellbookRecordingModifier": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookRecordingModifier",
+      "owner": "Inventory and Character Builder",
+      "documentation": "../../docs/inventory-economy.md"
+    },
     "creatureActionEconomy": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
