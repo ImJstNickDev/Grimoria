@@ -2643,6 +2643,43 @@
     "class": {
       "type": "object",
       "properties": {
+        "armorTraining": {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "policy": {"const": "revised"},
+            "proficiencies": {
+              "type": "object",
+              "properties": {
+                "light": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "medium": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "heavy": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "shield": {
+                  "type": "object",
+                  "properties": {
+                    "target": {"type": "string", "pattern": "^shield\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["shield"]}
+                  },
+                  "required": ["target"],
+                  "additionalProperties": false
+                }
+              },
+              "$defs": {
+                "armorProficiency": {
+                  "type": "object",
+                  "properties": {
+                    "target": {"type": "string", "pattern": "^proficiency\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["proficiency"]}
+                  },
+                  "required": ["target"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["light", "medium", "heavy", "shield"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["version", "policy", "proficiencies"],
+          "additionalProperties": false
+        },
         "spellcasting": {
           "$ref": "#/$defs/spellcasting"
         },
