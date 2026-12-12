@@ -72,6 +72,7 @@
   let replaceConcentration = $state(false);
   let replaceForLongCast = $state(false);
   let elapsedAttested = $state(false);
+  let contactThroughout = $state(false);
   let castingDie = $state<number | undefined>();
   let nextTurnAttested = $state(false);
   let finalAction = $state<string | undefined>();
@@ -125,6 +126,7 @@
   const attestArmorTraining = $derived(activeOption?.armorTraining === null);
   const attestNoCastingAbility = $derived(chosen?.requiresNoCastingAbilityAttestation === true);
   const limitedTarget = $derived(Boolean(chosen?.targetUsage));
+  const identifyTarget = $derived(options?.spellIdentification === true);
   const targetRows = $derived((options?.targets ?? []).filter(row => limitedTarget ? row.kind === 'creature' : !row.tracked));
   const trackedTarget = $derived(limitedTarget && markedTargets.some(target => target.kind === 'creature'
     && targetRows.some(row => row.tracked && row.id === target.id)));
@@ -141,6 +143,7 @@
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     if (fixedSelfTarget) return [{kind: 'self'}];
     if (limitedTarget) return markedTargets.filter(target => target.kind === 'creature').slice(-1);
+    if (identifyTarget) return markedTargets.slice(-1);
     const object = markedTargets.find(target => target.kind === 'object');
     if (object) return [object];
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
@@ -398,14 +401,15 @@
 
   function changeTarget(value: string) {
     targetSelector = value;
+    contactThroughout = false;
     if (value) markedTargets = markedTargets.filter(target => target.kind !== 'object');
     if (value === 'description' || value === 'area' || !value) return;
     if (value === 'self') {
-      if (!markedTargets.some(target => target.kind === 'self')) markedTargets = [...markedTargets, {kind: 'self'}];
+      if (!markedTargets.some(target => target.kind === 'self')) markedTargets = [...(identifyTarget ? [] : markedTargets), {kind: 'self'}];
     } else {
       const row = targetRows.find(target => `${target.kind}/${target.id}` === value);
       if (row && !markedTargets.some(target => 'id' in target && target.id === row.id)) {
-        markedTargets = [...(limitedTarget || row.kind === 'object' ? [] : markedTargets), {kind: row.kind, id: row.id}];
+        markedTargets = [...(limitedTarget || identifyTarget || row.kind === 'object' ? [] : markedTargets), {kind: row.kind, id: row.id}];
         attestations.trackedCreaturePresent = false;
       }
     }
@@ -451,6 +455,7 @@
         || (current.longCasting.replacesConcentration && !longReplacementConfirmed)) return;
     } else if (action !== 'prepare' && (missingAllocation || !castingCheckReady || !current.ready
       || (current.replacesConcentration && !replaceConcentration))) return;
+    if (action === 'confirm' && current.spellIdentification && !contactThroughout) return;
     busy = true;
     error = '';
     try {
@@ -479,9 +484,16 @@
       const step = {intentId: saved.id, intentRevision: saved.intentRevision};
       const receipt = await send(action === 'beginLongCast'
         ? {kind: action, ...step, replaceConcentration: longReplacementConfirmed}
-        : {kind: action, ...step, replaceConcentration, castingDie:current.castingCheck ? castingDie : undefined}, current.revision);
+        : {kind: action, ...step, replaceConcentration, castingDie: current.castingCheck ? castingDie : undefined,
+          contactThroughout: action === 'confirm' && current.spellIdentification ? contactThroughout : undefined}, current.revision);
       record = {...saved, intentRevision: receipt.intentRevision, status: receipt.status, preview: current};
+      if (receipt.status !== 'confirmed') contactThroughout = false;
       onCommitted();
+      if (receipt.status === 'confirmed' && current.spellIdentification) {
+        const updated = await readMagicSheet(campaignId, characterId)
+          .then(view => view.casts.find(cast => cast.id === receipt.intentId)).catch(() => undefined);
+        if (updated?.intentRevision === receipt.intentRevision) record = updated;
+      }
       await tick();
       focusedHeading?.focus({preventScroll: true});
     } catch (cause) {
@@ -516,7 +528,8 @@
     try {
       options = await readCastOptions(campaignId, characterId, spell);
       const finish = {intentId:current.id, intentRevision:current.intentRevision,
-        abandon, recordedAction:abandon ? undefined : finalAction};
+        abandon, recordedAction: abandon ? undefined : finalAction,
+        contactThroughout: !abandon && current.preview.spellIdentification ? contactThroughout : undefined};
       const receipt = await send(current.status === 'casting' ? {kind:'finishLongCast', ...finish, elapsedAttested}
         : {kind:'finishDelayed', ...finish, nextTurnAttested}, options.revision);
       record = {...current, status:receipt.status, intentRevision:receipt.intentRevision};
@@ -546,9 +559,14 @@
     error = '';
     try {
       const receipt = await send({kind: 'confirm', intentId: current.id, intentRevision: current.intentRevision,
-        replaceConcentration: false}, context.revision);
+        replaceConcentration: false, contactThroughout: current.preview.spellIdentification ? contactThroughout : undefined}, context.revision);
       record = {...current, status: receipt.status, intentRevision: receipt.intentRevision};
       onCommitted();
+      if (current.preview.spellIdentification) {
+        const updated = await readMagicSheet(campaignId, characterId)
+          .then(view => view.casts.find(cast => cast.id === current.id)).catch(() => undefined);
+        if (updated?.intentRevision === receipt.intentRevision) record = updated;
+      }
     } catch (cause) {
       error = detail(cause, 'Impossibile chiudere la risoluzione.');
       if (cause instanceof ApiError && cause.status === 409) {
@@ -721,6 +739,9 @@
       : record.status === 'announced' ? 'Lancio annunciato' : record.status === 'delayed' ? 'Lancio ritardato'
       : record.status === 'casting' ? 'Lancio in corso' : 'Lancio confermato'}</h3>
     {#if record.status !== 'casting'}<CastSummary preview={record.preview} {record} />{/if}
+    {#if record.preview.spellIdentification && (record.status === 'casting' || record.status === 'announced' || record.status === 'delayed')}
+      <label class="check"><input type="checkbox" bind:checked={contactThroughout} /> Confermo il contatto con il bersaglio per tutto il lancio.</label>
+    {/if}
     {#if record.status === 'casting'}
       <p class="support">Mantieni la concentrazione e segui il tempo e le azioni richiesti al tavolo. Puoi riaprire questo lancio dal registro della sessione.</p>
       <label class="check"><input type="checkbox" bind:checked={elapsedAttested} /> Confermo di aver completato il tempo e le azioni richiesti mantenendo la concentrazione.</label>
@@ -731,12 +752,12 @@
       {/if}
       <div class="actions">
         <button type="button" class="shell-button" disabled={busy} onclick={() => finishCasting(true)}>Interrompi</button>
-        <button type="button" class="shell-button shell-primary" disabled={busy || !elapsedAttested} onclick={() => finishCasting(false)}>Completa lancio</button>
+        <button type="button" class="shell-button shell-primary" disabled={busy || !elapsedAttested || (record.preview.spellIdentification && !contactThroughout)} onclick={() => finishCasting(false)}>Completa lancio</button>
       </div>
       <CastSummary preview={record.preview} {record} />
     {:else if record.status === 'announced'}
       <p class="support">Il costo è stato registrato. Completa il lancio quando il Dungeon Master ha risolto le eventuali reazioni.</p>
-      <button type="button" class="shell-button shell-primary" disabled={busy} onclick={completeAnnounced}>Completa lancio</button>
+      <button type="button" class="shell-button shell-primary" disabled={busy || (record.preview.spellIdentification && !contactThroughout)} onclick={completeAnnounced}>Completa lancio</button>
     {:else if record.status === 'delayed'}
       <p class="support">Il costo iniziale è registrato. Completa con l’azione al prossimo turno oppure abbandona il lancio.</p>
       {#if !options?.expectedTurn}
@@ -748,10 +769,10 @@
       {/if}
       <div class="actions">
         <button type="button" class="shell-button" disabled={busy} onclick={() => finishCasting(true)}>Abbandona</button>
-        <button type="button" class="shell-button shell-primary" disabled={busy || (!options?.expectedTurn && !nextTurnAttested)}
+        <button type="button" class="shell-button shell-primary" disabled={busy || (!options?.expectedTurn && !nextTurnAttested) || (record.preview.spellIdentification && !contactThroughout)}
           onclick={() => finishCasting(false)}>Completa lancio</button>
       </div>
-    {:else if record.status === 'confirmed'}
+    {:else if record.status === 'confirmed' && !record.preview.spellIdentification}
       {@const formula = record.preview.option.formula}
       {@const [minimum, maximum] = rollBounds(activeResultKind === formula?.kind ? formula : null)}
       <form class="cast-result" onsubmit={event => {event.preventDefault(); void report();}}>
@@ -890,16 +911,16 @@
         {#if fixedSelfTarget}
           <p class="support">Bersaglio · <strong>Te stesso</strong></p>
         {:else}
-          <label><span>{limitedTarget ? 'Creatura bersaglio' : perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'}
-            {#if !limitedTarget}<span class="optional">(facoltativi)</span>{/if}</span>
+          <label><span>{identifyTarget ? 'Oggetto o creatura da toccare' : limitedTarget ? 'Creatura bersaglio' : perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'}
+            {#if !limitedTarget && !identifyTarget}<span class="optional">(facoltativi)</span>{/if}</span>
             <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
-              <option value="">{limitedTarget ? 'Scegli una creatura' : 'Seleziona o descrivi'}</option>
+              <option value="">{identifyTarget ? 'Scegli un bersaglio' : limitedTarget ? 'Scegli una creatura' : 'Seleziona o descrivi'}</option>
               {#if !limitedTarget && !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
               {#each targetRows as target (target.kind + target.id)}
                 <option value={target.kind + '/' + target.id}>{targetLabel(target)}</option>
               {/each}
-              {#if !limitedTarget}<option value="description">Descrivi un bersaglio</option>{/if}
-              {#if !limitedTarget && !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
+              {#if !limitedTarget && !identifyTarget}<option value="description">Descrivi un bersaglio</option>{/if}
+              {#if !limitedTarget && !identifyTarget && !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
             </select>
           </label>
           {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
@@ -1123,6 +1144,9 @@
           </ul>
         {/if}
       {/if}
+      {#if preview?.spellIdentification && preview.ready}
+        <label class="check"><input type="checkbox" bind:checked={contactThroughout} /> Confermo il contatto con il bersaglio per tutto il lancio.</label>
+      {/if}
       {#if previewError}<p class="campaign-problem" role="alert">{previewError}</p>{/if}
       {#if !options.canCast}<p class="support">Il lancio richiede il permesso di utilizzare le capacità della scheda.</p>{/if}
       {#if preview?.longCasting}
@@ -1166,7 +1190,7 @@
               onclick={() => store('prepare')}>Salva bozza</button>
           {/if}
           <button type="button" class="shell-button shell-primary"
-            disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration)}
+            disabled={busy || readingPreview || !preview?.ready || !castingCheckReady || missingAllocation || !options.canCast || (preview.replacesConcentration && !replaceConcentration) || (preview.spellIdentification && !contactThroughout)}
             onclick={() => store('confirm')}>Conferma lancio</button>
         </div>
       </footer>

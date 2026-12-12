@@ -4861,9 +4861,20 @@
         }
       ]
     },
+    "spellIdentification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1},
+        "contact": {"const": "throughoutCasting"},
+        "itemFacts": {"const": "attunementAndCharges"}
+      },
+      "required": ["version", "contact", "itemFacts"]
+    },
     "spell": {
       "type": "object",
       "properties": {
+        "spellIdentification": {"$ref": "#/$defs/spellIdentification"},
         "transformation": {"$ref":"#/$defs/transformation"},
         "objectToCreature": {"type":"object","additionalProperties":false,
           "properties":{"initiative":{"enum":["withController","afterController"]},

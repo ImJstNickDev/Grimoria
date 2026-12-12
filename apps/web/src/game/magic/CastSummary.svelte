@@ -78,6 +78,14 @@
       <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
     {/if}
     <div><dt>Fonte</dt><dd>{spell.sourceName}</dd></div>
+    {#if preview.identifiedItem?.status === 'itemFacts'}
+      <div><dt>Sintonia</dt><dd>{preview.identifiedItem.requiresAttunement ? 'Richiesta' : 'Non richiesta'}</dd></div>
+      {#if preview.identifiedItem.charges != null}
+        <div><dt>Cariche rilevate</dt><dd>{preview.identifiedItem.charges}</dd></div>
+      {/if}
+    {:else if preview.identifiedItem?.status === 'tableAdjudication'}
+      <div><dt>Identificazione</dt><dd>Il Dungeon Master comunica le informazioni apprese al tavolo.</dd></div>
+    {/if}
     {#if preview.summonVariant}<div><dt>Variante evocata</dt><dd>{preview.summonVariant.name}</dd></div>{/if}
     <div><dt>Modalità</dt><dd>{castMode(spell.mode)}{spell.level > 0 ? ' · ' + castRank(spell.level) : ''}</dd></div>
     {#if spell.ability || spell.saveDc != null || spell.attackBonus != null}

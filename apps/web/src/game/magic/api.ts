@@ -113,6 +113,7 @@ type SummonVariant = {id: string; name: string};
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
   inBeastForm?: boolean;
+  spellIdentification?: boolean;
   materials: CastMaterial[]; metamagic: Metamagic[];
   materialPartItems?: CastMaterial[][];
   summonVariants?: SummonVariant[];
@@ -121,6 +122,9 @@ export type CastOptions = CastContext & {
 
 export type CastPreview = {
   option: CastOption;
+  spellIdentification?: boolean;
+  identifiedItem?: {status: 'itemFacts'; requiresAttunement: boolean; charges: number | null}
+    | {status: 'tableAdjudication'};
   summonVariant?: SummonVariant;
   targets: ResultTarget[];
   allocations?: number[];
@@ -197,12 +201,12 @@ export type MagicSheet = {
 
 export type CastOperation =
   | {kind: 'prepare'; selection: CastSelection; expectedTurn: Turn | null; expectedConcentrationId: string | null}
-  | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number}
+  | {kind: 'confirm' | 'announce'; intentId: string; intentRevision: number; replaceConcentration: boolean; castingDie?:number; contactThroughout?: boolean}
   | {kind: 'beginLongCast'; intentId: string; intentRevision: number; replaceConcentration: boolean}
-  | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean; recordedAction?: string}
+  | {kind: 'finishLongCast'; intentId: string; intentRevision: number; elapsedAttested: boolean; abandon: boolean; recordedAction?: string; contactThroughout?: boolean}
   | {kind: 'settleMaterial'; intentId: string; intentRevision: number; eventAttested: true}
   | {kind: 'finishDelayed'; intentId: string; intentRevision: number; abandon: boolean;
-    nextTurnAttested: boolean; recordedAction?: string}
+    nextTurnAttested: boolean; recordedAction?: string; contactThroughout?: boolean}
   | {kind: 'cancel'; intentId: string; intentRevision: number}
   | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number;
     resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean; damageComponents?: CastDamageComponent[];

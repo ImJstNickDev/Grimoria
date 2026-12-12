@@ -81,6 +81,13 @@
       "owner": "Combat",
       "documentation": "../../docs/combat-encounters.md"
     },
+    "spellIdentification": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellIdentification",
+      "trigger": ["castCompleted"],
+      "owner": "Magic and Inventory",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "spellRecognition": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellRecognition",

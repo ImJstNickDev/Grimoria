@@ -667,7 +667,17 @@ pub(super) async fn options(
     if let Some(window) = combat {
         targets.extend(window.casting_targets(actor, sheet.character_id));
     }
-    if combat.is_some() && data.get("objectToCreature").is_some() {
+    if super::identification::enabled(&data) {
+        targets.extend(
+            crate::platform::game::inventory::identification::targets(
+                tx,
+                campaign,
+                actor,
+                sheet.character_id,
+            )
+            .await?,
+        );
+    } else if combat.is_some() && data.get("objectToCreature").is_some() {
         targets.extend(
             crate::platform::game::inventory::object_form::targets(
                 tx,

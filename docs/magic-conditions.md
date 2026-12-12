@@ -72,6 +72,12 @@ Il lancio registrato fornisce il livello effettivo, le componenti rimaste in uso
 
 L’osservatore riceve la modalità del tiro e comunica il totale fisico. Il Dungeon Master conferma l’esito. In caso di successo l’osservatore riceve la carta se i permessi correnti del Compendium consentono di consultarla. I dettagli del lancio e la CD restano nella vista del Dungeon Master.
 
+### Identificare un oggetto con un incantesimo
+
+Un incantesimo con `spellIdentification` richiede un solo bersaglio e il contatto per l’intero lancio. La scelta usa le creature e gli oggetti già accessibili durante la dichiarazione. Il lanciatore attesta il contatto quando completa lo slot o il rituale. Il server conserva i controlli su tempo, materiali, concentrazione e spesa del percorso di lancio.
+
+Il riepilogo privato del lanciatore riporta la sintonia richiesta e le cariche registrate per l’oggetto magico selezionato. Il Dungeon Master può comunicare al tavolo le altre proprietà, il loro uso, la magia d’origine e gli incantesimi in corso. Il rilascio delle proprietà riservate usa **Gestisci rivelazioni** in Inventario.
+
 ## Lanci decisi dagli oggetti
 
 Il Dungeon Master apre **Lanci degli oggetti** in Magia per consultare gli esemplari qualificati del personaggio. La singola istanza conserva la propria disponibilità. Il Dungeon Master attesta l’alba quando la fonte ricarica un uso. La sezione conserva l’origine del lancio, il portatore che lo riceve e la durata prevista. La concentrazione dell’oggetto ha un legame distinto da quella del personaggio. Quando l’oggetto inizia un nuovo lancio a concentrazione, la concentrazione precedente termina anche se il destinatario supera il nuovo tiro salvezza.

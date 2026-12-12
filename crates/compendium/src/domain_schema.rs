@@ -126,6 +126,17 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "Il tracciamento di un effetto di incantesimo richiede una durata.",
         )];
     }
+    if data.get("spellIdentification").is_some()
+        && (kind != "spell"
+            || data.pointer("/range/kind").and_then(Value::as_str) != Some("touch")
+            || data.pointer("/duration/kind").and_then(Value::as_str) != Some("instantaneous"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/spellIdentification"),
+            "invalid_spell_identification",
+            "L’identificazione richiede un incantesimo istantaneo con gittata Contatto.",
+        )];
+    }
     if data.get("objectToCreature").is_some()
         && (kind != "spell"
             || data["concentration"] != true

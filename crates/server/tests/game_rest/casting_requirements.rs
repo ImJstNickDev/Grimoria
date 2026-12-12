@@ -19,6 +19,11 @@ impl Caster {
         let character = table.character(db, &table.player, 18).await;
         let class = format!("class.phb-{edition}.fixture-keeper");
         let spell = format!("spell.phb-{edition}.fixture-keeper-magic");
+        let ritual = if data["ritual"] == true {
+            "prepared"
+        } else {
+            "none"
+        };
         catalog
             .entry(
                 db,
@@ -26,7 +31,7 @@ impl Caster {
                 "class",
                 1,
                 json!({"spellcasting":{"ability":"wis",
-            "castPolicy":{"version":1,"edition":edition,"ritual":"none","focusTags":[]}}}),
+            "castPolicy":{"version":1,"edition":edition,"ritual":ritual,"focusTags":[]}}}),
                 true,
             )
             .await;
@@ -506,4 +511,144 @@ async fn physical_reaction(db: PgPool, edition: &str) {
     let (_, spent) = preview(choice).await;
     assert_eq!(spent["ready"], false, "{spent}");
     assert_eq!(spent["payment"]["available"], false);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn identify_spell_requires_contact_and_returns_only_private_item_facts(db: PgPool) {
+    use super::magic_suppression::effect_command;
+
+    let (table, catalog) = setup(&db).await;
+    let profile =
+        json!({"version":1,"contact":"throughoutCasting","itemFacts":"attunementAndCharges"});
+    let spell = json!({"level":3, "castingTime":{"amount":1,"unit":"minute"}, "range":{"kind":"touch"},
+        "components":{"verbal":true,"somatic":true},"duration":{"kind":"instantaneous"},
+        "ritual":true,"concentration":false,"spellIdentification":profile});
+    assert!(grimoria_compendium::domain_schema::validate_data("spell", &spell, "/data").is_empty());
+    let caster = Caster::new(&db, &table, &catalog, "2024", spell).await;
+    let inaccessible_owner = table.character(&db, &table.other, 14).await;
+    let item_input = json!({"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+        "item":{"name":"Scatola incisa","initialCharges":2,
+        "mechanics":{"kind":"magic-item","data":{"attunement":true,"charges":{"maximum":4}}},
+        "secrets":[{"field":"text","label":"Maleficio","value":"Mai divulgare questo dettaglio"},
+                   {"field":"charges","label":"Cariche riservate","value":null}]}}});
+    let own_inventory = format!("/characters/{}/inventory", caster.character);
+    let other_inventory = format!("/characters/{inaccessible_owner}/inventory");
+    let own = effect_command(&table, &own_inventory, item_input.clone()).await;
+    let hidden = effect_command(&table, &other_inventory, item_input).await;
+    let options = async || {
+        let (status, response) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("options"),
+                Some(&json!({"spell":caster.spell})),
+            )
+            .await;
+        assert_eq!(status, 200, "{response}");
+        response
+    };
+    let preview = async |selection: &Value| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("preview"),
+                Some(&json!({"selection":selection})),
+            )
+            .await
+    };
+    let command = async |input: &Value| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("commands"),
+                Some(input),
+            )
+            .await
+    };
+    let current = options().await;
+    assert_eq!(current["spellIdentification"], true);
+    assert!(
+        current["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["id"] == own["itemId"])
+    );
+    assert!(
+        !current["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["id"] == hidden["itemId"])
+    );
+    let mut choice = caster.choice();
+    choice["targets"] = json!([{"kind":"object","id":hidden["itemId"]}]);
+    assert_eq!(preview(&choice).await.0, 404);
+    choice["targets"] = json!([{"kind":"object","id":own["itemId"]},{"kind":"self"}]);
+    assert_eq!(preview(&choice).await.0, 400);
+
+    for (mode, remaining) in [("slot", 1), ("ritual", 1)] {
+        let balance_before = caster.remaining(&db).await;
+        let current = options().await;
+        let option = current["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["mode"] == mode && row["available"] == true)
+            .expect("a usable cast option");
+        choice["mode"] = json!(mode);
+        choice["level"] = option["level"].clone();
+        choice["resourceId"] = option["resourceId"].clone();
+        choice["targets"] = json!([{"kind":"object","id":own["itemId"]}]);
+        let (status, draft) = command(&envelope(
+            &current,
+            &current["revision"],
+            json!({
+                "kind":"prepare","selection":choice,"expectedTurn":current["expectedTurn"],
+                "expectedConcentrationId":current["concentrationId"]
+            }),
+        ))
+        .await;
+        assert_eq!(status, 200, "{draft}");
+        let (status, started) = command(&envelope(&current, &current["revision"], json!({
+            "kind":"beginLongCast","intentId":draft["intentId"],"intentRevision":draft["intentRevision"]
+        }))).await;
+        assert_eq!(status, 200, "{started}");
+        let mut finish = json!({"kind":"finishLongCast","intentId":started["intentId"],
+            "intentRevision":started["intentRevision"],"elapsedAttested":true,"abandon":false});
+        let (status, declined) =
+            command(&envelope(&current, &started["revision"], finish.clone())).await;
+        assert_eq!(status, 400, "{declined}");
+        assert_eq!(caster.remaining(&db).await, balance_before);
+        finish["contactThroughout"] = json!(true);
+        let request = envelope(&current, &started["revision"], finish);
+        let (status, finished) = command(&request).await;
+        assert_eq!(status, 200, "{finished}");
+        assert_eq!(finished["status"], "confirmed");
+        assert_eq!(command(&request).await.1, finished);
+        assert_eq!(caster.remaining(&db).await, remaining);
+
+        let read = format!("/characters/{}/magic", caster.character);
+        let (status, view) = table.request(&table.player, Method::GET, &read, None).await;
+        assert_eq!(status, 200, "{view}");
+        let record = view["casts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == finished["intentId"])
+            .expect("the committed cast");
+        assert_eq!(
+            record["preview"]["identifiedItem"],
+            json!({"status":"itemFacts","requiresAttunement":true,"charges":2})
+        );
+        assert!(!record.to_string().contains("Mai divulgare"));
+        let (status, dm) = table.request(&table.dm, Method::GET, &read, None).await;
+        assert_eq!(status, 200, "{dm}");
+        assert!(!dm.to_string().contains("identifiedItem"));
+        let (_, other) = table.request(&table.other, Method::GET, &read, None).await;
+        assert!(!other.to_string().contains("identifiedItem"));
+    }
 }

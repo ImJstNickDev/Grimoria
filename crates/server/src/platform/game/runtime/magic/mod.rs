@@ -6,6 +6,7 @@ mod components;
 mod consequences;
 mod damage;
 mod health;
+mod identification;
 pub(in crate::platform) use health::{CastResultLink, HealthDecision, HealthRecipient};
 mod long_cast;
 mod materials;
@@ -16,11 +17,11 @@ mod payment;
 mod preview;
 mod reactions;
 mod recipients;
+pub(in crate::platform) mod recognition;
 mod reports;
 mod saving_throw;
 pub(super) mod sentient;
 mod sources;
-pub(in crate::platform) mod recognition;
 mod target_usage;
 pub(super) use sources::has_nonitem_spell;
 
@@ -106,6 +107,9 @@ async fn options(
         "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
         "inBeastForm":matches!(opts.form, crate::platform::game::transformation::CastingForm::AcquiredBeast(_)),
         "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"materialPartItems":opts.material_part_items,"requiresInventoryMaterial":opts.materials_required,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
+    if identification::enabled(&opts.data) {
+        view["spellIdentification"] = Value::Bool(true);
+    }
     if let Some(variants) = opts.summon_variants {
         view["summonVariants"] = json!(variants);
     }
@@ -178,6 +182,8 @@ enum CastCommand {
         #[serde(default)]
         replace_concentration: bool,
         casting_die: Option<u8>,
+        #[serde(default, skip_serializing_if = "identification::unattested")]
+        contact_throughout: bool,
     },
     BeginLongCast {
         intent_id: Uuid,
@@ -191,6 +197,8 @@ enum CastCommand {
         abandon: bool,
         elapsed_attested: bool,
         recorded_action: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "identification::unattested")]
+        contact_throughout: bool,
     },
     FinishDelayed {
         intent_id: Uuid,
@@ -198,6 +206,8 @@ enum CastCommand {
         abandon: bool,
         next_turn_attested: bool,
         recorded_action: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "identification::unattested")]
+        contact_throughout: bool,
     },
     Report {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -910,6 +920,18 @@ async fn command(
                     .await?
             {
                 sheet.revision = revision;
+            }
+            if newly_confirmed && updated["spellIdentification"] == true {
+                identification::finish(
+                    &mut tx,
+                    campaign,
+                    &actor,
+                    &sheet,
+                    &input.operation,
+                    &row.selection,
+                    &mut updated,
+                )
+                .await?;
             }
             // Capture existing wards once, when the projectiles are actually released.
             if releasing_projectiles {

@@ -190,6 +190,20 @@ pub(super) async fn evaluate(
         }
         (None, None) => {}
     }
+    let identification = super::identification::enabled(&opts.data);
+    if identification
+        && !matches!(
+            selection.targets.as_slice(),
+            [Target::Caster
+                | Target::Person { .. }
+                | Target::Creature { .. }
+                | Target::Object { .. }]
+        )
+    {
+        return Err(Problem::bad(
+            "Scegli un solo oggetto o una sola creatura da toccare.",
+        ));
+    }
     let mut targets = Vec::new();
     if selection.targets.len() > 64 {
         return Err(Problem::bad("Troppi bersagli in questa dichiarazione."));
@@ -246,7 +260,9 @@ pub(super) async fn evaluate(
                     .ok_or_else(Problem::missing)?
             }
             Target::Object { id } => {
-                if opts.data.get("objectToCreature").is_none() || selection.targets.len() != 1 {
+                if !identification
+                    && (opts.data.get("objectToCreature").is_none() || selection.targets.len() != 1)
+                {
                     return Err(Problem::bad(
                         "Seleziona un solo oggetto per questa trasformazione.",
                     ));
@@ -489,6 +505,9 @@ pub(super) async fn evaluate(
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),
         "revision":sheet.revision});
+    if identification {
+        view["spellIdentification"] = Value::Bool(true);
+    }
     if let Some(variant) = summon_variant {
         view["summonVariant"] = variant.clone();
     }

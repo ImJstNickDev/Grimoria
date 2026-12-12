@@ -22,6 +22,7 @@ use crate::platform::{Problem, Result, options::require_module_tx, people::Perso
 
 mod command;
 mod deposit;
+pub(in crate::platform::game) mod identification;
 mod item;
 pub(in crate::platform) mod object_form;
 mod offer;
