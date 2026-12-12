@@ -199,6 +199,7 @@ pub(in crate::platform::game) async fn item_views(
     actor: &GameActor,
     sheet: &Sheet,
     items: Vec<Item>,
+    can_record_spellbook: bool,
 ) -> Result<Vec<Value>> {
     let context = if items
         .iter()
@@ -222,10 +223,13 @@ pub(in crate::platform::game) async fn item_views(
     } else {
         None
     };
+    let mut recordings =
+        super::spellbook_recording::views(tx, campaign, actor, sheet, &items, can_record_spellbook)
+            .await?;
     let mut projected = Vec::with_capacity(items.len());
     for item in &items {
         let mut view = inventory::view_item(tx, campaign, actor, item).await?;
-        let gear = item_view(
+        let mut gear = item_view(
             tx,
             campaign,
             actor,
@@ -236,6 +240,9 @@ pub(in crate::platform::game) async fn item_views(
         )
         .await?;
         if !gear.is_null() {
+            if let Some(recording) = recordings.remove(&item.id) {
+                gear["spellbookRecording"] = json!(recording);
+            }
             view["gear"] = gear;
         }
         projected.push(view);
@@ -308,19 +315,7 @@ fn item_details(item: &Item, view: &Value, source: Option<&str>) -> Value {
     let denomination = data
         .pointer("/cost/currency/target")
         .and_then(Value::as_str)
-        .and_then(|id| {
-            match id
-                .strip_prefix("currency.phb-2024.")
-                .or_else(|| id.strip_prefix("currency.phb-2014."))?
-            {
-                "copper-piece" => Some("cp"),
-                "silver-piece" => Some("sp"),
-                "electrum-piece" => Some("ep"),
-                "gold-piece" => Some("gp"),
-                "platinum-piece" => Some("pp"),
-                _ => None,
-            }
-        });
+        .and_then(inventory::catalog_denomination);
     if let Some((amount, denomination)) = data
         .pointer("/cost/amount")
         .and_then(Value::as_f64)

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{attunement, charges};
+pub(in crate::platform::game) mod recording;
 use crate::platform::{
     Problem, Result,
     builder::{
@@ -83,6 +84,8 @@ struct BookSpell {
     revision: i32,
     name: String,
     level: i32,
+    school: Option<String>,
+    written_by: Option<Uuid>,
     native: bool,
 }
 
@@ -95,6 +98,48 @@ impl BookSpell {
             revision: self.revision,
         }
     }
+}
+
+fn book_reference(item: &Item) -> Option<(EntryRef, Uuid)> {
+    read_reference(&item.definition["reference"]).zip(
+        item.definition
+            .pointer("/mechanics/releaseId")
+            .and_then(Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok()),
+    )
+}
+
+struct CastingClass<'a> {
+    reference: &'a EntryRef,
+    rank: u8,
+    release: Uuid,
+}
+
+async fn book_spells(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    item: &Item,
+    class: CastingClass<'_>,
+    school: Option<&str>,
+) -> Result<Vec<BookSpell>> {
+    let Some((source, release)) = book_reference(item) else {
+        return Ok(Vec::new());
+    };
+    Ok(sqlx::query_as(include_str!("spellbooks.sql"))
+        .bind(release)
+        .bind(source.entry_id)
+        .bind(campaign)
+        .bind(actor.account_id)
+        .bind(actor.is_dm)
+        .bind(&class.reference.pack_id)
+        .bind(&class.reference.entry_id)
+        .bind(i32::from(class.rank))
+        .bind(school)
+        .bind(class.release)
+        .bind(item.id)
+        .fetch_all(&mut **tx)
+        .await?)
 }
 
 #[derive(Serialize)]
@@ -146,12 +191,7 @@ async fn options(
     {
         return Ok(Vec::new());
     }
-    let Some((source, release)) = read_reference(&item.definition["reference"]).zip(
-        item.definition
-            .pointer("/mechanics/releaseId")
-            .and_then(Value::as_str)
-            .and_then(|id| Uuid::parse_str(id).ok()),
-    ) else {
+    let Some((source, release)) = book_reference(item) else {
         return Ok(Vec::new());
     };
     let class_ids: Vec<(String, String)> = sqlx::query_as(
@@ -198,32 +238,36 @@ async fn options(
         if removals.is_empty() || rank == 0 {
             continue;
         }
-        let spells: Vec<BookSpell> = sqlx::query_as(include_str!("spellbooks.sql"))
-            .bind(release)
-            .bind(&source.entry_id)
-            .bind(campaign)
-            .bind(actor.account_id)
-            .bind(actor.is_dm)
-            .bind(&class.pack_id)
-            .bind(&class.entry_id)
-            .bind(i32::from(rank))
-            .bind(rule["school"].as_str())
-            .bind(pin.release_id)
-            .fetch_all(&mut **tx)
-            .await?;
+        let spells = book_spells(
+            tx,
+            campaign,
+            actor,
+            item,
+            CastingClass {
+                reference: &class,
+                rank,
+                release: pin.release_id,
+            },
+            rule["school"].as_str(),
+        )
+        .await?;
         let candidates: Vec<_> = spells
             .into_iter()
             .filter(|spell| {
-                !retained.iter().any(|reference| {
-                    reference.pack_id == spell.pack_id && reference.entry_id == spell.entry_id
-                })
+                (spell.written_by.is_none() || spell.native) && {
+                    !retained.iter().any(|reference| {
+                        reference.pack_id == spell.pack_id && reference.entry_id == spell.entry_id
+                    })
+                }
             })
             .map(|spell| StudyChoice {
                 reference: spell.reference(),
                 name: spell.name,
                 spell_level: spell.level,
                 release_id: spell.release_id,
-                requires_attuned_source: rule["extendsClassList"] == true && !spell.native,
+                requires_attuned_source: spell.written_by.is_none()
+                    && rule["extendsClassList"] == true
+                    && !spell.native,
             })
             .collect();
         if !candidates.is_empty() {

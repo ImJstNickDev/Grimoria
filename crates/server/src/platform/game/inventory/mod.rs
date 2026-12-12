@@ -36,7 +36,7 @@ pub(in crate::platform) use reward::{
 };
 pub(in crate::platform) use secret::{definition_visible, has_property_access, view_item};
 
-use wallet::Coins;
+pub(in crate::platform::game) use wallet::{Coins, catalog_denomination, catalog_price};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -345,7 +345,16 @@ async fn view(
     let permissions = policy::effective(&mut tx, campaign, &actor, &sheet.access()).await?;
     equipment::seed(&mut tx, campaign, character, &sheet.state, &sheet.build).await?;
     let owned = items(&mut tx, campaign, character).await?;
-    let projected = equipment::item_views(&mut tx, campaign, &actor, sheet, owned).await?;
+    let can_record_spellbook = command::can_record_spellbook(&actor, sheet, &permissions);
+    let projected = equipment::item_views(
+        &mut tx,
+        campaign,
+        &actor,
+        sheet,
+        owned,
+        can_record_spellbook,
+    )
+    .await?;
     let rows = target_rows(&mut tx, campaign).await?;
     let (recipients, names) = people(&mut tx, campaign, &actor, &rows).await?;
     let offers = offer::list(&mut tx, campaign, &actor, sheet, &names).await?;

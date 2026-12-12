@@ -3,6 +3,7 @@ use axum::{
     extract::{Path, State, rejection::JsonRejection},
     http::HeaderMap,
 };
+use grimoria_compendium::builder::EntryRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -51,6 +52,17 @@ pub(super) enum Direction {
     deny_unknown_fields
 )]
 enum Operation {
+    CopySpellbookSpell {
+        item_id: Uuid,
+        expected_item_revision: i32,
+        source_item_id: Uuid,
+        expected_source_item_revision: i32,
+        class: EntryRef,
+        spell: EntryRef,
+        completed_minutes: u32,
+        confirmed: bool,
+        payment: equipment::spellbook_recording::Payment,
+    },
     WalletEntry {
         direction: Direction,
         coins: Coins,
@@ -275,6 +287,19 @@ impl Operation {
     }
 }
 
+pub(super) fn can_record_spellbook(
+    actor: &GameActor,
+    sheet: &Sheet,
+    permissions: &policy::Effective,
+) -> bool {
+    sheet.active
+        && sheet.alive
+        && (actor.is_dm
+            || actor.account_id == sheet.account_id
+                && permissions.inventory[&InventoryAction::Wallet]
+                && permissions.inventory[&InventoryAction::Use])
+}
+
 pub(super) async fn commit(
     State(pool): State<PgPool>,
     Path((campaign, character)): Path<(Uuid, Uuid)>,
@@ -319,6 +344,11 @@ async fn execute(
         Body::Gear(op) => Some(op.action()),
     };
     let allowed = |policy: &policy::Effective, sheet: &Sheet| {
+        if let Body::Inventory(Operation::CopySpellbookSpell { payment, .. }) = &input.operation {
+            return can_record_spellbook(&actor, sheet, policy)
+                && (actor.is_dm
+                    || matches!(payment, equipment::spellbook_recording::Payment::Wallet));
+        }
         if actor.is_dm {
             sheet.active && sheet.alive
         } else {
@@ -557,6 +587,65 @@ async fn apply(
         super::super::transformation::require_equipment_available(subject)?;
     }
     match operation {
+        Operation::CopySpellbookSpell {
+            item_id,
+            expected_item_revision,
+            source_item_id,
+            expected_source_item_revision,
+            class,
+            spell,
+            completed_minutes,
+            confirmed,
+            payment,
+        } => {
+            let item = item::owned(tx, campaign, anchor, *item_id, *expected_item_revision).await?;
+            let source = item::owned(
+                tx,
+                campaign,
+                anchor,
+                *source_item_id,
+                *expected_source_item_revision,
+            )
+            .await?;
+            let sheet = target_mut(sheets, anchor)?;
+            let copied = equipment::spellbook_recording::copy(
+                tx,
+                campaign,
+                mutation.actor,
+                sheet,
+                equipment::spellbook_recording::Request {
+                    item: &item,
+                    source: &source,
+                    class,
+                    spell,
+                    completed_minutes: *completed_minutes,
+                    confirmed: *confirmed,
+                    payment,
+                },
+            )
+            .await?;
+            if let Some(amount) = copied.wallet_cost {
+                let before = sheet.wallet()?;
+                mutation
+                    .wallet(
+                        tx,
+                        sheet,
+                        "inventory.wallet_debited",
+                        before,
+                        before.pay(amount)?,
+                        amount,
+                        "Trascrizione nel grimorio".into(),
+                    )
+                    .await?;
+            }
+            mutation.change(tx, sheet, "inventory.spellbook_spell_copied",
+                json!({"itemId":item.id,"itemRevision":item.revision}),
+                json!({"itemId":item.id,"itemRevision":copied.item_revision,"_dmDetails":copied.details}),
+            ).await?;
+            if preview && let Some(change) = mutation.changes.last_mut() {
+                change["after"]["copyQuote"] = copied.quote;
+            }
+        }
         Operation::WalletEntry {
             direction,
             coins,

@@ -15,6 +15,53 @@ pub(super) enum Denomination {
     Pp,
 }
 
+pub(in crate::platform::game) fn catalog_denomination(target: &str) -> Option<&'static str> {
+    match target
+        .strip_prefix("currency.phb-2014.")
+        .or_else(|| target.strip_prefix("currency.phb-2024."))?
+    {
+        "copper-piece" => Some("cp"),
+        "silver-piece" => Some("sp"),
+        "electrum-piece" => Some("ep"),
+        "gold-piece" => Some("gp"),
+        "platinum-piece" => Some("pp"),
+        _ => None,
+    }
+}
+
+pub(in crate::platform::game) fn catalog_price(
+    target: &str,
+    quantity: i64,
+    half: bool,
+) -> Result<Coins> {
+    let divisor = if half { 2 } else { 1 };
+    let index = match catalog_denomination(target) {
+        Some("cp") => Denomination::Cp as usize,
+        Some("sp") => Denomination::Sp as usize,
+        Some("ep") => Denomination::Ep as usize,
+        Some("gp") => Denomination::Gp as usize,
+        Some("pp") => Denomination::Pp as usize,
+        _ => {
+            return Err(Problem::conflict(
+                "La moneta del costo non è disponibile nel portafoglio.",
+            ));
+        }
+    };
+    let mut counts = [0; 5];
+    counts[index] = quantity;
+    let nominal = Coins::from_counts(counts).amount()?;
+    if nominal % divisor != 0 {
+        return Err(Problem::conflict(
+            "Il costo richiede una frazione di moneta indivisibile.",
+        ));
+    }
+    if quantity % divisor == 0 {
+        counts[index] /= divisor;
+        return Ok(Coins::from_counts(counts));
+    }
+    Ok(Coins::from_value(nominal / divisor))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(in crate::platform) struct Coins {
@@ -169,7 +216,7 @@ impl Coins {
 }
 
 impl Sheet {
-    pub(super) fn wallet(&self) -> Result<Coins> {
+    pub(in crate::platform::game) fn wallet(&self) -> Result<Coins> {
         let coins = match self.state.get("coins") {
             Some(data) if !data.is_null() => {
                 serde_json::from_value::<Coins>(data.clone()).map_err(|_| Problem::internal())?

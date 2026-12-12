@@ -16,6 +16,7 @@ mod depletion;
 pub(super) mod mechanics;
 mod seed;
 pub(super) mod spellbooks;
+pub(in crate::platform::game) use spellbooks::recording as spellbook_recording;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;

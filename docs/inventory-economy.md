@@ -58,4 +58,12 @@ Per sostituire una magia preparata, equipaggiare il proprio grimorio e verificar
 
 Lo studio richiede una magia diversa da quelle già preparate per la classe. Le versioni e le revisioni di una stessa voce dello stesso pacchetto contano come un’unica magia ai fini della scelta. Una sostituzione valida acquisisce il riferimento esatto dichiarato dal grimorio.
 
+### Trascrivere una magia
+
+Nei grimori con profilo di trascrizione, scegli una magia da un altro esemplare accessibile e in sintonia. Il server verifica la lista nativa e la cerchia del Mago dichiarato dal libro. Il preventivo indica il tempo e il costo effettivi. La tariffa da copia di riserva si applica a una magia già trascritta dallo stesso personaggio. Le copie di partenza mantengono le magie registrate alla scoperta.
+
+Il giocatore autorizzato conferma il tempo trascorso e paga dalla propria Borsa. Il Dungeon Master può attestare i materiali già consumati motivando l’operazione. La conferma registra la magia sull’esemplare e il movimento di Borsa applicabile nella stessa transazione. Lo studio successivo usa la nuova magia solo se l’esemplare soddisfa ancora i requisiti e la magia rientra nella scuola dello studio. La trascrizione aggiunge una scelta nel libro. La sostituzione di una preparazione richiede la spesa della carica attraverso **Studia il grimorio**.
+
+La trascrizione da pergamena, il ripristino da una lista preparata e l’uso della Penna del Mago richiedono le rispettive procedure al tavolo. Il bonus Accademico del Mago 2014 dimezza tempo e costo per la propria scuola, con il riferimento acquisito verificato sulla scheda. Le magie trascritte seguono l’esemplare con le sue revisioni e autorizzazioni quando passa a un altro proprietario.
+
 Le revisioni dei pack con le nuove dichiarazioni espongono i comandi corrispondenti. L’adozione delle release e l’eventuale aggiornamento di una singola acquisizione seguono il percorso del Compendium. I saldi degli esemplari già posseduti rimangono dati storici indipendenti dalla capienza iniziale della nuova definizione.
