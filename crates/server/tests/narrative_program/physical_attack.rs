@@ -391,7 +391,16 @@ async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_dama
         json!({"kind":"setSuppression","sourceId":field_id,
         "target":{"kind":"character"},"enabled":enabled})
     };
+    let item_contact = |item: &Value, enabled| {
+        json!({"kind":"setSuppression","sourceId":field_id,
+        "target":{"kind":"item","itemId":item},"enabled":enabled})
+    };
     success(command(&effect_path, occupy(true)).await).await;
+    let carrier_only = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    assert!(carrier_only.get("rangedWeaponShields").is_some());
+    for item in [&shield, &coat] {
+        success(command(&effect_path, item_contact(item, true)).await).await;
+    }
     let suppressed_gear = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
     assert!(suppressed_gear.get("rangedWeaponShields").is_none());
     assert_eq!(
@@ -417,6 +426,11 @@ async fn persistent_item_curses_use_exact_attunement_and_authoritative_roll_dama
         12
     );
     success(command(&effect_path, occupy(false)).await).await;
+    let items_only = success(call(&f.app, &f.dm, Method::GET, &hp, None).await).await;
+    assert!(items_only.get("rangedWeaponShields").is_none());
+    for item in [&shield, &coat] {
+        success(command(&effect_path, item_contact(item, false)).await).await;
+    }
     assert_eq!(
         success(
             preview(
