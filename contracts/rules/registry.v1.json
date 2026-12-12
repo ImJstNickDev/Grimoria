@@ -546,6 +546,18 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
       "owner": "Combat"
     },
+    "vehicleControl": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/vehicleControl",
+      "owner": "RTDungeon and Character Runtime",
+      "documentation": "../../docs/declarative-rules-engine.md"
+    },
+    "createdObject": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/createdObject",
+      "owner": "Magic and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "help": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/help",
