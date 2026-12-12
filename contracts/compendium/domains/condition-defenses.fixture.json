@@ -57,7 +57,8 @@
                 "target": "condition.stained-glass.condition-poisoned",
                 "predicate": {
                   "kind": "exceptRoleSource",
-                  "role": "crystal-custodian"
+                "role": "crystal-custodian",
+                "distinctFromTarget": true
                 }
               },
               {

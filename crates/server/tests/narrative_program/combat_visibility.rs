@@ -224,6 +224,14 @@ async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evid
         StatusCode::BAD_REQUEST
     );
     payload["defenseAttestation"]["role"] = json!(ROLE);
+    let mut invalid_role = payload.clone();
+    invalid_role["defenseAttestation"]["roleParticipantId"] = json!(prism);
+    assert_eq!(
+        send(&f, &f.dm, &command(&dm_view, "condition", invalid_role))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
     let player_view = snapshot(&f, player).await;
     assert_eq!(
         send(
@@ -271,6 +279,22 @@ async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evid
             "received private field {private}"
         );
     }
+
+    let mut override_payload = json!({"participantId":prism,"operation":"apply",
+        "effect":{"condition":"frightened","name":"Spaventato"},"overrideImmunity":true});
+    let dm_view = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        send(
+            &f,
+            &f.dm,
+            &command(&dm_view, "condition", override_payload.clone())
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    override_payload["reason"] = json!("Deroga concordata al tavolo");
+    apply(&f, &f.dm, "condition", override_payload).await;
 
     let charm = json!({"participantId":prism,"operation":"apply",
         "effect":{"condition":"charmed","name":"Affascinato"}});

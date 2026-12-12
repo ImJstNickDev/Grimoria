@@ -375,7 +375,11 @@ pub(super) enum ConditionEvidence<'a> {
     #[default]
     Unspecified,
     EffectState(&'a str, bool),
-    RoleSource(&'a str, bool),
+    RoleSource {
+        role: &'a str,
+        source_has_role: bool,
+        target_has_role: bool,
+    },
 }
 
 impl ConditionEvidence<'_> {
@@ -388,7 +392,7 @@ impl ConditionEvidence<'_> {
             Self::EffectState(target, _) => {
                 predicate["kind"] == "whileEffectActive" && predicate["effect"]["target"] == target
             }
-            Self::RoleSource(role, _) => {
+            Self::RoleSource { role, .. } => {
                 predicate["kind"] == "exceptRoleSource" && predicate["role"] == role
             }
             Self::Unspecified => false,
@@ -464,8 +468,17 @@ pub(super) async fn condition_immunity(
                 }
             }
             Some("exceptRoleSource") => match evidence {
-                ConditionEvidence::RoleSource(role, same_actor) if predicate["role"] == role => {
-                    Some(!same_actor)
+                ConditionEvidence::RoleSource {
+                    role,
+                    source_has_role,
+                    target_has_role,
+                } if predicate["role"] == role => {
+                    if target_has_role && predicate["distinctFromTarget"] == true {
+                        return Err(Problem::bad(
+                            "Il partecipante che ricopre il ruolo deve essere distinto dal bersaglio.",
+                        ));
+                    }
+                    Some(!source_has_role)
                 }
                 _ => None,
             },

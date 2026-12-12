@@ -5805,7 +5805,8 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
               "maxLength": 80
-            }
+            },
+            "distinctFromTarget": {"const": true}
           },
           "additionalProperties": false,
           "required": ["kind", "role"]

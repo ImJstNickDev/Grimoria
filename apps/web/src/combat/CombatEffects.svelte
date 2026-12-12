@@ -12,7 +12,8 @@
   import type { CombatEffect, CombatParticipant, CreatureEffectSave, EffectDuration } from './model';
   import type { CombatSession } from './session.svelte';
 
-  type DefensePredicate = {kind: 'whileEffectActive'; effect: {target: string}} | {kind: 'exceptRoleSource'; role: string};
+  type DefensePredicate = {kind: 'whileEffectActive'; effect: {target: string}}
+    | {kind: 'exceptRoleSource'; role: string; distinctFromTarget?: true};
 
   let { campaignId, participant, participants, session, catalogLinks = [] }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession;
@@ -83,13 +84,15 @@
     return Array.from(options);
   });
   const defense = $derived(defenseOptions.find(([key]) => key === defenseChoice)?.[1].predicate);
+  const roleCandidates = $derived(defense?.kind === 'exceptRoleSource' && defense.distinctFromTarget
+    ? participants.filter(entry => entry.id !== participant.id) : participants);
   const overrideImmunity = $derived(defenseChoice === 'override' && conditionDefenses.length > 0);
   const defenseAttestation = $derived.by(() => {
     if (defense?.kind === 'whileEffectActive' && effectState) {
       return {kind: 'effectState', effectTarget: defense.effect.target, active: effectState === 'active'};
     }
     if (defense?.kind === 'exceptRoleSource'
-      && participants.some(entry => entry.id === roleParticipantId && entry.id !== participant.id)
+      && roleCandidates.some(entry => entry.id === roleParticipantId)
       && participants.some(entry => entry.id === effectSourceId)) {
       return {kind: 'roleSource', role: defense.role, roleParticipantId, effectSourceId};
     }
@@ -287,9 +290,7 @@
             <label class="shell-field">Partecipante con il ruolo indicato
               <select bind:value={roleParticipantId}>
                 <option value="">Scegli il partecipante</option>
-                {#each participants.filter(entry => entry.id !== participant.id) as entry (entry.id)}
-                  <option value={entry.id}>{entry.name}</option>
-                {/each}
+                {#each roleCandidates as entry (entry.id)}<option value={entry.id}>{entry.name}</option>{/each}
               </select>
             </label>
             <label class="shell-field">Partecipante da cui proviene la condizione

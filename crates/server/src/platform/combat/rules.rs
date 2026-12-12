@@ -163,14 +163,13 @@ impl ConditionDefenseAttestation {
                 role_participant_id,
                 effect_source_id,
             } => {
-                if *role_participant_id == target {
-                    return Err(Problem::bad(
-                        "Il partecipante che ricopre il ruolo deve essere distinto dal bersaglio.",
-                    ));
-                }
                 participant_index(participants, *role_participant_id)?;
                 participant_index(participants, *effect_source_id)?;
-                health::ConditionEvidence::RoleSource(role, role_participant_id == effect_source_id)
+                health::ConditionEvidence::RoleSource {
+                    role,
+                    source_has_role: role_participant_id == effect_source_id,
+                    target_has_role: *role_participant_id == target,
+                }
             }
         })
     }
@@ -190,16 +189,20 @@ mod condition_attestation_tests {
                 role_participant_id,
                 effect_source_id,
             };
-            attestation.evidence(&encounter, target).map(|evidence| {
-                matches!(
-                    evidence,
-                    health::ConditionEvidence::RoleSource("crystal-custodian", true)
-                )
-            })
+            attestation
+                .evidence(&encounter, target)
+                .map(|evidence| match evidence {
+                    health::ConditionEvidence::RoleSource {
+                        role: "crystal-custodian",
+                        source_has_role,
+                        target_has_role,
+                    } => (source_has_role, target_has_role),
+                    _ => panic!("expected a role and origin comparison"),
+                })
         };
-        assert!(evidence(custodian, custodian).unwrap());
-        assert!(!evidence(custodian, stranger).unwrap());
-        assert!(evidence(target, custodian).is_err());
+        assert_eq!(evidence(custodian, custodian).unwrap(), (true, false));
+        assert_eq!(evidence(custodian, stranger).unwrap(), (false, false));
+        assert_eq!(evidence(target, custodian).unwrap(), (false, true));
         assert!(evidence(custodian, missing).is_err());
     }
 }

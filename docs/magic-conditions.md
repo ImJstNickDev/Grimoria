@@ -139,7 +139,8 @@ di soppressione. Se lo stato manca, Il Dungeon Master può attestarlo nel
 pannello Condizioni ed effetti. Il predicato `exceptRoleSource` indica il
 ruolo dell'origine che fa eccezione. Il Dungeon Master associa il ruolo a
 un partecipante e indica la fonte della condizione. L'eccezione si applica
-quando le due identità coincidono.
+quando le due identità coincidono. Con `distinctFromTarget`, il pack
+richiede che chi ricopre il ruolo sia un partecipante distinto dal bersaglio.
 
 Il comando `condition` accetta `defenseAttestation` con `kind: "effectState"`,
 `effectTarget` e `active`, oppure con `kind: "roleSource"`, `role`,
