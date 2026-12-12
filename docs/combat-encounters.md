@@ -87,6 +87,8 @@ Il Registro include i cambiamenti di PF, stato vitale, risorse e Ispirazione ero
 
 Il Dungeon Master può divulgare separatamente identità, iniziativa, salute qualitativa, condizioni e morte. Per una creatura con 36 PF massimi, **In salute** inizia a 25, **Ferito** comprende da 13 a 24 e **Morente** da 1 a 12. A zero PF il giocatore può continuare a vedere l’ultimo stato osservabile. **Morto** richiede la decisione esplicita del Dungeon Master e il relativo permesso di visibilità. Le qualifiche della salute servono a descrivere la scena al tavolo.
 
+Chi riceve **Aiutare** vede il beneficio sul proprio partecipante. Il nome di chi aiuta compare quando il destinatario può già vederne l’identità nell’incontro e Il Dungeon Master ha concesso l’aiuto in forma pubblica. Il beneficio riservato resta utilizzabile anche con il nome nascosto.
+
 ## Il turno del giocatore
 
 La barra sopra la navigazione presenta il turno corrente autorizzato. Espandila per consultare le righe visibili e le disponibilità del personaggio o della creatura controllata. Il tracciamento è facoltativo. Per esempio puoi registrare parte del movimento dopo avere spostato fisicamente la miniatura. La reazione è utilizzabile anche durante il turno altrui, se la fonte la consente. Si ripristina nella finestra del partecipante. La scheda continua a mostrare le statistiche effettive delle armi. Bersagli, dadi e risultati degli attacchi si risolvono al tavolo.

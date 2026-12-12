@@ -930,7 +930,34 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
         StatusCode::CONFLICT
     );
 
-    apply(&f, &f.dm, "grantHelp", grant_tool.clone()).await;
+    let mut shared_help = grant_tool.clone();
+    shared_help["secret"] = json!(false);
+    apply(&f, &f.dm, "grantHelp", shared_help).await;
+    for (initiative, identity) in [(true, false), (false, true), (true, true)] {
+        apply(
+            &f,
+            &f.dm,
+            "visibility",
+            json!({"participantId":helper_id,"visibility":{"initiative":initiative,"identity":identity}}),
+        )
+        .await;
+        let view = snapshot(&f, ally).await;
+        let help = &participant(&view, "Viandante 1")["help"][0];
+        assert!(help["id"].is_string());
+        if initiative && identity {
+            let helper_row = &participant(&prepared, "Viandante 0")["rowId"];
+            let visible = view["active"]["participants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["rowId"] == *helper_row)
+                .unwrap();
+            assert!(visible["name"].is_string());
+            assert_eq!(help["helperName"], visible["name"]);
+        } else {
+            assert!(help["helperName"].is_null());
+        }
+    }
     let granted_again = snapshot(&f, ally).await;
     let pc = granted_again["active"]["participants"]
         .as_array()

@@ -61,6 +61,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
     }
     let mut participants = Vec::new();
     let mut rows = Vec::new();
+    let mut disclosed_names = BTreeMap::new();
     let by_id: HashMap<_, _> = s
         .enc
         .participants
@@ -104,6 +105,12 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             } else {
                 "creature"
             };
+            if identity
+                && !s.enc.help.is_empty()
+                && let Some(label) = name.as_str()
+            {
+                disclosed_names.insert(*pid, label.to_owned());
+            }
             // Commands use the durable ID only for a controlled participant. Other viewers
             // receive an unrelated ID per encounter, including for a returning creature.
             let projected_id = if own {
@@ -133,10 +140,6 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                 }
                 // Used for comparison; replaced by computed economy on reads.
                 item["actionRevision"] = json!(rules::action_revision(p));
-                let benefits = help::view(&s.enc, Some(*pid));
-                if !benefits.is_empty() {
-                    item["help"] = json!(benefits);
-                }
                 let webs = super::webs::view(p, false, None);
                 if !webs.is_empty() {
                     item["webs"] = json!(webs);
@@ -170,6 +173,16 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
         };
         rows.push(json!({"id":row.id,"name":name,"total":row.total,"members":members}));
     }
+    if !s.enc.help.is_empty() {
+        for item in participants.iter_mut().filter(|item| item["own"] == true) {
+            if let Some(id) = uid(item, "id") {
+                let benefits = help::for_participant(&s.enc, id, &disclosed_names);
+                if !benefits.is_empty() {
+                    item["help"] = json!(benefits);
+                }
+            }
+        }
+    }
     let current = s.enc.current_row.filter(|id| {
         participants
             .iter()
@@ -194,8 +207,9 @@ pub(super) async fn notify(
         },
     )
     .await?;
-    let global_help = |s: Option<&Stored>| s.map(|s| help::view(&s.enc, None)).unwrap_or_default();
-    if global_help(before) != global_help(after) {
+    let before_help = before.map(|s| s.enc.help.as_slice()).unwrap_or_default();
+    let after_help = after.map(|s| s.enc.help.as_slice()).unwrap_or_default();
+    if before_help != after_help {
         events::changed_for_dms(tx, campaign, "narrative.rolls").await?;
     }
     let empty = BTreeMap::new();
@@ -346,7 +360,7 @@ pub(super) async fn read(
         } else {
             Vec::new()
         };
-        let helps = help::view(&s.enc, None);
+        let helps = &s.enc.help;
         let help_sources = if include_mechanics && s.enc.phase == Phase::Running {
             help::sources(tx, scope).await?
         } else {

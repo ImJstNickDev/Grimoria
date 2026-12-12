@@ -56,7 +56,7 @@ enum Match {
     },
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Help {
     id: Uuid,
@@ -449,16 +449,28 @@ pub(super) async fn expire(
     Ok(())
 }
 
-pub(super) fn view(enc: &Encounter, own: Option<Uuid>) -> Vec<Value> {
-    enc.help.iter().filter_map(|help| {
-        if let Some(owner) = own {
-            let is_helper = owner == help.helper;
-            if !is_helper && !help.allies.contains(&owner) { return None; }
-            let name = (!help.secret).then(|| enc.participant(help.helper).ok()?.get("name")?.as_str()).flatten();
-            return Some(json!({"id":help.id,"role":if is_helper {"helper"} else {"beneficiary"},"helperName":name}));
-        }
-        Some(json!({"id":help.id,"helper":help.helper,"allies":help.allies,"scope":help.scope,"secret":help.secret,"source":help.source}))
-    }).collect()
+pub(super) fn for_participant(
+    enc: &Encounter,
+    owner: Uuid,
+    disclosed_names: &BTreeMap<Uuid, String>,
+) -> Vec<Value> {
+    enc.help
+        .iter()
+        .filter(|help| help.helper == owner || help.allies.contains(&owner))
+        .map(|help| {
+            let role = if help.helper == owner {
+                "helper"
+            } else {
+                "beneficiary"
+            };
+            let name = if help.secret {
+                None
+            } else {
+                disclosed_names.get(&help.helper)
+            };
+            json!({"id":help.id,"role":role,"helperName":name})
+        })
+        .collect()
 }
 
 /// The private roll metadata is shared by the read and locked-write pathways.
