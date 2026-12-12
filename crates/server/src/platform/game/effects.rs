@@ -964,6 +964,9 @@ pub(in crate::platform) fn apply_statistics(
     pins: &[SheetReference],
 ) -> Result<()> {
     super::transformation::apply_statistics(statistics, state)?;
+    if super::transformation::object::is_effective(state) {
+        return Ok(());
+    }
     let effects = timed_items::for_projection(state)?;
     if effects.is_empty() {
         return Ok(());
@@ -2122,6 +2125,7 @@ async fn command(
     .await?
     .linked_reductions;
     let presence_changed = suppression_presence.is_some();
+    let was_object = super::transformation::object::is_effective(&sheet.state);
     let mut state = sheet.state;
     if let Some(presence) = suppression_presence {
         presence.store(&mut state);
@@ -2270,6 +2274,14 @@ async fn command(
     if presence_changed {
         changed_for_character(&mut tx, campaign, sheet.account_id, "inventory.changed").await?;
     }
+    crate::platform::combat::notify_character_object_transition(
+        &mut tx,
+        campaign,
+        character,
+        was_object,
+        super::transformation::object::is_effective(&state),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(outcome))
 }
@@ -2324,6 +2336,7 @@ pub(super) async fn remove_concentration_dependents(
     .await?;
     let mut modified = Vec::with_capacity(affected.len());
     for (character, owner, mut state) in affected {
+        let was_object = super::transformation::object::is_effective(&state);
         let (ended, mut effects): (Vec<_>, Vec<_>) = decode_effects(state.get("effects"))?
             .into_iter()
             .partition(|effect| effect.concentration_id == Some(id));
@@ -2368,6 +2381,14 @@ pub(super) async fn remove_concentration_dependents(
         .bind(DbJson(&state))
         .bind(i32::from(character != caster || bump_caster))
         .execute(&mut **tx)
+        .await?;
+        crate::platform::combat::notify_character_object_transition(
+            tx,
+            campaign,
+            character,
+            was_object,
+            super::transformation::object::is_effective(&state),
+        )
         .await?;
         modified.push((
             character,
@@ -2876,6 +2897,16 @@ async fn apply_cast_effect_to_instance(
         json!({"after":effect,"gameEventId":event_id}),
     )
     .await?;
+    if options.object_form.is_some() {
+        crate::platform::combat::notify_character_object_transition(
+            tx,
+            cast.campaign,
+            cast.character,
+            false,
+            super::transformation::object::is_effective(&state),
+        )
+        .await?;
+    }
     changed_for_character(tx, cast.campaign, owner, "character.sheet_changed").await
 }
 

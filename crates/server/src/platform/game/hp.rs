@@ -1080,7 +1080,18 @@ async fn apply(
             !physical_dice.is_empty(),
         )
         .await?;
-    if !transformation::object::is_effective(&context.state) {
+    if transformation::object::is_effective(&context.state) {
+        if form_ended {
+            crate::platform::combat::notify_character_object_transition(
+                &mut context.tx,
+                campaign,
+                character,
+                true,
+                false,
+            )
+            .await?;
+        }
+    } else {
         super::concentration::after_hit_points(
             &mut context.tx,
             &context.actor,

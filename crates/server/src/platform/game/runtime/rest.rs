@@ -1128,12 +1128,6 @@ async fn resolve(
     if actor.account_id != sheet.account_id || !access.playable() || actor.is_dm {
         return Err(Problem::forbidden());
     }
-    if super::super::transformation::object::is_effective(&sheet.state) {
-        return Err(conflict(
-            "rest_unavailable",
-            "Il personaggio non può completare il riposo in forma di oggetto.",
-        ));
-    }
     require_enrollment(&actor, input.expected_membership_epoch)?;
     let mut row = progress(
         &mut tx,
@@ -1167,6 +1161,12 @@ async fn resolve(
     {
         tx.commit().await?;
         return Ok(Json(result));
+    }
+    if super::super::transformation::object::is_effective(&sheet.state) {
+        return Err(conflict(
+            "rest_unavailable",
+            "Il personaggio non può completare il riposo in forma di oggetto.",
+        ));
     }
     let effective = policy::effective(&mut tx, campaign, &actor, &access).await?;
     if effective.session_id != input.expected_session_id {

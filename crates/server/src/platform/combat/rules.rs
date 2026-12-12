@@ -1327,6 +1327,22 @@ struct Mechanics {
 }
 
 impl Mechanics {
+    fn body_effects(subject: &Value, effects_field: &str) -> Result<Effects> {
+        if !game::transformation::object::is_effective(subject) {
+            return Effects::read(subject.get(effects_field));
+        }
+        let effect = &subject["transformation"]["effectId"];
+        let attached = json!(
+            subject[effects_field]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row["id"] == *effect)
+                .collect::<Vec<_>>()
+        );
+        Effects::read(Some(&attached))
+    }
+
     async fn load(
         tx: &mut Tx<'_>,
         context: &Context<'_>,
@@ -1347,7 +1363,7 @@ impl Mechanics {
                     bonus_options: Vec::new(),
                 });
             };
-            let effects = Effects::read(sheet.state.get("effects"))?;
+            let effects = Self::body_effects(&sheet.state, "effects")?;
             let tags = effects.tags();
             let mut sheet = sheet;
             let statistics = std::mem::take(&mut sheet.statistics);
@@ -1371,12 +1387,19 @@ impl Mechanics {
                 bonus_options,
             });
         }
-        let effects = Effects::read(participant.get("ruleEffects"))?;
+        let effects = Self::body_effects(participant, "ruleEffects")?;
         let tags = effects.tags();
-        let statistics = effects.statistics(
-            number(participant, "armorClass"),
-            number(participant, "speedFeet"),
-        )?;
+        let statistics = if game::transformation::object::is_effective(participant) {
+            Effects::read(None)?.statistics(
+                number(participant, "armorClass"),
+                number(participant, "speedFeet"),
+            )?
+        } else {
+            effects.statistics(
+                number(participant, "armorClass"),
+                number(participant, "speedFeet"),
+            )?
+        };
         let playable = super::suppression::present(participant)
             && !game::transformation::object::is_effective(participant)
             && !is_dead(participant)

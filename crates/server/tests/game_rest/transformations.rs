@@ -281,6 +281,20 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .execute(&db).await.unwrap();
 
     if ending == "objectCharacter" {
+        sqlx::query(
+            "UPDATE grimoria.character_sheets
+            SET state=jsonb_set(state,'{effects}',(state->'effects')||$2)
+            WHERE character_id=$1",
+        )
+        .bind(recipient)
+        .bind(
+            json!([{"id":Uuid::new_v4(),"name":"Esaurimento della riserva del corpo",
+                "description":"","concentration":false,"operational":true,
+                "exhaustion":{"level":4,"edition":"2014"}}]),
+        )
+        .execute(&db)
+        .await
+        .unwrap();
         sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition,runtime)
                 VALUES($1,$2,$3,2,$4,'{}')")
             .bind(stored_item).bind(table.campaign).bind(recipient)
@@ -703,7 +717,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         let body = read_dm(&table, &path).await;
         assert_eq!(
             body["hitPoints"],
-            json!({"current":12,"maximum":24,"temporary":2})
+            json!({"current":12,"maximum":12,"temporary":2})
         );
         assert_eq!(body["life"]["state"], "healthy");
         let restored = read_dm(&table, &effects).await;

@@ -245,6 +245,23 @@ async fn load_inner(
     lock: bool,
     reconcile_suppression: bool,
 ) -> Result<Option<Stored>> {
+    let mut stored = read_stored(tx, campaign, id, lock).await?;
+    if let Some(stored) = stored.as_mut()
+        && stored.enc.phase != Phase::Concluded
+    {
+        stored
+            .reconcile(tx, campaign, reconcile_suppression)
+            .await?;
+    }
+    Ok(stored)
+}
+
+async fn read_stored(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Option<Uuid>,
+    lock: bool,
+) -> Result<Option<Stored>> {
     const FIELDS: &str = "SELECT revision,session_id,definition_id,definition_revision,roll_id,state FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ((id=$2) OR ($2 IS NULL AND ended_at IS NULL))";
     let query = if lock {
         format!("{FIELDS} FOR UPDATE")
@@ -259,7 +276,7 @@ async fn load_inner(
         Option<Uuid>,
         DbJson<Encounter>,
     );
-    let mut stored = sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
+    let stored = sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
         .bind(campaign)
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -276,14 +293,39 @@ async fn load_inner(
                 settled_cast_effects: Vec::new(),
             },
         );
-    if let Some(stored) = stored.as_mut()
-        && stored.enc.phase != Phase::Concluded
-    {
-        stored
-            .reconcile(tx, campaign, reconcile_suppression)
-            .await?;
-    }
     Ok(stored)
+}
+
+pub(in crate::platform) async fn notify_character_object_transition(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    was_object: bool,
+    still_object: bool,
+) -> Result<()> {
+    if was_object == still_object {
+        return Ok(());
+    }
+    let Some(mut after) = read_stored(tx, campaign, None, false)
+        .await?
+        .filter(|stored| {
+            stored
+                .enc
+                .participants
+                .iter()
+                .any(|row| model::uid(row, "characterId") == Some(character))
+        })
+    else {
+        return Ok(());
+    };
+    after.refresh_object_turns(tx, campaign).await?;
+    let mut before = after.clone();
+    if was_object {
+        before.object_characters.insert(character);
+    } else {
+        before.object_characters.remove(&character);
+    }
+    projection::notify(tx, campaign, Some(&before), Some(&after)).await
 }
 
 pub(super) async fn attack_conditions(
