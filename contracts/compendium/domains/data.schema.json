@@ -7009,10 +7009,33 @@
       "dependentRequired": {"minExclusive": ["min"], "maxExclusive": ["max"]},
       "additionalProperties": false
     },
+    "vehicleControl": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "land": {"$ref": "#/$defs/vehicleControlProficiencyRef"},
+        "water": {"$ref": "#/$defs/vehicleControlProficiencyRef"}
+      },
+      "additionalProperties": false,
+      "required": ["version", "land", "water"]
+    },
+    "vehicleControlProficiencyRef": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^proficiency\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "x-target-kinds": ["proficiency"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["target"]
+    },
     "rule": {
       "type": "object",
       "properties": {
         "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
+        "vehicleControl": {"$ref": "#/$defs/vehicleControl"},
         "references": {
           "type": "array",
           "items": {

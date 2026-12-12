@@ -27,6 +27,7 @@ mod d20;
 mod physical_attack;
 mod physical_save_dice;
 mod tool_modifiers;
+mod vehicle_control;
 
 use game::d20_substitution;
 
@@ -107,6 +108,8 @@ pub(super) struct NewRoll {
     attack_context: Option<physical_attack::Context>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     help_context: Option<CheckRoll>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vehicle_control: Option<vehicle_control::Context>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_effect_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -211,6 +214,7 @@ async fn modifier(
     requested_mode: &str,
     attack: Option<&physical_attack::Prepared>,
     tool: Option<&EntryRef>,
+    vehicle: Option<&EntryRef>,
 ) -> Result<RollStatistics> {
     let Some(key) = key else {
         return Ok(RollStatistics::freeform(Some(f64::from(adjustment))));
@@ -297,24 +301,30 @@ async fn modifier(
     } else {
         0.0
     };
-    let mut tool_bonus = 0.0;
+    let report = evaluation.as_ref().unwrap_or(&Value::Null);
+    let mut applied_rank = ProficiencyRank::None;
+    let check_rank = stats
+        .proficiency_ranks
+        .get(key)
+        .copied()
+        .unwrap_or(ProficiencyRank::None);
     if let Some(tool) = tool {
-        let report = evaluation.as_ref().unwrap_or(&Value::Null);
         let tool_rank = game::tool_training_rank(&state, report, &refs, tool);
         if tool_rank >= ProficiencyRank::Proficient
-            && let Some(proficiency) = stats.values.get("proficiency.bonus")
+            && stats.values.contains_key("proficiency.bonus")
         {
-            let rank = stats
-                .proficiency_ranks
-                .get(key)
-                .copied()
-                .unwrap_or(ProficiencyRank::None);
-            tool_bonus = tool_modifiers::extra_bonus(rank, tool_rank, proficiency.value);
-            if key.starts_with("skill.") && rank >= ProficiencyRank::Proficient {
+            applied_rank = tool_rank;
+            if key.starts_with("skill.") && check_rank >= ProficiencyRank::Proficient {
                 advantage |= tool_modifiers::revised_rule(tx, campaign, owner, report).await?;
             }
         }
     }
+    if let Some(vehicle) = vehicle {
+        applied_rank = applied_rank.max(vehicle_control::rank(&state, report, &refs, vehicle));
+    }
+    let check_proficiency_bonus = stats.values.get("proficiency.bonus").map_or(0.0, |bonus| {
+        tool_modifiers::extra_bonus(check_rank, applied_rank, bonus.value)
+    });
     let value = if let Some(attack) = attack {
         Some(
             stat.map_or(0.0, |v| v.value)
@@ -323,7 +333,7 @@ async fn modifier(
         )
     } else {
         stat.filter(|_| !stats.unverified_checks.contains(key))
-            .map(|v| v.value + f64::from(adjustment) + check_bonus + tool_bonus)
+            .map(|v| v.value + f64::from(adjustment) + check_bonus + check_proficiency_bonus)
     };
     Ok(RollStatistics {
         revision: Some(revision),
@@ -435,6 +445,21 @@ pub(super) async fn create_tx(
     {
         return Err(help::stale());
     }
+    let vehicle = match &input.vehicle_control {
+        Some(context) => Some(
+            context
+                .proficiency(
+                    tx,
+                    campaign,
+                    actor,
+                    &input.kind,
+                    session,
+                    input.expected_session_id,
+                )
+                .await?,
+        ),
+        None => None,
+    };
     let attack = if let Some(context) = &input.attack_context {
         let active = session.ok_or_else(physical_attack::stale)?;
         if input
@@ -470,7 +495,8 @@ pub(super) async fn create_tx(
         Some(DbJson(link))
     } else if (input.expected_session_id.is_some()
         && attack.is_none()
-        && input.help_context.is_none())
+        && input.help_context.is_none()
+        && input.vehicle_control.is_none())
         || input.effect_save_window_id.is_some()
     {
         return Err(Problem::bad(
@@ -526,6 +552,7 @@ pub(super) async fn create_tx(
             &input.mode,
             attack.as_ref(),
             tool,
+            vehicle.as_ref(),
         )
         .await?;
         sqlx::query(
@@ -571,6 +598,10 @@ pub(super) async fn create_tx(
         .execute(&mut **tx)
         .await?;
     }
+    let mut event = json!({"rollId":id,"characters":input.recipients});
+    if let Some((context, proficiency)) = input.vehicle_control.as_ref().zip(vehicle) {
+        event["_dmDetails"] = json!({"vehicleControl":context,"proficiency":proficiency});
+    }
     game::record_event(
         tx,
         campaign,
@@ -581,7 +612,7 @@ pub(super) async fn create_tx(
             character_id: None,
             command_id: Some(meta.command_id),
             before: Value::Null,
-            after: json!({"rollId":id,"characters":input.recipients}),
+            after: event,
             disclosure: None,
         },
     )
@@ -643,6 +674,7 @@ pub(in crate::platform) async fn request_fixed_save(
             mode: save.mode.to_owned(),
             dc: Some(save.dc),
             help_context: None,
+            vehicle_control: None,
             attack_context: None,
             end_effect_id: None,
             effect_save_window_id: None,
@@ -680,6 +712,7 @@ pub(in crate::platform) async fn request_grapple_check(
             mode: "normal".to_owned(),
             dc: None,
             help_context: None,
+            vehicle_control: None,
             attack_context: None,
             end_effect_id: None,
             effect_save_window_id: None,
@@ -716,9 +749,15 @@ pub(in crate::platform) async fn request_spell_recognition(
             stat: Some(stat.to_owned()),
             label: "Identificazione di un incantesimo".to_owned(),
             instructions: "Tira fisicamente e registra il totale della prova.".to_owned(),
-            mode: if class_advantage { "advantage" } else { "normal" }.to_owned(),
+            mode: if class_advantage {
+                "advantage"
+            } else {
+                "normal"
+            }
+            .to_owned(),
             dc: Some(dc),
             help_context: None,
+            vehicle_control: None,
             attack_context: None,
             end_effect_id: None,
             effect_save_window_id: None,
@@ -1321,10 +1360,15 @@ async fn change(
         _ => return Err(Problem::forbidden()),
     }
     if roll_stat.as_deref() == Some("skill.arcana")
-        && matches!(input.action.as_str(), "correct" | "cancel" | "substituteD20")
+        && matches!(
+            input.action.as_str(),
+            "correct" | "cancel" | "substituteD20"
+        )
         && game::spell_recognition::settled(&mut tx, campaign, character, id).await?
     {
-        return Err(Problem::conflict("La prova di identificazione è già risolta."));
+        return Err(Problem::conflict(
+            "La prova di identificazione è già risolta.",
+        ));
     }
     if input.expected_help_id.is_some() && !matches!(input.action.as_str(), "answer" | "correct") {
         return Err(Problem::bad(

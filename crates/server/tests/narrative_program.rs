@@ -48,6 +48,8 @@ mod playback;
 mod rest_choice;
 #[path = "narrative_program/survivor_advancement.rs"]
 mod survivor_advancement;
+#[path = "narrative_program/vehicle_control.rs"]
+mod vehicle_control;
 
 use axum::{
     Router,

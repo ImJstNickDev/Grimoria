@@ -99,6 +99,21 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if kind == "rule"
+        && let Some(land) = data
+            .pointer("/vehicleControl/land/target")
+            .and_then(Value::as_str)
+        && data
+            .pointer("/vehicleControl/water/target")
+            .and_then(Value::as_str)
+            == Some(land)
+    {
+        return vec![ValidationError::new(
+            format!("{path}/vehicleControl/water/target"),
+            "duplicate_vehicle_proficiency",
+            "Le competenze per veicoli terrestri e acquatici devono essere distinte.",
+        )];
+    }
     if data.get("grappleEscape").is_some() && (kind != "action" || data["economy"] != "action") {
         return vec![ValidationError::new(
             format!("{path}/grappleEscape"),

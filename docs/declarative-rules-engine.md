@@ -60,6 +60,12 @@ Il Dungeon Master può attestare il tipo di attacco e l’impugnatura dello scud
 
 Il gruppo storico del Defender resta consultabile. La variante concreta dichiara la base e il totale senza gli addendi estratti dall’esempio. Il tiro e il danno rimangono fisici.
 
+## Prove per il controllo dei veicoli
+
+Una voce `rule` può dichiarare `data.vehicleControl` versione 1 con un riferimento `land` e uno `water` a due competenze distinte di categoria `vehicle`. Il Dungeon Master può usare questa dichiarazione su una richiesta di prova fisica di caratteristica o abilità, scegliendo il tipo di veicolo e confermando le circostanze difficili. Il comando usa la release e la revisione selezionate dalla campagna. Se è in corso una sessione, il Dungeon Master conferma anche la sessione della richiesta.
+
+Il server legge la competenza effettiva del personaggio per il tipo attestato e applica il grado di competenza più alto già pertinente alla prova. Più concessioni della stessa competenza producono un solo bonus. I giocatori vedono il modificatore e possono rispondere con il totale registrato al tavolo. Fonte, variante e attestazione rimangono nello storico del Dungeon Master.
+
 Il trigger facoltativo `attackAction` qualifica la ripartizione della Spada di Kas. Il Dungeon Master attesta l’azione di Attacco con l’arma. Combat spende l’azione disponibile, associa una spesa già registrata o usa Azione Impetuosa. La scelta riduce il bonus a colpire e conserva il bonus ai danni. La quota di CA persiste finché il personaggio possiede l’arma ed è in sintonia, fino all’inizio del prossimo proprio turno. Le ripartizioni fuori da un turno di Combat restano nel censimento. [Contributi contestuali #467](https://github.com/ImJstNickDev/Grimoria/issues/467)
 
 `attackRedirection` abilita la deviazione prima del tiro a distanza. Il Dungeon Master attesta la scelta del giocatore, la distanza dal bersaglio originale e l’impugnatura dello scudo. Il server ricontrolla lo scudo e la sintonia, consuma la reazione tramite Combat e usa il nuovo bersaglio per le circostanze e la CA del tiro fisico. Lo storico riservato conserva il bersaglio originale e la fonte.
