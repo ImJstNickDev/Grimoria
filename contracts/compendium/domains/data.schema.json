@@ -3100,9 +3100,25 @@
         }
       }
     },
+    "bonusActionOptions": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "actions": {
+          "type": "array",
+          "items": {"enum": ["dash", "disengage", "hide"]},
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true
+        }
+      },
+      "required": ["version", "actions"],
+      "additionalProperties": false
+    },
     "feature": {
       "type": "object",
       "properties": {
+        "bonusActionOptions": {"$ref": "#/$defs/bonusActionOptions"},
         "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
         "transformation": {"$ref": "#/$defs/transformation"},
         "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},

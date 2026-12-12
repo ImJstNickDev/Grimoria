@@ -1459,7 +1459,8 @@ impl Mechanics {
                     .pointer("/hitPoints/current")
                     .and_then(Value::as_u64)
                     .is_none_or(|hp| hp > 0);
-            let (surge, class_bonus) = action_sources(tx, character, &sheet).await?;
+            let (surge, class_bonus) =
+                action_sources(tx, context.campaign, character, &sheet).await?;
             bonus_options.extend(class_bonus);
             let movement_speeds = if context.revised_movement {
                 creature_movement::character_speeds(
@@ -1546,11 +1547,18 @@ impl Mechanics {
 
 async fn action_sources(
     tx: &mut Tx<'_>,
+    campaign: Uuid,
     character: Uuid,
     sheet: &CombatRuntime,
 ) -> Result<(Option<Surge>, Vec<game::BonusActionOption>)> {
-    let (feature, maximum, bonus) =
-        game::combat_action_sources(sheet.report.as_ref(), &sheet.references);
+    let (feature, maximum, bonus) = game::combat_action_sources(
+        tx,
+        campaign,
+        character,
+        sheet.report.as_ref(),
+        &sheet.references,
+    )
+    .await?;
     let surge = if let Some((source, restrict_magic)) = feature {
         Some(Surge {
             source,

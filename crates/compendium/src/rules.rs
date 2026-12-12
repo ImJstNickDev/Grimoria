@@ -6,6 +6,37 @@ use serde::{Deserialize, Serialize};
 pub mod timed_items;
 pub mod typed_hit_feat;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BonusActionCapability {
+    #[serde(skip)]
+    Attack,
+    Dash,
+    Disengage,
+    Hide,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BonusActionOptions {
+    version: u8,
+    actions: Vec<BonusActionCapability>,
+}
+
+impl BonusActionOptions {
+    pub fn into_actions(self) -> Result<Vec<BonusActionCapability>, &'static str> {
+        let valid = self.version == 1
+            && (1..=3).contains(&self.actions.len())
+            && self.actions.iter().enumerate().all(|(index, action)| {
+                *action != BonusActionCapability::Attack && !self.actions[..index].contains(action)
+            });
+        if !valid {
+            return Err("Opzioni di azione bonus non valide.");
+        }
+        Ok(self.actions)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Truth {
     True,

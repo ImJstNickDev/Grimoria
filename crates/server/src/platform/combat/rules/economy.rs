@@ -536,7 +536,7 @@ mod tests {
         let tags = Tags::default();
         let attack_option = [BonusActionOption {
             label: "Attacco al tavolo · Lama dello Scatto".into(),
-            capabilities: &[BonusActionCapability::Attack],
+            capabilities: vec![BonusActionCapability::Attack],
         }];
         let window = Window {
             running: true,
@@ -579,12 +579,10 @@ mod tests {
         assert!(economy.apply(spend(), &window, false).is_err());
         assert_eq!(economy.view(&window), before);
 
-        let report = json!({"grants":[{"benefit":{"kind":"entry","entry":{
-            "packId":"official.phb-2024","packVersion":"1.3.0","revision":3,
-            "entryId":"feature.phb-2024.classfeature-rogue-xphb-2-cunning-action"
-        }}}]});
-        let (_, _, mut granted) = crate::platform::game::combat_action_sources(Some(&report), &[]);
-        granted[0].label = "Movimento rapido".into();
+        let granted = [BonusActionOption {
+            label: "Movimento rapido".into(),
+            capabilities: vec![BonusActionCapability::Dash],
+        }];
         let window = Window {
             bonus_options: &granted,
             ..window
@@ -632,7 +630,7 @@ mod tests {
         let tags = Tags::default();
         let options = [BonusActionOption {
             label: "Movimento rapido".into(),
-            capabilities: &[BonusActionCapability::Dash],
+            capabilities: vec![BonusActionCapability::Dash],
         }];
         let window = Window {
             running: true,

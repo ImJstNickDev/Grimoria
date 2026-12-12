@@ -16,6 +16,38 @@ fn imports_a_pack_defined_ability_and_shield() {
 }
 
 #[test]
+fn bonus_action_options_import_only_independent_options_on_features() {
+    let pack: Value = serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/bonus-action-options.json"
+    ))
+    .unwrap();
+    assert!(parse_pack(&pack).is_ok());
+    for data in [
+        json!({"version":2,"actions":["dash"]}),
+        json!({"version":1,"actions":[]}),
+        json!({"version":1,"actions":["dash","dash"]}),
+        json!({"version":1,"actions":["attack"]}),
+        json!({"version":1,"actions":["dash"],"cost":1}),
+    ] {
+        let mut candidate = pack.clone();
+        candidate["entries"][0]["data"]["bonusActionOptions"] = data;
+        let issues = parse_pack(&candidate).unwrap_err();
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.path.contains("bonusActionOptions")),
+            "{issues:?}"
+        );
+    }
+    let issues = grimoria_compendium::domain_schema::validate_data(
+        "effect",
+        &pack["entries"][0]["data"],
+        "/data",
+    );
+    assert!(!issues.is_empty());
+}
+
+#[test]
 fn weapon_allocation_import_requires_a_concrete_attuned_weapon_without_exported_addends() {
     let input: Value = serde_json::from_str(include_str!(
         "../../../contracts/rules/fixtures/balanced-weapon.json"

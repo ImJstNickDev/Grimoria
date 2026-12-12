@@ -1,6 +1,8 @@
 //! Qualified turn options derived from acquired character features.
 
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::{builder::EntryRef, rules::BonusActionOptions};
+
+pub(in crate::platform) use grimoria_compendium::rules::BonusActionCapability;
 
 use super::*;
 
@@ -17,34 +19,109 @@ const FIGHTER: [(&str, &str, &str); 2] = [
     ),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::platform) enum BonusActionCapability {
-    Attack,
-    Dash,
-    Disengage,
-    Hide,
-}
+const CUNNING_ACTION: [(&str, &str); 2] = [
+    (
+        "official.phb-2024",
+        "feature.phb-2024.classfeature-rogue-xphb-2-cunning-action",
+    ),
+    (
+        "official.phb-2014",
+        "feature.phb-2014.classfeature-rogue-phb-2-cunning-action",
+    ),
+];
 
 pub(in crate::platform) struct BonusActionOption {
     pub label: String,
-    pub capabilities: &'static [BonusActionCapability],
+    pub capabilities: Vec<BonusActionCapability>,
 }
 
-pub(in crate::platform) fn combat_action_sources(
+#[derive(sqlx::FromRow)]
+struct BonusActionSource {
+    release_id: Uuid,
+    pack_id: String,
+    pack_version: String,
+    entry_id: String,
+    revision: i32,
+    options: Option<Value>,
+}
+
+impl BonusActionSource {
+    fn reference(&self) -> EntryRef {
+        EntryRef {
+            pack_id: self.pack_id.clone(),
+            pack_version: self.pack_version.clone(),
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+
+    fn label<'a>(&self, pins: &'a [SheetReference], reference: &EntryRef) -> &'a str {
+        pins.iter()
+            .find(|pin| {
+                pin.release_id == self.release_id && resources::same_reference(pin, reference)
+            })
+            .map_or("Privilegio riservato", |pin| pin.name.as_str())
+    }
+}
+
+pub(in crate::platform) async fn combat_action_sources(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
     report: Option<&Value>,
     pins: &[SheetReference],
-) -> (Option<(String, bool)>, u32, Vec<BonusActionOption>) {
+) -> Result<(Option<(String, bool)>, u32, Vec<BonusActionOption>)> {
     let Some(report) = report else {
-        return (None, 0, Vec::new());
+        return Ok((None, 0, Vec::new()));
     };
-    let acquired: Vec<_> = resources::rows(&report["grants"])
-        .filter_map(|row| {
-            let benefit = &row["benefit"];
-            (benefit["kind"] == "entry")
-                .then(|| resources::read_reference(&benefit["entry"]))
-                .flatten()
-        })
-        .collect();
+    let acquired = acquired_entries(report);
+    let (feature, maximum) = action_surge(&acquired, pins);
+    if acquired.is_empty() {
+        return Ok((feature, maximum, Vec::new()));
+    }
+    let sources: Vec<BonusActionSource> = sqlx::query_as(
+        "SELECT e.release_id,e.pack_id,e.version AS pack_version,e.entry_id,e.revision,
+                e.entry #> '{data,bonusActionOptions}' AS options
+         FROM grimoria.catalog_references p
+         JOIN grimoria.catalog_entry_details e
+           ON (e.release_id,e.entry_id,e.revision)=(p.release_id,p.entry_id,p.revision)
+         JOIN grimoria.catalog_releases r ON r.id=e.release_id
+         WHERE (p.campaign_id,p.character_id)=($1,$2)
+           AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+           AND e.kind='feature' AND e.entry_id=ANY($3)
+           AND (e.entry #> '{data,bonusActionOptions}' IS NOT NULL OR e.entry_id=ANY($4))
+         ORDER BY e.pack_id,e.entry_id,e.revision,e.version",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(
+        acquired
+            .iter()
+            .map(|reference| &reference.entry_id)
+            .collect::<Vec<_>>(),
+    )
+    .bind(CUNNING_ACTION.map(|(_, entry)| entry).as_slice())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok((
+        feature,
+        maximum,
+        bonus_action_options(&acquired, pins, sources)?,
+    ))
+}
+
+fn acquired_entries(report: &Value) -> BTreeSet<EntryRef> {
+    resources::rows(&report["grants"])
+        .map(|row| &row["benefit"])
+        .filter(|benefit| benefit["kind"] == "entry")
+        .filter_map(|benefit| resources::read_reference(&benefit["entry"]))
+        .collect()
+}
+
+fn action_surge(
+    acquired: &BTreeSet<EntryRef>,
+    pins: &[SheetReference],
+) -> (Option<(String, bool)>, u32) {
     let qualified = |pack: &str, entry: &str| -> Option<&EntryRef> {
         acquired.iter().find(|reference| {
             reference.pack_id == pack
@@ -68,32 +145,64 @@ pub(in crate::platform) fn combat_action_sources(
             maximum,
         ))
     });
-    let mut bonus_options = Vec::new();
-    for (pack, id) in [
-        (
-            "official.phb-2024",
-            "feature.phb-2024.classfeature-rogue-xphb-2-cunning-action",
-        ),
-        (
-            "official.phb-2014",
-            "feature.phb-2014.classfeature-rogue-phb-2-cunning-action",
-        ),
-    ] {
-        if let Some(source) = qualified(pack, id) {
-            let name = label(source).unwrap_or_else(|| "Privilegio riservato".into());
-            bonus_options.push(BonusActionOption {
-                label: format!("Scatto, Disimpegno o Nascondersi · {name}"),
-                capabilities: &[
-                    BonusActionCapability::Dash,
-                    BonusActionCapability::Disengage,
-                    BonusActionCapability::Hide,
-                ],
+    surge.map_or((None, 0), |(feature, maximum)| (Some(feature), maximum))
+}
+
+fn bonus_action_options(
+    acquired: &BTreeSet<EntryRef>,
+    pins: &[SheetReference],
+    sources: Vec<BonusActionSource>,
+) -> Result<Vec<BonusActionOption>> {
+    use BonusActionCapability::{Dash, Disengage, Hide};
+    let mut typed = Vec::new();
+    let mut legacy = BTreeMap::new();
+    for mut source in sources {
+        let reference = source.reference();
+        if !acquired.contains(&reference) {
+            continue;
+        }
+        let name = source.label(pins, &reference);
+        if let Some(data) = source.options.take() {
+            let options: BonusActionOptions = serde_json::from_value(data).map_err(|_| {
+                Problem::conflict("Opzioni di azione bonus non valide nella fonte.")
+            })?;
+            let capabilities = options.into_actions().map_err(Problem::conflict)?;
+            let choices: Vec<_> = capabilities
+                .iter()
+                .map(|action| match action {
+                    Dash => "Scatto",
+                    Disengage => "Disimpegno",
+                    Hide => "Nascondersi",
+                    BonusActionCapability::Attack => "Attacco al tavolo",
+                })
+                .collect();
+            let (last, first) = choices
+                .split_last()
+                .expect("validated bonus action options");
+            let options_label = if first.is_empty() {
+                (*last).to_owned()
+            } else {
+                format!("{} o {last}", first.join(", "))
+            };
+            typed.push(BonusActionOption {
+                label: format!("{options_label} · {name}"),
+                capabilities,
             });
-            break;
+        } else if reference.legacy_revision() == Some(3) {
+            legacy.insert((reference.pack_id, reference.entry_id), name);
         }
     }
-    let (feature, maximum) = surge.map_or((None, 0), |(feature, maximum)| (Some(feature), maximum));
-    (feature, maximum, bonus_options)
+    if let Some(name) = CUNNING_ACTION.into_iter().find_map(|(pack, id)| {
+        legacy.iter().find_map(|((source_pack, source_id), name)| {
+            (source_pack == pack && source_id == id).then_some(*name)
+        })
+    }) {
+        typed.push(BonusActionOption {
+            label: format!("Scatto, Disimpegno o Nascondersi · {name}"),
+            capabilities: vec![Dash, Disengage, Hide],
+        });
+    }
+    Ok(typed)
 }
 
 pub(in crate::platform) async fn action_surge_used(
@@ -135,13 +244,50 @@ mod tests {
         let (_, base, extra) = FIGHTER[0];
         let wrong_revision = json!({"grants":[grant(base,4),grant(extra,3)]});
         assert!(
-            combat_action_sources(Some(&wrong_revision), &[])
+            action_surge(&acquired_entries(&wrong_revision), &[])
                 .0
                 .is_none()
         );
         let acquired = json!({"grants":[grant(base,3),grant(extra,3)]});
-        let (source, maximum, _) = combat_action_sources(Some(&acquired), &[]);
+        let (source, maximum) = action_surge(&acquired_entries(&acquired), &[]);
         assert_eq!(source, Some(("Privilegio riservato".to_owned(), true)));
         assert_eq!(maximum, 2);
+    }
+
+    #[test]
+    fn a_versioned_bonus_action_definition_excludes_the_historical_fallback() {
+        let (pack, entry) = CUNNING_ACTION[0];
+        let report = json!({"grants":[grant(entry, 3)]});
+        let acquired = acquired_entries(&report);
+        let pinned = |options| BonusActionSource {
+            pack_id: pack.into(),
+            pack_version: "1.3.0".into(),
+            entry_id: entry.into(),
+            revision: 3,
+            release_id: Uuid::nil(),
+            options,
+        };
+        let old = bonus_action_options(&acquired, &[], vec![pinned(None)]).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(
+            old[0].label,
+            "Scatto, Disimpegno o Nascondersi · Privilegio riservato"
+        );
+        assert!(old[0].capabilities.contains(&BonusActionCapability::Dash));
+
+        let options = Some(json!({"version":1,"actions":["hide"]}));
+        let declared = bonus_action_options(&acquired, &[], vec![pinned(options.clone())]).unwrap();
+        assert_eq!(declared.len(), 1);
+        assert_eq!(declared[0].capabilities, [BonusActionCapability::Hide]);
+        assert!(
+            bonus_action_options(
+                &acquired_entries(&json!({"grants":[grant(entry, 4)]})),
+                &[],
+                vec![pinned(options)]
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(bonus_action_options(&acquired, &[], vec![pinned(Some(Value::Null))]).is_err());
     }
 }

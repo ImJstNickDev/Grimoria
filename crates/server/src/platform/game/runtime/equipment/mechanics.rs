@@ -272,7 +272,7 @@ pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<Bonu
             } else {
                 "Opzione da equipaggiamento riservato".to_owned()
             },
-            capabilities: &[BonusActionCapability::Attack],
+            capabilities: vec![BonusActionCapability::Attack],
         })
         .collect()
 }
@@ -304,7 +304,7 @@ mod bonus_action_tests {
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0].label, "Attacco al tavolo · Lama dello Scatto");
         assert!(matches!(
-            choices[0].capabilities,
+            choices[0].capabilities.as_slice(),
             [BonusActionCapability::Attack]
         ));
     }
