@@ -85,6 +85,8 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         .unwrap();
     let keeper = "creature.paper-scenes.paper-keeper";
     let shade = "creature.paper-scenes.paper-shade";
+    let mut keeper_entry = creature(keeper, 4, 10);
+    keeper_entry["translations"]["en"]["name"] = json!("Paper Figure 1");
     let mut unsupported = creature(shade, 12, 9);
     let stats = unsupported["data"]["statBlock"].as_object_mut().unwrap();
     stats.remove("armorClass");
@@ -114,8 +116,14 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
                         "companion":first_slot, "shade":{"statBlock":{"target":shade}},
                     }},
                 }},
+                "repeated-profile":{"version":1,"branches":{
+                    "reinforce":{"kind":"introduceCreatures","disposition":"enemy","slots":{
+                        "earlier":{"statBlock":{"target":AVAILABLE},"quantity":2},
+                        "later":{"statBlock":{"target":AVAILABLE}},
+                    }},
+                }},
             }})),
-            creature(AVAILABLE, 22, 16), creature(HIDDEN, 13, 9), creature(keeper, 4, 10), unsupported,
+            creature(AVAILABLE, 22, 16), creature(HIDDEN, 13, 9), keeper_entry, unsupported,
         ],
     })).await;
     select_lock(&f, json!([release])).await;
@@ -161,6 +169,8 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
             {"sceneId":"in-the-yard","branchId":"patrol","disposition":"enemy","kind":"introduceCreatures",
              "slots":{"companion":{"quantityDice":{"count":2,"sides":4,"bonus":0},"quantityRange":{"min":2,"max":8}},
                       "keeper":{"quantity":1}}},
+            {"sceneId":"repeated-profile","branchId":"reinforce","disposition":"enemy","kind":"introduceCreatures",
+             "slots":{"earlier":{"quantity":2},"later":{"quantity":1}}},
         ])
     );
     checked(
@@ -255,6 +265,17 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
     assert_eq!(choice["participantIds"].as_array().unwrap().len(), 5);
     assert_eq!(choice["origin"]["source"], source);
     assert!(choice["origin"].get("provider").is_none());
+    assert_scene_labels(
+        &after,
+        choice,
+        &[
+            "Paper Figure 1",
+            "Paper Figure 2",
+            "Paper Figure 3",
+            "Paper Figure 4",
+            "Paper Figure 5",
+        ],
+    );
     for (slot, (id, provider, count, hp)) in choice["slots"]
         .as_array()
         .unwrap()
@@ -295,7 +316,7 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         StatusCode::OK,
     )
     .await;
-    assert_eq!(done["branches"], json!([]));
+    assert_eq!(done["branches"], json!([offered["branches"][2]]));
     let public = snapshot(&f, &f.players[0]).await;
     assert_eq!(
         public["active"]["participants"],
@@ -328,6 +349,11 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
     assert_eq!(slots[1]["provider"]["entryId"], keeper);
     assert_eq!(slots[1]["participantIds"].as_array().unwrap().len(), 1);
     assert!(slots[1].get("quantityRoll").is_none());
+    assert_scene_labels(
+        &patrol,
+        &patrol["active"]["sceneChoices"][0],
+        &["Paper Figure 2", "Paper Figure 3", "Paper Figure 1"],
+    );
     let guardian = &choice["slots"][1]["participantIds"][0];
     apply(
         &f,
@@ -347,6 +373,54 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         .clone();
     assert_eq!(returned["sceneOrigin"]["slotId"], "guardian");
     assert_eq!(returned["reference"]["entryId"], HIDDEN);
+
+    apply(&f, &f.dm, "conclude", json!({})).await;
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Paper arrivals", "characters":[f.players[0].character],
+        }),
+    )
+    .await;
+    apply(
+        &f,
+        &f.dm,
+        "chooseSceneBranch",
+        json!({
+            "source":source, "sceneId":"repeated-profile", "branchId":"reinforce",
+        }),
+    )
+    .await;
+    let repeated = snapshot(&f, &f.dm).await;
+    let choice = &repeated["active"]["sceneChoices"][0];
+    assert_eq!(
+        choice["slots"][0]["provider"],
+        choice["slots"][1]["provider"]
+    );
+    assert_scene_labels(
+        &repeated,
+        choice,
+        &["Paper Figure 1", "Paper Figure 2", "Paper Figure 3"],
+    );
+}
+
+fn assert_scene_labels(view: &Value, choice: &Value, expected: &[&str]) {
+    let active = &view["active"];
+    let participants = active["participants"].as_array().unwrap();
+    let rows = active["rows"].as_array().unwrap();
+    let ids = choice["participantIds"].as_array().unwrap();
+    assert_eq!(ids.len(), expected.len());
+    for (id, label) in ids.iter().zip(expected) {
+        let participant = participants.iter().find(|row| row["id"] == *id).unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r["id"] == participant["rowId"])
+            .unwrap();
+        assert_eq!(participant["name"], *label);
+        assert_eq!(row["name"], *label);
+    }
 }
 
 #[sqlx::test(migrations = false)]

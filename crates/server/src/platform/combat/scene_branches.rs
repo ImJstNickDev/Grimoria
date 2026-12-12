@@ -567,6 +567,17 @@ pub(super) async fn choose(
                 return Err(Problem::bad("Totale attestato per un gruppo sconosciuto."));
             }
             library::ensure_capacity(encounter, total)?;
+            let mut name_counts = BTreeMap::<_, usize>::new();
+            for (_, member) in &plan {
+                *name_counts.entry(member.name).or_default() += member.quantity;
+            }
+            let mut used_names: BTreeSet<String> = name_counts
+                .iter()
+                .filter(|(_, count)| **count == 1)
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
+            let mut name_indices = BTreeMap::<_, usize>::new();
+            let mut names = BTreeMap::new();
             for (id, member) in plan {
                 let origin = Origin {
                     scene: scene.clone(),
@@ -575,6 +586,19 @@ pub(super) async fn choose(
                 };
                 let participant_ids =
                     add_creatures(tx, scope, encounter, disposition, origin, &member).await?;
+                if name_counts[member.name] > 1 {
+                    let index = name_indices.entry(member.name).or_default();
+                    for participant in &participant_ids {
+                        loop {
+                            *index += 1;
+                            let name = format!("{} {index}", member.name);
+                            if used_names.insert(name.clone()) {
+                                names.insert(*participant, name);
+                                break;
+                            }
+                        }
+                    }
+                }
                 choice
                     .participant_ids
                     .extend(participant_ids.iter().copied());
@@ -584,6 +608,19 @@ pub(super) async fn choose(
                     participant_ids,
                     quantity_roll: member.roll,
                 });
+            }
+            // Scene creatures use independent initiative rows in this encounter.
+            for participant in &mut encounter.participants {
+                if let Some(name) = uid(participant, "id").and_then(|id| names.get(&id)) {
+                    participant["name"] = json!(name);
+                }
+            }
+            for row in &mut encounter.rows {
+                if let [member] = row.members.as_slice()
+                    && let Some(name) = names.get(member)
+                {
+                    row.name.clone_from(name);
+                }
             }
         }
     }
