@@ -45,7 +45,7 @@ use offense::Favorite;
 use resources::{BalanceChange, Conversion, ConversionId, Pool, active_capability, same_reference};
 pub(super) use rest::{RestHistoryVisibility, rest_history_visibility};
 pub(in crate::platform) use rest_rules::rest_choice::proficiency::{
-    apply_training_grants, effective_training,
+    active_rest_proficiencies, apply_training_grants, effective_training,
 };
 
 pub(super) fn routes() -> Router<PgPool> {

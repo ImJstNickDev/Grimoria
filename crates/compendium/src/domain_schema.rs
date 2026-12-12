@@ -98,6 +98,15 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if matches!(kind, "feature" | "trait")
+        && let Err(reason) = crate::builder::rest_proficiency_profile(data)
+    {
+        return vec![ValidationError::new(
+            format!("{path}/restProficiencyChoice"),
+            "invalid_rest_proficiency_choice",
+            reason,
+        )];
+    }
     if kind == "spell"
         && data["effectLifecycle"]["tracksEffectState"] == true
         && data["duration"]["kind"] != "timed"

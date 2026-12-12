@@ -13,6 +13,7 @@ mod origin;
 mod origin_abilities;
 mod profile;
 mod progression;
+mod rest_proficiency;
 mod shop;
 mod stats;
 
@@ -27,6 +28,9 @@ pub use origin_abilities::{
 };
 pub use profile::{CharacterProfile, ProfileAlignment, ProfileMeasure, ProfileValue};
 pub use progression::{LevelStep, ReplacementInput};
+pub use rest_proficiency::{
+    RestProficiencyOption, RestProficiencyOptions, rest_proficiency_profile,
+};
 pub use shop::{Coin, PurchaseInput, Shop};
 pub use stats::runtime::{
     ProficiencyRank, QualifiedDefense, RuntimeSources, RuntimeStatistics,

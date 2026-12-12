@@ -1,24 +1,11 @@
 use super::*;
 use grimoria_compendium::builder::{
-    AppliedGrant, Benefit, CatalogEntry, Proficiency, is_skill_or_tool_proficiency,
-    proficiency_equivalences,
+    AppliedGrant, Benefit, CatalogEntry, Proficiency, RestProficiencyOption,
+    RestProficiencyOptions, is_skill_or_tool_proficiency, proficiency_equivalences,
+    rest_proficiency_profile,
 };
 
 const FIELD: &str = "restProficiencyChoices";
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Profile {
-    version: u8,
-    trigger: ProficiencyTrigger,
-    choice_group: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum ProficiencyTrigger {
-    LongRestCompleted,
-}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,113 +34,31 @@ pub(in crate::platform::game) struct Plan {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Saved {
-    source: EntryRef,
-    group: String,
-    initial: EntryRef,
-    selected: EntryRef,
+pub(in crate::platform) struct RestProficiencySwap {
+    pub source: EntryRef,
+    pub group: String,
+    #[serde(skip)]
+    pub choice_id: String,
+    pub initial: EntryRef,
+    pub selected: EntryRef,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub initial_aliases: Vec<EntryRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_aliases: Vec<EntryRef>,
 }
 
-fn saved(state: &Value) -> impl Iterator<Item = Saved> + '_ {
+impl RestProficiencySwap {
+    fn was_initial(&self, entry: &EntryRef) -> bool {
+        *entry == self.initial || self.initial_aliases.contains(entry)
+    }
+
+    fn is_selected(&self, entry: &EntryRef) -> bool {
+        *entry == self.selected || self.selected_aliases.contains(entry)
+    }
+}
+
+fn saved(state: &Value) -> impl Iterator<Item = RestProficiencySwap> + '_ {
     rows(&state[FIELD]).filter_map(|row| serde_json::from_value(row.clone()).ok())
-}
-
-struct AuthoredOption<'a> {
-    id: &'a str,
-    target: &'a str,
-}
-
-fn exact_group<'a>(data: &'a Value, group_id: &str) -> Option<(usize, &'a Value)> {
-    if group_id.is_empty() || group_id.len() > 96 {
-        return None;
-    }
-    let choices = data["choices"].as_array()?;
-    let mut groups = choices
-        .iter()
-        .enumerate()
-        .filter(|(_, group)| group["id"] == group_id);
-    let (index, group) = groups.next()?;
-    if groups.next().is_some()
-        || group["min"] != 1
-        || group["max"] != 1
-        || group["step"] != "proficiencies"
-        || ["selectionTrack", "spellPurpose", "spellSchoolChoice"]
-            .iter()
-            .any(|key| !group[*key].is_null())
-        || group["dynamic"] == true
-    {
-        return None;
-    }
-    Some((index, group))
-}
-
-fn authored_group<'a>(
-    data: &'a Value,
-    index: usize,
-    group: &'a Value,
-) -> Option<Vec<AuthoredOption<'a>>> {
-    if !group["selection"].is_null() {
-        return None;
-    }
-    let declared = group["options"].as_array()?;
-    if !(2..=128).contains(&declared.len()) {
-        return None;
-    }
-    let mut ids = BTreeSet::new();
-    let mut targets = BTreeSet::new();
-    let mut options = Vec::new();
-    for option in declared {
-        let id = option["id"].as_str()?;
-        let target = option.pointer("/entry/target")?.as_str()?;
-        let [grant] = option["grants"].as_array()?.as_slice() else {
-            return None;
-        };
-        if !ids.insert(id)
-            || !targets.insert(target)
-            || grant["kind"] != "proficiency"
-            || grant.pointer("/entry/target")?.as_str()? != target
-            || ["choices", "prerequisites"]
-                .iter()
-                .any(|key| rows(&option[*key]).next().is_some())
-            || ["excludeTrack", "requiresTrack"]
-                .iter()
-                .any(|key| !option[*key].is_null())
-            || option["excludeOwned"] == true
-        {
-            return None;
-        }
-        options.push(AuthoredOption { id, target });
-    }
-    // A grant from this source must identify the selected slot unambiguously.
-    if mentions_targets(&data["grants"], &targets)
-        || rows(&data["choices"]).enumerate().any(|(sibling, choice)| {
-            sibling != index
-                && (choice["dynamic"] == true
-                    || !choice["selection"].is_null()
-                    || mentions_targets(choice, &targets))
-        })
-    {
-        return None;
-    }
-    Some(options)
-}
-
-fn mentions_targets(value: &Value, candidates: &BTreeSet<&str>) -> bool {
-    match value {
-        Value::Object(object) => {
-            object
-                .get("target")
-                .and_then(Value::as_str)
-                .is_some_and(|target| candidates.contains(target))
-                || object
-                    .values()
-                    .any(|value| mentions_targets(value, candidates))
-        }
-        Value::Array(values) => values
-            .iter()
-            .any(|value| mentions_targets(value, candidates)),
-        _ => false,
-    }
 }
 
 fn builder_group<'a>(report: &'a Value, source: &EntryRef, group: &str) -> Option<&'a Value> {
@@ -188,23 +93,41 @@ fn projected_candidate(report_group: &Value, option_id: &str, reference: &EntryR
     })
 }
 
+fn competing_slot(
+    report: &Value,
+    source: &EntryRef,
+    own_group: &Value,
+    applies: impl Fn(&EntryRef) -> bool,
+) -> bool {
+    rows(&report["choices"]).any(|group| {
+        let Some(id) = group["id"].as_str() else {
+            return false;
+        };
+        group["id"] != own_group["id"]
+            && read_reference(&group["source"]).as_ref() == Some(source)
+            && rows(&group["options"]).any(|option| {
+                rows(&report["retainedChoices"][id]).any(|selected| *selected == option["id"])
+                    && rows(&option["benefits"]).any(|benefit| {
+                        benefit["kind"] == "proficiency"
+                            && read_reference(&benefit["entry"])
+                                .is_some_and(|entry| applies(&entry))
+                    })
+            })
+    })
+}
+
 struct Qualified {
     plan: Plan,
     initial: EntryRef,
+    initial_aliases: Vec<EntryRef>,
     releases: BTreeMap<EntryRef, Uuid>,
+    aliases: BTreeMap<EntryRef, Vec<EntryRef>>,
 }
 
 struct ResolvedCandidate {
     view: Candidate,
     release: Uuid,
     active: bool,
-}
-
-fn dynamic_group(data: &Value, group: &Value) -> bool {
-    group["selection"] == json!({"kind":"skillOrToolProficiency"})
-        && rows(&group["options"]).next().is_none()
-        && rows(&data["choices"]).count() == 1
-        && !rows(&data["grants"]).any(|row| row["kind"] == "proficiency")
 }
 
 fn dynamic_candidates(catalogue: &[(Uuid, CatalogEntry)]) -> BTreeMap<String, ResolvedCandidate> {
@@ -235,7 +158,7 @@ fn dynamic_candidates(catalogue: &[(Uuid, CatalogEntry)]) -> BTreeMap<String, Re
 fn static_candidates<'a>(
     qualified: &'a BTreeMap<String, ResolvedCandidate>,
     group: &Value,
-    authored: &[AuthoredOption<'_>],
+    authored: &[RestProficiencyOption<'_>],
 ) -> BTreeMap<String, &'a ResolvedCandidate> {
     authored
         .iter()
@@ -292,6 +215,22 @@ async fn qualified(
             .cloned()
             .unwrap_or_else(|| entry.clone())
     };
+    let mut equivalent_groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (_, item) in &catalogue {
+        equivalent_groups
+            .entry(canonical(&item.reference))
+            .or_default()
+            .push(item.reference.clone());
+    }
+    let aliases = |reference: &EntryRef| {
+        equivalent_groups
+            .get(&canonical(reference))
+            .into_iter()
+            .flatten()
+            .filter(|entry| *entry != reference)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let all_candidates = dynamic_candidates(&catalogue);
     let proficiencies = effective_training(&sheet.state, &sheet.report, refs);
     let temporary = temporary_training(&sheet.state, &sheet.report, refs);
@@ -303,44 +242,45 @@ async fn qualified(
         else {
             continue;
         };
-        let Ok(profile) =
-            serde_json::from_value::<Profile>(declaration["restProficiencyChoice"].clone())
-        else {
+        let Ok(Some(profile)) = rest_proficiency_profile(&declaration) else {
             continue;
         };
-        let Profile {
-            version: 1,
-            trigger: ProficiencyTrigger::LongRestCompleted,
-            choice_group,
-        } = profile
-        else {
-            continue;
-        };
+        let choice_group = profile.group;
         let source = entry_reference(pin);
-        let Some(group) = builder_group(&sheet.report, &source, &choice_group) else {
+        let Some(group) = builder_group(&sheet.report, &source, choice_group) else {
             continue;
         };
         let Some(initial_id) = initial(&sheet.report, group) else {
             continue;
         };
-        let Some((index, rule)) = exact_group(&declaration, &choice_group) else {
-            continue;
-        };
-        let candidates = if let Some(authored) = authored_group(&declaration, index, rule) {
-            static_candidates(&all_candidates, group, &authored)
-        } else if dynamic_group(&declaration, rule) {
-            all_candidates
+        let candidates = match profile.options {
+            RestProficiencyOptions::Declared(authored) => {
+                static_candidates(&all_candidates, group, &authored)
+            }
+            RestProficiencyOptions::Catalog => all_candidates
                 .iter()
                 .map(|(key, row)| (key.clone(), row))
-                .collect()
-        } else {
-            continue;
+                .collect(),
         };
         let Some(starting) = candidates.get(initial_id) else {
             continue;
         };
         let initial_reference = starting.view.reference.clone();
+        let initial_aliases = aliases(&initial_reference);
+        let is_initial =
+            |entry: &EntryRef| *entry == initial_reference || initial_aliases.contains(entry);
         if !projected_candidate(group, initial_id, &initial_reference)
+            || competing_slot(&sheet.report, &source, group, is_initial)
+            || rows(&declaration["grants"]).any(|grant| {
+                grant["kind"] == "proficiency"
+                    && grant
+                        .pointer("/entry/target")
+                        .and_then(Value::as_str)
+                        .is_some_and(|target| {
+                            target == initial_reference.entry_id
+                                || initial_aliases.iter().any(|entry| entry.entry_id == target)
+                        })
+            })
             || !rows(&sheet.report["grants"]).any(|grant| {
                 grant["benefit"]["kind"] == "proficiency"
                     && read_reference(&grant["benefit"]["entry"])
@@ -365,6 +305,7 @@ async fn qualified(
             .unwrap_or(starting);
         let mut available = Vec::new();
         let mut release_ids = BTreeMap::new();
+        let mut candidate_aliases = BTreeMap::new();
         let mut excluded: BTreeSet<_> = proficiencies
             .iter()
             .filter_map(|row| row.entry.as_ref())
@@ -376,6 +317,7 @@ async fn qualified(
             if excluded.insert(canonical(&row.view.reference)) {
                 available.push(row.view.clone());
                 release_ids.insert(row.view.reference.clone(), row.release);
+                candidate_aliases.insert(row.view.reference.clone(), aliases(&row.view.reference));
             }
         }
         available.sort_by(|left, right| {
@@ -386,13 +328,15 @@ async fn qualified(
         output.push(Qualified {
             plan: Plan {
                 source,
-                group: choice_group,
+                group: choice_group.to_owned(),
                 name: pin.name.clone(),
                 current: current.view.clone(),
                 candidates: available,
             },
             initial: initial_reference,
+            initial_aliases,
             releases: release_ids,
+            aliases: candidate_aliases,
         });
     }
     Ok(output)
@@ -463,11 +407,14 @@ pub(super) async fn apply(
         .filter(|item| item.source != plan.source || item.group != plan.group)
         .collect();
     if *selected != row.initial {
-        previous.push(Saved {
+        previous.push(RestProficiencySwap {
             source: plan.source.clone(),
             group: plan.group.clone(),
+            choice_id: String::new(),
             initial: row.initial,
             selected: selected.clone(),
+            initial_aliases: row.initial_aliases,
+            selected_aliases: row.aliases.get(selected).cloned().unwrap_or_default(),
         });
     }
     sheet.state[FIELD] = json!(previous);
@@ -478,8 +425,8 @@ fn active_swaps<'a>(
     state: &'a Value,
     report: &'a Value,
     refs: &'a [SheetReference],
-) -> impl Iterator<Item = (Saved, u8)> + 'a {
-    saved(state).filter_map(|choice| {
+) -> impl Iterator<Item = (RestProficiencySwap, u8)> + 'a {
+    saved(state).filter_map(|mut choice| {
         if !active_pins(refs, report).any(|pin| same_reference(pin, &choice.source))
             || !refs.iter().any(|pin| same_reference(pin, &choice.selected))
         {
@@ -492,14 +439,28 @@ fn active_swaps<'a>(
             .and_then(|row| read_reference(&row["entry"]))
             .as_ref()
             != Some(&choice.initial)
+            || competing_slot(report, &choice.source, group, |entry| {
+                choice.was_initial(entry)
+            })
         {
             return None;
         }
         let level = group["level"]
             .as_u64()
             .and_then(|value| u8::try_from(value).ok())?;
+        choice.choice_id = group["id"].as_str()?.to_owned();
         Some((choice, level))
     })
+}
+
+pub(in crate::platform) fn active_rest_proficiencies(
+    state: &Value,
+    report: &Value,
+    refs: &[SheetReference],
+) -> Vec<RestProficiencySwap> {
+    active_swaps(state, report, refs)
+        .map(|(choice, _)| choice)
+        .collect()
 }
 
 pub(in crate::platform) fn effective_training(
@@ -514,38 +475,51 @@ pub(in crate::platform) fn effective_training(
         if !result.iter().any(|row| {
             row.entry
                 .as_ref()
-                .is_some_and(|entry| training_key(entry) == training_key(&choice.initial))
+                .is_some_and(|entry| choice.was_initial(entry))
                 && row.sources.contains(&choice.source)
         }) {
             continue;
         }
-        let initial_key = training_key(&choice.initial);
         result.retain_mut(|row| {
             if row
                 .entry
                 .as_ref()
-                .is_some_and(|entry| training_key(entry) == initial_key)
+                .is_some_and(|entry| choice.was_initial(entry))
             {
                 row.sources.retain(|source| source != &choice.source);
                 return !row.sources.is_empty() || !row.expertise_sources.is_empty();
             }
             true
         });
-        let target = training_key(&choice.selected);
+        let expertise: BTreeSet<_> = rows(&report["grants"])
+            .filter(|grant| {
+                grant["benefit"]["kind"] == "expertise"
+                    && read_reference(&grant["benefit"]["entry"])
+                        .is_some_and(|entry| choice.is_selected(&entry))
+            })
+            .flat_map(|grant| std::iter::once(grant).chain(rows(&grant["alsoGrantedBy"])))
+            .filter_map(|origin| read_reference(&origin["source"]))
+            .filter(|source| refs.iter().any(|pin| same_reference(pin, source)))
+            .collect();
         if let Some(row) = result.iter_mut().find(|row| {
             row.entry
                 .as_ref()
-                .is_some_and(|entry| training_key(entry) == target)
+                .is_some_and(|entry| choice.is_selected(entry))
         }) {
             if !row.sources.contains(&choice.source) {
                 row.sources.push(choice.source);
+            }
+            for source in expertise {
+                if !row.expertise_sources.contains(&source) {
+                    row.expertise_sources.push(source);
+                }
             }
         } else {
             result.push(Proficiency {
                 key: choice.selected.entry_id.clone(),
                 entry: Some(choice.selected),
                 sources: vec![choice.source],
-                expertise_sources: Vec::new(),
+                expertise_sources: expertise.into_iter().collect(),
             });
         }
     }
@@ -559,9 +533,8 @@ pub(in crate::platform) fn apply_training_grants(
     grants: &mut Vec<AppliedGrant>,
 ) {
     for (choice, level) in active_swaps(state, report, refs) {
-        let initial = training_key(&choice.initial);
         grants.retain_mut(|grant| {
-            if !matches!(&grant.benefit, Benefit::Proficiency { entry } if training_key(entry) == initial) {
+            if !matches!(&grant.benefit, Benefit::Proficiency { entry } if choice.was_initial(entry)) {
                 return true;
             }
             grant.also_granted_by.retain(|origin| origin.source != choice.source);
@@ -629,44 +602,6 @@ mod tests {
             unattuned_item_charges: None,
             resource_full_recovery: None,
         }
-    }
-
-    #[test]
-    fn one_owned_proficiency_per_option_is_required() {
-        let options: Vec<_> = ["skill.demo.perception", "equipment.demo.smith-tools"]
-            .into_iter()
-            .map(|entry| {
-                json!({"id":entry,"entry":{"target":entry},
-                "grants":[{"kind":"proficiency","entry":{"target":entry}}]})
-            })
-            .collect();
-        let data = json!({"choices":[{"id":"training","step":"proficiencies","min":1,"max":1,"options":options}]});
-        let (index, group) = exact_group(&data, "training").unwrap();
-        assert_eq!(authored_group(&data, index, group).unwrap().len(), 2);
-
-        for (field, invalid) in [
-            ("/choices/0/max", json!(2)),
-            (
-                "/choices/0/options/0/grants/0/entry/target",
-                json!("equipment.demo.another"),
-            ),
-            ("/choices/0/options/0/grants", json!([])),
-            ("/choices/0/options/1/id", json!("skill.demo.perception")),
-        ] {
-            let mut altered = data.clone();
-            *altered.pointer_mut(field).unwrap() = invalid;
-            assert!(
-                exact_group(&altered, "training")
-                    .and_then(|(index, group)| authored_group(&altered, index, group))
-                    .is_none()
-            );
-        }
-
-        let mut ambiguous = data;
-        ambiguous["grants"] =
-            json!([{"kind":"proficiency","entry":{"target":"skill.demo.perception"}}]);
-        let (index, group) = exact_group(&ambiguous, "training").unwrap();
-        assert!(authored_group(&ambiguous, index, group).is_none());
     }
 
     #[test]
