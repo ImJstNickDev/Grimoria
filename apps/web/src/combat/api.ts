@@ -28,8 +28,11 @@ export type CombatSceneSource = {releaseId: string; entryId: string; revision: n
 export type CombatSceneContext = {source: CombatSceneSource; sourceName: string; encounterId: string};
 export type SceneDisposition = 'enemy' | 'ally' | 'neutral';
 type SceneBranch = {
-  sceneId: string; branchId: string; quantity: number; disposition: SceneDisposition | null;
-};
+  sceneId: string; branchId: string; disposition: SceneDisposition | null;
+} & (
+  | {quantity: number; quantityDice?: never; quantityRange?: never}
+  | {quantity?: never; quantityDice: {count: number; sides: number; bonus: number}; quantityRange: {min: number; max: number}}
+);
 export type SceneBranchesView = {
   source: CombatSceneSource; encounterId: string; revision: number; branches: SceneBranch[];
 };

@@ -76,6 +76,197 @@ async fn install(f: &Fixture, pack: Value) -> Value {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn physical_scene_quantity_is_private_atomic_and_repeat_safe(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut provider = creature(AVAILABLE, 22, 16);
+    provider["source"] = json!("paper-wilds");
+    provider["availability"] = json!("operational");
+    let release = install(&f, json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.paper-scenes","name":"Paper Scenes",
+         "version":"1.0.0","sources":[
+            {"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"},
+            {"id":"paper-wilds","name":"Paper Wilds","edition":"2014","family":"test"}
+         ],
+         "languages":["en"],"dependencies":[]},
+        "entries":[
+            entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
+                "in-the-yard":{"version":1,"branches":{
+                    "arrivals":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},
+                        "quantityDice":{"count":2,"sides":6},"disposition":"enemy"},
+                    "patrol":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},"quantity":2,"disposition":"ally"},
+                }},
+            }})),
+            provider,
+        ],
+    })).await;
+    select_lock(&f, json!([release])).await;
+    checked(
+        campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
+        StatusCode::OK,
+    )
+    .await;
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Paper encounter","mode":"public","characters":[f.players[0].character],
+            "creatures":[
+                {"name":"Paper reserve","kind":"neutral","maxHp":1,"quantity":100},
+                {"name":"Paper watch","kind":"neutral","maxHp":1,"quantity":44},
+            ],
+        }),
+    )
+    .await;
+    let before = snapshot(&f, &f.dm).await;
+    let active = &before["active"];
+    assert_eq!(active["participants"].as_array().unwrap().len(), 145);
+    assert!(active["sceneChoices"].is_null());
+    let source = json!({"releaseId":release,"entryId":SOURCE,"revision":1});
+    let path = format!(
+        "/combat/scene-branches?releaseId={}&entryId={SOURCE}&revision=1",
+        release.as_str().unwrap(),
+    );
+    let offered = checked(
+        campaign(&f, &f.dm, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        offered["branches"],
+        json!([
+            {"sceneId":"in-the-yard","branchId":"arrivals","disposition":"enemy",
+                "quantityDice":{"count":2,"sides":6,"bonus":0},"quantityRange":{"min":2,"max":12}},
+            {"sceneId":"in-the-yard","branchId":"patrol","disposition":"ally","quantity":2},
+        ])
+    );
+    checked(
+        campaign(&f, &f.players[0], Method::GET, &path, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    let pick = json!({"source":source,"sceneId":"in-the-yard","branchId":"arrivals"});
+    let with_total = |total: Value| {
+        let mut selected = pick.clone();
+        selected["quantityTotal"] = total;
+        selected
+    };
+    let mut forged = with_total(json!(2));
+    forged["quantityDice"] = json!({"count":1,"sides":2});
+    let mut fixed_with_total = with_total(json!(2));
+    fixed_with_total["branchId"] = json!("patrol");
+    let mut fixed_with_null = fixed_with_total.clone();
+    fixed_with_null["quantityTotal"] = Value::Null;
+    for input in [
+        pick.clone(),
+        with_total(json!(1)),
+        with_total(json!(13)),
+        with_total(json!(2.5)),
+        with_total(json!("3")),
+        forged,
+        fixed_with_total,
+        fixed_with_null,
+    ] {
+        checked(
+            send(&f, &f.dm, &command(&before, "chooseSceneBranch", input)).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let capacity = checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&before, "chooseSceneBranch", with_total(json!(6))),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    assert!(capacity.to_string().contains("Limite di 150 partecipanti"));
+    let player = snapshot(&f, &f.players[0]).await;
+    checked(
+        send(
+            &f,
+            &f.players[0],
+            &command(&player, "chooseSceneBranch", with_total(json!(2))),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(snapshot(&f, &f.dm).await["active"], *active);
+
+    let first = command(&before, "chooseSceneBranch", with_total(json!(4)));
+    let other_view = snapshot(&f, &f.codm).await;
+    let second = command(&other_view, "chooseSceneBranch", with_total(json!(5)));
+    let (a, b) = tokio::join!(send(&f, &f.dm, &first), send(&f, &f.codm, &second));
+    assert!(matches!(
+        (a.status(), b.status()),
+        (StatusCode::OK, StatusCode::CONFLICT) | (StatusCode::CONFLICT, StatusCode::OK)
+    ));
+    let (winner, chosen, receipt) = if a.status() == StatusCode::OK {
+        (&f.dm, &first, body(a).await)
+    } else {
+        (&f.codm, &second, body(b).await)
+    };
+    let retry = checked(send(&f, winner, chosen).await, StatusCode::OK).await;
+    assert_eq!(retry, receipt);
+    let mut changed_retry = chosen.clone();
+    changed_retry["payload"]["quantityTotal"] = json!(2);
+    checked(send(&f, winner, &changed_retry).await, StatusCode::CONFLICT).await;
+    let after = snapshot(&f, &f.dm).await;
+    let total = chosen["payload"]["quantityTotal"].as_u64().unwrap() as usize;
+    let choices = after["active"]["sceneChoices"].as_array().unwrap();
+    assert_eq!(choices.len(), 1);
+    let choice = &choices[0];
+    let ids = choice["participantIds"].as_array().unwrap();
+    assert_eq!(ids.len(), total);
+    assert_eq!(choice["commandId"], chosen["commandId"]);
+    assert_eq!(choice["accountId"], json!(winner.id));
+    assert_eq!(
+        choice["quantityRoll"],
+        json!({
+            "dice":{"count":2,"sides":6,"bonus":0},"total":total,
+        })
+    );
+    let provider = json!({"releaseId":release,"entryId":AVAILABLE,"revision":1});
+    assert_eq!(choice["origin"]["provider"], provider);
+    let participants = after["active"]["participants"].as_array().unwrap();
+    assert_eq!(participants.len(), 145 + total);
+    for id in ids {
+        let row = participants.iter().find(|row| row["id"] == *id).unwrap();
+        assert_eq!(row["reference"], provider);
+        assert_eq!(row["maxHp"], 22);
+    }
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&after, "chooseSceneBranch", with_total(json!(2))),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let public = snapshot(&f, &f.players[0]).await;
+    assert_eq!(
+        public["active"]["participants"],
+        player["active"]["participants"]
+    );
+    for private in [AVAILABLE, "quantityRoll", "quantityDice", "sceneChoices"] {
+        assert!(!public.to_string().contains(private));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
     let f = Fixture::new(&db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")

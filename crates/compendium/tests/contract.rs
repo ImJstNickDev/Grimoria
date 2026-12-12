@@ -36,6 +36,41 @@ const VEHICLE: &str =
     include_str!("../../../contracts/compendium/domains/vehicle-scene.fixture.json");
 
 #[test]
+fn scene_quantity_dice_require_valid_source_ranges_and_exclude_fixed_quantities() {
+    let data = |quantity_dice: Value| {
+        json!({"encounterScenes":{"paper-yard":{"version":1,"branches":{"arrivals":{
+            "kind":"introduceCreature","statBlock":{"target":"creature.paper-yard.guard"},
+            "quantityDice":quantity_dice,
+        }}}}})
+    };
+    let validate =
+        |data: &Value| grimoria_compendium::domain_schema::validate_data("lore", data, "/data");
+    for dice in [
+        json!({"count":1,"sides":3}),
+        json!({"count":2,"sides":6}),
+        json!({"count":2,"sides":4,"bonus":-1}),
+        json!({"count":1,"sides":100}),
+    ] {
+        assert!(validate(&data(dice)).is_empty());
+    }
+
+    for dice in [
+        json!({"count":0,"sides":6}),
+        json!({"count":1,"sides":1}),
+        json!({"count":2,"sides":6,"bonus":-2}),
+        json!({"count":10,"sides":10,"bonus":1}),
+        json!({"count":65535,"sides":65535}),
+        json!({"count":2,"sides":6,"total":8}),
+    ] {
+        assert!(!validate(&data(dice)).is_empty());
+    }
+
+    let mut both = data(json!({"count":1,"sides":6}));
+    both["encounterScenes"]["paper-yard"]["branches"]["arrivals"]["quantity"] = json!(2);
+    assert!(!validate(&both).is_empty());
+}
+
+#[test]
 fn a_vehicle_scene_import_requires_the_exact_vehicle_and_weapon_damage_type() {
     let data = fixture(VEHICLE);
     let pack = parse_pack(&data).expect("importable vehicle and custodian");

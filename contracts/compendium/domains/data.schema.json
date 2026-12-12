@@ -7342,9 +7342,11 @@
           "additionalProperties": false
         },
         "quantity": {"type": "integer", "minimum": 1, "maximum": 100},
+        "quantityDice": {"$ref": "#/$defs/dice"},
         "disposition": {"enum": ["enemy", "ally", "neutral"]}
       },
       "required": ["kind", "statBlock"],
+      "not": {"required": ["quantity", "quantityDice"]},
       "additionalProperties": false
     },
     "encounterVehicleBranch": {

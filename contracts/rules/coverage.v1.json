@@ -395,6 +395,15 @@
       "limit": "Il Dungeon Master può confermare l’anteprima assistita, usare un valore finale in modalità manuale, correggere e dichiarare la morte. Le difese che dipendono da requisiti testuali si risolvono al tavolo."
     },
     {
+      "id": "combat.scene-creature-quantity",
+      "state": "interactive",
+      "sources": ["combat-table-packs"],
+      "behavior": "Il Dungeon Master conferma il ramo di scena e attesta il totale di un tiro fisico quando la fonte dichiara una formula. Il server verifica l'intervallo e il cap dell'incontro prima di introdurre gli esemplari del profilo referenziato. La formula e il totale restano nella scelta privata del Dungeon Master.",
+      "tests": ["scene_quantity_dice_require_valid_source_ranges_and_exclude_fixed_quantities"],
+      "integrationTests": ["physical_scene_quantity_is_private_atomic_and_repeat_safe"],
+      "limit": "La quantità riguarda un singolo profilo. Le sostituzioni di identità e i rami che introducono insieme più specie richiedono una qualifica distinta."
+    },
+    {
       "id": "combat.action-economy-turn-windows",
       "state": "interactive",
       "sources": ["combat-table-packs", "core-2024"],

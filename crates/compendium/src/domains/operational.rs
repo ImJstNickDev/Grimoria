@@ -1,6 +1,31 @@
-//! Cross-field invariants for the typed inventory and creature profiles.
+//! Cross-field invariants for typed inventory, creature and scene profiles.
+use crate::encounter_scene::QuantityDice;
 use serde_json::Value;
 use std::collections::HashSet;
+
+pub(super) fn scene_quantities(data: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
+    let Some(scenes) = data["encounterScenes"].as_object() else {
+        return;
+    };
+    for (scene_id, scene) in scenes {
+        let Some(branches) = scene["branches"].as_object() else {
+            continue;
+        };
+        for (branch_id, branch) in branches {
+            if let Some(dice) = branch.get("quantityDice")
+                && serde_json::from_value::<QuantityDice>(dice.clone())
+                    .ok()
+                    .and_then(QuantityDice::bounds)
+                    .is_none()
+            {
+                report(
+                    format!("{root}/encounterScenes/{scene_id}/branches/{branch_id}/quantityDice"),
+                    "Tutti i risultati del tiro devono introdurre da 1 a 100 creature.",
+                );
+            }
+        }
+    }
+}
 
 pub(super) fn resource_conversions(
     data: &Value,

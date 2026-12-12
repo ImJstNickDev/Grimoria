@@ -1,4 +1,6 @@
 use super::{model::*, *};
+use grimoria_compendium::encounter_scene::QuantityDice;
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,7 @@ enum Branch {
     IntroduceCreature {
         stat_block: Target,
         quantity: Option<usize>,
+        quantity_dice: Option<QuantityDice>,
         disposition: Option<Disposition>,
     },
     IntroduceVehicle {
@@ -50,6 +53,14 @@ struct Input {
     scene_id: String,
     branch_id: String,
     disposition: Option<Disposition>,
+    #[serde(default, deserialize_with = "present_total")]
+    quantity_total: Option<i32>,
+}
+
+fn present_total<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<i32>, D::Error> {
+    i32::deserialize(input).map(Some)
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -70,9 +81,51 @@ pub(super) struct Choice {
     account_id: Uuid,
     command_id: Uuid,
     disposition: Disposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quantity_roll: Option<QuantityRoll>,
     participant_ids: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     vehicle_ids: Vec<Uuid>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QuantityRoll {
+    dice: QuantityDice,
+    total: i32,
+}
+
+enum Quantity {
+    Fixed(usize),
+    Dice(QuantityDice, RangeInclusive<i32>),
+}
+
+impl Quantity {
+    fn resolve(self, total: Option<i32>) -> Result<(usize, Option<QuantityRoll>)> {
+        match (self, total) {
+            (Self::Fixed(quantity), None) => Ok((quantity, None)),
+            (Self::Fixed(_), Some(_)) => Err(Problem::bad("La quantità è stabilita dalla scena.")),
+            (Self::Dice(dice, bounds), Some(total)) if bounds.contains(&total) => {
+                let quantity = usize::try_from(total).map_err(|_| Problem::internal())?;
+                Ok((quantity, Some(QuantityRoll { dice, total })))
+            }
+            (Self::Dice(_, bounds), _) => Err(Problem::bad(&format!(
+                "Attesta un totale fisico da {} a {} per questo ramo.",
+                bounds.start(),
+                bounds.end()
+            ))),
+        }
+    }
+
+    fn project(self, branch: &mut Value) {
+        match self {
+            Self::Fixed(quantity) => branch["quantity"] = json!(quantity),
+            Self::Dice(dice, bounds) => {
+                branch["quantityDice"] = json!(dice);
+                branch["quantityRange"] = json!({"min":bounds.start(),"max":bounds.end()});
+            }
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -89,19 +142,30 @@ struct Opportunity {
 }
 
 impl Opportunity {
-    fn recipe(&self) -> Result<(usize, Option<Disposition>)> {
+    fn recipe(&self) -> Result<(Quantity, Option<Disposition>)> {
         let (target, quantity, disposition) = match &self.definition.0 {
             Branch::IntroduceCreature {
                 stat_block,
                 quantity,
+                quantity_dice,
                 disposition,
-            } => (stat_block, quantity.unwrap_or(1), *disposition),
+            } => {
+                let quantity = match (quantity, quantity_dice) {
+                    (None, Some(dice)) => {
+                        Quantity::Dice(*dice, dice.bounds().ok_or_else(Problem::missing)?)
+                    }
+                    (None, None) => Quantity::Fixed(1),
+                    (Some(fixed), None) if (1..=100).contains(fixed) => Quantity::Fixed(*fixed),
+                    _ => return Err(Problem::missing()),
+                };
+                (stat_block, quantity, *disposition)
+            }
             Branch::IntroduceVehicle {
                 vehicle,
                 disposition,
-            } => (vehicle, 1, *disposition),
+            } => (vehicle, Quantity::Fixed(1), *disposition),
         };
-        if target.target != self.entry_id || !(1..=100).contains(&quantity) {
+        if target.target != self.entry_id {
             return Err(Problem::missing());
         }
         Ok((quantity, disposition))
@@ -248,8 +312,9 @@ async fn list_for(
                 continue;
             }
             let (quantity, disposition) = row.recipe()?;
-            let mut branch = json!({"sceneId":row.scene_id,"branchId":row.branch_id,"quantity":quantity,
+            let mut branch = json!({"sceneId":row.scene_id,"branchId":row.branch_id,
                                     "disposition":disposition});
+            quantity.project(&mut branch);
             if row.is_vehicle() {
                 branch["kind"] = json!("introduceVehicle");
             }
@@ -273,6 +338,7 @@ pub(super) async fn choose(
         scene_id,
         branch_id,
         disposition,
+        quantity_total,
     } = decode(payload)?;
     let command_id = scope.cmd.ok_or_else(Problem::internal)?;
     let opportunity = exact(tx, scope, &source, &scene_id, &branch_id, true).await?;
@@ -285,6 +351,7 @@ pub(super) async fn choose(
         ));
     }
     let (quantity, declared_disposition) = opportunity.recipe()?;
+    let (quantity, quantity_roll) = quantity.resolve(quantity_total)?;
     let disposition = match (declared_disposition, disposition) {
         (Some(fixed), Some(selected)) if fixed != selected => {
             return Err(Problem::bad("La disposizione è stabilita dalla scena."));
@@ -351,6 +418,7 @@ pub(super) async fn choose(
         account_id: scope.actor.account_id,
         command_id,
         disposition,
+        quantity_roll,
         participant_ids,
         vehicle_ids,
     };

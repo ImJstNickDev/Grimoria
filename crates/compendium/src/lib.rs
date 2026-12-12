@@ -4,6 +4,7 @@ pub mod archive;
 pub mod builder;
 pub mod creature_stats;
 pub mod domain_schema;
+pub mod encounter_scene;
 pub mod hit_points;
 pub mod legacy;
 pub mod magic;
