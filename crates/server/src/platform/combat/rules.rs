@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use grimoria_compendium::builder::RuntimeStatistics;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -124,7 +124,76 @@ struct ConditionInput {
     expected_sheet_revision: Option<i32>,
     #[serde(default)]
     override_immunity: bool,
+    defense_attestation: Option<ConditionDefenseAttestation>,
     reason: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ConditionDefenseAttestation {
+    MindBlank {
+        active: bool,
+    },
+    VampireMaster {
+        master_id: Uuid,
+        effect_source_id: Uuid,
+    },
+}
+
+impl ConditionDefenseAttestation {
+    fn evidence(&self, participants: &[Value], target: Uuid) -> Result<health::ConditionEvidence> {
+        let mut evidence = health::ConditionEvidence::default();
+        match *self {
+            Self::MindBlank { active } => evidence.mind_blank_active = Some(active),
+            Self::VampireMaster {
+                master_id,
+                effect_source_id,
+            } => {
+                if master_id == target {
+                    return Err(Problem::bad(
+                        "Il padrone deve essere distinto dal famiglio.",
+                    ));
+                }
+                participant_index(participants, master_id)?;
+                participant_index(participants, effect_source_id)?;
+                evidence.from_vampire_master = Some(master_id == effect_source_id);
+            }
+        }
+        Ok(evidence)
+    }
+}
+
+#[cfg(test)]
+mod condition_attestation_tests {
+    use super::*;
+
+    #[test]
+    fn master_and_effect_origin_use_distinct_live_participant_identifiers() {
+        let [familiar, master, stranger, missing] = [1_u128, 2, 3, 4].map(Uuid::from_u128);
+        let encounter = [familiar, master, stranger].map(|id| json!({"id":id}));
+        let evidence = |master_id, effect_source_id| {
+            ConditionDefenseAttestation::VampireMaster {
+                master_id,
+                effect_source_id,
+            }
+            .evidence(&encounter, familiar)
+        };
+        assert_eq!(
+            evidence(master, master).unwrap().from_vampire_master,
+            Some(true)
+        );
+        assert_eq!(
+            evidence(master, stranger).unwrap().from_vampire_master,
+            Some(false)
+        );
+        assert!(evidence(familiar, master).is_err());
+        assert!(evidence(master, missing).is_err());
+    }
 }
 
 #[derive(Deserialize)]
@@ -404,6 +473,26 @@ pub(super) async fn command(
         "condition" => {
             let input: ConditionInput = decode(payload)?;
             let index = participant_index(participants, input.participant_id)?;
+            let needs_reason = input.override_immunity || input.defense_attestation.is_some();
+            if needs_reason && !context.actor.is_dm {
+                return Err(Problem::forbidden());
+            }
+            if input.override_immunity && input.defense_attestation.is_some() {
+                return Err(Problem::bad(
+                    "Registra un’attestazione oppure una deroga motivata.",
+                ));
+            }
+            if needs_reason && matches!(&input.operation, ConditionOperation::End) {
+                return Err(Problem::bad(
+                    "L’attestazione riguarda l’applicazione della condizione.",
+                ));
+            }
+            let evidence = input
+                .defense_attestation
+                .as_ref()
+                .map(|attestation| attestation.evidence(participants, input.participant_id))
+                .transpose()?
+                .unwrap_or_default();
             let missing = || Problem::bad("Seleziona un effetto e indica l’operazione.");
             let edit = match input.operation {
                 ConditionOperation::Apply => Edit::Apply(input.effect.ok_or_else(missing)?),
@@ -413,7 +502,7 @@ pub(super) async fn command(
                 ),
                 ConditionOperation::End => Edit::End(input.effect_id.ok_or_else(missing)?),
             };
-            let reason = if input.override_immunity {
+            let reason = if needs_reason {
                 Some(checked_reason(input.reason.as_deref().unwrap_or_default())?)
             } else {
                 None
@@ -424,6 +513,7 @@ pub(super) async fn command(
                 &participants[index],
                 &edit,
                 input.override_immunity,
+                evidence,
             )
             .await?;
             let mut detail = edit_effect(
@@ -436,6 +526,10 @@ pub(super) async fn command(
             .await?;
             if let Some(reason) = reason {
                 detail["reason"] = json!(reason);
+            }
+            if let Some(attestation) = input.defense_attestation {
+                detail["defenseAttestation"] = json!(attestation);
+                detail["_dmDetails"] = json!(true);
             }
             Ok(detail)
         }
@@ -635,8 +729,20 @@ async fn encounter_effects(
     Effects::read(participant.get("ruleEffects")).map(Some)
 }
 
-pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> bool {
-    health::condition_immunity(participant, condition)
+fn condition_needs_attestation() -> Problem {
+    Problem::new(
+        axum::http::StatusCode::CONFLICT,
+        "manual_condition_required",
+        "L’immunità a questa condizione dipende dal contesto. Il Dungeon Master deve attestarlo.",
+    )
+}
+
+pub(super) fn immune_to_condition(participant: &Value, condition: &str) -> Result<bool> {
+    match health::condition_immunity(participant, condition, Default::default())? {
+        health::ConditionImmunity::Applies => Ok(true),
+        health::ConditionImmunity::DoesNotApply => Ok(false),
+        health::ConditionImmunity::Unresolved => Err(condition_needs_attestation()),
+    }
 }
 
 pub(super) fn object_health(object: &mut Value, operation: Value) -> Result<Value> {
@@ -666,7 +772,7 @@ pub(super) async fn apply_item_replacement_condition(
     member: &mut Value,
     condition: grimoria_compendium::rules::timed_items::FailedCondition,
 ) -> Result<Option<Uuid>> {
-    if health::condition_immunity(member, condition.key()) {
+    if immune_to_condition(member, condition.key())? {
         return Ok(None);
     }
     let detail = edit_effect(
@@ -853,6 +959,7 @@ async fn check_creature_effect_source(
     participant: &Value,
     edit: &Edit,
     override_immunity: bool,
+    evidence: health::ConditionEvidence,
 ) -> Result<()> {
     if uid(participant, "characterId").is_some() {
         return Ok(());
@@ -886,13 +993,16 @@ async fn check_creature_effect_source(
         .as_str()
         .and_then(|id| id.split('.').next_back()?.strip_prefix("condition-"));
     let condition = effect["condition"].as_str().or(qualified_condition);
-    if !override_immunity
-        && let Some(condition) = condition
-        && health::condition_immunity(participant, condition)
-    {
-        return Err(Problem::conflict(
-            "La creatura è immune a questa condizione. Registra una deroga motivata se il tavolo decide di applicarla.",
-        ));
+    if !override_immunity && let Some(condition) = condition {
+        match health::condition_immunity(participant, condition, evidence)? {
+            health::ConditionImmunity::Applies => {
+                return Err(Problem::conflict(
+                    "La creatura è immune a questa condizione. Registra una deroga motivata se il tavolo decide di applicarla.",
+                ));
+            }
+            health::ConditionImmunity::Unresolved => return Err(condition_needs_attestation()),
+            health::ConditionImmunity::DoesNotApply => {}
+        }
     }
     Ok(())
 }

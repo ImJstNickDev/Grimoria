@@ -5775,6 +5775,12 @@
         "nonmagicalAttackInDimLightOrDarkness"
       ]
     },
+    "conditionDefenseQualifier": {
+      "enum": [
+        "withMindBlank",
+        "exceptVampireMaster"
+      ]
+    },
     "defenses": {
       "type": "object",
       "properties": {
@@ -5815,7 +5821,7 @@
                 ]
               },
               "qualifier": {
-                "$ref": "#/$defs/damageDefenseQualifier"
+                "type": "string"
               }
             },
             "additionalProperties": false,
@@ -5823,14 +5829,23 @@
               "target"
             ],
             "if": {
-              "required": [
-                "qualifier"
-              ]
+              "properties": {
+                "target": {
+                  "pattern": "^condition\\."
+                }
+              }
             },
             "then": {
               "properties": {
-                "target": {
-                  "pattern": "^damage-type\\."
+                "qualifier": {
+                  "$ref": "#/$defs/conditionDefenseQualifier"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "qualifier": {
+                  "$ref": "#/$defs/damageDefenseQualifier"
                 }
               }
             }

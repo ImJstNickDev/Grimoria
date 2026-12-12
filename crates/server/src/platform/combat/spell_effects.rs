@@ -321,10 +321,8 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
             form.is_some(),
         )
         .await?;
-    if effects
-        .condition_code(effect.command)
-        .as_deref()
-        .is_some_and(|code| rules::immune_to_condition(target, code))
+    if let Some(code) = effects.condition_code(effect.command)
+        && rules::immune_to_condition(target, &code)?
     {
         return Err(Problem::conflict(
             "La creatura è immune a questa condizione.",

@@ -664,10 +664,8 @@ async fn attach(
                     false,
                 )
                 .await?;
-            if active
-                .condition_code(effect)
-                .as_deref()
-                .is_some_and(|code| rules::immune_to_condition(participant, code))
+            if let Some(code) = active.condition_code(effect)
+                && rules::immune_to_condition(participant, &code)?
             {
                 return Err(Problem::conflict(
                     "La creatura è immune a questa condizione.",

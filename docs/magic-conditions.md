@@ -124,6 +124,28 @@ Un effetto qualificato può dichiarare un dado fisico per attacchi, prove di car
 
 Il riepilogo del lancio applica al bersaglio la condizione dichiarata dalla fonte nella stessa istanza dell’effetto. Il Dungeon Master attesta il tiro iniziale e l’idoneità del bersaglio. In combattimento un tiro salvezza di fine turno diventa disponibile quando finisce davvero il turno del bersaglio. È utilizzabile fino al successivo fine turno di quel partecipante. Per un personaggio Il Dungeon Master sceglie la CD dal pannello Effetti e invia il tiro su RTDungeon. Il giocatore registra il totale fisico e Il Dungeon Master conferma l’esito. Per una creatura Il Dungeon Master registra la CD e il totale fisico nel pannello Condizioni ed effetti del combattimento. Un successo termina quell’istanza. La rimozione dell’istanza, del partecipante o la chiusura dell’incontro rende inutilizzabile il tiro associato. Fuori da un incontro Il Dungeon Master può attestare la fine del turno per i personaggi.
 
+### Immunità condizionali delle creature
+
+Questa estensione del contratto è in verifica. Una condizione può essere
+bloccata dal profilo, ammessa da un'eccezione verificata oppure lasciata in
+attesa che Il Dungeon Master decida. I comandi automatici restituiscono
+`manual_condition_required` quando il criterio rimane indeterminato.
+
+Per una difesa che dipende da Vuoto Mentale, il server usa l'effetto 2024
+operativo vincolato alla release e il suo stato di soppressione. In assenza
+di riscontri, Il Dungeon Master può attestare se l'effetto è attivo. Per
+l'eccezione del famiglio vampirico, Il Dungeon Master indica il padrone e
+la fonte della condizione mediante gli ID dei partecipanti all'incontro.
+La condizione è ammessa dall'eccezione quando i due ID coincidono.
+
+Il comando `condition` accetta `defenseAttestation` con i campi
+`kind: "mindBlank"` e `active`, oppure con `kind: "vampireMaster"`,
+`masterId` ed `effectSourceId`. L'attestazione richiede `reason` e
+che Il Dungeon Master autorizzi il comando. La deroga
+`overrideImmunity` conserva la propria motivazione. I due comandi di
+decisione sono alternativi. La validazione al tavolo richiede una nuova
+revisione delle definizioni e prove sulla build che usa quelle revisioni.
+
 Finché un effetto impedisce il recupero dei PF, una cura registrata lascia invariato il totale. I PF temporanei si concedono e assorbono danno normalmente. Il Dungeon Master può correggere esplicitamente il totale nella scheda. Consumare una pozione impegna l’esemplare anche a cura impedita. Un riposo lungo continua a consolidare gli altri recuperi. Un 20 naturale contro morte registra il recupero impedito e conserva i contatori precedenti, che Il Dungeon Master può correggere secondo l’esito al tavolo.
 
 ## Esaurimento e riposo

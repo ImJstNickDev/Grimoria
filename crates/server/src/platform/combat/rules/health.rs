@@ -55,13 +55,96 @@ mod tests {
             "immunities":[{"target":"condition.phb-2024.condition-poisoned"}, {"target":"damage-type.phb-2024.damagetype-acid"}],
             "vulnerabilities":[{"target":"damage-type.phb-2024.damagetype-cold"}]
         }}});
-        assert!(condition_immunity(&creature, "poisoned"));
+        assert_eq!(
+            condition_immunity(&creature, "poisoned", Default::default()).unwrap(),
+            ConditionImmunity::Applies
+        );
         assert_eq!(rules(&creature).unwrap().defenses.len(), 3);
         let operation = decode(json!({"kind":"damage","basis":"original","parts":[
             {"type":"fire","amount":4},{"type":"poison","amount":1},{"type":"acid","amount":19},{"type":"cold","amount":2}
         ]})).unwrap();
         apply(&mut creature, &operation).unwrap();
         assert_eq!(creature["hp"], 13);
+    }
+
+    #[test]
+    fn mind_blank_condition_protection_requires_current_effect_evidence() {
+        let mut creature = json!({"statBlock":{"defenses":{"immunities":[
+            {"target":"condition.phb-2024.condition-charmed","qualifier":"withMindBlank"}
+        ]}}});
+        let status =
+            |creature: &Value| condition_immunity(creature, "charmed", Default::default()).unwrap();
+        assert_eq!(status(&creature), ConditionImmunity::Unresolved);
+        assert_eq!(
+            condition_immunity(
+                &creature,
+                "charmed",
+                ConditionEvidence {
+                    mind_blank_active: Some(false),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+            ConditionImmunity::DoesNotApply
+        );
+        creature["ruleEffects"] = json!([{
+            "id":"a0000000-0000-4000-8000-000000000001",
+            "reference":{"packId":"official.phb-2024","packVersion":"1.0.0",
+                         "entryId":"spell.phb-2024.n-8-mind-blank","revision":1},
+            "operational":true
+        }]);
+        assert_eq!(status(&creature), ConditionImmunity::Unresolved);
+        creature["ruleEffects"][0]["sourceReleaseId"] =
+            json!("a0000000-0000-4000-8000-000000000002");
+        assert_eq!(status(&creature), ConditionImmunity::Applies);
+        assert!(
+            condition_immunity(
+                &creature,
+                "charmed",
+                ConditionEvidence {
+                    mind_blank_active: Some(false),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        creature["ruleEffects"][0]["suppressedBy"] =
+            json!(["a0000000-0000-4000-8000-000000000003"]);
+        assert_eq!(status(&creature), ConditionImmunity::DoesNotApply);
+        assert_eq!(
+            condition_immunity(&creature, "frightened", Default::default()).unwrap(),
+            ConditionImmunity::DoesNotApply
+        );
+    }
+
+    #[test]
+    fn vampire_master_exception_keeps_unknown_and_distinguishes_the_actual_source() {
+        let mut creature = json!({"statBlock":{"defenses":{"immunities":[
+            {"target":"condition.phb-2024.condition-charmed","qualifier":"exceptVampireMaster"}
+        ]}}});
+        let status = |creature: &Value, source| {
+            condition_immunity(
+                creature,
+                "charmed",
+                ConditionEvidence {
+                    from_vampire_master: source,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(status(&creature, None), ConditionImmunity::Unresolved);
+        assert_eq!(
+            status(&creature, Some(true)),
+            ConditionImmunity::DoesNotApply
+        );
+        assert_eq!(status(&creature, Some(false)), ConditionImmunity::Applies);
+        creature["statBlock"]["defenses"]["immunities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"target":"condition.phb-2014.condition-charmed"}));
+        assert_eq!(status(&creature, None), ConditionImmunity::Applies);
+        assert_eq!(status(&creature, Some(true)), ConditionImmunity::Applies);
     }
 
     #[test]
@@ -337,15 +420,32 @@ fn damage_type(reference: &str) -> Option<DamageType> {
     serde_json::from_value(json!(slug)).ok()
 }
 
-pub(super) fn condition_immunity(participant: &Value, condition: &str) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ConditionImmunity {
+    Applies,
+    DoesNotApply,
+    Unresolved,
+}
+
+#[derive(Default)]
+pub(super) struct ConditionEvidence {
+    pub mind_blank_active: Option<bool>,
+    pub from_vampire_master: Option<bool>,
+}
+
+pub(super) fn condition_immunity(
+    participant: &Value,
+    condition: &str,
+    evidence: ConditionEvidence,
+) -> Result<ConditionImmunity> {
     let block = participant["statBlock"]
         .get("statBlock")
         .unwrap_or(&participant["statBlock"]);
-    block["defenses"]["immunities"]
+    let matching = block["defenses"]["immunities"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|entry| {
+        .filter(|entry| {
             entry["target"].as_str().is_some_and(|target| {
                 target.starts_with("condition.")
                     && target
@@ -354,7 +454,43 @@ pub(super) fn condition_immunity(participant: &Value, condition: &str) -> bool {
                         .and_then(|code| code.strip_prefix("condition-"))
                         == Some(condition)
             })
-        })
+        });
+    if matching
+        .clone()
+        .any(|entry| entry.as_object().is_some_and(|fields| fields.len() == 1))
+    {
+        return Ok(ConditionImmunity::Applies);
+    }
+    let mut unresolved = false;
+    for entry in matching {
+        let applies = match entry["qualifier"].as_str() {
+            Some("withMindBlank") => {
+                let effects = effects::combat::Effects::read(participant.get("ruleEffects"))?;
+                let observed = effects.mind_blank_active();
+                if observed
+                    .zip(evidence.mind_blank_active)
+                    .is_some_and(|(left, right)| left != right)
+                {
+                    return Err(Problem::bad(
+                        "L’attestazione contraddice lo stato osservato di Vuoto Mentale.",
+                    ));
+                }
+                observed.or(evidence.mind_blank_active)
+            }
+            Some("exceptVampireMaster") => evidence.from_vampire_master.map(|matches| !matches),
+            _ => None,
+        };
+        match applies {
+            Some(true) => return Ok(ConditionImmunity::Applies),
+            Some(false) => {}
+            None => unresolved = true,
+        }
+    }
+    Ok(if unresolved {
+        ConditionImmunity::Unresolved
+    } else {
+        ConditionImmunity::DoesNotApply
+    })
 }
 
 fn phase_transition(

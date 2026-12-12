@@ -155,7 +155,7 @@ pub(super) async fn attack(
     let holder = stored.enc.participant(holder_id)?;
     let outcome = if size > rule.maximum_size {
         "size"
-    } else if rules::immune_to_condition(target, "grappled") {
+    } else if rules::immune_to_condition(target, "grappled")? {
         "immune"
     } else if held_by(tx, context, target, holder).await? {
         "alreadyHeld"
