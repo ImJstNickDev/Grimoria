@@ -228,10 +228,31 @@ pub(super) async fn with_pins(
     .await
 }
 
+/// Resolve acquired casting classes and progressions with the same active and
+/// historical authorization as the guided catalog. Study reads spells separately.
+pub(super) async fn spell_progressions(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    classes: &[EntryRef],
+) -> Result<ResolvedCatalog> {
+    resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SpellProgressions(character, classes),
+        false,
+    )
+    .await
+}
+
 enum Selection<'a> {
     Guided(Option<Uuid>),
     Exact(Option<Uuid>, &'a [EntryRef]),
     SkillOrTool(Option<Uuid>),
+    SpellProgressions(Uuid, &'a [EntryRef]),
 }
 
 pub(in crate::platform) async fn proficiency_catalog(
@@ -325,6 +346,9 @@ async fn resolve(
         Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
         Selection::Exact(character, references) => (character, &[][..], references),
         Selection::SkillOrTool(character) => (character, &["skill", "equipment"][..], &[][..]),
+        Selection::SpellProgressions(character, classes) => {
+            (Some(character), &["progression"][..], classes)
+        }
     };
     let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))

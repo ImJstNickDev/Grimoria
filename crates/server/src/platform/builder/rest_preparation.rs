@@ -35,7 +35,8 @@ pub(in crate::platform) async fn study_ranks(
     if classes.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let entries = catalog::with_pins(tx, campaign, account, false, character)
+    let class_references: Vec<_> = classes.keys().cloned().collect();
+    let entries = catalog::spell_progressions(tx, campaign, account, character, &class_references)
         .await?
         .entries();
     Ok(classes

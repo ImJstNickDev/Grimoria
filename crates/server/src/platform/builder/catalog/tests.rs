@@ -451,3 +451,197 @@ async fn preview_reuses_the_catalog_until_language_visibility_or_release_changes
     let rejoined = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
     assert!(rejoined.find_active(&current).is_none());
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db: PgPool) {
+    use std::collections::BTreeMap;
+
+    use grimoria_compendium::builder::preparation_rank;
+    use serde_json::json;
+
+    use super::spell_progressions;
+    use crate::platform::builder::rest_preparation::study_ranks;
+
+    setup(&db).await;
+    let wizard = "class.test.study-wizard";
+    let pact = "class.test.study-pact";
+    let unrelated = "spell.test.unrelated";
+    for (entry, kind, data) in [
+        (
+            wizard,
+            "class",
+            json!({"spellcasting":{"slots":[
+                {"level":1,"progression":{"target":"progression.test.first-slot"}},
+                {"level":2,"progression":{"target":"progression.test.second-slot"}}
+            ]}}),
+        ),
+        (
+            pact,
+            "class",
+            json!({"spellcasting":{"pact":{
+                "count":{"target":"progression.test.pact-count"},
+                "level":{"target":"progression.test.pact-level"}
+            }}}),
+        ),
+        (
+            "progression.test.first-slot",
+            "progression",
+            json!({"levels":[{"level":1,"maximum":1}]}),
+        ),
+        (
+            "progression.test.second-slot",
+            "progression",
+            json!({"levels":[{"level":1,"maximum":0},{"level":3,"maximum":1}]}),
+        ),
+        (
+            "progression.test.pact-count",
+            "progression",
+            json!({"levels":[{"level":1,"maximum":1}]}),
+        ),
+        (
+            "progression.test.pact-level",
+            "progression",
+            json!({"levels":[{"level":1,"maximum":1},{"level":3,"maximum":2}]}),
+        ),
+        (unrelated, "spell", json!({"level":1})),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+             SELECT pack_key,$1,left(version,1)::int,version FROM grimoria.catalog_releases",
+        )
+        .bind(entry)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_entries
+               (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+             SELECT id,pack_key,$1,'test',$2,left(version,1)::int,version,'public',$3
+             FROM grimoria.catalog_releases",
+        )
+        .bind(entry)
+        .bind(kind)
+        .bind(json!({"data":data}))
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_translations
+               (release_id,entry_id,language,name,description,aliases)
+             SELECT release_id,entry_id,'en',entry_id,'Synthetic study example','{}'
+             FROM grimoria.catalog_entries WHERE entry_id=$1",
+        )
+        .bind(entry)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql(
+        "INSERT INTO grimoria.catalog_relations (release_id,entry_id,kind,target_release_id,target_entry_id)
+         SELECT r.id,x.source,x.kind,r.id,x.target FROM grimoria.catalog_releases r
+         CROSS JOIN (VALUES
+             ('class.test.study-wizard','/spellcasting/slots/0/progression/target','progression.test.first-slot'),
+             ('class.test.study-wizard','/spellcasting/slots/1/progression/target','progression.test.second-slot'),
+             ('class.test.study-pact','/spellcasting/pact/count/target','progression.test.pact-count'),
+             ('class.test.study-pact','/spellcasting/pact/level/target','progression.test.pact-level')
+         ) x(source,kind,target)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
+            (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+         SELECT gen_random_uuid(),$1,$2,$3,'character:' || $3::uuid,e.release_id,e.entry_id,e.revision
+         FROM grimoria.catalog_entries e WHERE e.release_id=$4 AND e.kind='class'",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .bind(CHARACTER)
+    .bind(HISTORICAL_RELEASE)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_packs (campaign_id,pack_id,release_id)
+         VALUES ($1,'synthetic.pin',$2)",
+    )
+    .bind(CAMPAIGN)
+    .bind(CURRENT_RELEASE)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let class = |id: &str, version: &str, revision| EntryRef {
+        entry_id: id.into(),
+        ..reference(version, revision)
+    };
+    let historic = class(wizard, "1.0.0", 1);
+    let current = class(wizard, "2.0.0", 2);
+    let pact = class(pact, "1.0.0", 1);
+    let classes = BTreeMap::from([
+        (historic.clone(), 1),
+        (current.clone(), 3),
+        (pact.clone(), 3),
+    ]);
+    let references: Vec<_> = classes.keys().cloned().collect();
+    let compare = |catalog: &ResolvedCatalog| {
+        let entries = catalog.entries();
+        classes
+            .iter()
+            .filter_map(|(reference, level)| {
+                Some((
+                    reference.clone(),
+                    preparation_rank(&entries, reference, *level)?,
+                ))
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut tx = db.begin().await.unwrap();
+    let full = with_pins(&mut tx, CAMPAIGN, ACCOUNT, false, CHARACTER)
+        .await
+        .unwrap();
+    let scoped = spell_progressions(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &references)
+        .await
+        .unwrap();
+    assert!(
+        full.entries()
+            .iter()
+            .any(|entry| entry.reference.entry_id == unrelated)
+    );
+    assert!(
+        scoped
+            .entries()
+            .iter()
+            .all(|entry| entry.reference.entry_id != unrelated)
+    );
+    assert!(scoped.entries().len() < full.entries().len());
+    let before = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
+        .await
+        .unwrap();
+    assert_eq!(before, compare(&full));
+    assert_eq!(
+        before,
+        BTreeMap::from([(historic, 1), (current, 2), (pact, 2)])
+    );
+    tx.commit().await.unwrap();
+
+    sqlx::query(
+        "UPDATE grimoria.memberships SET revoked_at=now() WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let unavailable = with_pins(&mut tx, CAMPAIGN, ACCOUNT, false, CHARACTER)
+        .await
+        .unwrap();
+    let after_revocation = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
+        .await
+        .unwrap();
+    assert_eq!(after_revocation, compare(&unavailable));
+    assert!(after_revocation.is_empty());
+}
