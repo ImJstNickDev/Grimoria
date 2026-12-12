@@ -3,6 +3,15 @@
   "bindings": [
     {
       "source": {
+        "packId": "official.phb-2014",
+        "packVersion": "1.6.0-alpha.13.consolidated.1",
+        "entryId": "spell.phb-2014.n-3-haste",
+        "revision": 14
+      },
+      "effect": "haste"
+    },
+    {
+      "source": {
         "packId": "official.phb-2024",
         "packVersion": "1.6.0-alpha.11.consolidated.1",
         "entryId": "spell.phb-2024.n-3-haste",
@@ -26,6 +35,18 @@
         "entryId": "spell.phb-2024.n-3-haste",
         "revision": 17
       },
+      "effect": "haste"
+    }
+  ],
+  "continuityOwners": [
+    {
+      "packId": "official.phb-2014",
+      "entryId": "spell.phb-2014.n-3-haste",
+      "effect": "haste"
+    },
+    {
+      "packId": "official.phb-2024",
+      "entryId": "spell.phb-2024.n-3-haste",
       "effect": "haste"
     }
   ]

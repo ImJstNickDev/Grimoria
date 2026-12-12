@@ -1010,3 +1010,25 @@ test('L’azione aggiuntiva registra soltanto un uso dichiarato e lascia disponi
   assert.equal(await extra.isDisabled(), true);
   assert.equal(await page.getByRole('button', {name: /^Azione di /u}).isEnabled(), true);
 });
+
+
+for (const [edition, scenario, labels, selected] of [
+  ['2014', 'additional-action-classic', ['Un attacco con arma', 'Usare un Oggetto'], 'useObject'],
+  ['2024', 'additional-action-revised', ['Un attacco', 'Utilizzo'], 'utilize'],
+]) {
+  test(`La scelta fisica mostra gli usi della revisione ${edition}`, async t => {
+    const { page, api } = await setup(t, 'player', scenario, compact);
+    await page.getByRole('button', {name: /^Azione aggiuntiva di /u}).click();
+    const dialog = page.getByRole('dialog', {name: 'Registra azione aggiuntiva'});
+    const choices = dialog.getByLabel('Uso dell’azione aggiuntiva');
+    assert.deepEqual(await choices.locator('option').allTextContents(), ['Scegli un uso', ...labels]);
+    await choices.selectOption(selected);
+    await dialog.getByRole('checkbox', {name: 'Confermo che l’utilizzo rispetta la regola al tavolo'}).check();
+    await dialog.getByRole('button', {name: 'Registra utilizzo'}).click();
+    await dialog.waitFor({state: 'hidden'});
+    checkEnvelope(api.commands[0], api, 12, 'economy', {
+      participantId: bearerId, poolId: 'effect-action:synthetic', operation: 'spend', amount: 1,
+      choice: selected, confirm: true,
+    });
+  });
+}

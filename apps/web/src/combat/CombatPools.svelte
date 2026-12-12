@@ -38,6 +38,7 @@
   const actionLabels = {
     attackOnce: 'Un attacco', dash: 'Scatto', disengage: 'Disimpegno', dodge: 'Schivata',
     hide: 'Nascondersi', utilize: 'Utilizzo',
+    weaponAttackOnce: 'Un attacco con arma', useObject: 'Usare un Oggetto',
   } satisfies Record<AdditionalActionChoice, string>;
   const validActionChoice = $derived(!!actionChoice && actionChoices?.includes(actionChoice));
   const dashOptions = $derived(participant.economy?.dashModes);

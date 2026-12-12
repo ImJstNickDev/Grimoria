@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn haste_spends_remain_at_the_table_and_never_pay_for_casting() {
         let tags = Tags {
-            haste: true,
+            haste: Some(Edition::Revised),
             ..Tags::default()
         };
         let window = action_window(&tags, None);
@@ -168,6 +168,104 @@ mod tests {
                     )
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn haste_accepts_only_the_physical_options_from_the_active_edition() {
+        let classic = Tags {
+            haste: Some(Edition::Classic),
+            ..Tags::default()
+        };
+        let revised = Tags {
+            haste: Some(Edition::Revised),
+            ..Tags::default()
+        };
+        for (tags, allowed, denied) in [
+            (
+                &classic,
+                ["weaponAttackOnce", "useObject"],
+                ["attackOnce", "utilize"],
+            ),
+            (
+                &revised,
+                ["attackOnce", "utilize"],
+                ["weaponAttackOnce", "useObject"],
+            ),
+        ] {
+            let window = action_window(tags, None);
+            let mut economy = Economy::default();
+            for choice in denied.into_iter().chain(["cast"]) {
+                assert!(
+                    economy
+                        .apply(spend_action("haste", Some(choice)), &window, false)
+                        .is_err()
+                );
+            }
+            for choice in allowed {
+                let (detail, _) = economy
+                    .apply(spend_action("haste", Some(choice)), &window, false)
+                    .unwrap();
+                assert_eq!(detail["choice"], choice);
+                assert!(
+                    economy
+                        .apply(spend_action("haste", Some(choice)), &window, false)
+                        .is_err()
+                );
+                economy.reset_start();
+            }
+        }
+        let mut economy = Economy::default();
+        economy
+            .apply(
+                spend_action("haste", Some("useObject")),
+                &action_window(&classic, None),
+                false,
+            )
+            .unwrap();
+        assert!(
+            economy
+                .apply(
+                    spend_action("haste", Some("utilize")),
+                    &action_window(&revised, None),
+                    false
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn historical_and_current_haste_share_the_action_already_spent_this_turn() {
+        let legacy = Tags {
+            haste: Some(Edition::Classic),
+            ..Tags::default()
+        };
+        let declared = Tags {
+            additional_actions: vec![
+                crate::platform::game::effects::combat::AdditionalActionGrant {
+                    pool: "effect-action:composed".into(),
+                    spend_key: "haste".into(),
+                    choices: vec![AdditionalActionChoice::Utilize],
+                },
+            ],
+            ..Tags::default()
+        };
+        let old = (&legacy, "haste", "useObject");
+        let new = (&declared, "effect-action:composed", "utilize");
+        for (first, survivor) in [(old, new), (new, old)] {
+            let mut economy = Economy::default();
+            economy
+                .apply(
+                    spend_action(first.1, Some(first.2)),
+                    &action_window(first.0, None),
+                    false,
+                )
+                .unwrap();
+            let window = action_window(survivor.0, None);
+            let use_surviving = || spend_action(survivor.1, Some(survivor.2));
+            assert!(economy.apply(use_surviving(), &window, false).is_err());
+            economy.reset_start();
+            assert!(economy.apply(use_surviving(), &window, false).is_ok());
         }
     }
 
@@ -268,7 +366,7 @@ mod tests {
         };
         let both = Tags {
             slow: true,
-            haste: true,
+            haste: Some(Edition::Revised),
             ..Tags::default()
         };
         let surge = Surge {
@@ -826,7 +924,7 @@ mod tests {
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::hit_points::Mode;
+use grimoria_compendium::{hit_points::Mode, magic::Edition};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1099,12 +1197,16 @@ impl Economy {
             Pool::core("reaction", Kind::Reaction, "Reazione", reaction),
             Pool::core("movement", Kind::Movement, "Movimento", movement),
         ];
-        if active && tags.haste {
+        if active && let Some(edition) = tags.haste {
             let mut haste = Pool::core("haste", Kind::Action, "Azione aggiuntiva", available);
             haste.source = Some("Velocità".into());
-            haste
-                .restrictions
-                .push("Un attacco, Scatto, Disimpegno, Nascondersi o Utilizzo".into());
+            let restriction = match edition {
+                Edition::Classic => {
+                    "Un attacco con arma, Scatto, Disimpegno, Nascondersi o Usare un Oggetto"
+                }
+                Edition::Revised => "Un attacco, Scatto, Disimpegno, Nascondersi o Utilizzo",
+            };
+            haste.restrictions.push(restriction.into());
             pools.push(haste);
         }
         if active {
@@ -1500,9 +1602,9 @@ impl Economy {
                     self.can_spend(pool, window),
                     self.pools.iter().any(|custom| custom.id == pool.id),
                 );
-                if let Some(action) = window.tags.additional_action(&pool.id) {
-                    row["actionChoices"] = json!(action.choices);
-                    row["canDash"] = json!(action.choices.contains(&AdditionalActionChoice::Dash));
+                if let Some(choices) = window.tags.action_choices(&pool.id) {
+                    row["actionChoices"] = json!(choices);
+                    row["canDash"] = json!(choices.contains(&AdditionalActionChoice::Dash));
                 } else if matches!(pool.kind, Kind::Action | Kind::BonusAction) {
                     row["canDash"] = json!(self.can_record_dash(pool.kind, window));
                 }
@@ -1665,11 +1767,12 @@ impl Economy {
             .into_iter()
             .find(|pool| pool.id == pool_id)
             .ok_or_else(Problem::missing)?;
-        let additional_action = window.tags.additional_action(&pool_id);
+        let action_choices = window.tags.action_choices(&pool_id);
+        // Historical Haste clients could confirm a physical use without specifying its kind.
         if matches!(operation, Operation::Spend)
-            && let Some(action) = additional_action
-            && !action
-                .choices
+            && let Some(choices) = action_choices
+            && (pool_id != "haste" || choice.is_some())
+            && !choices
                 .iter()
                 .any(|allowed| Some(allowed.key()) == choice.as_deref())
         {
@@ -1751,7 +1854,7 @@ impl Economy {
         if let Some(choice) = &choice {
             if !matches!(operation, Operation::Spend)
                 || !matches!(pool.kind, Kind::Action | Kind::BonusAction)
-                || (choice != "dash" && additional_action.is_none())
+                || (choice != "dash" && action_choices.is_none())
             {
                 return Err(Problem::bad("Scelta di tracciamento non valida."));
             }
@@ -1796,7 +1899,7 @@ impl Economy {
         self.used.insert(spend_key.to_owned(), new);
         self.changed();
         let mut detail = json!({"poolId":pool_id,"before":used,"after":new,"reason":reason});
-        if additional_action.is_some()
+        if action_choices.is_some()
             && let Some(choice) = choice
         {
             detail["choice"] = json!(choice);

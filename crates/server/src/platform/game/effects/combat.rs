@@ -3,7 +3,7 @@
 use grimoria_compendium::builder::DerivedValue;
 
 pub(crate) use super::lifecycle::AdditionalActionChoice;
-use super::*;
+use super::{declarative::StackKey, *};
 use crate::platform::game::effects::timing::{Boundary, Duration};
 
 pub(crate) const EFFECT_ACTION_SPEND_PREFIX: &str = "effect-action-source:";
@@ -18,7 +18,7 @@ pub(crate) struct AdditionalActionGrant {
 pub(crate) struct Tags {
     pub(crate) no_actions: bool,
     pub(crate) no_movement: bool,
-    pub(crate) haste: bool,
+    pub(crate) haste: Option<Edition>,
     pub(crate) slow: bool,
     pub(crate) prone: bool,
     pub(crate) revised_incapacitated: bool,
@@ -30,6 +30,23 @@ impl Tags {
         self.additional_actions
             .iter()
             .find(|action| action.pool == pool)
+    }
+
+    pub(crate) fn action_choices(&self, pool: &str) -> Option<&[AdditionalActionChoice]> {
+        use AdditionalActionChoice::{
+            AttackOnce, Dash, Disengage, Hide, UseObject, Utilize, WeaponAttackOnce,
+        };
+        match (pool, self.haste) {
+            ("haste", Some(Edition::Classic)) => {
+                Some(&[WeaponAttackOnce, Dash, Disengage, Hide, UseObject])
+            }
+            ("haste", Some(Edition::Revised)) => {
+                Some(&[AttackOnce, Dash, Disengage, Hide, Utilize])
+            }
+            _ => self
+                .additional_action(pool)
+                .map(|action| action.choices.as_slice()),
+        }
     }
 }
 
@@ -348,7 +365,6 @@ impl Effects {
                     tags.no_movement = true;
                 }
                 QualifiedRule::Incapacitated2024(_) => tags.revised_incapacitated = true,
-                QualifiedRule::Haste => tags.haste = true,
                 QualifiedRule::Slow => tags.slow = true,
                 _ => {}
             }
@@ -367,17 +383,35 @@ impl Effects {
             .iter()
             .filter(|effect| effect.operational && !effect.suppressed())
         {
-            if let Some(action) = effect
+            let (Some(key), Some(reference)) = (effect.stack_key(), &effect.reference) else {
+                continue;
+            };
+            let is_haste_group = key == StackKey::Qualified(QualifiedRule::Haste);
+            if !sources.insert(key) {
+                continue;
+            }
+            if effect.rule() == Some(QualifiedRule::Haste) {
+                tags.haste = Some(if reference.pack_id == "official.phb-2014" {
+                    Edition::Classic
+                } else {
+                    Edition::Revised
+                });
+            } else if let Some(action) = effect
                 .lifecycle
                 .as_ref()
                 .and_then(|rule| rule.additional_action.as_ref())
-                && let Some(reference) = &effect.reference
-                && effect.rule() != Some(QualifiedRule::Haste)
-                && sources.insert(reference)
             {
+                let spend_key = if is_haste_group {
+                    "haste".to_owned()
+                } else {
+                    format!(
+                        "{EFFECT_ACTION_SPEND_PREFIX}{}@{}",
+                        reference.entry_id, reference.pack_id
+                    )
+                };
                 tags.additional_actions.push(AdditionalActionGrant {
                     pool: format!("effect-action:{}", effect.id),
-                    spend_key: format!("{EFFECT_ACTION_SPEND_PREFIX}{}", reference.key()),
+                    spend_key,
                     choices: action.choices.clone(),
                 });
             }
@@ -1112,7 +1146,10 @@ mod tests {
                 },"lifecycle":{"version":1,"additionalAction":{"choices":["dodge","dash"]}}
             })
         };
-        let effect_rows = json!([source(first), source(second)]);
+        let mut updated = source(second);
+        updated["reference"]["packVersion"] = json!("1.1.0");
+        updated["reference"]["revision"] = json!(2);
+        let effect_rows = json!([source(first), updated]);
         let mut effects = Effects::read(Some(&effect_rows)).unwrap();
         let statistic = |effects: &Effects| {
             let result = effects
@@ -1127,7 +1164,7 @@ mod tests {
         assert_eq!(statistic(&effects), (45.0, 60.0));
         let before = effects.tags();
         assert_eq!(before.additional_actions.len(), 1);
-        assert!(!before.haste);
+        assert!(before.haste.is_none());
         assert_eq!(
             before.additional_actions[0].pool,
             format!("effect-action:{first}")
@@ -1190,7 +1227,7 @@ mod tests {
                 assert_eq!(statistics.values["armor.class"].value, 18.0);
                 assert_eq!(statistics.values["movement.walk"].value, 60.0);
                 let tags = effects.tags();
-                assert!(tags.haste);
+                assert_eq!(tags.haste, Some(Edition::Revised));
                 assert!(tags.additional_actions.is_empty());
                 assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
                 effects.edit(Edit::End(id)).unwrap();
@@ -1200,9 +1237,113 @@ mod tests {
                 .unwrap();
             assert_eq!(statistics.values["armor.class"].value, 16.0);
             assert_eq!(statistics.values["movement.walk"].value, 30.0);
-            assert!(!effects.tags().haste);
+            assert!(effects.tags().haste.is_none());
             assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
         }
+    }
+
+    #[test]
+    fn qualified_and_composed_haste_share_the_benefit_without_admitting_foreign_owners() {
+        let old_id = Uuid::new_v4();
+        let new_id = Uuid::new_v4();
+        let legacy = json!({"id":old_id,"operational":true,"reference":{
+            "packId":"official.phb-2014","packVersion":"1.6.0-alpha.13.consolidated.1",
+            "entryId":"spell.phb-2014.n-3-haste","revision":14
+        }});
+        let declared = json!({"id":new_id,"operational":true,"reference":{
+            "packId":"official.phb-2024","packVersion":"2.0.0-test.1",
+            "entryId":"spell.phb-2024.n-3-haste","revision":29
+        },"definition":{"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":200}},
+            {"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}
+        ]},"lifecycle":{"version":1,"additionalAction":{"choices":["attackOnce","dash","disengage","hide","utilize"]},
+            "savingThrowAdvantages":["dex"]}});
+        for (pair, first_is_legacy) in [
+            (json!([legacy, declared]), true),
+            (json!([declared, legacy]), false),
+        ] {
+            let mut effects = Effects::read(Some(&pair)).unwrap();
+            for is_legacy in [first_is_legacy, !first_is_legacy] {
+                let tags = effects.tags();
+                if is_legacy {
+                    assert_eq!(tags.haste, Some(Edition::Classic));
+                    assert!(tags.additional_actions.is_empty());
+                } else {
+                    assert!(tags.haste.is_none());
+                    assert_eq!(tags.additional_actions.len(), 1);
+                    assert_eq!(tags.additional_actions[0].spend_key, "haste");
+                    assert_eq!(tags.additional_actions[0].choices[0].key(), "attackOnce");
+                }
+                let stats = effects
+                    .statistics(Some(16), [("movement.walk", 30.0)])
+                    .unwrap();
+                assert_eq!(stats.values["armor.class"].value, 18.0);
+                assert_eq!(stats.values["movement.walk"].value, 60.0);
+                assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
+                effects
+                    .edit(Edit::End(if is_legacy { old_id } else { new_id }))
+                    .unwrap();
+            }
+            let tags = effects.tags();
+            assert!(tags.haste.is_none() && tags.additional_actions.is_empty());
+        }
+        let mut foreign = declared;
+        foreign["reference"]["packId"] = json!("homebrew.windstone");
+        let effects = Effects::read(Some(&json!([foreign, legacy]))).unwrap();
+        let tags = effects.tags();
+        assert_eq!(tags.haste, Some(Edition::Classic));
+        assert_eq!(tags.additional_actions.len(), 1);
+        assert_ne!(tags.additional_actions[0].spend_key, "haste");
+    }
+
+    #[test]
+    fn exact_classic_haste_uses_its_edition_without_applying_revised_incapacitation() {
+        let id = Uuid::new_v4();
+        let next = Uuid::new_v4();
+        let active = json!({
+            "id":id,"operational":true,"reference":{
+                "packId":"official.phb-2014","packVersion":"1.6.0-alpha.13.consolidated.1",
+                "entryId":"spell.phb-2014.n-3-haste","revision":14
+            },"lifecycle":{"version":1,"onEnd":{
+                "kind":"restrictMovementAndActions","until":"endOfTargetNextTurn"
+            }}
+        });
+        let revised = json!({"id":next,"operational":true,"reference":{
+            "packId":"official.phb-2024","packVersion":"1.6.0-alpha.13.consolidated.1",
+            "entryId":"spell.phb-2024.n-3-haste","revision":17
+        }});
+        let mut effects = Effects::read(Some(&json!([active, revised]))).unwrap();
+        let tags = effects.tags();
+        assert_eq!(tags.haste, Some(Edition::Classic));
+        assert_eq!(
+            tags.action_choices("haste").unwrap()[0].key(),
+            "weaponAttackOnce"
+        );
+        let ended = effects.edit(Edit::End(id)).unwrap();
+        assert_eq!(effects.tags().haste, Some(Edition::Revised));
+        effects.edit(Edit::End(next)).unwrap();
+        let duration = Duration::new(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            None,
+            timing::Anchor::TurnEnd,
+            1,
+        );
+        effects.on_ended_creature(&[ended], &duration);
+        let tags = effects.tags();
+        assert!(tags.no_movement && tags.no_actions);
+        assert!(!tags.revised_incapacitated);
+        assert!(tags.haste.is_none());
+
+        let mut unavailable = active;
+        unavailable["reference"]["revision"] = json!(15);
+        assert!(
+            Effects::read(Some(&json!([unavailable])))
+                .unwrap()
+                .tags()
+                .haste
+                .is_none()
+        );
     }
 
     #[test]
@@ -1228,7 +1369,7 @@ mod tests {
             .unwrap();
         assert_eq!(stats.values["armor.class"].value, 16.0);
         assert_eq!(stats.values["movement.walk"].value, 0.0);
-        assert!(!effects.tags().haste);
+        assert!(effects.tags().haste.is_none());
         assert!(effects.tags().no_actions);
         assert!(effects.breaks_concentration());
         assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
