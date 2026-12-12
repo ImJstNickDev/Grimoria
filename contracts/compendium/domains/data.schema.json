@@ -8950,6 +8950,7 @@
     "shield",
     "magic-item",
     "creature",
+    "vehicle",
     "npc",
     "action",
     "condition",
