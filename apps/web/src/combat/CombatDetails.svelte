@@ -12,6 +12,9 @@
   import { signed } from '../game/runtime/model';
   import { movementLabels, movementText } from './presentation';
   import { creatureKinds, type CombatParticipant } from './model';
+  import {
+    creatureCommunication, currentCombatDetail, isCommunicationNote, remainingCombatCatalogFacts, type CombatCatalogDetail,
+  } from './communication';
   import type { CombatSession } from './session.svelte';
   import CombatHealth from './CombatHealth.svelte';
   import CombatPools from './CombatPools.svelte';
@@ -53,7 +56,7 @@
   }));
   let runtime = $state.raw<RuntimeView>();
   let weapons = $state.raw<Item[]>([]);
-  let detail = $state.raw<CatalogDetail>();
+  let loadedDetail = $state.raw<CombatCatalogDetail>();
   let selectedAbility = $state.raw<CatalogLink>();
   let abilityDetail = $state.raw<CatalogDetail>();
   let abilityError = $state('');
@@ -65,10 +68,10 @@
     sphereChoice = choice;
   }
   const characterId = $derived(participant.characterId);
-  const releaseId = $derived(participant.reference?.releaseId);
-  const entryId = $derived(participant.reference?.entryId);
-  const entryRevision = $derived(participant.reference?.revision);
+  const detailScope = $derived({ campaignId, participantId: participant.id, catalogRevision: revision });
+  const detail = $derived(currentCombatDetail(loadedDetail, detailScope, participant.reference));
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
+  const communication = $derived(creatureCommunication(detail));
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
   const movement = $derived(participant.creatureMovement);
   const printedSpeeds = $derived(Array.isArray(stats?.movement) ? stats.movement.flatMap(rate =>
@@ -91,12 +94,13 @@
   });
 
   $effect(() => {
-    void revision;
-    if (!releaseId || !entryId || entryRevision === undefined) return;
+    const scope = detailScope;
+    const reference = participant.reference;
+    if (!reference) return;
     const controller = new AbortController();
-    void readEntry(campaignId, { releaseId, entryId, revision: entryRevision, includeLinks: true }, undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) detail = result;
-    }).catch(() => { if (!controller.signal.aborted) detail = undefined; });
+    void readEntry(scope.campaignId, { ...reference, includeLinks: true }, undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) loadedDetail = { ...scope, detail: result };
+    }).catch(() => { if (!controller.signal.aborted) loadedDetail = undefined; });
     return () => controller.abort();
   });
 
@@ -125,7 +129,9 @@
   }
   function sectionText(key: keyof typeof sections): StatText[] {
     const entries = stats?.[key];
-    return Array.isArray(entries) ? entries as StatText[] : [];
+    if (!Array.isArray(entries)) return [];
+    return key === 'notes' && participant.reference
+      ? entries.filter(entry => !isCommunicationNote(entry)) : entries;
   }
 </script>
 
@@ -224,6 +230,23 @@
     {#if Array.isArray(stats?.senses) && stats.senses.length}<div><dt>Sensi</dt><dd>{stats.senses.join(' · ')}</dd></div>{/if}
   </dl>
 {/if}
+{#if communication.spoken.length || communication.notes.length}
+  <section class="cb-stat-section" aria-label="Comunicazione">
+    <h4>Comunicazione</h4>
+    <dl class="cb-stat-prose">
+      {#if communication.spoken.length}
+        <div><dt>Lingue parlate</dt><dd>{communication.spoken.join(' · ')}</dd></div>
+      {/if}
+      {#if communication.notes.length}
+        <div><dt>Altre modalità di comunicazione al tavolo</dt>
+          {#each communication.notes as note}
+            <dd class="reading-prose">{@html renderBackstory(note)}</dd>
+          {/each}
+        </div>
+      {/if}
+    </dl>
+  </section>
+{/if}
 {#if participant.hpRules?.defenses?.length}
   <section class="cb-stat-section">
     <h4>Difese</h4>
@@ -264,7 +287,7 @@
       <EntryIllustration {illustration} src={authorizedIllustrationUrl(campaignId, detail, index, illustration.url)} onUnavailable={() => {}} />
     {/each}
     {#if detail.description}<div class="reading-prose">{@html renderBackstory(detail.description)}</div>{/if}
-    <EntryFacts data={detail.data} language={detail.language} price={detail.price} />
+    <EntryFacts data={remainingCombatCatalogFacts(detail.data)} language={detail.language} price={detail.price} />
   </details>
 {/if}
 {#if weapons.length || runtime?.resources.length}
