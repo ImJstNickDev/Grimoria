@@ -358,6 +358,7 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
     const INTERMEDIARY: &str = "feature.revocation.catalog-intermediary";
     const SHARED: &str = "feature.revocation.shared-benefit";
     const LOCKET: &str = "magic-item.revocation.quiet-locket";
+    const LOCKET_TAG: &str = "fixture.revocation:private-lining";
     const BEACON: &str = "magic-item.revocation.active-beacon";
     let grant = |ids: &[&str]| {
         ids.iter()
@@ -389,6 +390,9 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
         row["availability"] = json!("operational");
         row
     };
+    let mut locket = item("quiet-locket", "Quiet Locket");
+    locket["data"]["tags"] = json!([LOCKET_TAG]);
+    locket["data"]["modifiers"] = json!([{"stat":"armorClass","operation":"add","value":2}]);
     let release = install(
         &app,
         &owner,
@@ -453,7 +457,7 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
                     "Shared Benefit",
                     json!({"modifiers":[]}),
                 ),
-                item("quiet-locket", "Quiet Locket"),
+                locket,
                 item("active-beacon", "Active Beacon"),
             ]
             .into_iter()
@@ -572,6 +576,33 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
         "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
         "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation})
     };
+    let armor_class = async || {
+        get(&app, &player, &sheet_url).await["runtimeStatistics"]["values"]["armor.class"].clone()
+    };
+    let base_armor = armor_class().await["value"].as_f64().unwrap();
+    let (status, equipped) = request(
+        &app,
+        &player,
+        Method::POST,
+        &inventory,
+        command(
+            &view,
+            json!({"kind":"equip","itemId":locket,"equipped":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{equipped}");
+    let permitted_armor = armor_class().await;
+    assert_eq!(permitted_armor["value"], base_armor + 2.0);
+    assert!(
+        permitted_armor["contributions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source"]["entryId"] == LOCKET && row["amount"] == 2.0),
+        "{permitted_armor}"
+    );
+    let view = get(&app, &player, &inventory).await;
     let (status, spent) = request(
         &app,
         &player,
@@ -610,7 +641,9 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
         item["reference"].is_null() && item["gear"]["charges"].is_null(),
         "{item}"
     );
-    assert!(!item.to_string().contains(LOCKET));
+    for private in [LOCKET, "Quiet Locket", LOCKET_TAG] {
+        assert!(!item.to_string().contains(private), "{item}");
+    }
     assert_eq!(
         find(&revoked, "id", &beacon)["gear"]["charges"]["current"],
         3
@@ -626,15 +659,23 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
         ),
     )
     .await;
-    assert!(
-        matches!(
-            status,
-            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::CONFLICT
-        ),
-        "{denied}"
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
 
     let still_owned = get(&app, &player, &sheet_url).await;
+    let revoked_armor = &still_owned["runtimeStatistics"]["values"]["armor.class"];
+    assert_eq!(revoked_armor["value"], base_armor + 2.0);
+    assert!(
+        !revoked_armor["contributions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["source"]["entryId"] == LOCKET
+                || row["description"] == "Bonus dell’equipaggiamento"),
+        "{revoked_armor}"
+    );
+    for private in [LOCKET, "Quiet Locket", LOCKET_TAG] {
+        assert!(!still_owned.to_string().contains(private));
+    }
     let addressed = still_owned["evaluation"]["grants"]
         .as_array()
         .unwrap()
@@ -642,7 +683,6 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
         .find(|row| row["benefit"]["entry"]["entryId"] == SHARED)
         .unwrap();
     assert_eq!(addressed["source"]["entryId"], FALLBACK);
-    assert!(!still_owned.to_string().contains(LOCKET));
     assert!(still_owned.to_string().contains(INTERMEDIARY));
     assert_eq!(
         reveal(Method::PUT, &owner, revelation(GATE))
@@ -654,6 +694,20 @@ async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_insta
     let again = get(&app, &player, &inventory).await;
     let recovered = find(&again, "id", &locket);
     assert_eq!(recovered["quantity"], 1);
+    assert_eq!(recovered["gear"]["equipped"], true);
     assert_eq!(recovered["gear"]["charges"]["current"], 2);
     assert_eq!(recovered["reference"], reference(PACK, LOCKET));
+    let (status, unequipped) = request(
+        &app,
+        &player,
+        Method::POST,
+        &inventory,
+        command(
+            &again,
+            json!({"kind":"equip","itemId":locket,"equipped":false}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unequipped}");
+    assert_eq!(armor_class().await["value"], base_armor);
 }
