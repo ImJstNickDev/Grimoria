@@ -177,8 +177,10 @@
 {#if participant.classicGrapple && session.view?.active?.classicGrappleSources}
   {#key participant.id}<ClassicGrapple {participant} {participants} {session} />{/key}
 {/if}
-{#if participant.characterId && session.view?.active}
+{#if session.view?.active}
   {#key participant.id}<CombatHelp {campaignId} encounter={session.view.active} {participant} {session} />{/key}
+{/if}
+{#if participant.characterId && session.view?.active}
   {#key participant.id}<ItemAttackReplacement encounter={session.view.active} {participant} {session} />{/key}
   {#key participant.id}<ItemCleansing encounter={session.view.active} {participant} {session} />{/key}
 {/if}
