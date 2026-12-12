@@ -384,6 +384,18 @@ class RulesCoverageTests(unittest.TestCase):
         (self.artifacts / "consultation.json").unlink()
         self.assertEqual(self.audit()["entities"][0]["status"], "stale")
 
+        self.configuration.update(
+            mechanicalDenominatorKnown=True, sourceGaps=[],
+            sourceReviews=[{"pack": self.release[0], "version": self.release[1], "sha256": "0" * 64,
+                            "status": "reviewed", "reason": "Complete synthetic scope"}],
+            legacyInventory=self.artifact("legacy.json", {"mechanics": []}),
+        )
+        del review["artifact"]
+        with self.assertRaisesRegex(ValueError, "denominator"):
+            self.audit()
+        review["artifact"] = self.artifact("consultation.json", receipt)
+        self.assertEqual(self.audit()["scope"]["mechanicalDenominator"], 0)
+
     def test_new_source_revision_does_not_inherit_the_previous_evidence(self):
         self.configuration["obligations"][0]["references"][0]["revision"] = 2
         self.pack["entries"][0]["revision"] = 2

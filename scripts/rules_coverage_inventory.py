@@ -139,10 +139,11 @@ def reconcile(packs, configuration, obligations, artifact_root):
                 claimed = set(review["obligations"])
                 if status not in ("reviewed", "consultative") or not reason.strip():
                     raise ValueError(f"Invalid entity review: {key}")
+                needs_certificate = bool(markers) or "artifact" in review or configuration["mechanicalDenominatorKnown"]
                 if (ref_key(review) != key or review["digest"] != fingerprint or claimed != obligations_for_entry
                         or (status == "reviewed") != bool(claimed or review.get("representedBy"))
                         or ("representedBy" in review and (status != "reviewed" or not review["representedBy"]))
-                        or (status == "consultative" and (markers or "artifact" in review) and not consultative_review(
+                        or (status == "consultative" and needs_certificate and not consultative_review(
                             review.get("artifact"), artifact_root, key, fingerprint, markers))):
                     status = "stale"
                 if status == "reviewed" and "representedBy" in review:

@@ -77,6 +77,11 @@ def snapshots():
         entry["translations"]["en"]["description"] = "Registro delle miniature dell’Atelier."
         test.configuration["entityReviews"][0].update(
             status="consultative", obligations=[], digest=coverage.entity_digest(entry))
+        review = test.configuration["entityReviews"][0]
+        review["artifact"] = test.artifact("illustrations.json", {
+            "schemaVersion": 1, "kind": "consultative-review", "reference": [*test.release, entry["id"], entry["revision"]],
+            "digest": review["digest"], "disposition": "non-operational", "screenedFamilies": [],
+        })
         zero = test.audit()
         zero["label"] = "Solo consultazione"
         expanded = deepcopy(current)
