@@ -211,7 +211,8 @@ async fn spell_recognition_uses_versioned_class_equivalences_and_combines_roll_m
         "entries":[
             entry(base,"recognition-base","class","Reader",json!({"levels":[{"level":1}]}),json!([])),
             entry(spell,"recognition-base","spell","Signal",json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
-                "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"instantaneous"}}),json!([])),
+                "range":{"kind":"self"},"components":{"verbal":true},"duration":{"kind":"instantaneous"},
+                "concentration":false}),json!([])),
             entry(rule,"recognition-base","action","Recognition",json!({"spellRecognition":{"version":1,"ability":"int",
                 "skill":"arcana","baseDc":15,"advantage":"sameCastingClass"}}),json!([])),
         ]})).await;
