@@ -391,7 +391,10 @@ async fn a_creature_keeps_its_own_cast_effect_consequence_after_concentration_en
         .iter()
         .find(|row| row["id"] == creature["participantId"])
         .unwrap();
-    assert_eq!(target_view["effects"][0]["condition"], "invisible");
+    let active_effect = &target_view["effects"][0];
+    assert_eq!(active_effect["reference"], spell);
+    assert_eq!(active_effect["qualified"], true);
+    assert_eq!(active_effect["condition"], "invisible");
     let sheet = format!("/characters/{}/effects", t.character);
     let end = command(
         &t.get(&t.player, &sheet).await,

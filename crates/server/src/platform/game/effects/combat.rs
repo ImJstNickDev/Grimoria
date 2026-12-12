@@ -431,7 +431,7 @@ impl Effects {
         let releases: Vec<_> = sources.iter().map(|(_, release)| *release).collect();
         Ok(sqlx::query_as(
             "SELECT DISTINCT e.pack_id,e.version AS pack_version,e.entry_id,e.release_id,e.revision,e.kind,e.source_name,
-                    n.summary->>'name' AS name,NULL::text AS proficiency_category,
+                    n.summary->>'name' AS name,NULL::text AS proficiency_category,NULL::jsonb AS equipment_data,
                     NULL::int AS spell_level,NULL::text AS casting_ability,false AS casting_pact,
                     NULL::jsonb AS species_movement,NULL::text[] AS species_sizes,NULL::text[] AS class_saves,
                     NULL::jsonb AS unattuned_item_charges,NULL::text AS resource_full_recovery
