@@ -153,7 +153,29 @@ async fn wild_resurgence_shares_one_observed_visit_between_runtime_and_rest(db: 
         committed
     );
     let fight_after = get(&table, &table.dm, "/combat").await;
-    assert_eq!(fight_before["active"], fight_after["active"]);
+    let economy = |view: &Value| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == json!(druid))
+            .unwrap()["economy"]
+            .clone()
+    };
+    assert!(economy(&fight_before).is_object());
+    assert_eq!(economy(&fight_before), economy(&fight_after));
+    assert_eq!(
+        fight_before["active"]["revision"],
+        fight_after["active"]["revision"]
+    );
+    let conversion_events = fight_after["active"]["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "character.resource_converted")
+        .map(|row| &row["id"])
+        .collect::<Vec<_>>();
+    assert_eq!(conversion_events, vec![&committed["eventId"]]);
     let restored = get(&table, &table.player, &runtime).await;
     assert_eq!(
         (current(&restored, slot), current(&restored, shape)),
