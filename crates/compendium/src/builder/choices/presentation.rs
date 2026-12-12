@@ -187,9 +187,20 @@ impl<'a> Evaluation<'a> {
             .map(|row| self.entry_benefit(row, 1))
             .into_iter()
             .chain(
-                option.grants.iter().filter_map(|grant| {
-                    self.declared_benefit(source, grant, entry, scope, &option.id)
-                }),
+                option
+                    .grants
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, grant)| {
+                        self.declared_benefit(
+                            source,
+                            grant,
+                            entry,
+                            scope,
+                            &option.id,
+                            option.grant_path(source, index).as_deref(),
+                        )
+                    }),
             )
             .chain(
                 entry
@@ -197,7 +208,7 @@ impl<'a> Evaluation<'a> {
                     .into_iter()
                     .flat_map(|row| {
                         values(&row.data, "grants").iter().filter_map(|grant| {
-                            self.declared_benefit(row, grant, None, scope, &option.id)
+                            self.declared_benefit(row, grant, None, scope, &option.id, None)
                         })
                     }),
             )
@@ -260,8 +271,15 @@ impl<'a> Evaluation<'a> {
         entry: Option<&CatalogEntry>,
         scope: &str,
         option: &str,
+        grant_path: Option<&str>,
     ) -> Option<ChoiceBenefit> {
-        let target = |id: &str| self.catalog.target(&source.reference, id);
+        let target = |id: &str| match grant_path {
+            Some(path) => self
+                .catalog
+                .grant_target(&source.reference, id, Some(path))
+                .map(|(row, _)| row),
+            None => self.catalog.target(&source.reference, id),
+        };
         let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
         if let Grant::GamingSet(set) | Grant::EquipmentFromProficiency(set) = &grant {
             let rule = || ChoiceBenefit {
@@ -277,10 +295,7 @@ impl<'a> Evaluation<'a> {
                     .map_or_else(rule, |item| self.entry_benefit(item, set.quantity)),
             );
         }
-        if crate::domain_schema::references(definition)
-            .iter()
-            .any(|(_, id)| target(id).is_none())
-        {
+        if !self.rule_targets_visible(source, definition, grant_path) {
             return None;
         }
         let (benefit, name) = match grant {
@@ -330,7 +345,8 @@ impl<'a> Evaluation<'a> {
                 min_level,
                 class,
             } => {
-                let (min_level, class) = self.resource_requirement(source, min_level, class.as_ref())?;
+                let (min_level, class) =
+                    self.resource_requirement(source, min_level, class.as_ref())?;
                 if !self.resource_level_reached(min_level, class) {
                     return None;
                 }

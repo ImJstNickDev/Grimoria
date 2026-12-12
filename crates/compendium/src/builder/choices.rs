@@ -62,6 +62,8 @@ struct OptionRule {
     authorized_printing: bool,
     #[serde(skip)]
     ability_increase_cap: Option<u8>,
+    #[serde(skip)]
+    source_path: Option<String>,
     exclude_track: Option<String>,
     requires_track: Option<String>,
     #[serde(default)]
@@ -81,6 +83,17 @@ impl OptionRule {
         self.grants
             .iter()
             .any(|grant| grant["entry"]["target"] == id)
+    }
+
+    fn grant_path(&self, source: &CatalogEntry, index: usize) -> Option<String> {
+        let option_path = self.source_path.as_deref()?;
+        let original = source.data.pointer(option_path)?;
+        let grant = self.grants.get(index)?;
+        // Only a supported target at its original pointer can consume scoped consent.
+        (matches!(grant["kind"].as_str(), Some("entry" | "proficiency"))
+            && original["id"] == self.id
+            && original["grants"].get(index) == Some(grant))
+        .then(|| format!("{option_path}/grants/{index}/entry/target"))
     }
 }
 
@@ -598,7 +611,7 @@ impl<'a> Evaluation<'a> {
         let fixed = ["grants", "features", "traits", "feats", "equipment"]
             .into_iter()
             .flat_map(|key| values(&source.data, key))
-            .all(|rule| self.rule_targets_visible(source, rule));
+            .all(|rule| self.rule_targets_visible(source, rule, None));
         fixed
             && source
                 .relations
@@ -614,7 +627,7 @@ impl<'a> Evaluation<'a> {
                 })
                 .all(|grant| {
                     let Some(id) = grant["targetChoice"].as_str() else {
-                        return self.rule_targets_visible(source, grant);
+                        return self.rule_targets_visible(source, grant, None);
                     };
                     let Some(group) = values(&source.data, "choices")
                         .iter()
@@ -626,7 +639,7 @@ impl<'a> Evaluation<'a> {
                     if needed == 0 {
                         return true;
                     }
-                    self.rule_targets_visible(source, grant)
+                    self.rule_targets_visible(source, grant, None)
                         && values(group, "options")
                             .iter()
                             .filter_map(|option| {
@@ -1306,7 +1319,11 @@ impl<'a> Evaluation<'a> {
                 Err(_) => self.issues.push(invalid_rule(scope)),
             }
         }
-        for definition in values(row, "choices") {
+        for (index, definition) in values(row, "choices").iter().enumerate() {
+            let source_path = grant_prefix
+                .and_then(|path| path.strip_suffix("/grants"))
+                .map(|path| format!("{path}/choices/{index}"))
+                .filter(|path| source.data.pointer(path) == Some(definition));
             let expanded = if source.edition == "2014" && row.get("featChoices").is_some() {
                 let allow_fresh = self.input.legacy_asi_feats
                     && (!self.replay || self.baseline > 0 && self.level > self.baseline);
@@ -1336,9 +1353,21 @@ impl<'a> Evaluation<'a> {
                 None
             };
             if let Some(expanded) = expanded {
-                self.add_choice_with_kind(source, scope, &expanded, ChoiceKind::LegacyAsi);
+                self.add_choice_with_kind(
+                    source,
+                    scope,
+                    &expanded,
+                    ChoiceKind::LegacyAsi,
+                    source_path.as_deref(),
+                );
             } else {
-                self.add_choice(source, scope, definition);
+                self.add_choice_with_kind(
+                    source,
+                    scope,
+                    definition,
+                    ChoiceKind::Ordinary,
+                    source_path.as_deref(),
+                );
             }
         }
         for (index, definition) in values(row, "abilityOptions").iter().enumerate() {
@@ -1362,7 +1391,7 @@ impl<'a> Evaluation<'a> {
     }
 
     fn add_choice(&mut self, source: &'a CatalogEntry, scope: &str, definition: &Value) {
-        self.add_choice_with_kind(source, scope, definition, ChoiceKind::Ordinary);
+        self.add_choice_with_kind(source, scope, definition, ChoiceKind::Ordinary, None);
     }
 
     fn add_choice_with_kind(
@@ -1371,6 +1400,7 @@ impl<'a> Evaluation<'a> {
         scope: &str,
         definition: &Value,
         kind: ChoiceKind,
+        source_path: Option<&str>,
     ) {
         match serde_json::from_value::<Group>(definition.clone()) {
             Ok(mut rule)
@@ -1426,7 +1456,16 @@ impl<'a> Evaluation<'a> {
                         })
                         .collect();
                 }
-                for option in &mut rule.options {
+                for (index, option) in rule.options.iter_mut().enumerate() {
+                    if rule.selection.is_none() {
+                        option.source_path = source_path
+                            .map(|path| format!("{path}/options/{index}"))
+                            .filter(|path| {
+                                source.data.pointer(path).is_some_and(|original| {
+                                    definition["options"].get(index) == Some(original)
+                                })
+                            });
+                    }
                     option.ability_increase_cap = rule.ability_increase_cap;
                     option.authorized_printing = kind == ChoiceKind::LegacyAsi
                         && option.resolved_entry.as_ref().is_some_and(|reference| {
@@ -1487,22 +1526,39 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    fn rule_targets_visible(&self, source: &CatalogEntry, rule: &Value) -> bool {
+    fn rule_targets_visible(
+        &self,
+        source: &CatalogEntry,
+        rule: &Value,
+        grant_path: Option<&str>,
+    ) -> bool {
         matches!(
             rule["kind"].as_str(),
             Some("gamingSet" | "equipmentFromProficiency"),
         ) || crate::domain_schema::references(rule)
             .iter()
-            .all(|(_, id)| self.catalog.target(&source.reference, id).is_some())
+            .all(|(target_path, id)| {
+                if target_path == "/entry/target"
+                    && let Some(path) = grant_path
+                {
+                    self.catalog
+                        .grant_target(&source.reference, id, Some(path))
+                        .is_some()
+                } else {
+                    self.catalog.target(&source.reference, id).is_some()
+                }
+            })
     }
 
     fn option_is_visible(&self, source: &CatalogEntry, option: &OptionRule) -> bool {
         (!optional_entry(option) || self.option_target(source, option).is_some())
+            && option.grants.iter().enumerate().all(|(index, rule)| {
+                self.rule_targets_visible(source, rule, option.grant_path(source, index).as_deref())
+            })
             && option
-                .grants
+                .prerequisites
                 .iter()
-                .chain(&option.prerequisites)
-                .all(|rule| self.rule_targets_visible(source, rule))
+                .all(|rule| self.rule_targets_visible(source, rule, None))
     }
 
     fn ability_increase_issue(
@@ -1753,10 +1809,15 @@ impl<'a> Evaluation<'a> {
         let grants = option
             .grants
             .iter()
-            .filter_map(|grant| serde_json::from_value::<Grant>(grant.clone()).ok())
+            .enumerate()
+            .filter_map(|(index, grant)| {
+                serde_json::from_value::<Grant>(grant.clone())
+                    .ok()
+                    .map(|grant| (index, grant))
+            })
             .collect::<Vec<_>>();
         let mut ordinary = Vec::new();
-        for grant in grants {
+        for (index, grant) in grants {
             if let Some(row) = target
                 && let Grant::Entry {
                     entry,
@@ -1774,7 +1835,7 @@ impl<'a> Evaluation<'a> {
                     projected_as_spell_choice,
                 );
             } else {
-                ordinary.push(grant);
+                ordinary.push((index, grant));
             }
         }
         if let Some(row) = target
@@ -1789,15 +1850,30 @@ impl<'a> Evaluation<'a> {
                 projected_as_spell_choice,
             );
         }
-        for grant in ordinary {
+        for (index, grant) in ordinary {
             if let Grant::ProficiencyOrExpertise { entry } = &grant {
                 self.apply_skill_training(source, entry, scope);
             } else {
-                self.apply_grant(source, grant, scope, None);
+                self.apply_grant(
+                    source,
+                    grant,
+                    scope,
+                    option.grant_path(source, index).as_deref(),
+                );
             }
         }
-        for nested in &option.choices {
-            self.add_choice(source, scope, nested);
+        for (index, nested) in option.choices.iter().enumerate() {
+            let source_path = option
+                .source_path
+                .as_ref()
+                .map(|path| format!("{path}/choices/{index}"));
+            self.add_choice_with_kind(
+                source,
+                scope,
+                nested,
+                ChoiceKind::Ordinary,
+                source_path.as_deref(),
+            );
         }
         target
     }
@@ -2654,7 +2730,7 @@ impl<'a> Evaluation<'a> {
             && let Some(definition) =
                 progression::subclass_choice(self.catalog, class, step.class_level)
         {
-            self.add_choice_with_kind(class, &scope, &definition, ChoiceKind::Subclass);
+            self.add_choice_with_kind(class, &scope, &definition, ChoiceKind::Subclass, None);
             self.round(first);
         }
 

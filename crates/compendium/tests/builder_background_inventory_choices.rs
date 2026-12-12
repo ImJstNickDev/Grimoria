@@ -199,3 +199,74 @@ fn a_background_switches_between_a_bundle_and_a_tool_independently_of_language_t
         if entry.entry_id == "language.demo.upland" || entry.entry_id == "equipment.demo.pliers")
     ));
 }
+
+#[test]
+fn nested_kit_projects_and_preserves_only_the_grant_bound_to_the_selected_option() {
+    let data = json!({"choices":[{
+        "id":"outfit","min":1,"max":1,"equipment":true,"options":[
+            {"id":"pouch","entry":{"target":"equipment.demo.pouch"}},
+            {"id":"crate","choices":[{"id":"crate-contents","min":1,"max":1,"equipment":true,"options":[
+                {"id":"ten","grants":[{"kind":"entry","entry":{"target":"equipment.demo.sample"},"quantity":10}]},
+                {"id":"unbound","grants":[{"kind":"entry","entry":{"target":"equipment.demo.sample"},"quantity":10}]}
+            ]}]}
+        ]
+    }]});
+    assert!(validate_data("background", &data, "").is_empty());
+    let path = "/choices/0/options/1/choices/0/options/0/grants/0/entry/target";
+    let mut background = entry("background.demo.trader", data);
+    let mut sample = entry("equipment.demo.sample", json!({}));
+    sample.operational.provider = true;
+    sample.selectable = false;
+    background.operational.qualified_grants.insert(
+        path.into(),
+        BTreeMap::from([(sample.reference.entry_id.clone(), sample.reference.clone())]),
+    );
+    let mut input = BuilderInput {
+        background: Some(background.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [background, sample, entry("equipment.demo.pouch", json!({}))];
+    let initial = evaluate(&catalog, &input);
+    assert!(
+        !initial
+            .choices
+            .iter()
+            .any(|row| row.id.ends_with("/crate-contents"))
+    );
+    let outfit = choice(&initial, "/outfit").id.clone();
+    select(&mut input, &outfit, &["crate"]);
+    let incomplete = evaluate(&catalog, &input);
+    assert_eq!(kind_count(&incomplete, "equipment.demo.sample"), 0);
+    let contents = choice(&incomplete, "/crate-contents");
+    let projected = contents.options.iter().find(|row| row.id == "ten").unwrap();
+    assert!(projected.available);
+    assert_eq!(
+        projected.benefits[0].benefit,
+        Benefit::Entry {
+            entry: catalog[1].reference.clone(),
+            quantity: 10
+        }
+    );
+    assert!(!contents.options.iter().any(|row| row.id == "unbound"));
+    let contents = contents.id.clone();
+    select(&mut input, &contents, &["unbound"]);
+    let rejected = evaluate(&catalog, &input);
+    assert!(!rejected.retained_choices.contains_key(&contents));
+    assert!(rejected.issues.iter().any(|issue| issue.path == contents));
+    assert_eq!(kind_count(&rejected, "equipment.demo.sample"), 0);
+
+    select(&mut input, &contents, &["ten"]);
+    let accepted = evaluate(&catalog, &input);
+    assert_eq!(kind_count(&accepted, "equipment.demo.sample"), 10);
+    assert!(accepted.grants.iter().any(|grant| {
+        grant.grant_path.as_deref() == Some(path)
+            && matches!(&grant.benefit, Benefit::Entry { entry, quantity: 10 }
+                if *entry == catalog[1].reference)
+    }));
+
+    select(&mut input, &outfit, &["pouch"]);
+    let switched = evaluate(&catalog, &input);
+    assert_eq!(kind_count(&switched, "equipment.demo.pouch"), 1);
+    assert_eq!(kind_count(&switched, "equipment.demo.sample"), 0);
+    assert!(!switched.retained_choices.contains_key(&contents));
+}
