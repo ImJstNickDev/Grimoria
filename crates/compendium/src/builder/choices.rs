@@ -206,6 +206,14 @@ fn unavailable(path: &str) -> Diagnostic {
     )
 }
 
+fn already_acquired(path: &str) -> Diagnostic {
+    issue(
+        path,
+        "already_acquired",
+        "Questa opzione è già stata acquisita.",
+    )
+}
+
 pub(super) fn is_equipment(kind: &str) -> bool {
     matches!(
         kind,
@@ -748,8 +756,29 @@ impl<'a> Evaluation<'a> {
         self.add_target(row, row, scope, 1, false, false);
     }
 
+    fn recorded_feat(&self, reference: &EntryRef) -> bool {
+        self.replay
+            && (self.baseline == 0 || self.level <= self.baseline)
+            && self.input.historical_references.contains(reference)
+    }
+
+    fn other_feat_print_owned(&self, row: &CatalogEntry) -> bool {
+        row.kind == "feat"
+            && row.data["repeatable"] != true
+            && self.acquired.iter().any(|reference| {
+                reference != &row.reference
+                    && self
+                        .catalog
+                        .share_feat_acquisition(reference, &row.reference)
+            })
+    }
+
     fn acquire(&mut self, pending: Pending<'a>) {
         let row = pending.entry;
+        if self.other_feat_print_owned(row) && !self.recorded_feat(&row.reference) {
+            self.issues.push(already_acquired(&pending.scope));
+            return;
+        }
         let first = self.acquired.insert(row.reference.clone());
         self.references.insert(row.reference.clone());
         if let Some(class) = pending.prepared_for {
@@ -1346,16 +1375,19 @@ impl<'a> Evaluation<'a> {
                     reference.pack_id == row.reference.pack_id
                         && reference.entry_id == row.reference.entry_id
                 });
+            let recorded = self.recorded_feat(&row.reference)
+                && self
+                    .input
+                    .choices
+                    .get(path)
+                    .is_some_and(|options| options.contains(&option.id));
             if same_feat_owned
+                || (self.other_feat_print_owned(row) && !recorded)
                 || (option.exclude_owned
                     && !proficiencies::direct(&row.kind)
                     && self.acquired.contains(&row.reference))
             {
-                problems.push(issue(
-                    path,
-                    "already_acquired",
-                    "Questa opzione è già stata acquisita.",
-                ));
+                problems.push(already_acquired(path));
             }
             let in_track = |track: &str| {
                 self.tracks

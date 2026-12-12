@@ -134,46 +134,8 @@ struct Claim {
     conditional: bool,
 }
 
-/// Equivalence is scoped to the authorized catalog and always preserves the original references
-/// on the applied benefits. A variant may change the rule and does not imply equality.
 pub(super) fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
-    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut connect = |left, right| {
-        groups.entry(left).or_default().insert(right);
-        groups.entry(right).or_default().insert(left);
-    };
-    for revisions in catalog.by_id.values().filter(|rows| rows.len() > 1) {
-        let mut releases = BTreeMap::new();
-        for row in revisions.iter().filter(|row| valid_target(&row.kind)) {
-            if let Some(previous) = releases.insert(&row.reference.pack_id, &row.reference) {
-                connect(previous, &row.reference);
-            }
-        }
-    }
-    for row in catalog.entries().filter(|row| valid_target(&row.kind)) {
-        for edge in &row.relations {
-            if !matches!(edge.kind.as_str(), "revisionOf" | "equivalentTo") {
-                continue;
-            }
-            if let Some(other) = catalog
-                .target(&row.reference, &edge.target)
-                .filter(|other| other.kind == row.kind)
-            {
-                connect(&row.reference, &other.reference);
-            }
-        }
-    }
-    let mut canonical = BTreeMap::new();
-    for root in groups.keys().copied() {
-        let mut pending = vec![root];
-        while let Some(member) = pending.pop() {
-            if !canonical.contains_key(member) {
-                canonical.insert(member.clone(), root.clone());
-                pending.extend(groups[member].iter().copied());
-            }
-        }
-    }
-    canonical
+    catalog.equivalents(valid_target)
 }
 
 pub(in crate::builder) struct Rules {

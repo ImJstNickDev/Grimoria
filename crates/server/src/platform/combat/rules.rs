@@ -92,6 +92,8 @@ struct HealthInput {
     cast_result: Option<crate::platform::game::CastResultLink>,
     creature_action_result_id: Option<Uuid>,
     attack_roll: Option<super::retaliations::NarrativeAttack>,
+    #[serde(default)]
+    typed_hit_feats: Vec<super::typed_hit_feats::Choice>,
     within_five_feet: Option<bool>,
     participant_id: Uuid,
     operation: Value,
@@ -270,14 +272,49 @@ pub(super) fn grant_creature_temporary(
     )
 }
 
-pub(super) fn preview(participants: &[Value], payload: Value, revision: i32) -> Result<Value> {
+pub(super) async fn preview(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    participants: &[Value],
+    payload: Value,
+    revision: i32,
+) -> Result<Value> {
     let input: HealthInput = decode(payload)?;
     let index = participant_index(participants, input.participant_id)?;
-    health::preview(
-        &participants[index],
-        &health::decode(input.operation)?,
-        revision,
-    )
+    let mut operation = health::decode(input.operation)?;
+    if !input.typed_hit_feats.is_empty() {
+        if input.cast_result.is_some() || input.creature_action_result_id.is_some() {
+            return Err(Problem::bad(
+                "Per i benefici del colpo collega un solo tiro di attacco.",
+            ));
+        }
+        let link = input
+            .attack_roll
+            .ok_or_else(|| Problem::bad("Collega il tiro fisico."))?;
+        let origin = super::retaliations::narrative_hit(
+            tx,
+            context,
+            participants,
+            input.participant_id,
+            link,
+            input.within_five_feet,
+            &mut operation,
+            false,
+        )
+        .await?;
+        super::typed_hit_feats::apply(
+            tx,
+            context,
+            &mut participants.to_vec(),
+            input.participant_id,
+            Some(&origin),
+            &mut operation,
+            input.typed_hit_feats,
+            false,
+        )
+        .await?;
+    }
+    health::preview(&participants[index], &operation, revision)
 }
 
 pub(super) async fn command(
@@ -358,6 +395,7 @@ pub(super) async fn command(
                         link,
                         input.within_five_feet,
                         &mut operation,
+                        true,
                     )
                     .await?,
                 )
@@ -371,9 +409,24 @@ pub(super) async fn command(
             {
                 return Err(Problem::bad("La distanza richiede un attacco registrato."));
             }
+            let feat_benefits = super::typed_hit_feats::apply(
+                tx,
+                context,
+                participants,
+                input.participant_id,
+                origin.as_ref(),
+                &mut operation,
+                input.typed_hit_feats,
+                true,
+            )
+            .await?;
             let participant = &mut participants[index];
             let object_body = game::transformation::object::is_effective(participant);
             let mut outcome = health::apply(participant, &operation)?;
+            if !feat_benefits.is_empty() {
+                outcome["after"]["typedHitFeats"] = json!(feat_benefits);
+                outcome["_dmDetails"] = json!(true);
+            }
             if !object_body && let Some(origin) = origin {
                 let queued = super::retaliations::open(
                     tx,

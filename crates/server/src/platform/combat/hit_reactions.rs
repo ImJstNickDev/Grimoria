@@ -537,6 +537,8 @@ pub(super) async fn resolve(
                 || (input.hit && target_rules.critical_on_hit(circumstances.within_five_feet)),
             within_five_feet: circumstances.within_five_feet,
             damage: input.damage,
+            mode_evidence: None,
+            mode_validated_by_reaction: true,
         },
     )
     .await?;

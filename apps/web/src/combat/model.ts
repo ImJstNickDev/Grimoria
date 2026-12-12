@@ -1,6 +1,6 @@
 import type { SuppressionSource } from '../game/effects-api';
 import type { DeclaredEffectModifier, EffectModifier } from '../game/effects-api';
-import type { Defense, RuleMode } from '../game/hp-model';
+import type { DamageType, Defense, RuleMode } from '../game/hp-model';
 import type { EntryRef } from '../builder/api';
 import type { EntryTarget } from '../catalog/api';
 
@@ -145,7 +145,23 @@ export type CreatureHitReaction = {
 };
 export type CreatureRetaliation = {id: string; sourceId: string; targetId: string; title: string; damage: CreatureDamageDice};
 export type RetaliationAttackRoll = {rollId: string; revision: number; attackerId: string; targetId: string; label: string;
-  critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null};
+  critical: boolean; attackSource: CreatureAttackSource | null; withinFiveFeet: boolean | null;
+  retaliationEligible?: boolean; typedHitFeats?: TypedHitFeat[]};
+export type HitFeatSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+export type TypedHitFeat = {source: EntryRef; name: string; hitAvailable: boolean; criticalAvailable: boolean; profile: {
+  version: 1; damageType: DamageType;
+  exclusiveGroup?: string;
+  onHit?: 'moveFiveFeet' | 'rerollDamageDie' | 'reduceSpeedTenFeet';
+  onCritical?: 'attacksAgainstAdvantage' | 'extraTypedDamageDie' | 'targetAttackDisadvantage';
+}};
+export type TypedHitChoice = {source: EntryRef; hit?:
+  {kind: 'moveFiveFeet'; attackerSize: HitFeatSize; targetSize: HitFeatSize; distanceFeet: 5; destinationUnoccupied: true}
+  | {kind: 'rerollDamageDie'; part: number; sides: number; originalFace: number; newFace: number; subtotalWithoutDie?: number}
+  | {kind: 'reduceSpeedTenFeet'};
+  extraCriticalDie?: {part: number; sides: number; face: number; subtotalBeforeFloor?: number};
+};
+export type CreatureAttackCircumstances = {withinFiveFeet?: boolean; advantage: boolean; disadvantage: boolean};
+export type CreatureAttackMode = {mode: 'normal' | 'advantage' | 'disadvantage'; dice: 1 | 2; revision: number};
 export type CreatureActionView = {
   damageReaction?: { id: string; name: string; opportunity?: { id: string; canUse: boolean;
     radiusFeet: number; eligibleTargets: string[]; physicalSave: CreaturePhysicalSave;
@@ -211,6 +227,8 @@ export type CombatParticipant = {
   health?: string;
   dead?: boolean;
   conditions?: string[];
+  typedHitAttacksAgainstAdvantage?: boolean;
+  typedHitAttackDisadvantage?: boolean;
   webs?: CreatureWeb[];
   grapples?: CreatureGrapple[];
   statBlock?: Record<string, unknown>;

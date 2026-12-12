@@ -65,6 +65,11 @@ impl ResolvedCatalog {
     pub(super) fn historical_sheet_pins(&self) -> impl Iterator<Item = &EntryRef> {
         self.pinned
             .iter()
+            .chain(
+                self.active
+                    .iter()
+                    .filter(|(_, row)| row.engine.kind == "feat"),
+            )
             .filter(|(_, row)| row.sheet_pin)
             .map(|(reference, _)| reference)
     }

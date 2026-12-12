@@ -85,6 +85,8 @@ La v0.4 applica le tre modalità alla classe armatura. Il Dungeon Master configu
 
 I talenti possono richiedere i privilegi Incantesimi (`spellcasting`) o Magia del Patto (`pactMagic`) con `castingFeature`. Il Builder verifica la progressione della classe o sottoclasse acquisita al livello della scelta. Il prerequisito usa il massimo previsto dalla fonte, indipendentemente dagli slot spesi. Un incantesimo innato o concesso da un oggetto segue invece la regola della propria fonte.
 
+Una volta acquisito un talento non ripetibile, le ristampe dichiarate equivalenti nel catalogo sono indisponibili nelle nuove scelte. Il Builder conserva la stampa scelta, i suoi prerequisiti e i suoi benefici. Le acquisizioni già confermate restano riferite alla loro revisione.
+
 Il motore elabora i livelli nell’ordine scelto dal giocatore. Per ogni valore derivato registra i contributi e applica le operazioni dichiarate nel pack. La scheda distingue il massimo calcolato di una risorsa dalla quantità attualmente disponibile. Il runtime di sessione usa quelle fonti per il lancio degli incantesimi, i danni e la durata degli effetti. [Character e runtime delle regole](session-cycle-v05.md#character-e-runtime-delle-regole) · [Durata degli effetti](session-cycle-v05.md#durata-degli-effetti-e-transizioni-di-combattimento)
 
 Le risorse possono avere corrente, massimo, recupero, condizioni d'uso e permessi. Tra gli esempi figurano PF e PF temporanei, spell slot, Pact Magic slot, dadi vita, focus, Wild Shape, Rage e risorse personalizzate. Gli effetti attivi hanno origine, durata, concentrazione, modificatori, condizioni di fine e stacking. Una definizione di oggetto nel catalogo può corrispondere a più istanze di inventario con cariche, condizioni o incantamenti propri.

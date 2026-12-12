@@ -53,7 +53,7 @@ Una relazione appartiene alla voce di origine e contiene `kind` e `target`. Il t
 | `prerequisite` | La voce richiede una voce di gioco. Valgono le stesse destinazioni di `grants`. |
 | `revisionOf` | La voce rimanda a un’altra identità della stessa categoria, per esempio la variante di un’altra edizione. |
 | `variantOf` | Una variante rimanda all’identità d’origine, della stessa categoria. |
-| `equivalentTo` | Due voci della stessa categoria rappresentano la medesima competenza o il medesimo tipo di arma. Il motore risolve entrambe nel catalogo autorizzato. |
+| `equivalentTo` | Due voci della stessa categoria rappresentano la medesima competenza, il medesimo tipo di arma o due stampe dello stesso talento. Il motore risolve entrambe nel catalogo autorizzato. |
 | `references` | Una citazione collega due voci di qualsiasi categoria. |
 
 Le meccaniche possono contenere ulteriori riferimenti `target` tipizzati nel campo `data`. Il validatore controlla l’esistenza anche di questi target. I percorsi di diagnostica JSON sono JSON Pointer RFC 6901. Per esempio, un target errato nella prima relazione della prima voce riceve il percorso `/entries/0/relations/0/target`.
@@ -67,6 +67,8 @@ Inventario ed Elementi offensivi applicano il profilo magico all’istanza equip
 ## Selezioni da progressione nel Character Builder
 
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.
+
+Per un talento non ripetibile, le correzioni della stessa identità e le altre stampe collegate da `equivalentTo` o `revisionOf` condividono il limite di acquisizione. Il Builder valuta i prerequisiti e applica i benefici della stampa effettivamente scelta. Le stampe conservano riferimenti distinti anche sullo storico della scheda. Una variante `variantOf` conserva la propria identità di acquisizione.
 
 Il prerequisito `classFeatureChoice` richiede la scelta del gruppo `choice` al livello di classe `level`. `class` e `feature` sono riferimenti tipizzati alla classe e al privilegio già acquisito. Il Builder verifica entrambi nel catalogo autorizzato e applica il requisito anche in multiclasse, usando il livello della singola classe.
 

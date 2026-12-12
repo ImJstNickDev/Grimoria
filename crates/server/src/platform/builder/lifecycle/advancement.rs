@@ -173,9 +173,12 @@ impl Command<'_> {
             .flatten()
             .map(String::as_str)
             .collect();
-        let historical_choices = catalog
-            .historical_sheet_pins()
-            .filter(|reference| saved_choices.contains(reference.key().as_str()));
+        let historical_choices = catalog.historical_sheet_pins().filter(|reference| {
+            saved_choices.contains(reference.key().as_str())
+                || catalog
+                    .find(reference)
+                    .is_some_and(|row| row.engine.kind == "feat")
+        });
         basis
             .historical_references
             .extend(historical_choices.cloned());

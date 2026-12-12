@@ -121,7 +121,7 @@ pub(super) async fn attack(
     holder_id: Uuid,
     action_id: &str,
     rule: Rule,
-    roll: physical::PhysicalAttack,
+    mut roll: physical::PhysicalAttack,
     placement: Placement,
 ) -> Result<Value> {
     if placement.distance_feet > rule.range_feet {
@@ -135,6 +135,9 @@ pub(super) async fn attack(
         .as_str()
         .and_then(|_| serde_json::from_value::<Size>(target["statBlock"]["size"].clone()).ok())
         .or(placement.target_size);
+    if roll.mode_evidence.is_some() {
+        roll.within_five_feet = Some(placement.distance_feet <= 5);
+    }
     let mut result = physical::attack(
         tx,
         context,

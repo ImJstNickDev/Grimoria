@@ -6,13 +6,14 @@
   import DamageReactionPrompt from '../game/runtime/DamageReactionPrompt.svelte';
   import HitPointForm from '../game/HitPointForm.svelte';
   import { applyHitPoints, hitPointError, previewHitPoints, readHitPoints, uncertainHitPointResult } from '../game/hp-api';
-  import type { DamageContextFields, HitPointView, PreparedOperation } from '../game/hp-model';
+  import type { DamageContextFields, DamageType, HitPointView, PreparedOperation } from '../game/hp-model';
   import Icon from '../ui/Icon.svelte';
   import { previewCreatureHp } from './api';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CreatureDamageResult from './CreatureDamageResult.svelte';
   import FiveFeetAttestation from './FiveFeetAttestation.svelte';
-  import type { CombatParticipant, CreatureActionDamage, RetaliationAttackRoll } from './model';
+  import TypedHitFeats from './TypedHitFeats.svelte';
+  import type { CombatParticipant, CreatureActionDamage, RetaliationAttackRoll, TypedHitChoice } from './model';
   import type { CombatSession } from './session.svelte';
 
   type HealthOperation = 'damage' | 'heal' | 'admin' | 'life';
@@ -31,6 +32,8 @@
   let linked = $state.raw<CreatureActionDamage>();
   let attack = $state.raw<RetaliationAttackRoll>();
   let withinFiveFeet = $state<boolean>();
+  let typedHitChoices = $state.raw<TypedHitChoice[]>([]);
+  let typedHitReady = $state(true);
   const characterId = $derived(participant.characterId);
   const encounter = $derived(session.view?.active);
   const damageContext = $derived.by((): DamageContextFields | undefined => {
@@ -48,7 +51,7 @@
   const readyDamage = $derived(encounter?.creatureActionDamage?.filter(result => result.targetId === participant.id) ?? []);
   const readyHits = $derived(encounter?.retaliationAttackRolls?.filter(roll => roll.targetId === participant.id) ?? []);
   const needsDistance = $derived(participant.creatureActions?.retaliationNeedsDistance === true);
-  const attackNeedsDistance = $derived(needsDistance && !!attack && attack.withinFiveFeet == null);
+  const attackNeedsDistance = $derived(needsDistance && !!attack && attack.retaliationEligible !== false && attack.withinFiveFeet == null);
   function damageName(result: CreatureActionDamage) {
     if (result.title) return result.title;
     const source = encounter?.participants.find(row => row.id === result.sourceId);
@@ -97,7 +100,12 @@
 
   function preview(prepared: PreparedOperation, signal: AbortSignal) {
     if (characterId) return previewHitPoints(campaignId, characterId, prepared, signal);
-    return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal);
+    const linked = attack && typedHitChoices.length ? {
+      attackRoll: {rollId: attack.rollId, revision: attack.revision},
+      withinFiveFeet: attackNeedsDistance ? withinFiveFeet : undefined,
+      typedHitFeats: typedHitChoices,
+    } : undefined;
+    return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal, linked);
   }
 
   async function submit(prepared: PreparedOperation, resultId?: string, linkedDistance?: boolean) {
@@ -107,9 +115,10 @@
       await applySheet(prepared, newCommandId(), resultId);
       return;
     }
-    if (attackNeedsDistance && withinFiveFeet === undefined) return;
+    if ((attackNeedsDistance && withinFiveFeet === undefined) || !typedHitReady) return;
     const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation,
       creatureActionResultId: resultId, attackRoll: attack ? {rollId: attack.rollId, revision: attack.revision} : undefined,
+      typedHitFeats: typedHitChoices.length ? typedHitChoices : undefined,
       withinFiveFeet: attackNeedsDistance ? withinFiveFeet : linkedDistance }, prepared.revision);
     if (applied) close();
   }
@@ -132,7 +141,10 @@
     }
   }
 
-  function close() { dialog = undefined; linked = undefined; attack = undefined; withinFiveFeet = undefined; }
+  function close() {
+    dialog = undefined; linked = undefined; attack = undefined; withinFiveFeet = undefined;
+    typedHitChoices = []; typedHitReady = true;
+  }
   async function switchToAdministration() { close(); await tick(); dialog = 'admin'; }
 </script>
 
@@ -182,8 +194,12 @@
   </ul>
 {/if}
 
-{#snippet attackEvidence()}
+{#snippet attackEvidence(parts: {type: DamageType; amount: number}[], original: boolean)}
   {#if attackNeedsDistance}<FiveFeetAttestation bind:value={withinFiveFeet} />{/if}
+  {#if attack?.typedHitFeats?.length}
+    <TypedHitFeats feats={attack.typedHitFeats} {parts} {original} critical={attack.critical}
+      onchange={(choices, ready) => { typedHitChoices = choices; typedHitReady = ready; }} />
+  {/if}
 {/snippet}
 
 {#snippet recovery()}
@@ -199,7 +215,9 @@
 {:else if snapshot && (dialog === 'damage' || dialog === 'heal')}
   <CompanionHealthDialog {snapshot} {damageContext} initial={dialog} subject={participant.name} busy={busy || session.busy}
     recordedAttack={attack ? {critical: attack.critical, attackSource: attack.attackSource ?? undefined} : undefined}
-    evidence={attack ? attackEvidence : undefined} evidenceReady={!attackNeedsDistance || withinFiveFeet !== undefined}
+    evidence={attack ? attackEvidence : undefined}
+    evidenceKey={JSON.stringify([attack?.rollId, attack?.revision, withinFiveFeet, typedHitChoices])}
+    evidenceReady={typedHitReady && (!attackNeedsDistance || withinFiveFeet !== undefined)}
     reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
     checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />
 {:else if snapshot && dialog === 'admin'}

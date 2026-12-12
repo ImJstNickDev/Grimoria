@@ -5,8 +5,9 @@
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import FiveFeetAttestation from './FiveFeetAttestation.svelte';
   import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
-  import type { CreatureDamageDice, CreatureGrappleAttack, CreaturePhysicalAttack,
+  import type { CreatureAttackMode, CreatureDamageDice, CreatureGrappleAttack, CreaturePhysicalAttack,
     CreaturePhysicalSave, CreaturePhysicalWeb, CreatureSize, PhysicalSaveOffer } from './model';
   import type { CombatSession } from './session.svelte';
   import { movementText } from './presentation';
@@ -27,8 +28,14 @@
   } = $props();
 
   let targetId = $state('');
-  let natural = $state<number>();
+  let firstDie = $state<number>();
+  let secondDie = $state<number>();
   let distanceFeet = $state<number>();
+  let withinFiveFeet = $state<boolean>();
+  let tableAdvantage = $state(false);
+  let tableDisadvantage = $state(false);
+  let attackMode = $state<CreatureAttackMode>();
+  let attackModeError = $state('');
   let targetSize = $state<CreatureSize | ''>('');
   const sizes: Record<CreatureSize, string> = {
     tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
@@ -49,6 +56,20 @@
     && (choice.kind === 'damageReaction' ? choice.eligibleTargets.includes(p.id)
       : (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
         && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId)))));
+  const modeRequired = $derived((choice.kind === 'attack' || choice.kind === 'web') && !!targetId
+    && (session.view?.active?.participants.find(row => row.id === participantId)?.typedHitAttackDisadvantage
+      || participants.find(row => row.id === targetId)?.typedHitAttacksAgainstAdvantage));
+  const circumstances = $derived({
+    withinFiveFeet: distanceFeet === undefined ? withinFiveFeet : distanceFeet <= 5,
+    advantage: tableAdvantage, disadvantage: tableDisadvantage,
+  });
+  const natural = $derived.by(() => {
+    if (!modeRequired) return firstDie;
+    if (!attackMode || !within(firstDie, 1, 20)) return undefined;
+    if (attackMode.dice === 1) return firstDie;
+    if (!within(secondDie, 1, 20)) return undefined;
+    return attackMode.mode === 'advantage' ? Math.max(firstDie!, secondDie!) : Math.min(firstDie!, secondDie!);
+  });
   const selectedSize = $derived.by(() => {
     const size = participants.find(row => row.id === targetId)?.statBlock?.size;
     return typeof size === 'string' && Object.hasOwn(sizes, size) ? size : undefined;
@@ -65,6 +86,21 @@
   function within(value: number | undefined, minimum: number, maximum: number) {
     return value !== undefined && Number.isInteger(value) && value >= minimum && value <= maximum;
   }
+  $effect(() => {
+    const current = session.view?.active;
+    const target = targetId;
+    const table = circumstances;
+    attackMode = undefined;
+    attackModeError = '';
+    if (!modeRequired || !target || !current || current.revision === undefined || revision !== current.revision) return;
+    const request = new AbortController();
+    void session.previewAttackMode(current.id, participantId, target, table, current.revision, request.signal).then(result => {
+      if (!request.signal.aborted) attackMode = result;
+    }).catch(cause => {
+      if (!request.signal.aborted) attackModeError = combatError(cause, 'Impossibile verificare la modalità del tiro.');
+    });
+    return () => request.abort();
+  });
   $effect(() => {
     const current = session.view?.active, chosen = choice, selected = [...targets];
     if ((chosen.kind !== 'save' && chosen.kind !== 'damageReaction') || !selected.length
@@ -127,7 +163,10 @@
       }, revision)) onclose();
       return;
     }
-    const attack = {targetParticipantId: targetId, natural, hit, critical,
+    const modeEvidence = modeRequired && attackMode ? {
+      expectedMode: attackMode.mode, dice: attackMode.dice === 2 ? [firstDie, secondDie] : [firstDie], circumstances,
+    } : undefined;
+    const attack = {targetParticipantId: targetId, natural, hit, critical, modeEvidence,
       damage: hit ? limits.map((_, index) => damage[index]) : []};
     const grapplePlacement = choice.kind === 'attack' && choice.grapple
       ? {distanceFeet, targetSize: targetSize || undefined} : undefined;
@@ -143,7 +182,7 @@
       concentrationDisruption: {targetParticipantId: targetId, damage: limits.map((_, index) => damage[index])},
     } : choice.kind === 'web' ? {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit,
-      physicalWeb: {targetParticipantId: targetId, natural, hit},
+      physicalWeb: {targetParticipantId: targetId, natural, hit, modeEvidence},
     } : {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit, confirmed: true,
       physicalSave,
@@ -161,7 +200,7 @@
         <p>{choice.kind === 'attack' ? choice.rule.name : 'Attacco della ragnatela'} · Bonus della fonte {choice.rule.modifier >= 0 ? '+' : ''}{choice.rule.modifier}</p>
       {/if}
       <label class="shell-field">{choice.kind === 'disruption' ? 'Bersaglio afferrato' : 'Bersaglio'}<select bind:value={targetId} required
-        onchange={() => { targetSize = ''; }}>
+        onchange={() => { targetSize = ''; firstDie = undefined; secondDie = undefined; outcome = ''; }}>
         <option value="">Seleziona un partecipante</option>
         {#each participants as target (target.id)}<option value={target.id}>{target.name}</option>{/each}
       </select></label>
@@ -183,7 +222,22 @@
         {/if}
       {/if}
       {#if choice.kind !== 'disruption'}
-        <NumberKeypad label="Faccia del d20 fisico usata" min={1} max={20} value={natural} onchange={value => natural = value} />
+        {#if modeRequired}
+          {#if choice.kind === 'web' || (choice.kind === 'attack' && choice.rangeFeet === undefined && !choice.grapple)}
+            <FiveFeetAttestation bind:value={withinFiveFeet} />
+          {/if}
+          <label><input type="checkbox" bind:checked={tableAdvantage} /> Vantaggio attestato al tavolo</label>
+          <label><input type="checkbox" bind:checked={tableDisadvantage} /> Svantaggio attestato al tavolo</label>
+          {#if attackModeError}<p class="shell-alert" role="alert">{attackModeError}</p>
+          {:else if attackMode}<p role="status">{advantages[attackMode.mode]} · {attackMode.dice} d20</p>
+          {:else}<p role="status">Verifica della modalità del tiro</p>{/if}
+        {/if}
+        <NumberKeypad label={attackMode?.dice === 2 ? 'Primo d20 fisico' : 'Faccia del d20 fisico usata'}
+          min={1} max={20} value={firstDie} onchange={value => firstDie = value} />
+        {#if modeRequired && attackMode?.dice === 2}
+          <NumberKeypad label="Secondo d20 fisico" min={1} max={20} value={secondDie} onchange={value => secondDie = value} />
+          {#if natural !== undefined}<p>Faccia applicabile {natural}</p>{/if}
+        {/if}
         {#if natural === 1 || natural === 20}
           <p>{natural === 1 ? 'Mancato' : 'Colpo critico'}</p>
         {:else}
