@@ -726,7 +726,10 @@ async fn created_material_trial(db: PgPool, long: bool) {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["resourceId"] == json!(spent_pool))
+        .find(|row| {
+            row["resourceId"] == json!(spent_pool)
+                && row["source"] == reference(if long { GRANT } else { TOOL_CLASS })
+        })
         .unwrap();
     assert_eq!(option["edition"], if long { "2024" } else { "2014" });
     if !long {
