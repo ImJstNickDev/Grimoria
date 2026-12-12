@@ -276,12 +276,7 @@ async fn a_campaign_object_survives_encounter_changes_and_requires_a_current_dm_
     let outside = cast(&table, player, uses, "resource", 1).await;
     let view = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
     assert_eq!(view["casts"][0]["castId"], outside["intentId"]);
-    assert!(
-        get(&table, &table.dm, "/combat")
-            .await
-            .get("active")
-            .is_none()
-    );
+    assert!(get(&table, &table.dm, "/combat").await["active"].is_null());
     let materialize = json!({"kind":"materialize","castId":outside["intentId"],"castRevision":outside["intentRevision"],
         "name":"Lanterna di carta","position":"Banco","extentFeet":4,"distanceFeet":7,
         "seenShapeAndMaterials":true,"outsideAntimagic":true,"materials":["vegetable","gem"],"elapsedMinutes":1});
