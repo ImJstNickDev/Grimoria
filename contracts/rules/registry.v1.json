@@ -394,6 +394,13 @@
       "trigger": "originalDamage",
       "owner": "Combat and Hit Points"
     },
+    "creatureConditionImmunity": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/conditionDefensePredicate",
+      "trigger": "applyCondition",
+      "owner": "Combat and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "restReduction": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/restReduction",
