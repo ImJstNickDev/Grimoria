@@ -140,6 +140,13 @@
       "owner": "Magic and Combat",
       "documentation": "../../docs/magic-conditions.md"
     },
+    "restProficiencyChoice": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restProficiencyChoice",
+      "trigger": "longRestCompleted",
+      "owner": "Character Builder and Rest Engine",
+      "documentation": "../../docs/declarative-rules-engine.md"
+    },
     "restChoice": {
       "schema": "../compendium/domains/data.schema.json#/$defs/restChoice",
       "version": 1,
