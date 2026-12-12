@@ -349,6 +349,13 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting/properties/knownRepertoire",
       "owner": "Character Builder and Magic"
     },
+    "nextPhysicalSaveDice": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle/properties/physicalRollBonus",
+      "trigger": "confirmedPhysicalSavingThrow",
+      "owner": "Effects and RTDungeon",
+      "documentation": "../../docs/rtdungeon.md"
+    },
     "recordedD20": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/d20Substitution",
