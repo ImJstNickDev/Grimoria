@@ -9,6 +9,8 @@
     session: CombatSession; onclose: () => void;
   } = $props();
   const headingId = $props.id();
+  const branchId = headingId + '-branch';
+  const dispositionId = headingId + '-disposition';
   const dispositions = {
     enemy: 'Ostile', ally: 'Alleata', neutral: 'Neutrale',
   } satisfies Record<SceneDisposition, string>;
@@ -74,8 +76,9 @@
     <p class="shell-hint" role="status">Nessun ramo disponibile per questa fonte nell’incontro.</p>
   {:else}
     <form class="cb-form" onsubmit={submit} aria-busy={session.busy}>
-      <label class="shell-field">Ramo
-        <select bind:value={selectedKey} onchange={() => disposition = ''} disabled={session.busy || session.uncertain}>
+      <div class="shell-field">
+        <label for={branchId}>Ramo</label>
+        <select id={branchId} bind:value={selectedKey} onchange={() => disposition = ''} disabled={session.busy || session.uncertain}>
           <option value="">Scegli un ramo</option>
           {#each result.branches as branch (key(branch))}
             <option value={key(branch)}>
@@ -83,18 +86,19 @@
             </option>
           {/each}
         </select>
-      </label>
+      </div>
       {#if selected?.disposition}
         <p>Disposizione · {dispositions[selected.disposition]}</p>
       {:else if selected}
-        <label class="shell-field">Disposizione
-          <select bind:value={disposition} disabled={session.busy || session.uncertain}>
+        <div class="shell-field">
+          <label for={dispositionId}>Disposizione</label>
+          <select id={dispositionId} bind:value={disposition} disabled={session.busy || session.uncertain}>
             <option value="">Scegli la disposizione</option>
             <option value="enemy">{dispositions.enemy}</option>
             <option value="ally">{dispositions.ally}</option>
             <option value="neutral">{dispositions.neutral}</option>
           </select>
-        </label>
+        </div>
       {/if}
       <button type="submit" class="shell-button shell-primary" disabled={!ready}>Conferma il ramo</button>
     </form>

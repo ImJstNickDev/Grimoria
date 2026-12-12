@@ -89,6 +89,7 @@ test('A custodian offers an encounter branch only to the Dungeon Master and keep
   await page.getByRole('button',{name:new RegExp(sceneTitle)}).click();
   await page.getByRole('button',{name:'Rami della scena in Combattimento'}).click();
   const panel = page.getByRole('region',{name:'Rami della scena · ' + sceneTitle});
+  await panel.waitFor();
   await panel.getByLabel('Ramo',{exact:true}).selectOption('paper-gate/open-way');
   const submit = panel.getByRole('button',{name:'Conferma il ramo'});
   assert.equal(await submit.isDisabled(),true);
