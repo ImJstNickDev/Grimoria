@@ -64,6 +64,101 @@ async fn upgrades_v01_without_rewriting_history_or_data(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn migrates_created_objects_from_0104_without_changing_the_encounter_archive(db: PgPool) {
+    let mut previous = Migrator {
+        migrations: Cow::Owned(
+            MIGRATIONS
+                .iter()
+                .filter(|m| m.version <= 104)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    previous.dangerous_set_table_name("public._sqlx_migrations");
+    previous.run(&db).await.unwrap();
+    let installed = migration_history(&db).await;
+    sqlx::raw_sql(
+        "INSERT INTO grimoria.accounts (id,username,name,role,password_hash)
+         VALUES ('10000000-0000-4000-8000-000000000001','fixture','Fixture','owner','synthetic');
+         INSERT INTO grimoria.campaigns (id,name,owner_id)
+         VALUES ('10000000-0000-4000-8000-000000000002','Fixture','10000000-0000-4000-8000-000000000001');
+         INSERT INTO grimoria.game_sessions (id,campaign_id,started_by)
+         VALUES ('10000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000002',
+                 '10000000-0000-4000-8000-000000000001');
+         INSERT INTO grimoria.combat_encounters (id,campaign_id,session_id,state,ended_at)
+         SELECT encounter,'10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003',
+            jsonb_build_object('createdObjects',jsonb_build_array(jsonb_build_object(
+                'id',object_id,'castId',cast_id,'source',jsonb_build_object('entryId','spell.fixture.created'),
+                'origin','ordinarySpell','name','Fixture','position','Table','extentFeet',2,
+                'materials',jsonb_build_array('gem'),'durationMinutes',10,'elapsedMinutes',elapsed,
+                'ended',reason,'contacts',jsonb_build_object('10000000-0000-4000-8000-000000000010','absent')))),
+            closed
+         FROM (VALUES
+              ('10000000-0000-4000-8000-000000000004'::uuid,'10000000-0000-4000-8000-000000000006'::uuid,
+               '10000000-0000-4000-8000-000000000008'::uuid,4,NULL::text,NULL::timestamptz),
+              ('10000000-0000-4000-8000-000000000005'::uuid,'10000000-0000-4000-8000-000000000007'::uuid,
+               '10000000-0000-4000-8000-000000000009'::uuid,10,'expired',clock_timestamp())
+         ) AS fixtures(encounter,object_id,cast_id,elapsed,reason,closed)",
+    ).execute(&db).await.unwrap();
+    let archived: String = sqlx::query_scalar(
+        "SELECT state::text FROM grimoria.combat_encounters WHERE ended_at IS NOT NULL",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let url = db.connect_options().to_url_lossy();
+    migrate(url.as_str()).await.unwrap();
+    let upgraded = migration_history(&db).await;
+    assert_complete_history(&upgraded);
+    assert_eq!(upgraded[..installed.len()], installed);
+    let records: Vec<(String, Option<String>, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT cast_id::text,encounter_id::text,record->>'elapsedMinutes',record->>'ended',
+                (record->'contacts')::text
+         FROM grimoria.campaign_created_objects ORDER BY id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        records,
+        vec![
+            (
+                "10000000-0000-4000-8000-000000000008".into(),
+                Some("10000000-0000-4000-8000-000000000004".into()),
+                "4".into(),
+                None,
+                "{}".into()
+            ),
+            (
+                "10000000-0000-4000-8000-000000000009".into(),
+                None,
+                "10".into(),
+                Some("expired".into()),
+                "{}".into()
+            ),
+        ]
+    );
+    let live_kept_copy: bool = sqlx::query_scalar(
+        "SELECT state ? 'createdObjects' FROM grimoria.combat_encounters WHERE ended_at IS NULL",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(!live_kept_copy);
+    let archive: String = sqlx::query_scalar(
+        "SELECT state::text FROM grimoria.combat_encounters WHERE ended_at IS NOT NULL",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(archive, archived);
+    migrate(url.as_str()).await.unwrap();
+    assert_eq!(migration_history(&db).await, upgraded);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn serializes_concurrent_migration_commands(db: PgPool) {
     let url = db.connect_options().to_url_lossy();
     let mut lock = db.acquire().await.unwrap();

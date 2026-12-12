@@ -1,11 +1,11 @@
-//! Materialized spell results that are tracked within their original encounter.
+//! Materialized spell results with a campaign lifetime and optional encounter custody.
 use super::{model::*, *};
 use crate::platform::game::effects::suppression::{self as magic, Origin};
 use grimoria_compendium::{
     builder::EntryRef,
     magic::creation::{Material, Profile},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,11 +39,7 @@ pub(super) struct Object {
 }
 
 impl Object {
-    pub(super) fn suppressor_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.contacts.keys().copied()
-    }
-
-    pub(super) fn release(&mut self, source: Uuid) -> bool {
+    fn release(&mut self, source: Uuid) -> bool {
         self.contacts.remove(&source).is_some()
     }
 
@@ -106,18 +102,7 @@ impl Object {
     deny_unknown_fields
 )]
 enum Operation {
-    Materialize {
-        cast_id: Uuid,
-        cast_revision: i32,
-        name: String,
-        position: String,
-        extent_feet: u16,
-        distance_feet: u16,
-        seen_shape_and_materials: bool,
-        outside_antimagic: bool,
-        materials: Vec<Material>,
-        elapsed_minutes: u32,
-    },
+    Materialize(Materialize),
     Presence {
         object_id: Uuid,
         source_id: Uuid,
@@ -130,6 +115,43 @@ enum Operation {
     Dispel {
         object_id: Uuid,
     },
+    Move {
+        object_id: Uuid,
+        encounter_id: Option<Uuid>,
+        position: String,
+        contact_source_ids: Vec<Uuid>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Materialize {
+    cast_id: Uuid,
+    cast_revision: i32,
+    name: String,
+    position: String,
+    extent_feet: u16,
+    distance_feet: u16,
+    seen_shape_and_materials: bool,
+    outside_antimagic: bool,
+    materials: Vec<Material>,
+    elapsed_minutes: u32,
+}
+
+#[derive(sqlx::FromRow)]
+struct StoredObject {
+    encounter_id: Option<Uuid>,
+    revision: i32,
+    record: DbJson<Object>,
+}
+
+impl StoredObject {
+    fn view(&self) -> Value {
+        let mut view = self.record.0.view();
+        view["encounterId"] = json!(self.encounter_id);
+        view["revision"] = json!(self.revision);
+        view
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -151,18 +173,13 @@ struct Cast {
 async fn casts(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
-    stored: &Stored,
+    session: Uuid,
+    encounter: Option<&Stored>,
     id: Option<Uuid>,
 ) -> Result<Vec<Cast>> {
     if !scope.actor.is_dm {
         return Err(Problem::forbidden());
     }
-    let placed: Vec<_> = stored
-        .enc
-        .created_objects
-        .iter()
-        .map(|object| object.cast_id)
-        .collect();
     let rows = sqlx::query_as::<_, Cast>(
         "SELECT v.id,v.revision,v.character_id,c.account_id,m.joined_at,v.membership_epoch,
                 (v.preview#>>'{option,effectiveLevel}')::integer AS rank,
@@ -178,9 +195,9 @@ async fn casts(
          JOIN grimoria.accounts a ON a.id=m.account_id
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
              COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$5),'it')) tr
-         WHERE v.campaign_id=$1 AND v.session_id=$2 AND v.encounter_id=$3
+         WHERE v.campaign_id=$1 AND v.session_id=$2 AND ($3::uuid IS NULL OR v.encounter_id=$3)
            AND ($4::uuid IS NULL OR v.id=$4) AND v.status IN ('confirmed','resolved')
-           AND NOT (v.id=ANY($6::uuid[]))
+           AND NOT EXISTS (SELECT FROM grimoria.campaign_created_objects o WHERE o.cast_id=v.id)
            AND (v.target_use_outcome IS NULL OR v.target_use_outcome='eligible')
            AND NOT v.preview ? 'sentientCasting' AND e.kind='spell'
            AND e.entry#>'{data,createdObject}' IS NOT NULL
@@ -191,11 +208,10 @@ async fn casts(
          ORDER BY v.created_at DESC LIMIT 100",
     )
     .bind(scope.campaign)
-    .bind(stored.session)
-    .bind(stored.enc.id)
+    .bind(session)
+    .bind(encounter.map(|stored| stored.enc.id))
     .bind(id)
     .bind(scope.actor.account_id)
-    .bind(placed)
     .fetch_all(&mut **tx)
     .await?;
     Ok(rows
@@ -203,9 +219,11 @@ async fn casts(
         .filter(|row| {
             row.membership_epoch
                 == game::membership_epoch(scope.campaign, row.account_id, row.joined_at)
-                && stored.enc.participants.iter().any(|participant| {
-                    uid(participant, "characterId") == Some(row.character_id)
-                        && uid(participant, "epoch") == Some(row.membership_epoch)
+                && encounter.is_none_or(|stored| {
+                    stored.enc.participants.iter().any(|participant| {
+                        uid(participant, "characterId") == Some(row.character_id)
+                            && uid(participant, "epoch") == Some(row.membership_epoch)
+                    })
                 })
         })
         .collect())
@@ -223,128 +241,319 @@ fn text(value: String, maximum: usize) -> Result<String> {
     Ok(value.to_owned())
 }
 
-fn find(stored: &mut Stored, id: Uuid) -> Result<&mut Object> {
-    stored
-        .enc
-        .created_objects
-        .iter_mut()
-        .find(|row| row.id == id)
-        .ok_or_else(Problem::missing)
+async fn materialize(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    session: Uuid,
+    encounter: Option<&Stored>,
+    input: Materialize,
+) -> Result<StoredObject> {
+    let cast = casts(tx, scope, session, encounter, Some(input.cast_id))
+        .await?
+        .pop()
+        .ok_or_else(unavailable)?;
+    check_revision(cast.revision, input.cast_revision)?;
+    let profile = Profile::read(&cast.data).ok_or_else(Problem::internal)?;
+    let rank = u8::try_from(cast.rank).ok().ok_or_else(unavailable)?;
+    let cube = profile.cube_feet(rank).ok_or_else(unavailable)?;
+    let duration = profile.duration(&input.materials).ok_or_else(|| {
+        Problem::bad("Scegli una o più categorie di materiale distinte previste dal lancio.")
+    })?;
+    if !input.seen_shape_and_materials
+        || !input.outside_antimagic
+        || !(1..=cube).contains(&input.extent_feet)
+        || input.distance_feet > profile.range_feet
+        || input.elapsed_minutes >= duration
+    {
+        return Err(Problem::conflict(
+            "Attesta forma e materiali già visti, dimensioni, gittata, durata e posizione fuori dall’antimagia.",
+        ));
+    }
+    let object = Object {
+        id: Uuid::new_v4(),
+        cast_id: input.cast_id,
+        source: Reference {
+            entry_id: cast.reference.0.entry_id,
+            release_id: cast.release_id,
+            revision: cast.reference.0.revision,
+        },
+        origin: cast.origin.0,
+        name: text(input.name, 140)?,
+        position: text(input.position, 240)?,
+        extent_feet: input.extent_feet,
+        materials: input.materials,
+        duration_minutes: duration,
+        elapsed_minutes: input.elapsed_minutes,
+        ended: None,
+        contacts: BTreeMap::new(),
+    };
+    sqlx::query_as(
+        "INSERT INTO grimoria.campaign_created_objects(id,campaign_id,cast_id,encounter_id,record)
+         VALUES($1,$2,$3,$4,$5) ON CONFLICT(cast_id) DO NOTHING
+         RETURNING encounter_id,revision,record",
+    )
+    .bind(object.id)
+    .bind(scope.campaign)
+    .bind(object.cast_id)
+    .bind(encounter.map(|stored| stored.enc.id))
+    .bind(DbJson(object))
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(unavailable)
+}
+
+async fn lookup(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Uuid,
+    encounter: Option<Uuid>,
+) -> Result<StoredObject> {
+    sqlx::query_as(
+        "SELECT encounter_id,revision,record FROM grimoria.campaign_created_objects
+         WHERE campaign_id=$1 AND id=$2 AND ($3::uuid IS NULL OR encounter_id=$3) FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(id)
+    .bind(encounter)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::missing)
+}
+
+async fn contact(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    id: Uuid,
+    origin: Origin,
+) -> Result<Option<Interference>> {
+    let source = magic::source(tx, scope.campaign, scope.actor, id).await?;
+    let profile = source.profile.0;
+    Ok(profile
+        .suppresses_ongoing_spell(origin)
+        .then_some(if profile.suppresses_summons {
+            Interference::Absent
+        } else {
+            Interference::Suppressed
+        }))
+}
+
+async fn update(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    session: Uuid,
+    encounter: Option<&Stored>,
+    object_revision: Option<i32>,
+    operation: Operation,
+) -> Result<StoredObject> {
+    if !scope.actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let object_id = match &operation {
+        Operation::Materialize(_) => None,
+        Operation::Presence { object_id, .. }
+        | Operation::Elapse { object_id, .. }
+        | Operation::Dispel { object_id }
+        | Operation::Move { object_id, .. } => Some(*object_id),
+    };
+    if let Operation::Materialize(input) = operation {
+        return materialize(tx, scope, session, encounter, input).await;
+    }
+    let mut row = lookup(
+        tx,
+        scope.campaign,
+        object_id.ok_or_else(Problem::internal)?,
+        encounter.map(|stored| stored.enc.id),
+    )
+    .await?;
+    if encounter.is_none() {
+        check_revision(
+            row.revision,
+            object_revision.ok_or_else(|| Problem::bad("Indica la revisione dell’oggetto."))?,
+        )?;
+    }
+    let old_encounter = row.encounter_id;
+    let object = &mut row.record.0;
+    object.active()?;
+    match operation {
+        Operation::Materialize(_) => return Err(Problem::internal()),
+        Operation::Presence {
+            source_id, inside, ..
+        } => {
+            let changed = if inside {
+                let effect = contact(tx, scope, source_id, object.origin)
+                    .await?
+                    .ok_or_else(|| Problem::conflict("Questa fonte non sopprime la creazione."))?;
+                object.contacts.insert(source_id, effect).is_none()
+            } else {
+                object.release(source_id)
+            };
+            if !changed {
+                return Err(Problem::conflict(
+                    "La posizione coincide con quella già attestata.",
+                ));
+            }
+        }
+        Operation::Elapse {
+            elapsed_minutes, ..
+        } => object.elapse(elapsed_minutes)?,
+        Operation::Dispel { .. } => object.end(End::Dispelled),
+        Operation::Move {
+            encounter_id,
+            position,
+            contact_source_ids,
+            ..
+        } => {
+            if encounter.is_some() {
+                return Err(Problem::bad("Lo spostamento appartiene alla campagna."));
+            }
+            if let Some(destination) = encounter_id {
+                let available: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT FROM grimoria.combat_encounters
+                     WHERE campaign_id=$1 AND id=$2 AND session_id=$3 AND ended_at IS NULL)",
+                )
+                .bind(scope.campaign)
+                .bind(destination)
+                .bind(session)
+                .fetch_one(&mut **tx)
+                .await?;
+                if !available {
+                    return Err(Problem::missing());
+                }
+            }
+            let ids: BTreeSet<_> = contact_source_ids.iter().copied().collect();
+            if ids.len() != contact_source_ids.len() {
+                return Err(Problem::bad("Indica ogni fonte una sola volta."));
+            }
+            let mut contacts = BTreeMap::new();
+            for id in ids {
+                if let Some(effect) = contact(tx, scope, id, object.origin).await? {
+                    contacts.insert(id, effect);
+                }
+            }
+            object.position = text(position, 240)?;
+            object.contacts = contacts;
+            row.encounter_id = encounter_id;
+        }
+    }
+    let updated = sqlx::query_as(
+        "UPDATE grimoria.campaign_created_objects SET encounter_id=$2,record=$3,revision=revision+1
+         WHERE id=$1 RETURNING encounter_id,revision,record",
+    )
+    .bind(object.id)
+    .bind(row.encounter_id)
+    .bind(row.record)
+    .fetch_one(&mut **tx)
+    .await?;
+    if encounter.is_none() {
+        touch_encounters(
+            tx,
+            scope.campaign,
+            [old_encounter, row.encounter_id]
+                .into_iter()
+                .flatten()
+                .collect(),
+        )
+        .await?;
+    }
+    Ok(updated)
+}
+
+async fn touch_encounters(tx: &mut Tx<'_>, campaign: Uuid, ids: Vec<Uuid>) -> Result<()> {
+    if !ids.is_empty() {
+        sqlx::query(
+            "UPDATE grimoria.combat_encounters SET revision=revision+1
+            WHERE campaign_id=$1 AND id=ANY($2) AND ended_at IS NULL",
+        )
+        .bind(campaign)
+        .bind(ids)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn release_source(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid) -> Result<()> {
+    let affected: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "UPDATE grimoria.campaign_created_objects
+         SET record=jsonb_set(record,'{contacts}',(record->'contacts') - $2::text),revision=revision+1
+         WHERE campaign_id=$1 AND (record->'contacts') ? $2 RETURNING encounter_id",
+    ).bind(campaign).bind(id.to_string()).fetch_all(&mut **tx).await?;
+    if !affected.is_empty() {
+        touch_encounters(tx, campaign, affected.into_iter().flatten().collect()).await?;
+        events::changed_for_dms(tx, campaign, "combat.changed").await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn archive(tx: &mut Tx<'_>, campaign: Uuid, stored: &mut Stored) -> Result<()> {
+    let objects: Vec<DbJson<Object>> = sqlx::query_scalar(
+        "WITH detached AS (
+            UPDATE grimoria.campaign_created_objects SET encounter_id=NULL,revision=revision+1
+            WHERE campaign_id=$1 AND encounter_id=$2 RETURNING record,created_at,id
+         ) SELECT record FROM detached ORDER BY created_at,id",
+    )
+    .bind(campaign)
+    .bind(stored.enc.id)
+    .fetch_all(&mut **tx)
+    .await?;
+    stored.enc.created_objects = objects.into_iter().map(|record| record.0).collect();
+    Ok(())
+}
+
+async fn records(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    encounter: Option<Uuid>,
+) -> Result<Vec<StoredObject>> {
+    Ok(sqlx::query_as(
+        "SELECT encounter_id,revision,record FROM grimoria.campaign_created_objects
+        WHERE campaign_id=$1 AND ($2::uuid IS NULL OR encounter_id=$2) ORDER BY created_at,id",
+    )
+    .bind(campaign)
+    .bind(encounter)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
+async fn available_casts(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    session: Uuid,
+    encounter: Option<&Stored>,
+) -> Result<Vec<Value>> {
+    let mut available = Vec::new();
+    for cast in casts(tx, scope, session, encounter, None).await? {
+        let profile = Profile::read(&cast.data).ok_or_else(Problem::internal)?;
+        let Some(cube) = u8::try_from(cast.rank)
+            .ok()
+            .and_then(|rank| profile.cube_feet(rank))
+        else {
+            continue;
+        };
+        available.push(json!({
+            "castId":cast.id,"castRevision":cast.revision,"name":cast.name,
+            "cubeFeet":cube,"rangeFeet":profile.range_feet,"profile":profile.declaration,
+        }));
+    }
+    Ok(available)
 }
 
 pub(super) async fn command(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
-    stored: &mut Stored,
+    stored: &Stored,
     payload: Value,
 ) -> Result<Value> {
-    if !scope.actor.is_dm {
-        return Err(Problem::forbidden());
-    }
-    let operation: Operation = decode(payload)?;
-    let object = match operation {
-        Operation::Materialize {
-            cast_id,
-            cast_revision,
-            name,
-            position,
-            extent_feet,
-            distance_feet,
-            seen_shape_and_materials,
-            outside_antimagic,
-            materials,
-            elapsed_minutes,
-        } => {
-            let cast = casts(tx, scope, stored, Some(cast_id))
-                .await?
-                .pop()
-                .ok_or_else(unavailable)?;
-            check_revision(cast.revision, cast_revision)?;
-            let profile = Profile::read(&cast.data).ok_or_else(Problem::internal)?;
-            let rank = u8::try_from(cast.rank).ok().ok_or_else(unavailable)?;
-            let cube = profile.cube_feet(rank).ok_or_else(unavailable)?;
-            let duration = profile.duration(&materials).ok_or_else(|| {
-                Problem::bad(
-                    "Scegli una o più categorie di materiale distinte previste dal lancio.",
-                )
-            })?;
-            if !seen_shape_and_materials
-                || !outside_antimagic
-                || !(1..=cube).contains(&extent_feet)
-                || distance_feet > profile.range_feet
-                || elapsed_minutes >= duration
-            {
-                return Err(Problem::conflict(
-                    "Attesta forma e materiali già visti, dimensioni, gittata, durata e posizione fuori dall’antimagia.",
-                ));
-            }
-            let object = Object {
-                id: Uuid::new_v4(),
-                cast_id,
-                source: Reference {
-                    entry_id: cast.reference.0.entry_id,
-                    release_id: cast.release_id,
-                    revision: cast.reference.0.revision,
-                },
-                origin: cast.origin.0,
-                name: text(name, 140)?,
-                position: text(position, 240)?,
-                extent_feet,
-                materials,
-                duration_minutes: duration,
-                elapsed_minutes,
-                ended: None,
-                contacts: BTreeMap::new(),
-            };
-            let view = object.view();
-            stored.enc.created_objects.push(object);
-            return Ok(view);
-        }
-        Operation::Presence {
-            object_id,
-            source_id,
-            inside,
-        } => {
-            let object = find(stored, object_id)?;
-            object.active()?;
-            if inside {
-                let source = magic::source(tx, scope.campaign, scope.actor, source_id).await?;
-                let profile = source.profile.0;
-                let interference = if !profile.suppresses_ongoing_spell(object.origin) {
-                    return Err(Problem::conflict("Questa fonte non sopprime la creazione."));
-                } else if profile.suppresses_summons {
-                    Interference::Absent
-                } else {
-                    Interference::Suppressed
-                };
-                if object.contacts.insert(source_id, interference).is_some() {
-                    return Err(Problem::conflict(
-                        "La posizione coincide con quella già attestata.",
-                    ));
-                }
-            } else if !object.release(source_id) {
-                return Err(Problem::conflict(
-                    "La posizione coincide con quella già attestata.",
-                ));
-            }
-            object
-        }
-        Operation::Elapse {
-            object_id,
-            elapsed_minutes,
-        } => {
-            let object = find(stored, object_id)?;
-            object.elapse(elapsed_minutes)?;
-            object
-        }
-        Operation::Dispel { object_id } => {
-            let object = find(stored, object_id)?;
-            object.active()?;
-            object.end(End::Dispelled);
-            object
-        }
-    };
-    Ok(object.view())
+    Ok(update(
+        tx,
+        scope,
+        stored.session,
+        Some(stored),
+        None,
+        decode(payload)?,
+    )
+    .await?
+    .view())
 }
 
 pub(super) async fn projection(
@@ -356,27 +565,137 @@ pub(super) async fn projection(
     if !scope.actor.is_dm {
         return Err(Problem::forbidden());
     }
-    let mut available = Vec::new();
-    if include_mechanics && stored.enc.phase != Phase::Concluded {
-        for cast in casts(tx, scope, stored, None).await? {
-            let profile = Profile::read(&cast.data).ok_or_else(Problem::internal)?;
-            let Some(cube) = u8::try_from(cast.rank)
-                .ok()
-                .and_then(|rank| profile.cube_feet(rank))
-            else {
-                continue;
-            };
-            available.push(json!({
-                "castId":cast.id,"castRevision":cast.revision,"name":cast.name,
-                "cubeFeet":cube,"rangeFeet":profile.range_feet,"profile":profile.declaration,
-            }));
-        }
-    }
-    let objects: Vec<_> = stored
-        .enc
-        .created_objects
-        .iter()
-        .map(Object::view)
-        .collect();
+    let available = if include_mechanics && stored.enc.phase != Phase::Concluded {
+        available_casts(tx, scope, stored.session, Some(stored)).await?
+    } else {
+        Vec::new()
+    };
+    let objects: Vec<_> = if stored.enc.phase == Phase::Concluded {
+        stored
+            .enc
+            .created_objects
+            .iter()
+            .map(Object::view)
+            .collect()
+    } else {
+        records(tx, scope.campaign, Some(stored.enc.id))
+            .await?
+            .into_iter()
+            .map(|row| row.record.0.view())
+            .collect()
+    };
     Ok(json!({"casts":available,"objects":objects}))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CampaignCommand {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_membership_epoch: Uuid,
+    expected_session_id: Uuid,
+    expected_object_revision: Option<i32>,
+    operation: Value,
+}
+
+pub(super) async fn campaign_view(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin_mechanics(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: None,
+    };
+    let session = game::live_session(&mut tx, campaign).await?;
+    let available = if let Some(session) = session {
+        available_casts(&mut tx, &scope, session, None).await?
+    } else {
+        Vec::new()
+    };
+    let objects: Vec<_> = records(&mut tx, campaign, None)
+        .await?
+        .iter()
+        .map(StoredObject::view)
+        .collect();
+    let sources = magic::source_views(&mut tx, campaign, &actor).await?;
+    tx.commit().await?;
+    Ok(Json(
+        json!({"sessionId":session,"membershipEpoch":actor.membership_epoch,
+        "casts":available,"objects":objects,"suppressionSources":sources}),
+    ))
+}
+
+pub(super) async fn campaign_command(
+    State(pool): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    headers: HeaderMap,
+    Json(input): Json<CampaignCommand>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin_mechanics(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    game::require_enrollment(&actor, input.expected_membership_epoch)?;
+    let session = input.expected_session_id;
+    game::require_session(&mut tx, campaign, Some(session)).await?;
+    game::concentration::lock(&mut tx, campaign).await?;
+    let meta = game::CommandMeta {
+        protocol_version: input.protocol_version,
+        command_id: input.command_id,
+    };
+    if let Some(done) = game::reserve(
+        &mut tx,
+        campaign,
+        &actor,
+        &meta,
+        "combat.created_object",
+        &input,
+    )
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(Json(done));
+    }
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: Some(input.command_id),
+    };
+    let operation = decode(input.operation)?;
+    let object = update(
+        &mut tx,
+        &scope,
+        session,
+        None,
+        input.expected_object_revision,
+        operation,
+    )
+    .await?;
+    let mut result = object.view();
+    result["_dmDetails"] = json!(true);
+    game::record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        game::GameEvent {
+            kind: "combat.created_object",
+            session_id: Some(session),
+            character_id: None,
+            command_id: scope.cmd,
+            before: Value::Null,
+            after: result.clone(),
+            disclosure: None,
+        },
+    )
+    .await?;
+    events::changed_for_dms(&mut tx, campaign, "combat.changed").await?;
+    game::complete(&mut tx, campaign, &actor, &meta, &result).await?;
+    tx.commit().await?;
+    Ok(Json(result))
 }

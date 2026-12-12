@@ -215,9 +215,6 @@ async fn reconcile_sources(
     retiring: Option<Uuid>,
 ) -> Result<()> {
     let mut ids = BTreeSet::new();
-    for object in &stored.enc.created_objects {
-        ids.extend(object.suppressor_ids());
-    }
     for participant in &stored.enc.participants {
         ids.extend(summon_links(participant)?);
         ids.extend(positions(participant)?.into_keys());
@@ -247,9 +244,6 @@ async fn reconcile_sources(
 
 pub(super) fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
     let mut any = false;
-    for object in &mut stored.enc.created_objects {
-        any |= object.release(id);
-    }
     for participant in &mut stored.enc.participants {
         let mut profiles = positions(participant)?;
         let exited = profiles.remove(&id).is_some();
@@ -299,6 +293,7 @@ pub(in crate::platform) async fn retire_source(
     source_id: Uuid,
     command: Uuid,
 ) -> Result<()> {
+    super::created_objects::release_source(tx, campaign, source_id).await?;
     // Apply causal terminations without writing the encounter. The PG markers
     // are authoritative until Combat next reconciles the encounter JSON.
     if let Some(mut before) = super::load_inner(tx, campaign, None, false, false).await? {

@@ -12,6 +12,7 @@ const REVISED: &str = "spell.antimagic-fixture.revised-field";
 const SWELL: &str = "table.antimagic-fixture.object-swell";
 const STILL: &str = "rule.antimagic-fixture.object-still";
 const ZONES: &str = "/magic-suppression/zones";
+const CAMPAIGN_OBJECTS: &str = "/created-objects";
 
 async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: Uuid) -> Uuid {
     let entries = vec![
@@ -134,13 +135,19 @@ async fn cast(table: &Table, character: Uuid, resource: Uuid, mode: &str, rank: 
         "expectedRevision":rev,"expectedSessionId":options["sessionId"],"expectedMembershipEpoch":options["membershipEpoch"],
         "operation":operation})
     };
+    let mut selection = json!({
+        "spell":option["spell"],"source":option["source"],"mode":mode,"level":rank,
+        "resourceId":resource,"grantChoiceId":option["grantChoiceId"],"itemId":option["itemId"],
+        "attestations":{"voice":true}
+    });
+    if options["expectedTurn"].is_object() {
+        selection["turnPool"] = json!("action");
+    }
     let prepare = input(
         &options["revision"],
         json!({
             "kind":"prepare","expectedTurn":options["expectedTurn"],"expectedConcentrationId":options["concentrationId"],
-            "selection":{"spell":option["spell"],"source":option["source"],"mode":mode,"level":rank,
-            "resourceId":resource,"grantChoiceId":option["grantChoiceId"],"itemId":option["itemId"],
-            "attestations":{"voice":true},"turnPool":"action"}
+            "selection":selection
         }),
     );
     let req = async |body: &Value| {
@@ -173,6 +180,235 @@ async fn cast(table: &Table, character: Uuid, resource: Uuid, mode: &str, rank: 
     .await;
     assert_eq!(cast["status"], "confirmed");
     cast
+}
+
+fn campaign_input(view: &Value, revision: Option<i32>, operation: Value) -> Value {
+    json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":view["sessionId"],
+        "expectedMembershipEpoch":view["membershipEpoch"],"expectedObjectRevision":revision,"operation":operation})
+}
+
+async fn campaign_edit(
+    table: &Table,
+    actor: &Actor,
+    revision: Option<i32>,
+    operation: Value,
+    expected: u16,
+) -> Value {
+    let view = get(table, actor, CAMPAIGN_OBJECTS).await;
+    let input = campaign_input(&view, revision, operation);
+    let (status, receipt) = table
+        .request(actor, Method::POST, CAMPAIGN_OBJECTS, Some(&input))
+        .await;
+    assert_eq!(status, expected, "{receipt}");
+    if expected == 200 {
+        assert_eq!(
+            table
+                .request(actor, Method::POST, CAMPAIGN_OBJECTS, Some(&input))
+                .await,
+            (status, receipt.clone())
+        );
+    }
+    receipt
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_campaign_object_survives_encounter_changes_and_requires_a_current_dm_revision(
+    db: PgPool,
+) {
+    let table = Table::new(&db).await;
+    let player = table.character(&db, &table.player, 20).await;
+    let (slot, uses) = (Uuid::new_v4(), Uuid::new_v4());
+    install(&db, &table, player, slot, uses).await;
+    assert_eq!(
+        table
+            .request(&table.other, Method::GET, CAMPAIGN_OBJECTS, None)
+            .await
+            .0,
+        403
+    );
+    sqlx::query("UPDATE grimoria.memberships SET role='dm' WHERE campaign_id=$1 AND account_id=$2")
+        .bind(table.campaign)
+        .bind(table.other.id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let outside = cast(&table, player, uses, "resource", 1).await;
+    let view = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    assert_eq!(view["casts"][0]["castId"], outside["intentId"]);
+    assert!(
+        get(&table, &table.dm, "/combat")
+            .await
+            .get("active")
+            .is_none()
+    );
+    let materialize = json!({"kind":"materialize","castId":outside["intentId"],"castRevision":outside["intentRevision"],
+        "name":"Lanterna di carta","position":"Banco","extentFeet":4,"distanceFeet":7,
+        "seenShapeAndMaterials":true,"outsideAntimagic":true,"materials":["vegetable","gem"],"elapsedMinutes":1});
+    let receipt = campaign_edit(&table, &table.dm, None, materialize.clone(), 200).await;
+    assert!(receipt["encounterId"].is_null());
+    assert_eq!(receipt["remainingMinutes"], 6);
+    let id = &receipt["id"];
+    campaign_edit(&table, &table.other, None, materialize, 409).await;
+
+    let dm = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    let other = get(&table, &table.other, CAMPAIGN_OBJECTS).await;
+    let first = campaign_input(
+        &dm,
+        Some(1),
+        json!({"kind":"elapse","objectId":id,"elapsedMinutes":2}),
+    );
+    let second = campaign_input(
+        &other,
+        Some(1),
+        json!({"kind":"elapse","objectId":id,"elapsedMinutes":3}),
+    );
+    let ((a, _), (b, _)) = tokio::join!(
+        table.request(&table.dm, Method::POST, CAMPAIGN_OBJECTS, Some(&first)),
+        table.request(&table.other, Method::POST, CAMPAIGN_OBJECTS, Some(&second)),
+    );
+    assert!(matches!((a.as_u16(), b.as_u16()), (200, 409) | (409, 200)));
+    let current = async || get(&table, &table.dm, CAMPAIGN_OBJECTS).await["objects"][0].clone();
+    assert_eq!(current().await["revision"], 2);
+
+    let classic = zone(
+        &table,
+        json!({"kind":"attest","source":reference(SWELL),"name":"Vortice","physicalTotal":3}),
+    )
+    .await;
+    let revised = zone(
+        &table,
+        json!({"kind":"attest","source":reference(STILL),"name":"Zona moderna"}),
+    )
+    .await;
+    let moved = campaign_edit(
+        &table,
+        &table.dm,
+        Some(2),
+        json!({
+            "kind":"move","objectId":id,"encounterId":null,"position":"Stanza protetta",
+            "contactSourceIds":[classic["zoneId"],revised["zoneId"]]
+        }),
+        200,
+    )
+    .await;
+    assert_eq!(moved["state"], "absent");
+    let elapsed = moved["elapsedMinutes"].clone();
+
+    let opened = fight_command(
+        &table,
+        "startEncounter",
+        json!({
+            "title":"Custodia temporanea","mode":"public","characters":[player]
+        }),
+    )
+    .await;
+    campaign_edit(
+        &table,
+        &table.dm,
+        Some(3),
+        json!({
+            "kind":"move","objectId":id,"encounterId":opened["id"],"position":"Stanza protetta",
+            "contactSourceIds":[classic["zoneId"],revised["zoneId"]]
+        }),
+        200,
+    )
+    .await;
+    let current_combat = get(&table, &table.dm, "/combat").await;
+    assert_eq!(
+        current_combat["active"]["createdObjects"]["objects"][0]["id"],
+        *id
+    );
+    fight_command(&table, "conclude", json!({})).await;
+    let detached = current().await;
+    assert_eq!(detached["state"], "absent");
+    assert!(detached["encounterId"].is_null());
+    assert_eq!(detached["elapsedMinutes"], elapsed);
+
+    zone(
+        &table,
+        json!({"kind":"end","zoneId":classic["zoneId"],"elapsedMinutes":60}),
+    )
+    .await;
+    let latest = current().await;
+    assert_eq!(latest["state"], "suppressed");
+    assert_eq!(latest["elapsedMinutes"], elapsed);
+    let reopened = fight_command(
+        &table,
+        "startEncounter",
+        json!({"title":"Seconda stanza","mode":"public","characters":[player]}),
+    )
+    .await;
+    let second_move = campaign_edit(
+        &table,
+        &table.dm,
+        Some(latest["revision"].as_i64().unwrap() as i32),
+        json!({
+            "kind":"move","objectId":id,"encounterId":reopened["id"],"position":"Seconda stanza",
+            "contactSourceIds":[revised["zoneId"]]
+        }),
+        200,
+    )
+    .await;
+    assert_eq!(second_move["id"], *id);
+    assert_eq!(second_move["state"], "suppressed");
+    object_command(
+        &table,
+        &table.dm,
+        json!({
+            "kind":"presence","objectId":id,"sourceId":revised["zoneId"],"inside":false
+        }),
+        200,
+    )
+    .await;
+    assert_eq!(current().await["state"], "available");
+
+    let stale_actor_view = get(&table, &table.other, CAMPAIGN_OBJECTS).await;
+    let revoked = campaign_input(
+        &stale_actor_view,
+        current().await["revision"].as_i64().map(|n| n as i32),
+        json!({"kind":"dispel","objectId":id}),
+    );
+    assert_eq!(
+        table
+            .request(
+                &table.dm,
+                Method::DELETE,
+                &format!("/members/{}", table.other.id),
+                None
+            )
+            .await
+            .0,
+        204
+    );
+    let (status, _) = table
+        .request(&table.other, Method::POST, CAMPAIGN_OBJECTS, Some(&revoked))
+        .await;
+    assert!(matches!(status.as_u16(), 403 | 404));
+    assert_eq!(current().await["state"], "available");
+    let revision = current().await["revision"].as_i64().unwrap() as i32;
+    assert_eq!(
+        campaign_edit(
+            &table,
+            &table.dm,
+            Some(revision),
+            json!({"kind":"elapse","objectId":id,"elapsedMinutes":7}),
+            200
+        )
+        .await["state"],
+        "expired"
+    );
+    let expired = current().await;
+    campaign_edit(&table, &table.dm, expired["revision"].as_i64().map(|n| n as i32),
+        json!({"kind":"move","objectId":id,"encounterId":null,"position":"Altrove","contactSourceIds":[]}), 409).await;
+    let historic = get(
+        &table,
+        &table.dm,
+        &format!("/combat/{}", opened["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(historic["createdObjects"]["objects"][0]["state"], "absent");
 }
 
 #[sqlx::test(migrations = false)]

@@ -517,6 +517,7 @@ pub(super) async fn remove_participant(
 
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
     super::creature_cones::end_encounter(tx, scope, s).await?;
+    created_objects::archive(tx, scope.campaign, s).await?;
     item_attack_replacement::retire(tx, scope.campaign, s.enc.id, None).await?;
     close_character_entries(tx, s.enc.id, None).await?;
     let context = s.context(scope);

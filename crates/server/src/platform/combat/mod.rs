@@ -73,6 +73,10 @@ pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/combat", get(snapshot))
         .route(
+            "/api/v1/campaigns/{campaign}/created-objects",
+            get(created_objects::campaign_view).post(created_objects::campaign_command),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/combat/summons",
             get(summons::options),
         )
