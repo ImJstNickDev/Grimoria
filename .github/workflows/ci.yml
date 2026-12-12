@@ -91,9 +91,6 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix tests/builder
       - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
-      - run: node tests/builder/rules-coverage-dashboard.mjs
-      - name: Verifica in Chromium i dialoghi dei richiami e delle prese
-        run: node --test tests/builder/rules-parity-combat-browser.mjs
       - name: Collauda il Character Builder in Chromium con PostgreSQL
         timeout-minutes: 5
         env:
@@ -153,12 +150,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tests/builder/package-lock.json
       - run: npm ci
       - run: npm run check
       - run: npm test
       - run: npm run build
       - run: test -s apps/web/dist/index.html
+      - run: npm ci --prefix tests/builder
+      - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
+      - name: Verifica la dashboard offline in Chromium
+        run: node tests/builder/rules-coverage-dashboard.mjs
+      - name: Verifica i comandi Combat in Chromium
+        run: node --test tests/builder/rules-parity-combat-browser.mjs
 
   image:
     name: Immagine OCI
