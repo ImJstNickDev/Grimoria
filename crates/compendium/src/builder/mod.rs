@@ -83,6 +83,7 @@ pub struct CatalogEntry {
 pub struct OperationalBindings {
     pub provider: bool,
     pub grants: BTreeMap<String, EntryRef>,
+    pub qualified_grants: BTreeMap<String, BTreeMap<String, EntryRef>>,
 }
 
 /// Classify a candidate from the already authorized catalog. Callers must also
@@ -157,13 +158,25 @@ impl<'a> Catalog<'a> {
         })
     }
 
-    pub(crate) fn grant_target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
+    pub(crate) fn grant_target(
+        &self,
+        source: &EntryRef,
+        id: &str,
+        path: Option<&str>,
+    ) -> Option<(&'a CatalogEntry, Option<&'a str>)> {
         let owner = self.get(source)?;
-        match owner.operational.grants.get(id) {
-            Some(reference) => self.get(reference),
-            None if owner.operational.provider => None,
-            None => self.target(source, id),
+        if let Some(path) = path {
+            if let Some((path, targets)) = owner.operational.qualified_grants.get_key_value(path)
+                && let Some(reference) = targets.get(id)
+            {
+                return self.get(reference).map(|row| (row, Some(path.as_str())));
+            }
+        } else if let Some(reference) = owner.operational.grants.get(id) {
+            return self.get(reference).map(|row| (row, None));
         }
+        (!owner.operational.provider)
+            .then(|| self.target(source, id).map(|row| (row, None)))
+            .flatten()
     }
 
     fn target_matching(
@@ -384,6 +397,8 @@ pub enum Benefit {
 pub struct AppliedGrant {
     pub source: EntryRef,
     pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_path: Option<String>,
     pub benefit: Benefit,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_granted_by: Vec<GrantOrigin>,
@@ -394,6 +409,8 @@ pub struct AppliedGrant {
 pub struct GrantOrigin {
     pub source: EntryRef,
     pub level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -570,6 +587,10 @@ pub struct AlwaysPreparedSpell {
     pub class_name: String,
     pub entry: EntryRef,
     pub source: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_level: Option<u8>,
     pub source_name: String,
     pub name: String,
     pub spell_level: Option<u8>,
@@ -582,6 +603,10 @@ pub struct GrantedSpell {
     pub entry: EntryRef,
     pub name: String,
     pub source: EntryRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant_level: Option<u8>,
     pub source_name: String,
     pub spell_level: Option<u8>,
 }

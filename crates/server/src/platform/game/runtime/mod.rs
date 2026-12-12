@@ -242,7 +242,16 @@ async fn lock_sheets(
         .iter()
         .position(|sheet| sheet.character_id == character)
         .ok_or_else(Problem::missing)?;
-    let owner = sheets.swap_remove(index);
+    let mut owner = sheets.swap_remove(index);
+    crate::platform::builder::storage::redact_operational_grants(
+        tx,
+        campaign,
+        actor.account_id,
+        actor.is_dm,
+        character,
+        &mut owner.report,
+    )
+    .await?;
     Ok((owner, sheets.pop()))
 }
 

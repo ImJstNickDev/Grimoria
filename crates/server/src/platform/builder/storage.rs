@@ -225,6 +225,15 @@ pub(super) async fn sheet(
     .bind(character)
     .fetch_all(&mut **tx)
     .await?;
+    if let Some(report) = &mut evaluation
+        && projection::OperationalAccess::needs_paths(report)
+    {
+        let access = projection::acquired_grants(tx, campaign, account, is_dm, character).await?;
+        access.redact(report);
+        for event in &mut history {
+            access.redact(&mut event.details);
+        }
+    }
     let lifecycle = lifecycle::view(tx, character).await?;
     let profile = super::profile::take_from_build(&mut build);
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
@@ -500,9 +509,20 @@ async fn load_combat_runtime(
         .bind(actor.account_id)
         .fetch_optional(&mut **tx)
         .await?;
-    let Some((mode, build, state, report, revision, playable)) = record else {
+    let Some((mode, build, state, mut report, revision, playable)) = record else {
         return Ok(None);
     };
+    if let Some(report) = &mut report {
+        redact_operational_grants(
+            tx,
+            campaign,
+            actor.account_id,
+            actor.is_dm,
+            character,
+            report,
+        )
+        .await?;
+    }
     let references =
         sheet_references(tx, campaign, actor.account_id, actor.is_dm, character).await?;
     let inventory = equipment::sheet_items(tx, campaign, character).await?;
@@ -580,6 +600,22 @@ pub(in crate::platform) async fn sheet_references(
     Ok(references)
 }
 
+pub(in crate::platform) async fn redact_operational_grants(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+    report: &mut Value,
+) -> Result<()> {
+    if projection::OperationalAccess::needs_paths(report) {
+        projection::acquired_grants(tx, campaign, account, is_dm, character)
+            .await?
+            .redact(report);
+    }
+    Ok(())
+}
+
 fn omit_advancement_training(state: &mut Value) {
     if let Some(data) = state.as_object_mut() {
         data.remove(super::REST_PROFICIENCY_ADVANCEMENTS);
@@ -595,6 +631,11 @@ pub(super) async fn project_state(
     state: &mut Value,
 ) -> Result<()> {
     omit_advancement_training(state);
+    if let Some(items) = state["items"].as_array_mut() {
+        for item in items.iter_mut().filter_map(Value::as_object_mut) {
+            item.remove("grantCustody");
+        }
+    }
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
     crate::platform::game::equipment::project_sheet_items(tx, campaign, &viewer, character, state)
         .await?;

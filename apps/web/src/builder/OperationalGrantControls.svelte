@@ -70,6 +70,10 @@
       {#each page.grants as grant (`${grant.source.releaseId}/${grant.source.entryId}/${grant.path}/${grant.target.releaseId}/${grant.target.entryId}`)}
         <li>
           <strong>{grant.targetName}</strong> · {grant.sourceName}
+          {#if grant.sourceLevel} · Livello {grant.sourceLevel}{/if}
+          {#if grant.grantNumber && page.grants.some(other => other !== grant && other.source.entryId === grant.source.entryId && other.target.entryId === grant.target.entryId && other.sourceLevel === grant.sourceLevel)}
+            · Concessione {grant.grantNumber}
+          {/if}
           <button type="button" disabled={writing || (!grant.revealed && !grant.available)} onclick={() => change(grant)}>
             {grant.revealed ? 'Revoca divulgazione' : 'Rivela al giocatore'}
           </button>

@@ -163,14 +163,26 @@ WITH RECURSIVE visible AS MATERIALIZED (
     FROM operation_context o JOIN approved_edges a USING(release_id,entry_id)
     WHERE grimoria.catalog_operational_grant_visible($1,$2,$3,$4,a.release_id,a.entry_id,a.grant_path,
           a.target_release_id,a.target_entry_id,a.visibility,o.historical)
-), operational_bindings AS (
-    SELECT a.release_id,a.entry_id,jsonb_object_agg(a.target_entry_id,jsonb_build_object(
-        'entryId',a.target_entry_id,'packId',a.pack_id,'packVersion',a.version,'revision',a.revision)) AS grants
+), authorized_grants AS MATERIALIZED (
+    SELECT a.release_id,a.entry_id,a.grant_path,a.target_entry_id,
+           jsonb_build_object('entryId',a.target_entry_id,'packId',a.pack_id,
+                              'packVersion',a.version,'revision',a.revision) AS ref,
+           grimoria.catalog_dependency_visible($1,$2,$3,a.target_release_id,a.target_entry_id,a.visibility,o.historical) AS ordinary
     FROM (SELECT DISTINCT release_id,entry_id,historical FROM operation_context) o
     JOIN approved_edges a USING(release_id,entry_id)
     WHERE grimoria.catalog_operational_grant_visible($1,$2,$3,$4,a.release_id,a.entry_id,a.grant_path,
           a.target_release_id,a.target_entry_id,a.visibility,o.historical)
-    GROUP BY a.release_id,a.entry_id
+), qualified_by_path AS (
+    SELECT release_id,entry_id,grant_path,jsonb_object_agg(target_entry_id,ref) AS targets
+    FROM authorized_grants GROUP BY release_id,entry_id,grant_path
+), operational_bindings AS (
+    SELECT release_id,entry_id,jsonb_object_agg(grant_path,targets) AS grants
+    FROM qualified_by_path GROUP BY release_id,entry_id
+), ordinary_bindings AS (
+    -- Older templates may resolve grants from expanded choice data without a
+    -- source pointer. A scoped disclosure must never enter that fallback.
+    SELECT release_id,entry_id,jsonb_object_agg(target_entry_id,ref) AS grants
+    FROM authorized_grants WHERE ordinary GROUP BY release_id,entry_id
 ), resolved AS (
     SELECT * FROM ordinary_resolved
     UNION ALL
@@ -207,7 +219,8 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
            ELSE mechanical.data
        END AS data, s.selectable,
        e.operational AS operational_provider,
-       coalesce(binding.grants,'{}'::jsonb) AS operational_grants,
+       coalesce(ordinary.grants,'{}'::jsonb) AS operational_grants,
+       coalesce(binding.grants,'{}'::jsonb) AS qualified_grants,
        EXISTS (SELECT FROM operation_context o WHERE (o.release_id,o.entry_id)=(s.release_id,s.entry_id)
                AND NOT o.historical) AS current_grant_context,
        CASE WHEN e.kind='lineage' THEN e.entry ? 'thumbnail' AND (
@@ -232,6 +245,7 @@ JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
 JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id
 LEFT JOIN operational_bindings binding USING(release_id,entry_id)
+LEFT JOIN ordinary_bindings ordinary USING(release_id,entry_id)
 -- Preserve the subquery so the mechanical projection reads the full
 -- stored entry only once before normalizing numeric costs and exchange rates.
 CROSS JOIN LATERAL (SELECT e.entry->'data' AS data OFFSET 0) mechanical

@@ -695,7 +695,8 @@ async fn save_definition(
     }
     game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     let DbJson(items): DbJson<Vec<OwnedItem>> = sqlx::query_scalar(
-        "SELECT coalesce(s.state->'items', '[]'::jsonb)
+        "SELECT coalesce((SELECT jsonb_agg(item-'grantCustody')
+                          FROM jsonb_array_elements(s.state->'items') item), '[]'::jsonb)
          FROM grimoria.characters c JOIN grimoria.character_sheets s
            ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
          WHERE c.campaign_id=$1 AND c.id=$2 AND s.mode='transcription' AND c.status='active'

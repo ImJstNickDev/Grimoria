@@ -758,6 +758,7 @@ mod tests {
         AppliedGrant {
             source,
             level: 2,
+            grant_path: None,
             benefit: Benefit::Rule {
                 description: "Test sintetico".into(),
             },

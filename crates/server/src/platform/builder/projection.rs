@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use grimoria_compendium::builder::EntryRef;
 use serde_json::Value;
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 use super::storage::{SheetReference, serialize};
@@ -12,6 +12,119 @@ use crate::platform::Result;
 pub(super) struct Projection {
     inaccessible: BTreeSet<EntryRef>,
     inaccessible_ids: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub(in crate::platform) struct OperationalAccess {
+    providers: BTreeSet<EntryRef>,
+    paths: BTreeSet<(EntryRef, EntryRef, Option<String>)>,
+}
+
+pub(in crate::platform) async fn acquired_grants(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    is_dm: bool,
+    character: Uuid,
+) -> Result<OperationalAccess> {
+    let rows: Vec<(Json<EntryRef>, Option<Json<EntryRef>>, Option<String>)> = sqlx::query_as(
+        "WITH pins AS MATERIALIZED (
+            SELECT e.release_id,e.entry_id,e.operational,
+                   jsonb_build_object('packId',e.pack_id,'packVersion',e.version,'entryId',e.entry_id,'revision',e.revision) AS ref
+            FROM grimoria.catalog_references p JOIN grimoria.catalog_entry_details e
+              ON (p.release_id,p.entry_id,p.revision)=(e.release_id,e.entry_id,e.revision)
+            WHERE p.campaign_id=$1 AND p.character_id=$4 AND ($3 OR p.account_id=$2)
+         )
+         SELECT e.ref,NULL::jsonb,NULL::text FROM pins e WHERE e.operational
+         UNION ALL
+         SELECT target.ref,source.ref,b.recorded_path
+         FROM grimoria.catalog_sheet_grant_bindings($1,$2,$3,$4) b
+         JOIN pins source ON (source.release_id,source.entry_id)=(b.source_release_id,b.source_entry_id)
+         JOIN pins target ON (target.release_id,target.entry_id)=(b.release_id,b.entry_id)",
+    )
+    .bind(campaign).bind(account).bind(is_dm).bind(character).fetch_all(&mut **tx).await?;
+    let mut access = OperationalAccess::default();
+    for (Json(target), source, path) in rows {
+        if let Some(Json(source)) = source {
+            access.paths.insert((source, target, path));
+        } else {
+            access.providers.insert(target);
+        }
+    }
+    Ok(access)
+}
+
+impl OperationalAccess {
+    pub(in crate::platform) fn needs_paths(report: &Value) -> bool {
+        ["grants", "alwaysPreparedSpells", "grantedSpells"]
+            .into_iter()
+            .flat_map(|key| report[key].as_array().into_iter().flatten())
+            .any(|grant| {
+                grant["grantPath"].is_string()
+                    || grant["alsoGrantedBy"].as_array().is_some_and(|origins| {
+                        origins.iter().any(|origin| origin["grantPath"].is_string())
+                    })
+            })
+    }
+
+    fn allows(&self, origin: &Value, target: &EntryRef) -> bool {
+        let Some(source) = object_reference(&origin["source"]) else {
+            return !self.providers.contains(target);
+        };
+        if !self.providers.contains(&source) && !self.providers.contains(target) {
+            return true;
+        }
+        let path = origin["grantPath"].as_str().map(str::to_owned);
+        self.paths.contains(&(source, target.clone(), path))
+    }
+
+    pub(in crate::platform) fn redact(&self, report: &mut Value) {
+        if self.providers.is_empty() {
+            return;
+        }
+        for field in ["grants", "additions"] {
+            let Some(grants) = report.get_mut(field).and_then(Value::as_array_mut) else {
+                continue;
+            };
+            grants.retain_mut(|grant| {
+                if grant["benefit"]["kind"] != "entry" {
+                    return true;
+                }
+                let Some(target) = object_reference(&grant["benefit"]["entry"]) else {
+                    return true;
+                };
+                let primary = self.allows(grant, &target);
+                let alternate = grant
+                    .get_mut("alsoGrantedBy")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|origins| {
+                        origins.retain(|origin| self.allows(origin, &target));
+                        (!primary && !origins.is_empty()).then(|| origins.remove(0))
+                    });
+                if let Some(origin) = alternate {
+                    grant["source"] = origin["source"].clone();
+                    grant["level"] = origin["level"].clone();
+                    let Some(grant) = grant.as_object_mut() else {
+                        return false;
+                    };
+                    grant.remove("grantPath");
+                    if let Some(path) = origin.get("grantPath") {
+                        grant.insert("grantPath".to_owned(), path.clone());
+                    }
+                    return true;
+                }
+                primary
+            });
+        }
+        for field in ["alwaysPreparedSpells", "grantedSpells"] {
+            if let Some(spells) = report.get_mut(field).and_then(Value::as_array_mut) {
+                spells.retain(|spell| {
+                    object_reference(&spell["entry"])
+                        .is_none_or(|target| self.allows(spell, &target))
+                });
+            }
+        }
+    }
 }
 
 pub(super) async fn visible<'a>(
@@ -272,5 +385,36 @@ mod tests {
         assert_eq!(grants[0]["level"], 2);
         assert_eq!(grants[0]["benefit"]["description"], "Shared benefit");
         assert!(!report.to_string().contains("feature.example.custodian"));
+    }
+
+    #[test]
+    fn a_revealed_path_keeps_only_its_own_historical_grant_and_spell() {
+        let source = json!({"entryId":"class.example.guide","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let target = json!({"entryId":"spell.example.reserved","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let first = "/levels/0/grants/0/entry/target";
+        let second = "/levels/1/grants/0/entry/target";
+        let access = OperationalAccess {
+            providers: BTreeSet::from([object_reference(&target).unwrap()]),
+            paths: BTreeSet::from([(
+                object_reference(&source).unwrap(),
+                object_reference(&target).unwrap(),
+                Some(second.to_owned()),
+            )]),
+        };
+        let mut report = json!({"grants":[
+            {"source":source,"level":1,"grantPath":first,"benefit":{"kind":"entry","entry":target},
+             "alsoGrantedBy":[{"source":source,"level":2,"grantPath":second}]}
+        ],"alwaysPreparedSpells":[
+            {"source":source,"entry":target,"grantPath":first},
+            {"source":source,"entry":target,"grantPath":second}
+        ],"additions":[
+            {"source":source,"level":1,"benefit":{"kind":"entry","entry":target}}
+        ]});
+        access.redact(&mut report);
+        assert_eq!(report["grants"][0]["grantPath"], second);
+        assert_eq!(report["grants"][0]["level"], 2);
+        assert_eq!(report["alwaysPreparedSpells"].as_array().unwrap().len(), 1);
+        assert_eq!(report["alwaysPreparedSpells"][0]["grantPath"], second);
+        assert_eq!(report["additions"], json!([]));
     }
 }

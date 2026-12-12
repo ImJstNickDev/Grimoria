@@ -30,6 +30,7 @@ export function unlockLevel(campaignId: string, characterId: string, revision: n
 type GrantPin = {releaseId: string; entryId: string; revision: number};
 export type OperationalGrant = {
   source: GrantPin; target: GrantPin; sourceName: string; targetName: string;
+  sourceLevel?: number | null; grantNumber?: number | null;
   path: string; available: boolean; revealed: boolean;
 };
 export type OperationalGrants = {

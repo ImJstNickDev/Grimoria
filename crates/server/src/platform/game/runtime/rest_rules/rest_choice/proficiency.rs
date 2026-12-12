@@ -552,6 +552,7 @@ pub(in crate::platform) fn apply_training_grants(
         grants.push(AppliedGrant {
             source: choice.source,
             level,
+            grant_path: None,
             benefit: Benefit::Proficiency {
                 entry: choice.selected,
             },

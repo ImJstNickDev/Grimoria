@@ -113,6 +113,7 @@ struct Pending<'a> {
     source: &'a CatalogEntry,
     scope: String,
     quantity: u64,
+    grant_path: Option<&'a str>,
     repeatable: bool,
     prepared_for: Option<&'a CatalogEntry>,
     projected_as_spell_choice: bool,
@@ -185,7 +186,7 @@ struct Evaluation<'a> {
     tracks: BTreeMap<String, BTreeSet<EntryRef>>,
     preparation_limits: BTreeMap<EntryRef, u64>,
     always_prepared: BTreeMap<EntryRef, BTreeMap<EntryRef, Vec<AlwaysPreparedSpell>>>,
-    granted_spells: BTreeMap<(EntryRef, EntryRef), GrantedSpell>,
+    granted_spells: BTreeMap<(EntryRef, EntryRef, Option<&'a str>), GrantedSpell>,
     acquired: BTreeSet<EntryRef>,
     unique_grants: BTreeMap<(u8, EntryRef), usize>,
     proficiency_rules: proficiencies::Rules,
@@ -640,6 +641,10 @@ impl<'a> Evaluation<'a> {
     }
 
     fn add_grant(&mut self, source: &CatalogEntry, benefit: Benefit) {
+        self.add_grant_at(source, benefit, None);
+    }
+
+    fn add_grant_at(&mut self, source: &CatalogEntry, benefit: Benefit, grant_path: Option<&str>) {
         self.references.insert(source.reference.clone());
         let identity = match &benefit {
             Benefit::Entry { entry, .. }
@@ -670,8 +675,11 @@ impl<'a> Evaluation<'a> {
                 let origin = GrantOrigin {
                     source: source.reference.clone(),
                     level: self.level,
+                    grant_path: grant_path.map(str::to_owned),
                 };
-                if (acquired.source != origin.source || acquired.level != origin.level)
+                if (acquired.source != origin.source
+                    || acquired.level != origin.level
+                    || acquired.grant_path != origin.grant_path)
                     && !acquired.also_granted_by.contains(&origin)
                 {
                     acquired.also_granted_by.push(origin);
@@ -683,6 +691,7 @@ impl<'a> Evaluation<'a> {
         self.grants.push(AppliedGrant {
             source: source.reference.clone(),
             level: self.level,
+            grant_path: grant_path.map(str::to_owned),
             benefit,
             also_granted_by: Vec::new(),
         });
@@ -788,6 +797,7 @@ impl<'a> Evaluation<'a> {
             source,
             scope: scope.to_owned(),
             quantity,
+            grant_path: None,
             repeatable,
             prepared_for: None,
             projected_as_spell_choice,
@@ -830,15 +840,17 @@ impl<'a> Evaluation<'a> {
                 .or_default()
                 .entry(row.reference.clone())
                 .or_default();
-            if !grants
-                .iter()
-                .any(|grant| grant.source == pending.source.reference)
-            {
+            if !grants.iter().any(|grant| {
+                grant.source == pending.source.reference
+                    && grant.grant_path.as_deref() == pending.grant_path
+            }) {
                 grants.push(AlwaysPreparedSpell {
                     class: class.reference.clone(),
                     class_name: class.name.clone(),
                     entry: row.reference.clone(),
                     source: pending.source.reference.clone(),
+                    grant_path: pending.grant_path.map(str::to_owned),
+                    grant_level: pending.grant_path.map(|_| self.level),
                     source_name: pending.source.name.clone(),
                     name: row.name.clone(),
                     spell_level: dynamic_choices::spell_level(row),
@@ -847,11 +859,17 @@ impl<'a> Evaluation<'a> {
             }
         } else if row.kind == "spell" && !pending.projected_as_spell_choice {
             self.granted_spells
-                .entry((pending.source.reference.clone(), row.reference.clone()))
+                .entry((
+                    pending.source.reference.clone(),
+                    row.reference.clone(),
+                    pending.grant_path,
+                ))
                 .or_insert_with(|| GrantedSpell {
                     entry: row.reference.clone(),
                     name: row.name.clone(),
                     source: pending.source.reference.clone(),
+                    grant_path: pending.grant_path.map(str::to_owned),
+                    grant_level: pending.grant_path.map(|_| self.level),
                     source_name: pending.source.name.clone(),
                     spell_level: dynamic_choices::spell_level(row),
                 });
@@ -868,12 +886,13 @@ impl<'a> Evaluation<'a> {
                 let source = self.starting_source(pending.source, &pending.scope);
                 self.starting_grants.push((source, row, pending.quantity));
             }
-            self.add_grant(
+            self.add_grant_at(
                 pending.source,
                 Benefit::Entry {
                     entry: row.reference.clone(),
                     quantity: pending.quantity,
                 },
+                pending.grant_path,
             );
         }
         if first || pending.repeatable {
@@ -909,10 +928,10 @@ impl<'a> Evaluation<'a> {
                             self.input.choices.contains_key(&key).then_some(key)
                         }));
                 }
-                self.mechanics(row, &definition, &pending.scope);
+                self.mechanics(row, &definition, &pending.scope, Some("/grants"));
                 for edge in &row.relations {
                     if edge.kind == "grants" {
-                        self.target_grant(row, &edge.target, &pending.scope, 1);
+                        self.target_grant(row, &edge.target, &pending.scope, 1, Some("grants"));
                     }
                 }
             }
@@ -943,9 +962,25 @@ impl<'a> Evaluation<'a> {
         .unwrap_or(&source.reference)
     }
 
-    fn target_grant(&mut self, source: &'a CatalogEntry, id: &str, scope: &str, quantity: u64) {
-        if let Some(row) = self.catalog.grant_target(&source.reference, id) {
-            self.add_target(source, row, scope, quantity, false, false);
+    fn target_grant(
+        &mut self,
+        source: &'a CatalogEntry,
+        id: &str,
+        scope: &str,
+        quantity: u64,
+        path: Option<&str>,
+    ) {
+        if let Some((row, grant_path)) = self.catalog.grant_target(&source.reference, id, path) {
+            self.pending.push(Pending {
+                entry: row,
+                source,
+                scope: scope.to_owned(),
+                quantity,
+                grant_path,
+                repeatable: false,
+                prepared_for: None,
+                projected_as_spell_choice: false,
+            });
         } else if id
             .split_once('.')
             .is_some_and(|(kind, _)| proficiencies::direct(kind))
@@ -978,7 +1013,13 @@ impl<'a> Evaluation<'a> {
             });
     }
 
-    fn apply_grant(&mut self, source: &'a CatalogEntry, grant: Grant, scope: &str) {
+    fn apply_grant(
+        &mut self,
+        source: &'a CatalogEntry,
+        grant: Grant,
+        scope: &str,
+        path: Option<&str>,
+    ) {
         let grant_kind_expertise = matches!(grant, Grant::Expertise { .. });
         match grant {
             Grant::GamingSet(definition) => self.pending_equipment.push(gaming::PendingEquipment {
@@ -999,17 +1040,18 @@ impl<'a> Evaluation<'a> {
                 entry,
                 quantity,
                 prepared_for: None,
-            } => self.target_grant(source, &entry.target, scope, quantity.unwrap_or(1)),
+            } => self.target_grant(source, &entry.target, scope, quantity.unwrap_or(1), path),
             Grant::Entry {
                 entry,
                 quantity,
                 prepared_for: Some(class),
             } => {
                 match (
-                    self.catalog.grant_target(&source.reference, &entry.target),
+                    self.catalog
+                        .grant_target(&source.reference, &entry.target, path),
                     self.catalog.target(&source.reference, &class.target),
                 ) {
-                    (Some(spell), Some(class))
+                    (Some((spell, grant_path)), Some(class))
                         if spell.kind == "spell" && class.kind == "class" =>
                     {
                         self.pending.push(Pending {
@@ -1017,6 +1059,7 @@ impl<'a> Evaluation<'a> {
                             source,
                             scope: scope.to_owned(),
                             quantity: quantity.unwrap_or(1),
+                            grant_path,
                             repeatable: false,
                             prepared_for: Some(class),
                             projected_as_spell_choice: false,
@@ -1171,15 +1214,23 @@ impl<'a> Evaluation<'a> {
         source: &'a CatalogEntry,
         row: &Value,
         scope: &str,
+        grant_prefix: Option<&str>,
     ) -> BTreeSet<String> {
         let mut targets = BTreeSet::new();
-        for value in values(row, "grants") {
+        for (index, value) in values(row, "grants").iter().enumerate() {
             match serde_json::from_value::<Grant>(value.clone()) {
                 Ok(grant) => {
                     if let Some(target) = grant.target() {
                         targets.insert(target.to_owned());
                     }
-                    self.apply_grant(source, grant, scope);
+                    let path = grant_prefix.and_then(|prefix| {
+                        let pointer = format!("{prefix}/{index}");
+                        // Some campaign rules synthesize or filter grant lists. Only
+                        // a grant at its original pointer can consume scoped consent.
+                        (source.data.pointer(&pointer) == Some(value))
+                            .then(|| format!("{pointer}/entry/target"))
+                    });
+                    self.apply_grant(source, grant, scope, path.as_deref());
                 }
                 Err(_) => self.issues.push(invalid_rule(scope)),
             }
@@ -1187,15 +1238,21 @@ impl<'a> Evaluation<'a> {
         targets
     }
 
-    fn mechanics(&mut self, source: &'a CatalogEntry, row: &Value, scope: &str) {
-        let targets = self.decode_grants(source, row, scope);
+    fn mechanics(
+        &mut self,
+        source: &'a CatalogEntry,
+        row: &Value,
+        scope: &str,
+        grant_prefix: Option<&str>,
+    ) {
+        let targets = self.decode_grants(source, row, scope, grant_prefix);
         for field in ["features", "traits", "feats", "equipment"] {
             for target in values(row, field)
                 .iter()
                 .filter_map(|row| row["target"].as_str())
             {
                 if !targets.contains(target) {
-                    self.target_grant(source, target, scope, 1);
+                    self.target_grant(source, target, scope, 1, None);
                 }
             }
         }
@@ -1709,7 +1766,7 @@ impl<'a> Evaluation<'a> {
             if let Grant::ProficiencyOrExpertise { entry } = &grant {
                 self.apply_skill_training(source, entry, scope);
             } else {
-                self.apply_grant(source, grant, scope);
+                self.apply_grant(source, grant, scope, None);
             }
         }
         for nested in &option.choices {
@@ -2538,22 +2595,28 @@ impl<'a> Evaluation<'a> {
                 }
             }
             let initial = format!("{scope}/class-start");
-            self.mechanics(class, &class.data, &initial);
+            self.mechanics(class, &class.data, &initial, Some("/grants"));
             for edge in &class.relations {
                 if edge.kind == "grants" {
-                    self.target_grant(class, &edge.target, &scope, 1);
+                    self.target_grant(class, &edge.target, &scope, 1, Some("grants"));
                 }
             }
         }
         let record = progression::level_records(class, step.class_level);
+        let grant_path = record.and_then(|row| progression::level_grant_path(class, row));
         if step.class_level == 1 {
             self.mechanics(
                 class,
                 &progression::first_level(class, record, step.level == 1),
                 &scope,
+                if step.level == 1 {
+                    grant_path.as_deref()
+                } else {
+                    None
+                },
             );
         } else if let Some(record) = record {
-            self.mechanics(class, record, &scope);
+            self.mechanics(class, record, &scope, grant_path.as_deref());
         }
         if let Some(record) = record {
             self.add_declarations(class, &scope, record);
@@ -2579,7 +2642,8 @@ impl<'a> Evaluation<'a> {
                     subclass.reference.key(),
                     row["level"].as_u64().unwrap_or_default()
                 );
-                self.mechanics(subclass, row, &scope);
+                let grant_path = progression::level_grant_path(subclass, row);
+                self.mechanics(subclass, row, &scope, grant_path.as_deref());
                 self.add_declarations(subclass, &scope, row);
             }
             let scope = format!("levels/{}/{}", subclass.reference.key(), step.class_level);

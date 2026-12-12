@@ -19,15 +19,6 @@ WITH sheet AS MATERIALIZED (
     WHERE (r.kind='grants' OR r.kind ~ '^/(levels/[0-9]+/)?grants/[0-9]+/entry/target$')
       AND target.operational AND target.visibility='dm'
       AND grimoria.catalog_dependency_visible($1,$2,true,target.release_id,target.entry_id,target.visibility,false)
-      -- Evaluation records an acquired target once per source. Until it also
-      -- records its exact path, a receipt must identify an unambiguous grant.
-      AND NOT EXISTS (
-          SELECT FROM grimoria.catalog_relations alternate
-          WHERE (alternate.release_id,alternate.entry_id,alternate.target_entry_id)=
-                (r.release_id,r.entry_id,r.target_entry_id)
-            AND (alternate.kind,alternate.target_release_id)<>(r.kind,r.target_release_id)
-            AND (alternate.kind='grants' OR alternate.kind ~ '/grants/[0-9]+/entry/target$')
-      )
 ), saved AS (
     SELECT source_release_id AS source_release,source_entry_id AS source_entry,grant_path AS path,
            target_release_id AS target_release,target_entry_id AS target_entry,revoked_at IS NULL AS revealed
@@ -41,6 +32,8 @@ WITH sheet AS MATERIALIZED (
 SELECT jsonb_build_object('releaseId',e.release_id,'entryId',e.entry_id,'revision',e.revision) AS source,
        jsonb_build_object('releaseId',target.release_id,'entryId',target.entry_id,'revision',target.revision) AS target,
        src.summary->>'name' AS source_name,dst.summary->>'name' AS target_name,
+       (e.entry->'data'->'levels'->(substring(c.path FROM '^/levels/([0-9]+)/'))::int->>'level')::int AS source_level,
+       (substring(c.path FROM '/grants/([0-9]+)/entry/target$'))::int + 1 AS grant_number,
        c.path,c.available,c.revealed
 FROM choices c
 JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id)=(c.source_release,c.source_entry)

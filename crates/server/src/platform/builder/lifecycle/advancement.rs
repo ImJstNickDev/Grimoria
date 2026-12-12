@@ -402,6 +402,19 @@ pub(super) async fn complete(
         .await?;
     }
     let next_build = storage::serialize(work.build)?;
+    let mut report = storage::serialize(work.preview.evaluation)?;
+    if super::super::projection::OperationalAccess::needs_paths(&report) {
+        let previous: Option<Value> = sqlx::query_scalar(
+            "SELECT evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+        )
+        .bind(campaign)
+        .bind(character)
+        .fetch_one(&mut *command.tx)
+        .await?;
+        if let Some(previous) = previous {
+            preserve_historical_grant_paths(&previous, &mut report, advancement.from_level);
+        }
+    }
     sqlx::query(
         "UPDATE grimoria.character_sheets SET build = $3, state = $4, evaluation = $5
         WHERE campaign_id = $1 AND character_id = $2",
@@ -410,7 +423,7 @@ pub(super) async fn complete(
     .bind(character)
     .bind(&next_build)
     .bind(&state)
-    .bind(storage::serialize(work.preview.evaluation)?)
+    .bind(report)
     .execute(&mut *command.tx)
     .await?;
     crate::platform::game::equipment::seed(
@@ -444,6 +457,89 @@ pub(super) async fn complete(
     )
     .await?;
     command.response().await
+}
+
+fn preserve_historical_grant_paths(previous: &Value, report: &mut Value, level: u8) {
+    let mut legacy = BTreeSet::new();
+    for grant in previous["grants"].as_array().into_iter().flatten() {
+        if grant["benefit"]["kind"] != "entry" {
+            continue;
+        }
+        for origin in
+            std::iter::once(grant).chain(grant["alsoGrantedBy"].as_array().into_iter().flatten())
+        {
+            if origin["grantPath"].is_null() {
+                legacy.insert((
+                    origin["source"].to_string(),
+                    grant["benefit"]["entry"].to_string(),
+                    origin["level"].as_u64(),
+                ));
+            }
+        }
+    }
+    if let Some(grants) = report.get_mut("grants").and_then(Value::as_array_mut) {
+        for grant in grants {
+            let target = grant["benefit"]["entry"].to_string();
+            let retain = |origin: &mut Value| {
+                if origin["grantPath"].is_string()
+                    && legacy.contains(&(
+                        origin["source"].to_string(),
+                        target.clone(),
+                        origin["level"].as_u64(),
+                    ))
+                    && let Some(origin) = origin.as_object_mut()
+                {
+                    origin.remove("grantPath");
+                }
+            };
+            retain(grant);
+            for origin in grant
+                .get_mut("alsoGrantedBy")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                retain(origin);
+            }
+        }
+    }
+    for field in ["alwaysPreparedSpells", "grantedSpells"] {
+        if let Some(spells) = report.get_mut(field).and_then(Value::as_array_mut) {
+            for spell in spells {
+                if spell["grantPath"].is_string()
+                    && spell["grantLevel"]
+                        .as_u64()
+                        .is_some_and(|acquired| acquired <= u64::from(level))
+                    && legacy.contains(&(
+                        spell["source"].to_string(),
+                        spell["entry"].to_string(),
+                        spell["grantLevel"].as_u64(),
+                    ))
+                    && let Some(spell) = spell.as_object_mut()
+                {
+                    spell.remove("grantPath");
+                    spell.remove("grantLevel");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn replay_keeps_pathless_historical_provenance_and_records_a_new_exact_grant() {
+    let source = json!({"entryId":"class.example.guide","packId":"example.pack","packVersion":"1.0.0","revision":1});
+    let target = json!({"entryId":"spell.example.reserved","packId":"example.pack","packVersion":"1.0.0","revision":1});
+    let old = json!({"source":source,"level":1,"benefit":{"kind":"entry","entry":target}});
+    let mut report = json!({"grants":[{"source":source,"level":1,"grantPath":"old","benefit":old["benefit"],
+        "alsoGrantedBy":[{"source":source,"level":2,"grantPath":"new"}]}],
+        "alwaysPreparedSpells":[{"source":source,"entry":target,"grantPath":"old","grantLevel":1},
+                                {"source":source,"entry":target,"grantPath":"new","grantLevel":2}]});
+    preserve_historical_grant_paths(&json!({"grants":[old]}), &mut report, 1);
+    assert!(report["grants"][0].get("grantPath").is_none());
+    assert_eq!(report["grants"][0]["alsoGrantedBy"][0]["grantPath"], "new");
+    assert!(report["alwaysPreparedSpells"][0].get("grantPath").is_none());
+    assert_eq!(report["alwaysPreparedSpells"][1]["grantPath"], "new");
 }
 
 fn preserve_map<K: Clone + Ord, V: Clone + PartialEq>(

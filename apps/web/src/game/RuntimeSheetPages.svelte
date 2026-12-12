@@ -744,7 +744,7 @@
     {#if isDm}
       <MigrationControls {campaignId} {characterId} revision={sheet.revision} references={sheet.references} {isDm} {onUpdate} />
       {#if sheet.status === 'active'}
-        <OperationalGrantControls {campaignId} {characterId} revision={sheet.revision} {onUpdate} />
+        <OperationalGrantControls {campaignId} {characterId} {revision} {onUpdate} />
       {/if}
     {/if}
     {#if !rest}{@render recovery()}{/if}

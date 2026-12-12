@@ -48,6 +48,12 @@ pub(crate) fn level_records(entry: &CatalogEntry, class_level: u8) -> Option<&Va
     rows(entry).find(|row| row["level"].as_u64() == Some(class_level.into()))
 }
 
+pub(super) fn level_grant_path(entry: &CatalogEntry, record: &Value) -> Option<String> {
+    rows(entry)
+        .position(|row| std::ptr::eq(row, record))
+        .map(|index| format!("/levels/{index}/grants"))
+}
+
 pub(super) fn class_level_scope(class: &CatalogEntry, level: u8) -> String {
     format!("levels/{}/{}", class.reference.key(), level)
 }

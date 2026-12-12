@@ -106,8 +106,11 @@ async fn catalog_access(
     Ok(sqlx::query_as::<_, CatalogAccess>(
         "SELECT e.operational, CASE WHEN e.operational THEN
                  $7::uuid IS NOT NULL AND $9::uuid IS NOT NULL AND EXISTS (
-                     SELECT FROM grimoria.catalog_sheet_disclosed_entries($1,$2,$8,$9) pin
-                     WHERE (pin.release_id,pin.entry_id)=(e.release_id,e.entry_id))
+                     SELECT FROM grimoria.catalog_sheet_grant_bindings($1,$2,$8,$9) pin
+                     WHERE (pin.release_id,pin.entry_id)=(e.release_id,e.entry_id)
+                       AND CASE WHEN $10::jsonb IS NULL THEN pin.recorded_path IS NULL
+                                ELSE (pin.source_release_id,pin.source_entry_id,pin.grant_path)=
+                                     (($10->>'sourceReleaseId')::uuid,$10->>'sourceEntryId',$10->>'path') END)
              ELSE $8 OR (grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
                    AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries p
                        WHERE p.campaign_id=$1 AND p.entry_id=e.entry_id
@@ -122,7 +125,8 @@ async fn catalog_access(
     )
     .bind(campaign).bind(actor.account_id).bind(&reference.pack_id).bind(&reference.pack_version)
     .bind(&reference.entry_id).bind(i32::try_from(reference.revision).map_err(|_| Problem::internal())?)
-    .bind(release_id(item)).bind(actor.is_dm).bind(acquired_on).fetch_optional(&mut **tx).await?
+    .bind(release_id(item)).bind(actor.is_dm).bind(acquired_on)
+    .bind(item.definition.get("grantCustody")).fetch_optional(&mut **tx).await?
     .unwrap_or(CatalogAccess { operational: false, visible: actor.is_dm }))
 }
 

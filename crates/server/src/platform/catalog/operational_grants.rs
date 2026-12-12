@@ -28,6 +28,8 @@ struct Grant {
     target: Pin,
     source_name: String,
     target_name: String,
+    source_level: Option<i32>,
+    grant_number: Option<i32>,
     path: String,
     available: bool,
     revealed: bool,

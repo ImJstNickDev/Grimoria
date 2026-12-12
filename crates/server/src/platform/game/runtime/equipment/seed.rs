@@ -207,6 +207,9 @@ pub(in crate::platform) async fn seed(
         if let Some((_, mechanics)) = source {
             definition["mechanics"] = mechanics.clone();
         }
+        if let Some(custody) = row.get("grantCustody") {
+            definition["grantCustody"] = custody.clone();
+        }
         let mut runtime = seed_runtime(&definition, state, Some(id), active)?;
         let quantity = i64::try_from(row["quantity"].as_u64().unwrap_or(1))
             .map_err(|_| Problem::internal())?;

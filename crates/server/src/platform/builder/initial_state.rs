@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use grimoria_compendium::builder::{Benefit, BuilderResult, DerivedResource, EntryRef};
+use grimoria_compendium::builder::{
+    AppliedGrant, Benefit, BuilderResult, DerivedResource, EntryRef,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -43,6 +45,24 @@ pub(super) fn inventory_row(entry: &ResolvedEntry, quantity: u64) -> Value {
     })
 }
 
+pub(super) fn granted_inventory_row(
+    catalog: &ResolvedCatalog,
+    entry: &ResolvedEntry,
+    quantity: u64,
+    grant: &AppliedGrant,
+) -> Result<Value> {
+    let mut row = inventory_row(entry, quantity);
+    if entry.engine.operational.provider
+        && let Some(path) = &grant.grant_path
+    {
+        let source = catalog.find(&grant.source).ok_or_else(Problem::internal)?;
+        row["grantCustody"] = json!({
+            "sourceReleaseId":source.release_id,"sourceEntryId":grant.source.entry_id,"path":path,
+        });
+    }
+    Ok(row)
+}
+
 pub(super) fn guided(
     level: i16,
     result: &BuilderResult,
@@ -66,6 +86,7 @@ pub(super) fn guided(
         .map(|resource| resource_row(catalog, resource, Uuid::new_v4(), resource.maximum))
         .collect();
     let mut quantities = BTreeMap::<&EntryRef, u64>::new();
+    let mut items = Vec::new();
     for grant in &result.grants {
         if let Benefit::Entry { entry, quantity } = &grant.benefit {
             // The starter part of the wallet has already been charged. Keep
@@ -76,6 +97,17 @@ pub(super) fn guided(
                     .as_ref()
                     .is_some_and(|shop| shop.granted_coins.contains(entry))
             {
+                continue;
+            }
+            if grant.grant_path.is_some()
+                && let Some(resolved) = catalog.find(entry)
+                && resolved.engine.operational.provider
+                && matches!(
+                    resolved.metadata.kind.as_str(),
+                    "item" | "equipment" | "weapon" | "armor" | "shield" | "magic-item"
+                )
+            {
+                items.push(granted_inventory_row(catalog, resolved, *quantity, grant)?);
                 continue;
             }
             let count = quantities.entry(entry).or_default();
@@ -94,7 +126,6 @@ pub(super) fn guided(
                 .ok_or_else(Problem::internal)?;
         }
     }
-    let mut items = Vec::new();
     for (reference, quantity) in quantities {
         let entry = catalog.find(reference).ok_or_else(Problem::internal)?;
         match entry.metadata.kind.as_str() {

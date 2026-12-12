@@ -1678,6 +1678,7 @@ mod tests {
             |source: &CatalogEntry, operation: ModifierOperation, value| AppliedGrant {
                 source: source.reference.clone(),
                 level: 1,
+                grant_path: None,
                 also_granted_by: Vec::new(),
                 benefit: Benefit::Modifier {
                     modifier: Modifier {
@@ -1696,6 +1697,7 @@ mod tests {
             AppliedGrant {
                 source: rows[0].reference.clone(),
                 level: 1,
+                grant_path: None,
                 also_granted_by: Vec::new(),
                 benefit: Benefit::Proficiency {
                     entry: rows[5].reference.clone(),
@@ -1773,6 +1775,7 @@ mod tests {
         let grants = [1, 4].map(|level| AppliedGrant {
             source: source.clone(),
             level,
+            grant_path: None,
             also_granted_by: Vec::new(),
             benefit: Benefit::Modifier {
                 modifier: Modifier {
@@ -1830,6 +1833,7 @@ mod tests {
                 let grant = AppliedGrant {
                     source: entry.reference.clone(),
                     level: 1,
+                    grant_path: None,
                     also_granted_by: Vec::new(),
                     benefit: Benefit::Entry {
                         entry: entry.reference.clone(),
@@ -1886,6 +1890,7 @@ mod tests {
         let grants = entries.each_ref().map(|entry| AppliedGrant {
             source: entry.reference.clone(),
             level: 3,
+            grant_path: None,
             also_granted_by: Vec::new(),
             benefit: Benefit::Resource {
                 entry: entry.reference.clone(),

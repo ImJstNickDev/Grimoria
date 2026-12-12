@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     mem::size_of,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -184,6 +184,22 @@ fn catalog_size(catalog: &ResolvedCatalog) -> Option<(usize, usize)> {
                 .grants
                 .iter()
                 .map(|(key, reference)| key.capacity() + reference_weight(reference))
+                .sum::<usize>()
+            + map_weight::<String, BTreeMap<String, EntryRef>>(
+                engine.operational.qualified_grants.len(),
+            )
+            + engine
+                .operational
+                .qualified_grants
+                .iter()
+                .map(|(path, targets)| {
+                    path.capacity()
+                        + map_weight::<String, EntryRef>(targets.len())
+                        + targets
+                            .iter()
+                            .map(|(key, reference)| key.capacity() + reference_weight(reference))
+                            .sum::<usize>()
+                })
                 .sum::<usize>();
         if bytes > MAX_RETAINED_WEIGHT {
             return None;

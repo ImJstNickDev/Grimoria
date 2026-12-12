@@ -138,6 +138,7 @@ struct Row {
     selectable: bool,
     operational_provider: bool,
     operational_grants: SqlJson<BTreeMap<String, EntryRef>>,
+    qualified_grants: SqlJson<BTreeMap<String, BTreeMap<String, EntryRef>>>,
     current_grant_context: bool,
     fingerprint: Option<Vec<u8>>,
 }
@@ -163,6 +164,7 @@ impl From<Row> for ResolvedEntry {
             operational: grimoria_compendium::builder::OperationalBindings {
                 provider: row.operational_provider,
                 grants: row.operational_grants.0,
+                qualified_grants: row.qualified_grants.0,
             },
         };
         Self {

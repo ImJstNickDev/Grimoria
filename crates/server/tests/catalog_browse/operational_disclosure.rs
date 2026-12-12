@@ -22,7 +22,9 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     const UNACQUIRED: &str = "class.scope.unacquired";
     const ITEM: &str = "magic-item.scope.private-relic";
     const SHARED: &str = "feature.scope.shared-recollection";
-    const AMBIGUOUS: &str = "magic-item.scope.ambiguous-relic";
+    const REPEATED: &str = "magic-item.scope.repeated-relic";
+    const FIRST_PATH: &str = "/levels/2/grants/0/entry/target";
+    const SECOND_PATH: &str = "/levels/3/grants/0/entry/target";
     let class = |slug, name, targets: &[&str]| {
         entry(
             "class",
@@ -48,14 +50,14 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         "Shared Recollection",
         json!({}),
     );
-    let mut ambiguous = entry(
+    let mut repeated = entry(
         "magic-item",
         SRC,
-        "ambiguous-relic",
-        "Ambiguous Relic",
+        "repeated-relic",
+        "Repeated Relic",
         json!({}),
     );
-    for row in [&mut relic, &mut shared, &mut ambiguous] {
+    for row in [&mut relic, &mut shared, &mut repeated] {
         row["visibility"] = json!("dm");
         row["availability"] = json!("operational");
     }
@@ -63,7 +65,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     let levels = left["data"]["levels"].as_array_mut().unwrap();
     for (level, quantity) in [(3, 1), (4, 2)] {
         levels.push(json!({"level":level,"grants":[
-            {"kind":"entry","entry":{"target":AMBIGUOUS},"quantity":quantity}
+            {"kind":"entry","entry":{"target":REPEATED},"quantity":quantity}
         ]}));
     }
     let release = install(
@@ -79,7 +81,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
                 class("unacquired", "Unused Class", &[ITEM]),
                 relic,
                 shared,
-                ambiguous,
+                repeated,
                 entry(
                     "species",
                     SRC,
@@ -154,9 +156,12 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
             .0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(page["grants"].as_array().unwrap().len(), 3);
+    assert_eq!(page["grants"].as_array().unwrap().len(), 5);
     assert!(!page.to_string().contains(UNACQUIRED));
-    assert!(!page.to_string().contains(AMBIGUOUS));
+    let command = |page: &Value, row: &Value, revealed| {
+        json!({"source":row["source"],"target":row["target"],"path":row["path"],"revealed":revealed,
+            "expectedSheetRevision":page["sheetRevision"],"expectedRecipientEpoch":page["recipientEpoch"]})
+    };
     let operation = |page: &Value, source: &str, target: &str, revealed| {
         let row = page["grants"]
             .as_array()
@@ -164,8 +169,20 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
             .iter()
             .find(|row| row["source"]["entryId"] == source && row["target"]["entryId"] == target)
             .unwrap();
-        json!({"source":row["source"],"target":row["target"],"path":row["path"],"revealed":revealed,
-            "expectedSheetRevision":page["sheetRevision"],"expectedRecipientEpoch":page["recipientEpoch"]})
+        command(page, row, revealed)
+    };
+    let repeated_operation = |page: &Value, path: &str, revealed| {
+        let row = page["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["source"]["entryId"] == LEFT
+                    && row["target"]["entryId"] == REPEATED
+                    && row["path"] == path
+            })
+            .unwrap();
+        command(page, row, revealed)
     };
     let mut guessed = operation(&page, LEFT, ITEM, true);
     guessed["source"]["entryId"] = json!(UNACQUIRED);
@@ -179,17 +196,14 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         request(&app, &owner, Method::PUT, &scoped, stale).await.0,
         StatusCode::NOT_FOUND
     );
-    for index in [2, 3] {
-        let mut ambiguous = operation(&page, LEFT, ITEM, true);
-        ambiguous["target"]["entryId"] = json!(AMBIGUOUS);
-        ambiguous["path"] = json!(format!("/levels/{index}/grants/0/entry/target"));
-        assert_eq!(
-            request(&app, &owner, Method::PUT, &scoped, ambiguous)
-                .await
-                .0,
-            StatusCode::NOT_FOUND
-        );
-    }
+    let mut wrong_path = repeated_operation(&page, FIRST_PATH, true);
+    wrong_path["path"] = json!("/levels/1/grants/0/entry/target");
+    assert_eq!(
+        request(&app, &owner, Method::PUT, &scoped, wrong_path)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         request(
             &app,
@@ -321,6 +335,140 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     let refreshed = get(&app, &player, &inventory).await;
     assert_eq!(refreshed["items"][0]["gear"]["charges"]["current"], balance);
     assert_eq!(refreshed["items"][0]["id"], item_id);
+
+    let mut active = get(&app, &owner, &sheet_url).await;
+    let page = get(&app, &owner, &scoped).await;
+    assert_eq!(
+        request(
+            &app,
+            &owner,
+            Method::PUT,
+            &scoped,
+            operation(&page, LEFT, SHARED, true)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    // Consent for a future level cannot satisfy the earlier acquisition.
+    let (status, consent) = request(
+        &app,
+        &owner,
+        Method::PUT,
+        &scoped,
+        repeated_operation(&page, SECOND_PATH, true),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{consent}");
+    for (level, path, other) in [(5, FIRST_PATH, SECOND_PATH), (6, SECOND_PATH, FIRST_PATH)] {
+        let (status, unlocked) = request(
+            &app,
+            &owner,
+            Method::POST,
+            &format!("{context}/advancement/unlock"),
+            json!({"revision":active["revision"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{unlocked}");
+        build["classes"]
+            .as_array_mut()
+            .unwrap()
+            .push(reference(PACK, LEFT));
+        let attempt = json!({"revision":unlocked["revision"],"advancementId":unlocked["lifecycle"]["advancement"]["id"],"build":build});
+        let page = get(&app, &owner, &scoped).await;
+        if level == 6 {
+            let (status, revoked) = request(
+                &app,
+                &owner,
+                Method::PUT,
+                &scoped,
+                repeated_operation(&page, path, false),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{revoked}");
+        }
+        assert!(
+            page["grants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["path"] == other
+                    && row["target"]["entryId"] == REPEATED
+                    && row["revealed"] == true)
+        );
+        let (status, blocked) =
+            request(&app, &player, Method::POST, &preview, attempt.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{blocked}");
+        assert_eq!(blocked["evaluation"]["complete"], false, "{blocked}");
+        let (status, receipt) = request(
+            &app,
+            &owner,
+            Method::PUT,
+            &scoped,
+            repeated_operation(&page, path, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{receipt}");
+        let (status, completed) = request(
+            &app,
+            &player,
+            Method::POST,
+            &format!("{context}/advancement/complete"),
+            attempt,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{completed}");
+        assert_eq!(completed["state"]["level"], level);
+        active = completed;
+    }
+    let owned = get(&app, &player, &inventory).await;
+    let owned_id = |quantity| {
+        owned["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["quantity"] == quantity && row["reference"]["entryId"] == REPEATED)
+            .unwrap()["id"]
+            .clone()
+    };
+    let first = owned_id(1);
+    let second = owned_id(2);
+    assert_ne!(first, second);
+    let page = get(&app, &owner, &scoped).await;
+    assert_eq!(
+        request(
+            &app,
+            &owner,
+            Method::PUT,
+            &scoped,
+            repeated_operation(&page, FIRST_PATH, false)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let owned = get(&app, &player, &inventory).await;
+    let by_id = |id: &Value| {
+        owned["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(by_id(&first)["quantity"], 1);
+    assert!(by_id(&first)["reference"].is_null());
+    assert_eq!(by_id(&second)["reference"]["entryId"], REPEATED);
+    let projected = get(&app, &player, &sheet_url).await;
+    let matching: Vec<_> = projected["evaluation"]["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["benefit"]["entry"]["entryId"] == REPEATED)
+        .collect();
+    assert_eq!(matching.len(), 1, "{matching:?}");
+    assert_eq!(matching[0]["grantPath"], SECOND_PATH);
+    assert_eq!(matching[0]["benefit"]["quantity"], 2);
 
     let old_epoch = get(&app, &owner, &scoped).await;
     sqlx::query("UPDATE grimoria.memberships SET joined_at=joined_at+interval '1 second' WHERE campaign_id=$1 AND account_id=$2")
