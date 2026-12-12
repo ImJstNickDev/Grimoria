@@ -70,6 +70,7 @@ fn weapon_profile(mechanics: &Value) -> Result<Value> {
         "damage",
         "alternateDamage",
         "properties",
+        "gripRequirement",
         "rangeFeet",
         "longRangeFeet",
     ] {

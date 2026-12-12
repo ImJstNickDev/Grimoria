@@ -258,6 +258,9 @@
 
 <div class="inv-fields">
   {#if item.description}<p class="inv-description">{item.description}</p>{/if}
+  {#if weapon?.gripRequirement}
+    <p class="shell-hint">Due mani fuori sella · Una mano è sufficiente in sella</p>
+  {/if}
   {#if weapon?.options && weapon.options.length > 1}
     <label
       >Modalità dell’arma<select bind:value={technique}

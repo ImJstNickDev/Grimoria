@@ -7,6 +7,7 @@ use crate::platform::{
         effects::attacks::{Circumstances, Conditions, GrappleSource},
         effects::item_curse,
         equipment::attack_redirection,
+        equipment::grip::{self, PhysicalGrip, ResolvedGrip},
         equipment::weapon_allocation::{self, AttackBonus, AttackUse},
     },
 };
@@ -45,6 +46,8 @@ pub(super) struct Context {
     #[serde(skip_serializing_if = "Option::is_none")]
     weapon_use: Option<AttackUse>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    weapon_grip: Option<PhysicalGrip>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     attack_mode: Option<AttackMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target_shield_held: Option<bool>,
@@ -65,6 +68,7 @@ pub(super) struct Prepared {
     circumstances: Circumstances,
     armor: Option<ContextualArmorClass>,
     weapon_bonus: Option<AttackBonus>,
+    grip: Option<ResolvedGrip>,
 }
 
 impl Prepared {
@@ -127,6 +131,9 @@ impl Context {
         if let Some(bonus) = &attack.weapon_bonus {
             context["weaponBonus"] = json!(bonus);
         }
+        if let Some(grip) = &attack.grip {
+            context["verifiedGrip"] = json!(grip);
+        }
         context
     }
 
@@ -141,6 +148,21 @@ impl Context {
     ) -> Result<Prepared> {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
         game::concentration::lock(tx, campaign).await?;
+        let grip = if let Some(physical) = &self.weapon_grip {
+            if self.weapon_use.is_some()
+                || !matches!(
+                    self.attack_source,
+                    Some(AttackSource::MeleeWeapon | AttackSource::RangedWeapon)
+                )
+            {
+                return Err(Problem::bad(
+                    "Attesta un solo uso fisico della stessa arma.",
+                ));
+            }
+            Some(grip::attest(tx, campaign, session, attacker, actor, physical).await?)
+        } else {
+            None
+        };
         if self.weapon_use.is_some()
             && self
                 .attack_source
@@ -321,6 +343,7 @@ impl Context {
             target,
             armor,
             weapon_bonus,
+            grip,
             circumstances: Circumstances {
                 within_five_feet: self.within_five_feet,
                 attacker_sees_target: self.attacker_sees_target,

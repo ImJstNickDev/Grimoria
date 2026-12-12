@@ -67,6 +67,7 @@ export type WeaponOption = {
   attackBonus: number | null;
   damage: { formula: string; damageType: string }[];
   available: boolean;
+  requiredHands?: 1 | 2;
 };
 export type Weapon = {
   abilities: string[];
@@ -80,6 +81,8 @@ export type Weapon = {
   rangeFeet: number | null;
   longRangeFeet: number | null;
   allocation?: { total: number; armor: number | null; held: boolean; trigger: 'firstAttackOnOwnTurn' | 'attackAction' } | null;
+  gripRequirement?: { hands: 2; whileMounted: 1 } | null;
+  minimumHands?: 1 | 2 | null;
 };
 export type Gear = {
   weapon?: Weapon;

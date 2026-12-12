@@ -117,6 +117,9 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             }
             if own {
                 item["own"] = json!(true);
+                if super::mounted::mount_of(s, *pid).is_some() {
+                    item["mounted"] = json!(true);
+                }
                 if pc {
                     item["characterId"] = json!(v.character);
                 } else {
@@ -419,6 +422,18 @@ pub(super) async fn read(
         }
         if include_mechanics && !s.enc.vehicles.is_empty() {
             result["vehicles"] = json!(s.enc.vehicles);
+        }
+        if include_mechanics && !s.enc.mounted.is_empty() {
+            result["mounted"] = json!(
+                s.enc
+                    .mounted
+                    .iter()
+                    .filter_map(|(rider, _)| {
+                        super::mounted::mount_of(s, *rider)
+                            .map(|mount| json!({"riderId":rider,"mountId":mount}))
+                    })
+                    .collect::<Vec<_>>()
+            );
         }
         if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
             result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));

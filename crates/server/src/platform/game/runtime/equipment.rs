@@ -13,6 +13,7 @@ pub(super) mod attunement;
 mod charges;
 pub(in crate::platform) mod damage_defense;
 mod depletion;
+pub(in crate::platform) mod grip;
 pub(super) mod mechanics;
 mod seed;
 pub(super) mod spellbooks;

@@ -5381,10 +5381,17 @@
         "damage": {"$ref": "#/$defs/weapon/properties/damage", "minItems": 1},
         "alternateDamage": {"$ref": "#/$defs/weapon/properties/alternateDamage"},
         "properties": {"$ref": "#/$defs/weapon/properties/properties"},
+        "gripRequirement": {"$ref": "#/$defs/conditionalWeaponGrip"},
         "rangeFeet": {"$ref": "#/$defs/weapon/properties/rangeFeet"},
         "longRangeFeet": {"$ref": "#/$defs/weapon/properties/longRangeFeet"}
       },
       "required": ["version"],
+      "additionalProperties": false
+    },
+    "conditionalWeaponGrip": {
+      "type": "object",
+      "properties": {"hands": {"const": 2}, "whileMounted": {"const": 1}},
+      "required": ["hands", "whileMounted"],
       "additionalProperties": false
     },
     "weaponProfileDeclaration": {
@@ -5403,6 +5410,7 @@
     "weapon": {
       "type": "object",
       "properties": {
+        "gripRequirement": {"$ref": "#/$defs/conditionalWeaponGrip"},
         "cost": {
           "$ref": "#/$defs/cost"
         },

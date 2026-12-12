@@ -15,6 +15,7 @@
     regroup:'Gruppo modificato', reinforce:'Rinforzi aggiunti', remove:'Partecipante rimosso', rename:'Partecipante rinominato',
     visibility:'Visibilità aggiornata', setMode:'Modalità aggiornata', conclude:'Incontro concluso',
     chooseSceneBranch:'Ramo di scena scelto', applyVehicleDamage:'Danno al veicolo registrato', operateSiegeWeapon:'Azione dell’arma d’assedio registrata',
+    attestMountedPosition:'Posizione in sella registrata',
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
     advanceSurvivor:'Sopravvissuto avanzato', chooseSurvivorTalent:'Talento del sopravvissuto registrato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',

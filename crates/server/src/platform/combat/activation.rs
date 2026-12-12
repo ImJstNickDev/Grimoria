@@ -56,6 +56,12 @@ impl AbilityCombat {
         (self.encounter_id(), self.encounter.revision)
     }
 
+    pub(in crate::platform) fn mounted(&self, session: Option<Uuid>) -> bool {
+        session.is_none_or(|id| id == self.encounter.session)
+            && uid(&self.encounter.enc.participants[self.index], "id")
+                .is_some_and(|id| super::mounted::mount_of(&self.encounter, id).is_some())
+    }
+
     pub(in crate::platform) async fn read(
         tx: &mut Tx<'_>,
         campaign: Uuid,

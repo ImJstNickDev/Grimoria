@@ -11,12 +11,13 @@ use uuid::Uuid;
 
 use super::{
     LockedSheet,
-    equipment::{self, mechanics, styles::Styles},
+    equipment::{self, grip, mechanics, styles::Styles},
     resources::rows,
 };
 use crate::platform::{
     Result,
     builder::{runtime_statistics, storage::SheetReference},
+    combat::AbilityCombat,
     game::{GameActor, Tx},
 };
 
@@ -156,6 +157,8 @@ struct WeaponOption {
     attack_bonus: Option<i32>,
     damage: Vec<Damage>,
     available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_hands: Option<u8>,
 }
 
 struct WeaponLoadout {
@@ -164,6 +167,8 @@ struct WeaponLoadout {
     attack: i32,
     damage: i32,
     item_proficiency: bool,
+    mounted: bool,
+    occupied_hands: usize,
 }
 
 fn weapon_loadout(
@@ -172,6 +177,7 @@ fn weapon_loadout(
     legacy_bow: bool,
     hit_points: Option<HitPoints>,
     stats: &RuntimeStatistics,
+    mounted: bool,
 ) -> WeaponLoadout {
     let mut loadout = WeaponLoadout {
         other_weapons: false,
@@ -179,6 +185,8 @@ fn weapon_loadout(
         attack: 0,
         damage: 0,
         item_proficiency: false,
+        mounted,
+        occupied_hands: 0,
     };
     for item in items.iter().filter(|item| item.equipped) {
         if item.id == item_id {
@@ -193,8 +201,14 @@ fn weapon_loadout(
             loadout.item_proficiency = bonuses.proficiency;
         } else {
             match mechanics::kind(&item.definition) {
-                Some("weapon") => loadout.other_weapons = true,
-                Some("shield") => loadout.shield = true,
+                Some("weapon") => {
+                    loadout.other_weapons = true;
+                    loadout.occupied_hands += 1;
+                }
+                Some("shield") => {
+                    loadout.shield = true;
+                    loadout.occupied_hands += 1;
+                }
                 _ => {}
             }
         }
@@ -224,9 +238,16 @@ fn weapon_options(
         Some(false) => Some(0),
         None => None,
     };
-    let dueling =
-        styles.dueling && mode == "melee" && !held.other_weapons && !property(data, "two-handed");
+    let rule = grip::requirement(data);
+    let minimum = rule.map(|rule| rule.minimum(held.mounted));
+    let needs_two = minimum.map_or_else(|| property(data, "two-handed"), |hands| hands == 2);
+    let versatile =
+        mode == "melee" && property(data, "versatile") && data["alternateDamage"].is_array();
+    let dueling = styles.dueling && mode == "melee" && !held.other_weapons && !needs_two;
     let two_hands = !held.other_weapons && !held.shield;
+    let standard_available = minimum.map_or(!needs_two || two_hands, |hands| {
+        held.occupied_hands.saturating_add(usize::from(hands)) <= 2
+    });
     let variants = [
         (
             mode,
@@ -234,15 +255,25 @@ fn weapon_options(
             &data["damage"],
             primary_names,
             if dueling { 2 } else { 0 },
-            !property(data, "two-handed") || two_hands,
+            standard_available,
+            minimum,
         ),
         (
             "melee",
             "twoHands",
-            &data["alternateDamage"],
-            alternate_names,
+            if versatile {
+                &data["alternateDamage"]
+            } else {
+                &data["damage"]
+            },
+            if versatile {
+                alternate_names
+            } else {
+                primary_names
+            },
             0,
             two_hands,
+            minimum.map(|_| 2),
         ),
         (
             "thrown",
@@ -250,7 +281,8 @@ fn weapon_options(
             &data["damage"],
             primary_names,
             if styles.thrown { 2 } else { 0 },
-            true,
+            minimum.is_none() || standard_available,
+            minimum,
         ),
     ];
     let mut output = Vec::new();
@@ -260,16 +292,12 @@ fn weapon_options(
         };
         let attack_bonus = extra_proficiency
             .and_then(|bonus| modifier.checked_add(bonus)?.checked_add(attack_adjustment));
-        for (index, (attack_mode, grip, parts, names, style, available)) in
+        for (index, (attack_mode, grip, parts, names, style, available, required_hands)) in
             variants.iter().enumerate()
         {
             let relevant = match index {
                 0 => true,
-                1 => {
-                    mode == "melee"
-                        && property(data, "versatile")
-                        && data["alternateDamage"].is_array()
-                }
+                1 => versatile || (mode == "melee" && minimum == Some(1)),
                 2 => mode == "melee" && property(data, "thrown"),
                 _ => false,
             };
@@ -287,6 +315,7 @@ fn weapon_options(
                     attack_bonus,
                     damage,
                     available: *available,
+                    required_hands: *required_hands,
                 });
             }
         }
@@ -579,6 +608,16 @@ pub(super) async fn candidates(
     }
     let styles = Styles::from_report(report);
     let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
+    let mounted = if weapons
+        .iter()
+        .any(|item| grip::profiled(mechanics::base_data(&item.definition)))
+    {
+        AbilityCombat::read(tx, campaign, sheet.character_id, actor, false)
+            .await?
+            .is_some_and(|combat| combat.mounted(None))
+    } else {
+        false
+    };
     for item in weapons {
         let weapon = WeaponProjection::new(&item.definition, item.magic_available());
         let base = weapon.data;
@@ -592,7 +631,7 @@ pub(super) async fn candidates(
         });
         let base_source = weapon.base.and_then(|pin| data.get(&pin).copied());
         let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
-        let loadout = weapon_loadout(&items, item.id, legacy_bow, hit_points, &stats);
+        let loadout = weapon_loadout(&items, item.id, legacy_bow, hit_points, &stats, mounted);
         let proficiency = if loadout.item_proficiency {
             Some(true)
         } else {
@@ -788,6 +827,8 @@ mod tests {
             other_weapons: false,
             shield: true,
             item_proficiency: false,
+            mounted: false,
+            occupied_hands: 1,
         };
         let names = json!({"cut":"Tagliente"});
         let results = weapon_options(&data, [&names; 2], &stats, Some(true), &styles, loadout);
@@ -819,6 +860,7 @@ pub(super) struct WeaponContext {
     trained_categories: BTreeSet<String>,
     dependencies: Vec<Mechanics>,
     details: BTreeMap<(Uuid, String), Vec<DependencyDetail>>,
+    mounted: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -1022,6 +1064,16 @@ pub(super) async fn inventory_weapon_context(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    let mounted = if weapons
+        .iter()
+        .any(|item| grip::profiled(mechanics::base_data(&item.definition)))
+    {
+        AbilityCombat::read(tx, campaign, sheet.id, actor, false)
+            .await?
+            .is_some_and(|combat| combat.mounted(None))
+    } else {
+        false
+    };
     Ok(WeaponContext {
         pins,
         stats,
@@ -1031,6 +1083,7 @@ pub(super) async fn inventory_weapon_context(
         trained_categories,
         dependencies,
         details,
+        mounted,
     })
 }
 
@@ -1048,6 +1101,7 @@ pub(super) fn inventory_weapon_details(
         trained_categories,
         dependencies,
         details,
+        mounted,
     } = context;
     let active = items
         .iter()
@@ -1064,7 +1118,7 @@ pub(super) fn inventory_weapon_details(
     };
     let base_source = base.and_then(dependency);
     let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
-    let loadout = weapon_loadout(items, item.id, legacy_bow, *hit_points, stats);
+    let loadout = weapon_loadout(items, item.id, legacy_bow, *hit_points, stats, *mounted);
     let allocation = items
         .iter()
         .find(|row| row.id == item.id)
@@ -1132,5 +1186,7 @@ pub(super) fn inventory_weapon_details(
         "mastery":mastery,"reachFeet":reach_feet,"options":options,
         "rangeFeet":data["rangeFeet"],"longRangeFeet":data["longRangeFeet"],
         "allocation":allocation,
+        "gripRequirement":grip::requirement(data),
+        "minimumHands":grip::requirement(data).map(|rule| rule.minimum(*mounted)),
     })
 }

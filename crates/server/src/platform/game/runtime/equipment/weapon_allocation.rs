@@ -102,6 +102,8 @@ pub(in crate::platform) struct AttackUse {
     item_revision: i32,
     held: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    grip: Option<super::grip::Attestation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     armor: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attack_action: Option<AttackAction>,
@@ -127,6 +129,8 @@ pub(in crate::platform) struct AttackBonus {
     pub remaining: u8,
     pub damage: u8,
     armor: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::platform) grip: Option<super::grip::ResolvedGrip>,
 }
 
 pub(in crate::platform) async fn attack(
@@ -178,6 +182,15 @@ pub(in crate::platform) async fn attack(
             "Aggiorna l’arma equipaggiata e in sintonia prima del tiro.",
         ));
     }
+    let grip = super::grip::require(
+        item,
+        &items,
+        &state,
+        combat
+            .as_ref()
+            .is_some_and(|active| active.mounted(Some(session))),
+        usage.grip,
+    )?;
     let existing = active(tx, campaign, character)
         .await?
         .into_iter()
@@ -281,6 +294,7 @@ pub(in crate::platform) async fn attack(
         remaining,
         damage,
         armor,
+        grip,
     })
 }
 

@@ -131,6 +131,8 @@
   const ready = $derived(Boolean(label.trim() && (kind === 'attack'
     ? targets.length === 1 && targets[0].characterId && attackTarget
       && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
+      && (!attackCircumstances.weaponUse?.grip || attackCircumstances.weaponUse.grip.hands)
+      && (!attackCircumstances.weaponGrip || attackCircumstances.weaponGrip.grip.hands)
       && redirectReady(attackCircumstances.redirect)
       && missileAttractionReady(attackCircumstances.missileAttraction)
     : targets.length)));
@@ -138,6 +140,7 @@
     const person = people.find(candidate => candidate.characterId === characterId);
     targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
     attackCircumstances.weaponUse = undefined;
+    attackCircumstances.weaponGrip = undefined;
     attackCircumstances.redirect = undefined;
   }
   async function create() {

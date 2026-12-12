@@ -12,6 +12,7 @@
   import CombatRolls from './CombatRolls.svelte';
   import CombatSummons from './CombatSummons.svelte';
   import CombatVehicles from './CombatVehicles.svelte';
+  import CombatMounts from './CombatMounts.svelte';
   import BoundCreatureCalls from './BoundCreatureCalls.svelte';
   import CreatureFields from './CreatureFields.svelte';
   import CreaturePicker from './CreaturePicker.svelte';
@@ -178,6 +179,7 @@
         <Icon name={encounter.mode === 'hidden' ? 'eye-off' : 'eye'} size={18} /> {combatModes[encounter.mode]}
       </button>
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('reinforce')}><Icon name="plus" size={18} /> Rinforzi</button>
+      <CombatMounts {encounter} {session} />
       {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} {combatRevision} />{/if}
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>

@@ -354,6 +354,7 @@ export type Encounter = {
   rows: InitiativeRow[];
   participants: CombatParticipant[];
   vehicles?: EncounterVehicle[];
+  mounted?: { riderId: string; mountId: string }[];
   suspendedCreatures?: CombatParticipant[];
   log?: LogEvent[];
   rollId?: string | null;

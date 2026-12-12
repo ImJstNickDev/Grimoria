@@ -79,6 +79,9 @@ pub(super) async fn apply(
         "chooseSceneBranch" => {
             detail = scene_branches::choose(tx, scope, &mut s.enc, p.clone()).await?;
         }
+        "attestMountedPosition" => {
+            detail = mounted::attest(s, scope, p.clone())?;
+        }
         "applyVehicleDamage" => {
             detail = vehicles::damage(tx, scope, &mut s.enc, p.clone()).await?;
         }

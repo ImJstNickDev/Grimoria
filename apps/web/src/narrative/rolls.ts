@@ -24,11 +24,13 @@ export type MissileAttraction = {kind: 'noneInRange'}
 export const missileAttractionReady = (value: MissileAttraction | undefined) =>
   !value || value.kind === 'noneInRange' || (value.distanceFeet != null
     && Number.isInteger(value.distanceFeet) && value.distanceFeet >= 0 && value.distanceFeet <= 10);
+export type PhysicalGrip = { hands?: 1 | 2; mountedAtTable?: boolean };
 export type AttackContext = {
   target: AttackTarget;
   redirect?: AttackRedirect;
-  weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number;
+  weaponUse?: { itemId: string; itemRevision: number; held: boolean; armor?: number; grip?: PhysicalGrip;
     attackAction?: {pool: 'action' | 'actionSurge'; recordedAction?: string}};
+  weaponGrip?: { itemId: string; itemRevision: number; grip: PhysicalGrip };
   attackMode?: 'melee' | 'ranged';
   attackSource?: Exclude<AttackSource, 'notAttack'>;
   missileAttraction?: MissileAttraction;

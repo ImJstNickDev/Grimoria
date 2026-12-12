@@ -959,8 +959,10 @@ fn authorized_reason<'a>(actor: &GameActor, reason: Option<&'a str>) -> Result<O
 }
 
 fn two_handed(definition: &Value) -> bool {
+    let data = mechanics::base_data(definition);
     mechanics::kind(definition) == Some("weapon")
-        && resources::rows(&mechanics::base_data(definition)["properties"]).any(|property| {
+        && !super::grip::profiled(data)
+        && resources::rows(&data["properties"]).any(|property| {
             matches!(
                 property["target"].as_str(),
                 Some(

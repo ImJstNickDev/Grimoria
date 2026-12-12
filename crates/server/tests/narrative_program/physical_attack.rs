@@ -1616,3 +1616,201 @@ async fn qualified_editions_use_relative_sight_distance_and_grapple_source(db: P
         StatusCode::CONFLICT
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let [attacker, defender, _] = &f.players;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/rules/fixtures/balanced-weapon.json"
+    ))
+    .unwrap();
+    pack["entries"][0]["data"]["gripRequirement"] = json!({"hands":2,"whileMounted":1});
+    let release = success(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(pack),
+        )
+        .await,
+    )
+    .await;
+    super::combat_scene_branches::select_lock(&f, json!([release["releaseId"]])).await;
+    success(
+        super::combat_scene_branches::campaign(
+            &f,
+            &f.dm,
+            Method::POST,
+            "/sessions",
+            Some(json!({})),
+        )
+        .await,
+    )
+    .await;
+    effects(&db, &f, attacker, vec![]).await;
+    effects(&db, &f, defender, vec![]).await;
+    let inventory = format!(
+        "{}/characters/{}/inventory",
+        f.base,
+        attacker.character.unwrap()
+    );
+    let inventory_view =
+        async || success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
+    let change = async |operation: Value| {
+        let view = inventory_view().await;
+        success(
+            call(
+                &f.app,
+                &f.dm,
+                Method::POST,
+                &inventory,
+                Some(json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+           "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+           "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation})),
+            )
+            .await,
+        )
+        .await
+    };
+    let grant = async |entry: &str| {
+        change(json!({"kind":"assign","reward":{"kind":"grantItem",
+        "distribution":"each","quantity":1,"item":{"reference":{"packId":"demo.balance",
+            "packVersion":"1.0.0","entryId":entry,"revision":1}}}}))
+        .await["itemId"]
+            .clone()
+    };
+    let base = grant("weapon.balance.practice-blade").await;
+    change(json!({"kind":"equip","itemId":base,"equipped":true})).await;
+    let item = async |id: &Value| {
+        inventory_view().await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    let roll = async |selected: &Value, grip: Option<Value>, allocated: bool| {
+        let equipment = item(selected).await;
+        let mut context = json!({"target":{"kind":"character","characterId":defender.character},
+                                 "attackMode":"melee","attackSource":"meleeWeapon"});
+        let mut chosen = json!({"itemId":selected,"itemRevision":equipment["revision"]});
+        if let Some(grip) = grip {
+            chosen["grip"] = grip;
+        }
+        if allocated {
+            chosen["held"] = json!(true);
+            context["weaponUse"] = chosen;
+        } else {
+            context["weaponGrip"] = chosen;
+        }
+        let data = request(&f,&f.dm,json!({"kind":"attack","label":"Tiro fisico","mode":"normal","adjustment":0,
+                                          "recipients":[attacker.character],"attackContext":context})).await;
+        f.api(&f.dm, Method::POST, "/rolls", Some(data)).await
+    };
+    let hands = |hands| Some(json!({"hands":hands}));
+    assert_eq!(item(&base).await["gear"]["weapon"]["minimumHands"], 2);
+    assert_eq!(
+        roll(&base, hands(1), false).await.status(),
+        StatusCode::CONFLICT
+    );
+    success(roll(&base, hands(2), false).await).await;
+    let table =
+        success(roll(&base, Some(json!({"hands":1,"mountedAtTable":true})), false).await).await;
+    let table_path = format!("/rolls/{}", table["id"].as_str().unwrap());
+    let table_view = success(f.api(&f.dm, Method::GET, &table_path, None).await).await;
+    assert_eq!(
+        table_view["attackContext"]["verifiedGrip"],
+        json!({"hands":1,"mounted":true,"evidence":"table"})
+    );
+    assert_eq!(
+        roll(&base, hands(1), false).await.status(),
+        StatusCode::CONFLICT
+    );
+
+    combat::apply(&f,&f.dm,"startEncounter",json!({"title":"Prova in sella","mode":"public",
+        "characters":[attacker.character,defender.character],"creatures":[{"name":"Cavalcatura di prova",
+        "kind":"ally","quantity":1,"maxHp":12,"armorClass":11}]})).await;
+    let view = combat::snapshot(&f, &f.dm).await;
+    let participants = view["active"]["participants"].as_array().unwrap();
+    let rider = &participants
+        .iter()
+        .find(|row| row["characterId"] == json!(attacker.character))
+        .unwrap()["id"];
+    let mount = &participants
+        .iter()
+        .find(|row| row["name"] == "Cavalcatura di prova")
+        .unwrap()["id"];
+    let mounting = json!({"riderId":rider,"mountId":mount});
+    assert_eq!(
+        roll(&base, hands(1), false).await.status(),
+        StatusCode::CONFLICT
+    );
+    let player = combat::snapshot(&f, attacker).await;
+    let forged = combat::command(&player, "attestMountedPosition", mounting.clone());
+    assert_eq!(
+        combat::send(&f, attacker, &forged).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    combat::apply(&f, &f.dm, "attestMountedPosition", mounting.clone()).await;
+    assert_eq!(
+        combat::snapshot(&f, &f.dm).await["active"]["mounted"],
+        json!([mounting])
+    );
+    assert!(combat::snapshot(&f, attacker).await["active"]["mounted"].is_null());
+    assert_eq!(item(&base).await["gear"]["weapon"]["minimumHands"], 1);
+    success(roll(&base, hands(1), false).await).await;
+    assert_eq!(
+        roll(
+            &base,
+            Some(json!({"hands":1,"mountedAtTable":false})),
+            false
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+
+    change(json!({"kind":"equip","itemId":base,"equipped":false})).await;
+    let inherited = grant("magic-item.balance.allocation-blade").await;
+    change(json!({"kind":"equip","itemId":inherited,"equipped":true})).await;
+    change(json!({"kind":"attune","itemId":inherited,"attuned":true,"overrideReason":"Prova sintetica"})).await;
+    assert_eq!(item(&inherited).await["gear"]["weapon"]["minimumHands"], 1);
+    assert_eq!(
+        roll(&inherited, None, true).await.status(),
+        StatusCode::CONFLICT
+    );
+    success(roll(&inherited, hands(1), true).await).await;
+    combat::apply(
+        &f,
+        &f.dm,
+        "attestMountedPosition",
+        json!({"riderId":rider,"mountId":null}),
+    )
+    .await;
+    assert_eq!(
+        roll(&inherited, hands(1), true).await.status(),
+        StatusCode::CONFLICT
+    );
+    combat::apply(
+        &f,
+        &f.dm,
+        "attestMountedPosition",
+        json!({"riderId":rider,"mountId":mount}),
+    )
+    .await;
+    combat::apply(&f, &f.dm, "remove", json!({"participantId":mount})).await;
+    assert_eq!(item(&inherited).await["gear"]["weapon"]["minimumHands"], 2);
+    assert_eq!(
+        roll(&inherited, hands(1), true).await.status(),
+        StatusCode::CONFLICT
+    );
+}

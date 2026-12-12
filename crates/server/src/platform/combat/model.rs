@@ -1,7 +1,7 @@
 use super::{Problem, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +156,8 @@ pub(super) struct Encounter {
     pub scene_choices: Vec<super::scene_branches::Choice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vehicles: Vec<super::vehicles::Vehicle>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mounted: BTreeMap<Uuid, Uuid>,
     pub rows: Vec<Row>,
     pub participants: Vec<Value>,
     pub discovered: BTreeSet<Uuid>,
@@ -182,6 +184,7 @@ impl Encounter {
             help: Vec::new(),
             scene_choices: Vec::new(),
             vehicles: Vec::new(),
+            mounted: BTreeMap::new(),
             rows: vec![],
             participants: vec![],
             discovered: BTreeSet::new(),

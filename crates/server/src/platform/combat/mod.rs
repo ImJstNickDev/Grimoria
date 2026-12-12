@@ -21,6 +21,7 @@ mod library;
 mod typed_hit_feats;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
+mod mounted;
 pub(in crate::platform) mod physical_save_dice;
 mod projection;
 mod retaliations;
@@ -239,6 +240,7 @@ impl Stored {
         Ok(())
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
+        mounted::reconcile(self);
         self.revision = sqlx::query_scalar(
             "UPDATE grimoria.combat_encounters SET state=$2, roll_id=$3, revision=GREATEST(revision+1,$5),
               ended_at=CASE WHEN $4 THEN COALESCE(ended_at,clock_timestamp()) END

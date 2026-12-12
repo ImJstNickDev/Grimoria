@@ -17,6 +17,9 @@
     circumstances: AttackCircumstances;
   } = $props();
   const helpId = $props.id();
+  const weaponId = helpId + '-weapon';
+  const handsId = helpId + '-hands';
+  const mountedId = helpId + '-mounted';
   let encounter = $state<Encounter | null>(null);
   let weapons = $state<Item[]>([]);
   type AttractionBearer = {characterId: string; name: string; effectId: string};
@@ -26,8 +29,10 @@
   let attempt = $state(0);
   const characters = $derived(people.filter(person => person.characterId && person.characterId !== attackerId));
   const creatures = $derived(encounter?.participants.filter(participant => participant.kind !== 'character') ?? []);
-  const attackWeapon = $derived(weapons.find(item => item.id === circumstances.weaponUse?.itemId));
+  const selectedWeapon = $derived(circumstances.weaponUse ?? circumstances.weaponGrip);
+  const attackWeapon = $derived(weapons.find(item => item.id === selectedWeapon?.itemId));
   const weaponAllocation = $derived(attackWeapon?.gear?.weapon?.allocation);
+  const grip = $derived(selectedWeapon?.grip);
   const attackTurn = $derived(encounter?.phase === 'running'
     && encounter.participants.some(person => person.characterId === attackerId && person.turnActive));
   const fields: { key: 'withinFiveFeet' | 'attackerSeesTarget' | 'targetSeesAttacker'; title: string }[] = [
@@ -59,16 +64,39 @@
     if (!attackerId) return;
     readInventory(campaignId, attackerId, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      weapons = result.items.filter(item => item.gear?.weapon?.allocation && item.gear.equipped && item.gear.attuned);
-      const choice = circumstances.weaponUse;
+      weapons = result.items.filter(item => item.gear?.equipped
+        && (item.gear.weapon?.gripRequirement || (item.gear.weapon?.allocation && item.gear.attuned)));
+      const choice = circumstances.weaponUse ?? circumstances.weaponGrip;
       if (choice && !weapons.some(item => item.id === choice.itemId && item.revision === choice.itemRevision)) {
         circumstances.weaponUse = undefined;
+        circumstances.weaponGrip = undefined;
       }
     }).catch(() => {
-      if (!controller.signal.aborted) circumstances.weaponUse = undefined;
+      if (!controller.signal.aborted) {
+        circumstances.weaponUse = undefined;
+        circumstances.weaponGrip = undefined;
+      }
     });
     return () => controller.abort();
   });
+  function chooseWeapon(id: string) {
+    const item = weapons.find(candidate => candidate.id === id);
+    const weapon = item?.gear?.weapon;
+    circumstances.weaponUse = undefined;
+    circumstances.weaponGrip = undefined;
+    if (!item || !weapon) return;
+    const selected = { itemId: item.id, itemRevision: item.revision };
+    if (weapon.allocation && item.gear?.attuned) {
+      circumstances.weaponUse = { ...selected, held: false, ...(weapon.gripRequirement ? {grip:{}} : {}) };
+    } else if (weapon.gripRequirement) {
+      circumstances.weaponGrip = { ...selected, grip: {} };
+      const mode = weapon.options?.find(option => option.attackMode === 'melee' || option.attackMode === 'ranged')?.attackMode;
+      if (mode === 'melee' || mode === 'ranged') {
+        circumstances.attackMode = mode;
+        circumstances.attackSource = mode === 'melee' ? 'meleeWeapon' : 'rangedWeapon';
+      }
+    }
+  }
   $effect(() => {
     void attempt;
     const controller = new AbortController();
@@ -133,16 +161,31 @@
   <summary>Circostanze del tiro <small>(facoltative)</small></summary>
   <div class="n-stack attack-facts">
     {#if weapons.length}
-      <label>
-        Arma con ripartizione
-        <select value={circumstances.weaponUse?.itemId ?? ''} onchange={event => {
-          const item = weapons.find(candidate => candidate.id === event.currentTarget.value);
-          circumstances.weaponUse = item ? { itemId: item.id, itemRevision: item.revision, held: false } : undefined;
-        }}>
+      <div class="shell-field">
+        <label for={weaponId}>{weapons.some(item => item.gear?.weapon?.gripRequirement) ? 'Arma impugnata' : 'Arma con ripartizione'}</label>
+        <select id={weaponId} value={selectedWeapon?.itemId ?? ''} onchange={event => chooseWeapon(event.currentTarget.value)}>
           <option value="">Nessuna arma selezionata</option>
           {#each weapons as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
         </select>
-      </label>
+      </div>
+      {#if grip}
+        <div class="shell-field">
+          <label for={handsId}>Mani usate nel tiro</label>
+          <select id={handsId} bind:value={grip.hands}>
+            <option value={undefined}>Attesta l’impugnatura</option>
+            <option value={1}>Una mano</option>
+            <option value={2}>Due mani</option>
+          </select>
+        </div>
+        <div class="shell-field">
+          <label for={mountedId}>Posizione per questo tiro</label>
+          <select id={mountedId} bind:value={grip.mountedAtTable}>
+            <option value={undefined}>Usa la posizione dell’incontro, se registrata</option>
+            <option value={true}>In sella al tavolo</option>
+            <option value={false}>Fuori sella al tavolo</option>
+          </select>
+        </div>
+      {/if}
       {#if circumstances.weaponUse && weaponAllocation}
         <label><input type="checkbox" bind:checked={circumstances.weaponUse.held} />
           L’attaccante impugna e usa quest’arma per il tiro
