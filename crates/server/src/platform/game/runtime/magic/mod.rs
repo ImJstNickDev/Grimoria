@@ -714,14 +714,11 @@ async fn command(
                     if sheet.revision != input.expected_revision {
                         return Err(stale());
                     }
-                    if !abandon {
-                        checks::validate_completion(&sheet.state)?;
-                    }
                     let status = checks::finish(
                         &mut tx,
                         &actor,
                         campaign,
-                        character,
+                        &sheet,
                         session,
                         meta.command_id,
                         &mut updated,

@@ -216,6 +216,7 @@ impl Definition {
                     && self.max_active == Some(1)
                     && self.duration_minutes.is_none()
                     && data["duration"]["kind"] == "instantaneous"
+                    && data["castTraits"]["automaticProjectiles"] != true
                     && data["castDurationSteps"]
                         .as_array()
                         .into_iter()

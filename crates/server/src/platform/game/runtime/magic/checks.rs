@@ -58,7 +58,7 @@ pub(super) async fn finish(
     tx: &mut Tx<'_>,
     actor: &GameActor,
     campaign: Uuid,
-    character: Uuid,
+    sheet: &LockedSheet,
     session: Option<Uuid>,
     command: Uuid,
     preview: &mut Value,
@@ -67,6 +67,7 @@ pub(super) async fn finish(
     attested: bool,
     recorded: Option<Uuid>,
 ) -> Result<&'static str> {
+    let character = sheet.character_id;
     let id = preview["concentrationAfter"]
         .as_str()
         .and_then(|v| Uuid::parse_str(v).ok())
@@ -91,6 +92,7 @@ pub(super) async fn finish(
         }
         return Ok("interrupted");
     }
+    validate_completion(&sheet.state)?;
     if let Some(window) = combat.as_deref_mut() {
         let (encounter, round) = window.own_cast_round().ok_or_else(stale)?;
         if preview["delayedAt"]["encounterId"] != encounter.to_string()

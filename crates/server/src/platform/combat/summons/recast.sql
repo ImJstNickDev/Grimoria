@@ -6,6 +6,7 @@ WITH replacement AS (
     WHERE c.id = $2 AND c.campaign_id = $1 AND c.status = 'confirmed'
       AND c.selection->>'reactionId' IS NULL
       AND COALESCE(c.target_use_outcome = 'eligible', true)
+      AND c.preview #>> '{option,metaProfile,automaticProjectiles}' IS DISTINCT FROM 'true'
       AND e.entry #>> '{data,summon,recast}' = 'replaceActive'
 ), superseded AS (
     UPDATE grimoria.magic_casts previous
@@ -21,6 +22,7 @@ WITH replacement AS (
       AND previous.preview #>> '{option,concentration}' IS DISTINCT FROM 'true'
       AND previous.summon_superseded_by IS NULL AND previous.status IN ('confirmed', 'resolved')
       AND previous.selection->>'reactionId' IS NULL AND NOT previous.preview ? 'sentientCasting'
+      AND COALESCE(previous.target_use_outcome = 'eligible', true)
       AND NOT EXISTS (
           SELECT FROM grimoria.combat_summons applied
           WHERE applied.cast_id = previous.id

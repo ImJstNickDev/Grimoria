@@ -4843,6 +4843,16 @@
         }
       },
       "dependentSchemas": {
+        "summon": {
+          "if": {"properties": {"summon": {"required": ["recast"]}}},
+          "then": {
+            "properties": {
+              "duration": {"properties": {"kind": {"const": "instantaneous"}}},
+              "concentration": {"const": false},
+              "castTraits": {"not": {"required": ["automaticProjectiles"]}}
+            }
+          }
+        },
         "restoresReduction": {
           "properties": {
             "range": {"properties": {"kind": {"const": "touch"}}},

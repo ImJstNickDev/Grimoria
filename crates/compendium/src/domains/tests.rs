@@ -410,6 +410,10 @@ fn replacing_a_summon_requires_one_instantaneous_spell_without_concentration() {
         ("/summon/itemActivation", json!({"action":"action"})),
         ("/concentration", json!(true)),
         (
+            "/castTraits",
+            json!({"version":1,"automaticProjectiles":true}),
+        ),
+        (
             "/duration",
             json!({"kind":"timed","amount":1,"unit":"minute"}),
         ),
