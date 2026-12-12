@@ -27,7 +27,10 @@
           "armorClass": 11,
           "hitPoints": 6,
           "hitDice": {"count": 2, "sides": 6, "bonus": -2},
-          "survivorAdvancement": {"version": 1}
+          "survivorAdvancement": {"version": 1},
+          "survivorProficiencyTalents": {"version": 1, "proficiencyBonus": 2},
+          "saves": [{"ability": "int", "bonus": 3}],
+          "skills": [{"name": "arcana", "bonus": 2}]
         }
       },
       "relations": []

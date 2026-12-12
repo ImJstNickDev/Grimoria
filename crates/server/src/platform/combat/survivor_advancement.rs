@@ -83,7 +83,7 @@ impl Profile {
     }
 }
 
-fn level(participant: &Value) -> Result<u8> {
+pub(super) fn level(participant: &Value) -> Result<u8> {
     match participant.get(LEVEL) {
         None => Ok(1),
         Some(value) => value

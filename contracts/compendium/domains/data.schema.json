@@ -6323,9 +6323,22 @@
             "required": ["abilities", "hitDice", "hitPoints"],
             "properties": {"hitPoints": {"maximum": 1000000}}
           }
+        },
+        {
+          "if": {"required": ["survivorProficiencyTalents"]},
+          "then": {"required": ["survivorAdvancement"]}
         }
       ],
       "properties": {
+        "survivorProficiencyTalents": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "proficiencyBonus"],
+          "properties": {
+            "version": {"const": 1},
+            "proficiencyBonus": {"const": 2}
+          }
+        },
         "survivorAdvancement": {
           "type": "object",
           "additionalProperties": false,

@@ -32,6 +32,7 @@ mod summons;
 pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};
 pub(in crate::platform) mod suppression;
 mod survivor_advancement;
+mod survivor_talents;
 mod turns;
 mod vehicles;
 mod webs;

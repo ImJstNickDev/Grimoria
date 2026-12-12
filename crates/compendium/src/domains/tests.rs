@@ -646,3 +646,28 @@ fn survivor_advancement_requires_the_printed_base_statistics() {
     invalid_declaration["statBlock"]["survivorAdvancement"]["version"] = json!(2);
     invalid("creature", &invalid_declaration);
 }
+
+#[test]
+fn survivor_proficiency_talents_require_the_advancement_profile_and_printed_bonus() {
+    let source = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/survivor-advancement.fixture.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&source).expect("installable survivor talents fixture");
+    let printed = &find(&pack, "creature.waystation.lantern-keeper").data;
+    let mut unqualified = printed.clone();
+    unqualified["statBlock"]
+        .as_object_mut()
+        .unwrap()
+        .remove("survivorAdvancement");
+    invalid("creature", &unqualified);
+    for declaration in [
+        json!({"version":1,"proficiencyBonus":3}),
+        json!({"version":2,"proficiencyBonus":2}),
+        json!({"version":1}),
+    ] {
+        let mut bad = printed.clone();
+        bad["statBlock"]["survivorProficiencyTalents"] = declaration;
+        invalid("creature", &bad);
+    }
+}

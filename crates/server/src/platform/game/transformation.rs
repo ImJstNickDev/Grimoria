@@ -19,6 +19,7 @@ pub(in crate::platform::game) mod feature;
 pub(in crate::platform) mod object;
 pub(in crate::platform) mod reselection;
 mod statistics;
+pub(in crate::platform) use statistics::skill_ability;
 mod suppression;
 pub(in crate::platform) use statistics::apply_statistics;
 

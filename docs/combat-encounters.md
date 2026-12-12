@@ -194,7 +194,22 @@ Nel dettaglio dell’esemplare in **Combattimento**, Il Dungeon Master vede il l
 
 Il comando di Combattimento `advanceSurvivor` riceve `participantId`, il riferimento esatto `reference` con `releaseId`, `entryId` e `revision`, il livello corrente `expectedLevel` e la faccia fisica `hitDieResult`. Applica un avanzamento alla volta, fino al terzo livello. Aggiunge un Dado Vita del profilo e aumenta i PF massimi del risultato fisico più il modificatore di Costituzione, con aumento minimo di 1. I PF correnti seguono il proprio comando. Il conteggio aggiornato compare nel campo riservato `survivorAdvancement.hitDice`.
 
-L’avanzamento appartiene allo stesso individuo richiamato da un incontro concluso tramite `returnCreature`. Una nuova istanza del medesimo profilo riparte dal primo livello. Il registro riservato conserva il risultato attestato e lo stato prima e dopo. Talenti, recupero dei Dadi Vita e regole a 0 PF richiedono le rispettive operazioni.
+L’avanzamento appartiene allo stesso individuo richiamato da un incontro concluso tramite `returnCreature`. Una nuova istanza del medesimo profilo riparte dal primo livello. Il registro riservato conserva il risultato attestato e lo stato prima e dopo. Il recupero dei Dadi Vita e le regole a 0 PF richiedono le rispettive operazioni.
+
+### Talenti di competenza
+
+Un profilo con `statBlock.survivorProficiencyTalents` versione 1 e bonus di competenza 2
+può ricevere i due talenti di competenza della stampa di *Survivors*. Il Dungeon Master
+registra la scelta del giocatore con `chooseSurvivorTalent`. Il comando riceve l’esemplare,
+la stampa esatta, il livello atteso e il livello della scelta. Il livello 2 e il livello 3
+offrono ciascuno un solo posto, che può essere registrato dopo aver raggiunto quel livello.
+Resilience aggiunge la competenza nel tiro salvezza di una caratteristica. Skillful aggiunge
+le competenze in due abilità distinte. Ciascun talento si può scegliere una sola volta e le
+competenze già registrate mantengono il proprio bonus.
+
+Il profilo e le scelte rimangono con lo stesso individuo al rientro. Il riepilogo di
+`survivorTalents` è riservato a Il Dungeon Master. Le scelte di altri talenti, gli effetti
+attivati e la gestione a 0 PF hanno contratti propri.
 
 ## Contratti di integrazione
 

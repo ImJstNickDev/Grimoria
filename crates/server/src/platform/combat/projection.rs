@@ -261,6 +261,9 @@ pub(super) async fn read(
             if let Some(advancement) = super::survivor_advancement::view(p)? {
                 p["survivorAdvancement"] = advancement;
             }
+            if let Some(talents) = super::survivor_talents::view(p)? {
+                p["survivorTalents"] = talents;
+            }
             if include_mechanics && let Some(focus) = super::creature_focus::view(p, true) {
                 p["concentration"] = focus;
             }
@@ -313,6 +316,7 @@ pub(super) async fn read(
                 super::typed_hit_feats::STATE,
                 "creatureConcentration",
                 super::survivor_advancement::LEVEL,
+                super::survivor_talents::STATE,
                 creature_sphere::STATE_KEY,
                 creature_actions::TEMPORARY_DURATION,
                 creature_actions::TEMPORARY_ORIGIN,

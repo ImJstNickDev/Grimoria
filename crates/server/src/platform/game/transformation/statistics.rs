@@ -24,6 +24,12 @@ const SKILLS: [(&str, &str); 18] = [
     ("survival", "wis"),
 ];
 
+pub(in crate::platform) fn skill_ability(skill: &str) -> Option<&'static str> {
+    SKILLS
+        .into_iter()
+        .find_map(|(name, ability)| (name == skill).then_some(ability))
+}
+
 fn statistic(
     statistics: &mut RuntimeStatistics,
     reference: &EntryRef,
