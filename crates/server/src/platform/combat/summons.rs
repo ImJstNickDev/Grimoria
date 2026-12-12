@@ -957,7 +957,16 @@ pub(super) async fn end(
         }
         "expired"
     };
-    retire(tx, scope, s, request.summon_id, reason).await?;
+    let caster_duration_expired = reason == "expired" && profile.tracks_caster_duration();
+    retire(
+        tx,
+        scope,
+        s,
+        request.summon_id,
+        reason,
+        caster_duration_expired,
+    )
+    .await?;
     Ok(json!({"summonId":request.summon_id,"reason":reason}))
 }
 
@@ -989,7 +998,7 @@ pub(super) async fn update_health(
     } else {
         return Ok(());
     };
-    retire(tx, scope, s, participant, reason).await
+    retire(tx, scope, s, participant, reason, false).await
 }
 
 async fn retire(
@@ -998,20 +1007,24 @@ async fn retire(
     s: &mut Stored,
     participant: Uuid,
     reason: &str,
+    caster_duration_expired: bool,
 ) -> Result<()> {
     despawn_focus(tx, scope, s, participant).await?;
-    let continuous: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+    let focus: Option<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(
         "UPDATE grimoria.combat_summons SET ended_at=clock_timestamp(),end_reason=$3
         WHERE encounter_id=$1 AND id=$2 AND ended_at IS NULL
-        RETURNING creator_id,CASE WHEN transformed_item_id IS NOT NULL THEN concentration_id END",
+        RETURNING creator_id,
+          CASE WHEN transformed_item_id IS NOT NULL OR $4 THEN concentration_id END,
+          transformed_item_id IS NOT NULL",
     )
     .bind(s.enc.id)
     .bind(participant)
     .bind(reason)
+    .bind(caster_duration_expired)
     .fetch_optional(&mut **tx)
     .await?;
     inventory::object_form::notify_returns(tx, scope.campaign, &[participant]).await?;
-    if let Some((character, Some(id))) = continuous {
+    if let Some((character, Some(id), object_form)) = focus {
         game::concentration::finish(
             tx,
             scope.actor,
@@ -1021,7 +1034,11 @@ async fn retire(
                 id,
                 session: Some(s.session),
                 command: scope.cmd.ok_or_else(Problem::internal)?,
-                reason: "targetEnded",
+                reason: if object_form {
+                    "targetEnded"
+                } else {
+                    "expired"
+                },
                 bump_caster: true,
             },
         )

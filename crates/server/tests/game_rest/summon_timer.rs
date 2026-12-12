@@ -14,6 +14,13 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Completion {
+    Park,
+    Active,
+    ActiveAfterReplacement,
+}
+
 async fn combat_view(table: &Table) -> Value {
     let (status, view) = table.request(&table.dm, Method::GET, "/combat", None).await;
     assert_eq!(status, 200, "{view}");
@@ -83,7 +90,172 @@ async fn focus(db: &PgPool, character: Uuid) -> (Value, bool) {
     .unwrap()
 }
 
-async fn exercise_timer(db: &PgPool, profile: Profile, cast_during_turns: bool) {
+async fn check_active_expiry(
+    db: &PgPool,
+    table: &Table,
+    profile: Profile,
+    caster: Uuid,
+    witness: Uuid,
+    summon: Value,
+    replacement: bool,
+) {
+    let original: Uuid = sqlx::query_scalar(
+        "SELECT id FROM grimoria.character_concentrations WHERE character_id=$1",
+    )
+    .bind(caster)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let unrelated = Uuid::new_v4();
+    let other_caster = if replacement { caster } else { witness };
+    if replacement {
+        // A saved encounter can still contain the old token when a focus has
+        // already been replaced. Exercise the exact historical focus pointer.
+        sqlx::query(
+            "UPDATE grimoria.character_concentrations SET ended_at=clock_timestamp() WHERE id=$1",
+        )
+        .bind(original)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO grimoria.character_concentrations
+           (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+         SELECT campaign_id,$2,$3,release_id,entry_id,source_revision,edition
+         FROM grimoria.character_concentrations WHERE id=$1",
+    )
+    .bind(original)
+    .bind(other_caster)
+    .bind(unrelated)
+    .execute(db)
+    .await
+    .unwrap();
+    let related_effect = Uuid::new_v4();
+    let second_related_effect = Uuid::new_v4();
+    let unrelated_effect = Uuid::new_v4();
+    let mut effects = vec![json!({"id":unrelated_effect,"concentrationId":unrelated})];
+    if !replacement {
+        effects.extend([
+            json!({"id":related_effect,"concentrationId":original}),
+            json!({"id":second_related_effect,"concentrationId":original}),
+        ]);
+    }
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{effects}',$2)
+         WHERE character_id=$1",
+    )
+    .bind(witness)
+    .bind(json!(effects))
+    .execute(db)
+    .await
+    .unwrap();
+
+    let (status, player_view) = table
+        .request(&table.player, Method::GET, "/combat", None)
+        .await;
+    assert_eq!(status, 200);
+    let payload = json!({"participantId":summon,"summonId":summon,"elapsedMinutes":2});
+    let denied = json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"kind":"expireSummon","payload":payload,
+        "encounterId":player_view["active"]["id"],"expectedRevision":0,
+        "expectedSessionId":player_view["sessionId"],"expectedMembershipEpoch":player_view["membershipEpoch"]
+    });
+    let (status, reply) = table
+        .request(
+            &table.player,
+            Method::POST,
+            "/combat/commands",
+            Some(&denied),
+        )
+        .await;
+    assert_eq!(status, 403, "{reply}");
+    let mut early = payload.clone();
+    early["elapsedMinutes"] = json!(1);
+    command(table, "expireSummon", early, 409).await;
+    let ended_before: bool = sqlx::query_scalar(
+        "SELECT ended_at IS NOT NULL FROM grimoria.character_concentrations WHERE id=$1",
+    )
+    .bind(original)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    assert_eq!(ended_before, replacement);
+
+    let request = command(table, "expireSummon", payload, 200).await;
+    // The command helper also retries the same envelope and compares its result.
+    let retired: String =
+        sqlx::query_scalar("SELECT end_reason FROM grimoria.combat_summons WHERE id=$1")
+            .bind(Uuid::parse_str(summon.as_str().unwrap()).unwrap())
+            .fetch_one(db)
+            .await
+            .unwrap();
+    assert_eq!(retired, "expired");
+    let visible = combat_view(table).await;
+    assert!(
+        visible["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|member| member["id"] != summon)
+    );
+    let ended: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM grimoria.character_concentrations WHERE id=ANY($1) AND ended_at IS NOT NULL",
+    )
+    .bind([original, unrelated].as_slice())
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let ends_current = profile.caster_clock() && !replacement;
+    let expected_ended = if ends_current || replacement {
+        vec![original]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(ended, expected_ended);
+    let terminal_events: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT (before_state->>'concentrationId')::uuid,after_state->>'reason'
+         FROM grimoria.game_events
+         WHERE command_id=$1 AND kind='character.concentration_ended'",
+    )
+    .bind(Uuid::parse_str(request["commandId"].as_str().unwrap()).unwrap())
+    .fetch_all(db)
+    .await
+    .unwrap();
+    let expected_events = if ends_current {
+        vec![(original, "expired".into())]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(terminal_events, expected_events);
+    let stored_effects: Value = sqlx::query_scalar(
+        "SELECT state->'effects' FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(witness)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let mut expected_effects = vec![json!(unrelated_effect)];
+    if !ends_current && !replacement {
+        expected_effects.extend([json!(related_effect), json!(second_related_effect)]);
+    }
+    assert_eq!(
+        stored_effects
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|effect| effect["id"].clone())
+            .collect::<Vec<_>>(),
+        expected_effects
+    );
+}
+
+async fn exercise_timer(
+    db: &PgPool,
+    profile: Profile,
+    cast_during_turns: bool,
+    completion: Completion,
+) {
     let mut table = Table::new(db).await;
     let caster = table.character(db, &table.player, 18).await;
     let witness = table.character(db, &table.other, 18).await;
@@ -257,6 +429,19 @@ async fn exercise_timer(db: &PgPool, profile: Profile, cast_during_turns: bool) 
     } else {
         assert_eq!(started, confirmed_clock);
     }
+    if !matches!(completion, Completion::Park) {
+        check_active_expiry(
+            db,
+            &table,
+            profile,
+            caster,
+            witness,
+            summon_id,
+            matches!(completion, Completion::ActiveAfterReplacement),
+        )
+        .await;
+        return;
+    }
     for turns in 1..=3 {
         command(&table, "nextTurn", json!({}), 200).await;
         let clock = focus(db, caster).await.0;
@@ -334,29 +519,59 @@ async fn exercise_timer(db: &PgPool, profile: Profile, cast_during_turns: bool) 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn fixed_summon_reuses_the_caster_clock_after_parking_and_reload(db: PgPool) {
-    exercise_timer(&db, Profile::FixedCaster, false).await;
+    exercise_timer(&db, Profile::FixedCaster, false, Completion::Park).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn variant_summon_keeps_the_caster_clock_after_parking_and_reload(db: PgPool) {
-    exercise_timer(&db, Profile::Variant, false).await;
+    exercise_timer(&db, Profile::Variant, false, Completion::Park).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn unmarked_fixed_summon_keeps_its_legacy_encounter_deadline(db: PgPool) {
-    exercise_timer(&db, Profile::FixedLegacy, false).await;
+    exercise_timer(&db, Profile::FixedLegacy, false, Completion::Park).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn delayed_fixed_summon_preserves_the_clock_started_by_the_cast(db: PgPool) {
-    exercise_timer(&db, Profile::FixedCaster, true).await;
+    exercise_timer(&db, Profile::FixedCaster, true, Completion::Park).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn delayed_variant_summon_preserves_the_clock_started_by_the_cast(db: PgPool) {
-    exercise_timer(&db, Profile::Variant, true).await;
+    exercise_timer(&db, Profile::Variant, true, Completion::Park).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn active_fixed_summon_expiration_retires_only_linked_focus_and_effects(db: PgPool) {
+    exercise_timer(&db, Profile::FixedCaster, false, Completion::Active).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn active_variant_summon_expiration_retires_its_linked_focus(db: PgPool) {
+    exercise_timer(&db, Profile::Variant, false, Completion::Active).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn active_legacy_summon_expiration_keeps_the_separate_focus(db: PgPool) {
+    exercise_timer(&db, Profile::FixedLegacy, false, Completion::Active).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn active_summon_expiration_does_not_end_replacement_focus(db: PgPool) {
+    exercise_timer(
+        &db,
+        Profile::FixedCaster,
+        false,
+        Completion::ActiveAfterReplacement,
+    )
+    .await;
 }
