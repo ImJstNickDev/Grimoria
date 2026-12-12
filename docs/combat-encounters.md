@@ -34,6 +34,8 @@ Il profilo condizionale compare in Inventario. Lo stesso profilo passa alla vari
 
 Uno scudo equipaggiato occupa una mano. Un’arma con presa attestata per l’esemplare e la revisione correnti occupa almeno una mano. Un rilascio esplicito prova che quella mano è libera e l’arma rimane equipaggiata. Una semplice posizione di equipaggiamento, un’attestazione scaduta o una revisione diversa lasciano incerta l’occupazione. Il Dungeon Master può precisare al tavolo quante mani occupano gli altri oggetti, tenendo conto anche di quelli assenti dall’inventario. Il server confronta il totale attestato con il minimo osservato e il limite delle due mani.
 
+Per un’arma la cui ripartizione difensiva richiede la presa, togliere l’arma dall’equipaggiamento, rilasciarla o perdere la sintonia sospende subito il bonus alla CA, anche durante il turno di un altro partecipante. Prima della scadenza, il Dungeon Master può attestare di nuovo la presa dell’esemplare equipaggiato e in sintonia. Il bonus torna con la ripartizione già scelta. All’inizio del prossimo turno proprio o alla chiusura dell’incontro la ripartizione termina. Il primo attacco qualificato nel nuovo turno offre una nuova scelta.
+
 Per un’imboscata, aggiungi un capitano e tre sentinelle. Assegna alle sentinelle lo stesso gruppo di iniziativa. Il capitano ha una riga propria. Seleziona **Discover** e scegli quali identità e informazioni sulla salute i giocatori potranno vedere. Salva. La duplicazione crea una nuova definizione. All’avvio di ciascuna istanza il server registra la revisione scelta e assegna nuovi identificatori alle creature. Puoi quindi preparare una variante in Libreria mentre conduci l’originale.
 
 ## Tirare iniziativa

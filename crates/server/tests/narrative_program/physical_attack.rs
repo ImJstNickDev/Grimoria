@@ -812,24 +812,22 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
         f.base,
         attacker.character.unwrap()
     );
-    let inventory_command = async |operation: Value| {
+    let inventory_send = async |operation: Value| {
         let view = success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
-        success(
-            call(
-                &f.app,
-                &f.dm,
-                Method::POST,
-                &inventory,
-                Some(json!({
-                    "protocolVersion":1,"commandId":Uuid::new_v4(),
-                    "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
-                    "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation
-                })),
-            )
-            .await,
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &inventory,
+            Some(json!({
+                "protocolVersion":1,"commandId":Uuid::new_v4(),
+                "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+                "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation
+            })),
         )
         .await
     };
+    let inventory_command = async |operation: Value| success(inventory_send(operation).await).await;
     let assigned = inventory_command(json!({"kind":"assign","reward":{"kind":"grantItem",
         "distribution":"each","quantity":1,"item":{"reference":{"packId":"demo.balance",
             "packVersion":"1.0.0","entryId":"magic-item.balance.allocation-blade","revision":1}}}}))
@@ -840,8 +838,6 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
         json!({"kind":"attune","itemId":item,"attuned":true,"overrideReason":"Prova sintetica"}),
     )
     .await;
-    let inventory_view = success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
-    let item_revision = &inventory_view["items"][0]["revision"];
     let armor_class = async || {
         let path = format!(
             "{}/characters/{}/sheet",
@@ -854,7 +850,14 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
     assert_eq!(armor_class().await, 12.0);
     let attack_request =
         async |armor: Option<u8>| {
-            let mut usage = json!({"itemId":item,"itemRevision":item_revision,"held":true});
+            let view = success(call(&f.app, &f.dm, Method::GET, &inventory, None).await).await;
+            let current = view["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == *item)
+                .unwrap();
+            let mut usage = json!({"itemId":item,"itemRevision":current["revision"],"held":true});
             if let Some(armor) = armor {
                 usage["armor"] = json!(armor);
             }
@@ -990,10 +993,64 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
         success(f.api(attacker, Method::GET, &reaction, None).await).await["weaponDamageBonus"],
         1
     );
+    let hold = json!({"kind":"holdAllocatedWeapon","itemId":item,"held":true});
+    inventory_command(json!({"kind":"equip","itemId":item,"equipped":false})).await;
+    assert_eq!(armor_class().await, 12.0, "unequipped on the other turn");
+    assert_eq!(
+        inventory_send(hold.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    inventory_command(json!({"kind":"equip","itemId":item,"equipped":true})).await;
+    assert_eq!(
+        armor_class().await,
+        12.0,
+        "equipping alone restores no grip"
+    );
+    inventory_command(hold.clone()).await;
+    assert_eq!(
+        armor_class().await,
+        14.0,
+        "regripping restores the unexpired allocation"
+    );
+    // The Dungeon Master reconciles attunement at the table without advancing a turn.
+    inventory_command(
+        json!({"kind":"attune","itemId":item,"attuned":false,"overrideReason":"Prova sintetica"}),
+    )
+    .await;
+    assert_eq!(armor_class().await, 12.0, "detuned on the other turn");
+    assert_eq!(
+        inventory_send(hold.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    inventory_command(
+        json!({"kind":"attune","itemId":item,"attuned":true,"overrideReason":"Prova sintetica"}),
+    )
+    .await;
+    assert_eq!(
+        armor_class().await,
+        12.0,
+        "restored attunement gives no grip"
+    );
+    inventory_command(hold.clone()).await;
+    assert_eq!(
+        armor_class().await,
+        14.0,
+        "restored attunement and explicit grip"
+    );
     combat::apply(&f, &f.dm, "nextTurn", json!({})).await;
     assert_eq!(armor_class().await, 12.0);
     let clear = attack_request(Some(0)).await;
     let stored = success(f.api(&f.dm, Method::POST, "/rolls", Some(clear)).await).await;
+    let roll = format!("/rolls/{}", stored["id"].as_str().unwrap());
+    assert_eq!(
+        success(f.api(attacker, Method::GET, &roll, None).await).await["weaponDamageBonus"],
+        3
+    );
+    assert_eq!(armor_class().await, 12.0);
+    combat::apply(&f, &f.dm, "conclude", json!({})).await;
+    assert_eq!(inventory_send(hold).await.status(), StatusCode::CONFLICT);
+    let outside = attack_request(None).await;
+    let stored = success(f.api(&f.dm, Method::POST, "/rolls", Some(outside)).await).await;
     let roll = format!("/rolls/{}", stored["id"].as_str().unwrap());
     assert_eq!(
         success(f.api(attacker, Method::GET, &roll, None).await).await["weaponDamageBonus"],
@@ -1698,30 +1755,37 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
             .unwrap()
             .clone()
     };
-    let roll_with_armor = async |selected: &Value,
-                                 grip: Option<Value>,
-                                 allocated: bool,
-                                 armor: Option<u8>| {
-        let equipment = item(selected).await;
-        let mut context = json!({"target":{"kind":"character","characterId":defender.character},
+    let prepare_roll =
+        async |selected: &Value, grip: Option<Value>, allocated: bool, armor: Option<u8>| {
+            let equipment = item(selected).await;
+            let mut context = json!({"target":{"kind":"character","characterId":defender.character},
                                  "attackMode":"melee","attackSource":"meleeWeapon"});
-        let mut chosen = json!({"itemId":selected,"itemRevision":equipment["revision"]});
-        if let Some(grip) = grip {
-            chosen["grip"] = grip;
-        }
-        if allocated {
-            chosen["held"] = json!(true);
-            if let Some(armor) = armor {
-                chosen["armor"] = json!(armor);
+            let mut chosen = json!({"itemId":selected,"itemRevision":equipment["revision"]});
+            if let Some(grip) = grip {
+                chosen["grip"] = grip;
             }
-            context["weaponUse"] = chosen;
-        } else {
-            context["weaponGrip"] = chosen;
-        }
-        let data = request(&f,&f.dm,json!({"kind":"attack","label":"Tiro fisico","mode":"normal","adjustment":0,
-                                          "recipients":[attacker.character],"attackContext":context})).await;
-        f.api(&f.dm, Method::POST, "/rolls", Some(data)).await
-    };
+            if allocated {
+                chosen["held"] = json!(true);
+                if let Some(armor) = armor {
+                    chosen["armor"] = json!(armor);
+                }
+                context["weaponUse"] = chosen;
+            } else {
+                context["weaponGrip"] = chosen;
+            }
+            request(
+                &f,
+                &f.dm,
+                json!({"kind":"attack","label":"Tiro fisico","mode":"normal","adjustment":0,
+                                 "recipients":[attacker.character],"attackContext":context}),
+            )
+            .await
+        };
+    let roll_with_armor =
+        async |selected: &Value, grip: Option<Value>, allocated: bool, armor: Option<u8>| {
+            let data = prepare_roll(selected, grip, allocated, armor).await;
+            f.api(&f.dm, Method::POST, "/rolls", Some(data)).await
+        };
     let roll = async |selected: &Value, grip: Option<Value>, allocated: bool| {
         roll_with_armor(selected, grip, allocated, None).await
     };
@@ -1860,7 +1924,41 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
         item(&base).await["gear"]["weapon"]["otherHandsUnverified"],
         false
     );
-    success(roll(&base, hands(2), false).await).await;
+    // A fresh router has no runtime grip state. It reads the same durable allocation and inventory.
+    let restarted = router(
+        StatusService::new(ReleaseInfo {
+            version: "test-restart".into(),
+            revision: "synthetic".into(),
+        }),
+        db.clone(),
+        f._web.path(),
+    );
+    let restored = success(call(&restarted, &f.dm, Method::GET, &inventory, None).await).await;
+    let restored_item = |id: &Value| {
+        restored["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == *id)
+            .unwrap()
+    };
+    assert_eq!(restored_item(&inherited)["gear"]["equipped"], true);
+    assert_eq!(
+        restored_item(&base)["gear"]["weapon"]["otherHandsUnverified"],
+        false
+    );
+    let two_hands = prepare_roll(&base, hands(2), false, None).await;
+    success(
+        call(
+            &restarted,
+            &f.dm,
+            Method::POST,
+            &format!("{}/narrative/rolls", f.base),
+            Some(two_hands),
+        )
+        .await,
+    )
+    .await;
     change(json!({"kind":"equip","itemId":inherited,"equipped":false})).await;
     change(json!({"kind":"equip","itemId":inherited,"equipped":true})).await;
     assert_eq!(
