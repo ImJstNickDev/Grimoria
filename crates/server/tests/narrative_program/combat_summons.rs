@@ -1,6 +1,9 @@
 use super::combat::{apply, command, send, snapshot};
 use super::*;
 
+#[path = "combat_summons/fixed_provider.rs"]
+mod fixed_provider;
+
 const ITEM: &str = "magic-item.brasswork.clock";
 const SPELL: &str = "spell.brasswork.pinwheel";
 

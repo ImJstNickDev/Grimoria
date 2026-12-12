@@ -8,8 +8,8 @@
   import type { Encounter } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, encounter, session, combatRevision }: {
-    campaignId: string; encounter?: Encounter; session: CombatSession; combatRevision: number;
+  let { campaignId, encounter, session, combatRevision, catalogRevision }: {
+    campaignId: string; encounter?: Encounter; session: CombatSession; combatRevision: number; catalogRevision: number;
   } = $props();
   let open = $state(false);
   let sources = $state.raw<{ items: SummonItem[]; casts: SummonCast[]; parked?: ParkedSummon[] }>();
@@ -21,6 +21,7 @@
   let elapsedMinutes = $state<number>();
   let unoccupied = $state(false);
   let visibleToCaster = $state(false);
+  let heldAtTable = $state(false);
   let sharedResistance = $state<Exclude<DamageType, 'generic'> | ''>('');
   let loadedRevision = $state<number>();
   const item = $derived(sources?.items.find(i => i.itemId === selected));
@@ -34,6 +35,7 @@
   $effect(() => {
     if (!open) return;
     void combatRevision;
+    void catalogRevision;
     const revision = encounter?.revision;
     const request = new AbortController();
     void readSummons(campaignId, request.signal).then(result => {
@@ -44,6 +46,10 @@
         selected = '';
         resetPlacement();
       }
+      const old = sources?.items.find(option => option.itemId === selected);
+      const current = result.items.find(option => option.itemId === selected);
+      if (old?.itemRevision !== current?.itemRevision || old?.holding !== current?.holding
+        || old?.provider?.releaseId !== current?.provider?.releaseId) heldAtTable = false;
       sources = result;
       loadedRevision = revision;
       error = '';
@@ -55,7 +61,7 @@
 
   function resetPlacement() {
     position = ''; distance = undefined; initiative = undefined; elapsedMinutes = undefined;
-    unoccupied = false; visibleToCaster = false; sharedResistance = '';
+    unoccupied = false; visibleToCaster = false; heldAtTable = false; sharedResistance = '';
   }
 
   function launch() {
@@ -76,15 +82,18 @@
       }, loadedRevision, encounter.id)) open = false;
       return;
     }
-    if (!source || distance === undefined || (source.requiresVisibleSpace && !visibleToCaster)) return;
+    if (!source || distance === undefined || (source.requiresVisibleSpace && !visibleToCaster)
+      || item?.ready === false || (item?.holding === 'unobserved' && !heldAtTable)) return;
     if (cast?.sharedResistanceTypes && (!sharedResistance || !cast.sharedResistanceTypes.includes(sharedResistance))) return;
-    const payload = item ? { kind: 'item', characterId: item.characterId, itemId: item.itemId, itemRevision: item.itemRevision }
+    const payload = item ? { kind: 'item', characterId: item.characterId, itemId: item.itemId, itemRevision: item.itemRevision,
+      expectedProvider: item.provider ?? undefined }
       : cast ? { kind: 'cast', castId: cast.castId, castRevision: cast.castRevision } : null;
     if (payload && await session.command('summon', {
       source: payload, placement: { position: position.trim(), distanceFeet: distance, unoccupied,
         visibleToCaster: source.requiresVisibleSpace ? visibleToCaster : undefined },
       sharedResistance: cast?.sharedResistanceTypes && sharedResistance ? sharedResistance : undefined,
       initiativeTotal: source.initiative === 'independent' ? initiative : undefined,
+      heldAtTable: item?.holding === 'unobserved' ? heldAtTable : undefined,
     }, loadedRevision, encounter.id)) open = false;
   }
 
@@ -160,6 +169,9 @@
           <label class="shell-field">Posizione <input bind:value={position} maxlength="240" required /></label>
           <label class="shell-field">Distanza in piedi <input type="number" min="0" max={source.rangeFeet} bind:value={distance} required /></label>
           <label><input type="checkbox" bind:checked={unoccupied} required /> Lo spazio è libero e adatto alla creatura</label>
+          {#if item?.holding === 'unobserved'}
+            <label><input type="checkbox" bind:checked={heldAtTable} required /> Il portatore impugna l’oggetto</label>
+          {/if}
           {#if source.requiresVisibleSpace}
             <label><input type="checkbox" bind:checked={visibleToCaster} required /> Il lanciatore vede lo spazio scelto</label>
           {/if}
@@ -179,6 +191,10 @@
             </label>
           {/if}
           <button type="submit" class="shell-button shell-primary" disabled={busy}>Evoca</button>
+        {:else if item?.provider === null}
+          <p class="shell-hint">La creatura richiesta da questa stampa è assente dalla selezione della campagna.</p>
+        {:else if item?.holding === 'released'}
+          <p class="shell-hint">L’oggetto risulta rilasciato.</p>
         {:else if item}
           <p class="shell-hint">La proprietà è indisponibile. Controlla la sintonia, l’equipaggiamento e le attestazioni richieste.</p>
         {/if}

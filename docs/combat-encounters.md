@@ -162,6 +162,8 @@ Ogni evento di danno effettivo può aprire una richiesta fisica separata, anche 
 
 In **Evocazioni**, Il Dungeon Master sceglie un lancio confermato o una proprietà dell’oggetto disponibile. Registra la posizione e attesta la distanza e lo spazio libero. Per l’iniziativa indipendente può inserire il totale fisico. Se la fonte assegna lo stesso turno o il turno successivo a quello del controllore, Combat compone l’ordine dall’iniziativa del personaggio.
 
+Quando una proprietà richiede uno specifico blocco di creatura, la sua stampa deve essere selezionata nella campagna anche al momento della conferma. La creatura già evocata conserva il blocco con cui è comparsa. Se la fonte richiede che il portatore impugni l’oggetto, Combat usa la presa o il rilascio registrati per quell’esemplare. In assenza dell’osservazione, Il Dungeon Master attesta l’impugnatura alla conferma.
+
 Per un’evocazione che condivide una resistenza, Il Dungeon Master registra il tipo scelto dal lanciatore mentre attesta posizione, distanza e visibilità. La scelta al lancio resta quella indicata dall’incantesimo, come il tipo di soffio o la famiglia draconica. La resistenza condivisa compare tra gli effetti del lanciatore e segue la durata dell’incantesimo anche se la creatura scompare prima.
 
 Se l’incantesimo ha più forme, il giocatore sceglie la variante nell’anteprima di Magia. La ricevuta fissa quella scelta e la cerchia del lancio. Il Dungeon Master trova il nome della variante nella fonte disponibile e indica dove appare. Evocazioni omonime mantengono identità, posizione, controllore e concentrazione distinti.

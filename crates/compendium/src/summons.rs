@@ -72,6 +72,8 @@ pub struct ItemActivation {
     pub action: Action,
     #[serde(default)]
     pub requires_equipped: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_held: bool,
     pub instance_property: Option<String>,
     #[serde(default)]
     pub limit_per_creator: bool,

@@ -5998,6 +5998,9 @@
               "requiresEquipped": {
                 "type": "boolean"
               },
+              "requiresHeld": {
+                "type": "boolean"
+              },
               "instanceProperty": {
                 "type": "string",
                 "maxLength": 80,

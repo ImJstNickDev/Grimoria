@@ -180,7 +180,7 @@
       </button>
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('reinforce')}><Icon name="plus" size={18} /> Rinforzi</button>
       <CombatMounts {encounter} {session} />
-      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} {combatRevision} />{/if}
+      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} {combatRevision} catalogRevision={revision} />{/if}
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>
   </header>

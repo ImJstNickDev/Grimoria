@@ -53,6 +53,8 @@ export type SummonItem = SummonSource & {
   itemId: string;
   itemRevision: number;
   ready: boolean;
+  provider?: {releaseId: string; entryId: string; revision: number} | null;
+  holding?: 'held' | 'released' | 'unobserved' | null;
   dawnPending: boolean;
   dawnOccurrence: number | null;
   requiresProperty: boolean;

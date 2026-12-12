@@ -60,8 +60,9 @@ pub(super) struct Active {
     released_revision: Option<i32>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::platform::game::runtime) enum Holding {
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) enum Holding {
     Held,
     Released,
     Unobserved,
@@ -111,6 +112,31 @@ pub(super) async fn active(
     .bind(character)
     .fetch_all(&mut **tx)
     .await?)
+}
+
+pub(in crate::platform) async fn active_item_holding(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    encounter: Uuid,
+    item: &inventory::Item,
+) -> Result<Holding> {
+    let Some(character) = item
+        .character_id
+        .filter(|_| definition(&item.definition).is_some())
+    else {
+        return Ok(Holding::Unobserved);
+    };
+    Ok(active(tx, campaign, character)
+        .await?
+        .iter()
+        .find(|allocation| {
+            allocation.encounter_id == encounter
+                && allocation.item_id == item.id
+                && allocation.matches(&item.definition)
+        })
+        .map_or(Holding::Unobserved, |allocation| {
+            allocation.holding(item.revision)
+        }))
 }
 
 #[derive(Deserialize, Serialize)]

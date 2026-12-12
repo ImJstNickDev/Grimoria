@@ -2,7 +2,10 @@
 use super::{model::*, *};
 use game::{
     effects::{self, suppression::Origin},
-    equipment,
+    equipment::{
+        self,
+        weapon_allocation::{Holding, active_item_holding},
+    },
     inventory::{self, Item},
 };
 use grimoria_compendium::{
@@ -25,6 +28,7 @@ enum Source {
         character_id: Uuid,
         item_id: Uuid,
         item_revision: i32,
+        expected_provider: Option<Reference>,
     },
     Cast {
         cast_id: Uuid,
@@ -50,6 +54,7 @@ struct Creation {
     shared_resistance: Option<DamageType>,
     initiative_total: Option<i32>,
     recorded_action: Option<Uuid>,
+    held_at_table: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +127,7 @@ struct Authorized {
     concentration: Option<Uuid>,
     origin: Option<Origin>,
     item: Option<Item>,
+    item_provider: Option<(Reference, String)>,
     cast: Option<Uuid>,
     cast_level: Option<u8>,
     variant_id: Option<String>,
@@ -194,6 +200,66 @@ fn item_ready(item: &Item, profile: &Definition) -> bool {
             .is_none_or(|key| item.runtime["summonProperty"] == *key)
 }
 
+fn require_item_holding(holding: Holding, held_at_table: Option<bool>) -> Result<bool> {
+    match (holding, held_at_table) {
+        (Holding::Held, None) => Ok(false),
+        (Holding::Unobserved, Some(true)) => Ok(true),
+        (Holding::Released, _) => Err(Problem::conflict("L’oggetto risulta rilasciato.")),
+        (Holding::Unobserved, _) => Err(Problem::conflict(
+            "Attesta che il portatore impugna l’oggetto.",
+        )),
+        (Holding::Held, Some(_)) => Err(Problem::bad(
+            "L’impugnatura di questo esemplare è già registrata.",
+        )),
+    }
+}
+
+struct ItemBinding {
+    release: Uuid,
+    reference: EntryRef,
+    provider: (Reference, String),
+}
+
+async fn item_binding(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    item: &Item,
+    profile: &Definition,
+) -> Result<Option<ItemBinding>> {
+    let Some(provider) = profile.provider(None) else {
+        return Ok(None);
+    };
+    let Some(reference) = item
+        .definition
+        .get("reference")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let reference: EntryRef = decode(reference.clone())?;
+    let release = sqlx::query_scalar(
+        "SELECT e.release_id FROM grimoria.catalog_visible_entries($1,$2,true) e
+         WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6 AND e.kind='magic-item'
+           AND e.entry#>'{data,summon}'=$7 AND ($8::uuid IS NULL OR e.release_id=$8)",
+    ).bind(scope.campaign).bind(scope.actor.account_id).bind(&reference.pack_id)
+        .bind(&reference.pack_version).bind(&reference.entry_id).bind(reference.revision)
+        .bind(&item.definition["mechanics"]["data"]["summon"])
+        .bind(uid(&item.definition["mechanics"], "releaseId"))
+        .fetch_optional(&mut **tx).await?;
+    let Some(release) = release else {
+        return Ok(None);
+    };
+    // Fixed item summons can refer to an optional release in the campaign's
+    // lock. Keep the exact printing from the acquired item's declaration.
+    Ok(selected_target(tx, scope, provider)
+        .await?
+        .map(|provider| ItemBinding {
+            release,
+            reference,
+            provider,
+        }))
+}
+
 async fn authorize(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
@@ -220,6 +286,7 @@ async fn authorize(
                 concentration: cast.concentration_id,
                 origin: cast.origin.map(|value| value.0),
                 item: None,
+                item_provider: None,
                 cast: Some(cast_id),
                 cast_level: cast
                     .level
@@ -233,6 +300,7 @@ async fn authorize(
             character_id,
             item_id,
             item_revision,
+            expected_provider,
         } => {
             options::require_module_tx(tx, scope.campaign, "character-builder").await?;
             let item =
@@ -243,22 +311,22 @@ async fn authorize(
             if !equipment::meets_stored_requirement(tx, scope.campaign, scope.actor, &item).await? {
                 return Err(unavailable());
             }
-            let r: EntryRef = decode(item.definition["reference"].clone())?;
-            let release = sqlx::query_scalar(
-                "SELECT e.release_id FROM grimoria.catalog_visible_entries($1,$2,true) e
-                 WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6 AND e.kind='magic-item'
-                   AND e.entry#>'{data,summon}'=$7 AND ($8::uuid IS NULL OR e.release_id=$8)",
-            ).bind(scope.campaign).bind(scope.actor.account_id).bind(&r.pack_id).bind(&r.pack_version)
-                .bind(&r.entry_id).bind(r.revision).bind(&item.definition["mechanics"]["data"]["summon"])
-                .bind(uid(&item.definition["mechanics"], "releaseId"))
-                .fetch_optional(&mut **tx).await?.ok_or_else(unavailable)?;
+            let binding = item_binding(tx, scope, &item, &profile)
+                .await?
+                .filter(|binding| {
+                    expected_provider
+                        .as_ref()
+                        .is_none_or(|pin| pin == &binding.provider.0)
+                })
+                .ok_or_else(unavailable)?;
             Ok(Authorized {
                 caster: character_id,
-                release,
-                reference: r,
+                release: binding.release,
+                reference: binding.reference,
                 concentration: None,
                 origin: None,
                 item: Some(item),
+                item_provider: Some(binding.provider),
                 cast: None,
                 cast_level: None,
                 variant_id: None,
@@ -329,23 +397,34 @@ async fn consume_action(
     Ok(())
 }
 
-async fn target(tx: &mut Tx<'_>, scope: &Scope<'_>, r: &EntryRef) -> Result<(Reference, String)> {
+async fn selected_target(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    r: &EntryRef,
+) -> Result<Option<(Reference, String)>> {
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &json!(r)).await?;
-    let (release_id, name) = sqlx::query_as(
+    let resolved = sqlx::query_as(
         "SELECT e.release_id,tr.summary->>'name' FROM grimoria.catalog_visible_entries($1,$2,true) e
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
             COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) tr
-         WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6 AND e.kind IN ('creature','npc')",
+         WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6
+           AND e.kind IN ('creature','npc') AND e.entry#>'{data,statBlock}' IS NOT NULL",
     ).bind(scope.campaign).bind(scope.actor.account_id).bind(&r.pack_id).bind(&r.pack_version)
-        .bind(&r.entry_id).bind(r.revision).fetch_optional(&mut **tx).await?.ok_or_else(unavailable)?;
-    Ok((
-        Reference {
-            release_id,
-            entry_id: r.entry_id.clone(),
-            revision: r.revision,
-        },
-        name,
-    ))
+        .bind(&r.entry_id).bind(r.revision).fetch_optional(&mut **tx).await?;
+    Ok(resolved.map(|(release_id, name)| {
+        (
+            Reference {
+                release_id,
+                entry_id: r.entry_id.clone(),
+                revision: r.revision,
+            },
+            name,
+        )
+    }))
+}
+
+async fn target(tx: &mut Tx<'_>, scope: &Scope<'_>, r: &EntryRef) -> Result<(Reference, String)> {
+    selected_target(tx, scope, r).await?.ok_or_else(unavailable)
 }
 
 #[derive(sqlx::FromRow)]
@@ -427,6 +506,22 @@ pub(super) async fn create(
         ));
     }
     let index = participant_index(tx, scope, s, source.caster).await?;
+    let holding_attested = if let Some(item) = &source.item
+        && profile
+            .item_activation
+            .as_ref()
+            .is_some_and(|activation| activation.requires_held)
+    {
+        let holding = active_item_holding(tx, scope.campaign, s.enc.id, item).await?;
+        require_item_holding(holding, request.held_at_table)?
+    } else {
+        if request.held_at_table.is_some() {
+            return Err(Problem::bad(
+                "Questa evocazione non richiede un’attestazione d’impugnatura.",
+            ));
+        }
+        false
+    };
     if profile.tracks_caster_duration() {
         let caster = required(&s.enc.participants[index], "id")?;
         game::concentration::bind_summon_duration(
@@ -471,7 +566,9 @@ pub(super) async fn create(
             return Err(unavailable());
         }
     }
-    let (reference, name, pinned_block) = if let Some(id) = &source.variant_id {
+    let (reference, name, pinned_block) = if let Some((reference, name)) = source.item_provider {
+        (reference, name, None)
+    } else if let Some(id) = &source.variant_id {
         let variant = profile
             .variants
             .iter()
@@ -645,6 +742,9 @@ pub(super) async fn create(
         json!({"summonId":participant,"characterId":source.caster,"placement":placement});
     if let Some(damage_type) = shared_resistance {
         result["sharedResistance"] = json!(damage_type);
+    }
+    if holding_attested {
+        result["heldAtTable"] = json!(true);
     }
     Ok(result)
 }
@@ -1577,7 +1677,9 @@ pub(super) async fn options(
         cmd: None,
     };
     let mut items = Vec::new();
-    if let Some(s) = &active {
+    if let Some(s) = &active
+        && options::module_available_tx(&mut tx, campaign, "character-builder").await?
+    {
         for viewer in projection::viewers(&mut tx, campaign)
             .await?
             .into_iter()
@@ -1590,9 +1692,22 @@ pub(super) async fn options(
                 let Some(activation) = &profile.item_activation else {
                     continue;
                 };
+                let provider = item_binding(&mut tx, &scope, &item, &profile)
+                    .await?
+                    .map(|binding| binding.provider.0);
+                let holding = if activation.requires_held {
+                    Some(active_item_holding(&mut tx, campaign, s.enc.id, &item).await?)
+                } else {
+                    None
+                };
+                let ready = provider.is_some()
+                    && holding != Some(Holding::Released)
+                    && item_ready(&item, &profile)
+                    && equipment::meets_stored_requirement(&mut tx, campaign, &actor, &item)
+                        .await?;
                 let view = inventory::view_item(&mut tx, campaign, &actor, &item).await?;
                 items.push(json!({"characterId":viewer.character,"itemId":item.id,"itemRevision":item.revision,
-                "name":view["name"],"ready":item_ready(&item,&profile),"rangeFeet":profile.range_feet,
+                "name":view["name"],"ready":ready,"provider":provider,"holding":holding,"rangeFeet":profile.range_feet,
                 "initiative":profile.initiative,"requiresVisibleSpace":profile.requires_visible_space,"dawnPending":item.runtime["summonDawnPending"] == true,
                 "dawnOccurrence":item.runtime["summonDawnOccurrence"],"requiresProperty":activation.instance_property.is_some(),
                 "propertyPresent":activation.instance_property.as_ref().is_some_and(|key| item.runtime["summonProperty"] == *key)}));

@@ -61,7 +61,7 @@
       <p class="shell-alert" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
     {/if}
     {#if session.view && !session.view.active && !session.view.mechanicsSuspended && compendiumAvailable}
-      <CombatSummons {campaignId} {session} {combatRevision} />
+      <CombatSummons {campaignId} {session} {combatRevision} catalogRevision={revision} />
     {/if}
     {#if session.view && !session.view.mechanicsSuspended && compendiumAvailable}
       {#key campaignId}<EnvironmentalSuppression {campaignId} {revision} onchanged={() => session.refresh(true)} />{/key}
