@@ -1054,11 +1054,14 @@ mod tests {
                 "entryId":"spell.phb-2024.n-3-haste","revision":revision
             }})
         };
-        let older = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
-        let newer = source(current, "1.6.0-alpha.11.consolidated.1", 15);
+        let old = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
+        let prior = source(current, "1.6.0-alpha.11.consolidated.1", 15);
+        let latest = source(current, "1.6.0-alpha.12.consolidated.1", 16);
         for (pair, first, second) in [
-            (json!([older, newer]), legacy, current),
-            (json!([newer, older]), current, legacy),
+            (json!([old, prior]), legacy, current),
+            (json!([prior, old]), current, legacy),
+            (json!([old, latest]), legacy, current),
+            (json!([latest, old]), current, legacy),
         ] {
             let mut effects = Effects::read(Some(&pair)).unwrap();
             for id in [first, second] {
