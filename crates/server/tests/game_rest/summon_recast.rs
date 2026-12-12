@@ -29,16 +29,19 @@ async fn definitions(
             false,
         )
         .await;
+    let spell_grants = [MOUNT, WARD].map(|spell| {
+        json!({
+            "version":1,"target":spell,"minLevel":1,"edition":"2024","ability":"cha",
+            "castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"
+        })
+    });
     catalog
         .entry(
             db,
             SOURCE,
             "option",
             revision,
-            json!({"spellGrants":[MOUNT, WARD].map(|spell| json!({
-                "version":1,"target":spell,"minLevel":1,"edition":"2024","ability":"cha",
-                "castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"
-            }))}),
+            json!({"spellGrants":spell_grants}),
             true,
         )
         .await;
