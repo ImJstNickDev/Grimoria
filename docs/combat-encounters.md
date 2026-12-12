@@ -160,6 +160,8 @@ Se il profilo dichiara una riformazione, la morte confermata della creatura crea
 
 Un profilo dichiarato con `statBlock.survivorAdvancement` versione 1 entra al livello 1 con i Dadi Vita del blocco statistiche. Il Dungeon Master decide il momento dell’avanzamento. La regola di riferimento è *Survivors*, in *Van Richten’s Guide to Ravenloft*, p. 198.
 
+Nel dettaglio dell’esemplare in **Combattimento**, Il Dungeon Master vede il livello e i Dadi Vita. Sceglie **Avanza al livello** e registra la faccia ottenuta sul dado fisico indicato. Se il profilo cambia durante la compilazione, riapre il dialogo dal dettaglio aggiornato.
+
 Il comando di Combattimento `advanceSurvivor` riceve `participantId`, il riferimento esatto `reference` con `releaseId`, `entryId` e `revision`, il livello corrente `expectedLevel` e la faccia fisica `hitDieResult`. Applica un avanzamento alla volta, fino al terzo livello. Aggiunge un Dado Vita del profilo e aumenta i PF massimi del risultato fisico più il modificatore di Costituzione, con aumento minimo di 1. I PF correnti seguono il proprio comando. Il conteggio aggiornato compare nel campo riservato `survivorAdvancement.hitDice`.
 
 L’avanzamento appartiene allo stesso individuo richiamato da un incontro concluso tramite `returnCreature`. Una nuova istanza del medesimo profilo riparte dal primo livello. Il registro riservato conserva il risultato attestato e lo stato prima e dopo. Talenti, recupero dei Dadi Vita e regole a 0 PF richiedono le rispettive operazioni.

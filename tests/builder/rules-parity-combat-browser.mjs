@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import {
   attemptId, bearerId, callId, candidateId, createCallContinuity, createCallReformation, creatureId, effectId, holderId, itemId, itemLabel,
-  mockCombat, privateCreature, sources,
+  mockCombat, privateCreature, sources, survivorName, survivorReference,
 } from './fixtures/rules-parity-combat.mjs';
 
 const web = fileURLToPath(new URL('../../apps/web/', import.meta.url));
@@ -567,4 +567,91 @@ test('Prese 2014 assenti dalla proiezione del giocatore', async t => {
   await page.getByRole('region', {name: 'Combattimento'}).waitFor();
   assert.equal(await grapple(page).count(), 0);
   assert.doesNotMatch(JSON.stringify(api.reads[0].view), /classicGrapple|eligibleEffects/u);
+});
+
+
+test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento congelato', async t => {
+  const { page, api } = await setup(t, 'dm', 'survivor', compact);
+  await page.getByRole('button', {name: new RegExp(survivorName, 'u')}).click();
+  const region = page.getByRole('region', {name:'Avanzamento del sopravvissuto'});
+  const open = region.getByRole('button', {name:'Avanza al livello 2'});
+  const modal = page.getByRole('dialog', {name:'Avanza il sopravvissuto'});
+  const submit = modal.getByRole('button', {name:'Registra avanzamento'});
+  const face = modal.getByRole('spinbutton', {name:'Risultato del d6 fisico'});
+  await region.getByText('Livello 1 · Dadi Vita 2d6').waitFor();
+  await press(page, open);
+  await awaitFocus(page, 'dialog[open] [aria-label="Chiudi"]');
+  await page.keyboard.press('Tab');
+  await awaitFocus(page, 'dialog[open] input[type="number"]');
+  await face.fill('7');
+  assert.equal(await submit.isDisabled(), true);
+  await page.keyboard.press('Enter');
+  assert.equal(api.commands.length, 0);
+  await face.fill('2');
+  await assertFits(page, modal);
+  await record(page, 'survivor-advancement-dm-390');
+  api.changeSurvivorSource();
+  await refreshCombat(page);
+  await modal.getByText(/Riapri l’avanzamento/u).waitFor();
+  assert.equal(await submit.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await modal.waitFor({state:'hidden'});
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Avanza al livello 2');
+  assert.equal(api.commands.length, 0);
+
+  await press(page, open);
+  await face.fill('1');
+  const pending = api.holdNextWrite();
+  await face.press('Enter');
+  const request = await pending.requested;
+  try {
+    assert.equal(await submit.isDisabled(), true);
+    checkEnvelope(request, api, 40, 'advanceSurvivor', {
+      participantId:holderId, reference:{...survivorReference, revision:4}, expectedLevel:1, hitDieResult:1,
+    });
+  } finally {
+    pending.reply();
+  }
+  await modal.waitFor({state:'hidden'});
+  await region.getByText('Livello 2 · Dadi Vita 3d6').waitFor();
+  const next = region.getByRole('button', {name:'Avanza al livello 3'});
+  await press(page, next);
+  await face.fill('6');
+  await face.press('Enter');
+  await modal.waitFor({state:'hidden'});
+  await region.getByText('Livello 3 · Dadi Vita 4d6').waitFor();
+  assert.equal(await region.getByRole('button').count(), 0);
+  await awaitFocus(page, 'h4[tabindex="-1"]:focus');
+  assert.equal(api.commands.length, 2);
+  checkEnvelope(api.commands[1], api, 41, 'advanceSurvivor', {
+    participantId:holderId, reference:{...survivorReference, revision:4}, expectedLevel:2, hitDieResult:6,
+  });
+  await page.getByRole('button', {name:'Registro', exact:true}).click();
+  await page.getByText(/PF massimi 25 → 30.*Dadi Vita 3d6 → 4d6.*Dado fisico 6/u).waitFor();
+});
+
+test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili', async t => {
+  const { page, api } = await setup(t, 'dm', 'survivor', desktop);
+  await page.getByRole('button', {name: new RegExp(survivorName, 'u')}).click();
+  const action = page.getByRole('button', {name:'Avanza al livello 2'});
+  await action.waitFor();
+  for (const status of ['no-source', 'undeclared', 'dead', 'summoned', 'object']) {
+    api.changeSurvivorStatus(status);
+    await refreshCombat(page);
+    await action.waitFor({state:'hidden'});
+    api.changeSurvivorStatus('eligible');
+    await refreshCombat(page);
+    await action.waitFor();
+  }
+  assert.equal(api.commands.length, 0);
+
+  const player = await setup(t, 'player', 'survivor', compact);
+  await player.page.getByText('È il tuo turno', {exact:true}).waitFor();
+  const controlled = player.api.reads[0].view.active.participants.find(member => member.id === holderId);
+  assert.equal(controlled.own, true);
+  assert.equal(controlled.survivorAdvancement, undefined);
+  assert.equal(await player.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
+  const observer = await setup(t, 'other', 'survivor', desktop);
+  assert.equal(observer.api.reads[0].view.active.participants.some(member => member.own), false);
+  assert.equal(await observer.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
 });

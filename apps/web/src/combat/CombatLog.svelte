@@ -15,7 +15,7 @@
     regroup:'Gruppo modificato', reinforce:'Rinforzi aggiunti', remove:'Partecipante rimosso', rename:'Partecipante rinominato',
     visibility:'Visibilità aggiornata', setMode:'Modalità aggiornata', conclude:'Incontro concluso',
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
-    creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
+    advanceSurvivor:'Sopravvissuto avanzato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
     moveCreatureSphere:'Movimento della sfera infuocata', resolveCreatureSphereEnd:'Sfera infuocata a fine turno',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',
@@ -86,6 +86,17 @@
       if (previous !== undefined && current !== undefined && previous !== current) lines.push(`${label} ${previous} → ${current}`);
     }
     show('PF', balance(oldHp), balance(newHp));
+    if (data.operation === 'advanceSurvivor') {
+      const number = (value: unknown) => typeof value === 'number' ? value : undefined;
+      const dice = (state: Record<string, unknown>) => {
+        const { count, sides } = fields(state.hitDice);
+        if (typeof count === 'number' && typeof sides === 'number') return `${count}d${sides}`;
+      };
+      show('Livello', number(before.level), number(after.level));
+      show('PF massimi', number(before.maxHp), number(after.maxHp));
+      show('Dadi Vita', dice(before), dice(after));
+      if (typeof data.hitDieResult === 'number') lines.push(`Dado fisico ${data.hitDieResult}`);
+    }
     show('PF temporanei', typeof oldHp.temporary === 'number' ? oldHp.temporary : undefined,
       typeof newHp.temporary === 'number' ? newHp.temporary : undefined);
     const phase = fields(after.phase);

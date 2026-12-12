@@ -13,6 +13,10 @@ export const effectId = '10000000-0000-4000-8000-000000000010';
 export const attemptId = '10000000-0000-4000-8000-000000000011';
 export const itemLabel = 'Anello del vetraio';
 export const privateCreature = 'Custode di quarzo riservato';
+export const survivorName = 'Custode di terracotta';
+export const survivorReference = {
+  entryId: 'creature.synthetic.custode', releaseId: '10000000-0000-4000-8000-000000000022', revision: 3,
+};
 const makeProfile = (name, releaseId, book) => ({
   name,
   grapple: { releaseId, entryId: 'rule.synthetic-' + book + '.grapple', revision: 7 },
@@ -24,7 +28,7 @@ export const sources = [
 ];
 
 const name = 'Lina Cartografa';
-const holderName = 'Custode di terracotta';
+const holderName = survivorName;
 const path = '/api/v1/campaigns/synthetic-combat';
 const actors = [
   { id: bearerId, rowId: 'row-lina', name, kind: 'character', turnActive: true, conditions: [],
@@ -49,6 +53,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
   let escapeSource;
   let nextReply;
   let placements = 0;
+  let survivorLevel = 1;
+  let survivorMaximum = 24;
+  let survivorStatus = 'eligible';
+  let survivorSource = survivorReference;
+  const survivorLog = [];
+  const survivorState = () => ({level: survivorLevel, hitDice: {count: survivorLevel + 1, sides: 6}});
+
   const rollId = '10000000-0000-4000-8000-000000000014';
 
   function projection() {
@@ -71,6 +82,25 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
     if (role !== 'dm') {
       (role === 'other' ? holder : bearer).own = true;
       delete active.revision;
+    }
+    if (scenario === 'survivor') {
+      if (role === 'dm') {
+        holder.statBlock = {type:'humanoid', abilities:{con:9}};
+        holder.maxHp = survivorMaximum;
+        if (survivorStatus !== 'no-source') holder.reference = survivorSource;
+        if (survivorStatus !== 'undeclared') holder.survivorAdvancement = survivorState();
+        if (survivorStatus === 'dead') holder.dead = true;
+        if (survivorStatus === 'summoned') holder.summonId = creatureId;
+        if (survivorStatus === 'object') holder.transformedObject = true;
+        active.log = [...survivorLog];
+      } else {
+        bearer.own = false;
+        holder.own = role === 'player';
+        holder.turnActive = role === 'player';
+        active.currentRow = holder.rowId;
+        delete holder.hp;
+        delete holder.maxHp;
+      }
     }
     if (['recall', 'dismiss'].includes(scenario) && role !== 'other') {
       const state = role === 'player' && callState === 'dismissed' ? 'unavailable' : callState;
@@ -145,6 +175,22 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         available = false;
         actionRevision++;
         break;
+      case 'advanceSurvivor': {
+        assert.equal(scenario, 'survivor');
+        assert.equal(role, 'dm');
+        const { expectedLevel, hitDieResult, participantId, reference } = command.payload;
+        assert.equal(expectedLevel, survivorLevel);
+        assert.equal(participantId, holderId);
+        assert.deepEqual(reference, survivorSource);
+        assert.ok(Number.isInteger(hitDieResult) && hitDieResult >= 1 && hitDieResult <= 6);
+        const before = {...survivorState(), maxHp: survivorMaximum};
+        survivorLevel++;
+        survivorMaximum += Math.max(1, hitDieResult - 1);
+        survivorLog.unshift({id: command.commandId, kind:'combat.command', at:'2026-01-01T00:00:00Z',
+          detail:{name:survivorName, operation:'advanceSurvivor', hitDieResult, before,
+            after:{...survivorState(), maxHp: survivorMaximum}}});
+        break;
+      }
       case 'resolveClassicGrappleEscape':
         grappling = false;
         resolved = true;
@@ -171,6 +217,11 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         lifecycle?.project(role, view.active);
         reads.push({ search: url.search, view });
         return route.fulfill({ json: view });
+      }
+      if (scenario === 'survivor' && url.pathname === path + '/catalog/entries/' + survivorReference.entryId) {
+        return route.fulfill({ json: {id:survivorReference.entryId, name:survivorName, sourceName:'Atlante di prova',
+          revision:Number(url.searchParams.get('revision')), releaseId:survivorReference.releaseId, language:'en',
+          description:'Synthetic profile.', data:{}, links:[]} });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/inventory') {
         return route.fulfill({ json: { items: [] } });
@@ -215,6 +266,9 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
+    changeSurvivorStatus(status) { survivorStatus = status; revision++; },
+    changeSurvivorSource() { survivorSource = { ...survivorSource, revision: survivorSource.revision + 1 }; },
+
     answer() { attempt.target = { kind: 'requestedRoll', rollId, status: 'answered', revision: 13 }; },
     holdNextWrite() {
       const awaited = Promise.withResolvers();
