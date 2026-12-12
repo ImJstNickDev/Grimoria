@@ -24,8 +24,8 @@ pub(super) fn enrolled(s: &Stored, v: &Viewer) -> bool {
             && uid(p, "account") == Some(v.account)
     })
 }
-pub(super) fn owns(p: &Value, v: &Viewer) -> bool {
-    uid(p, "characterId") == Some(v.character) || uid(p, "controller") == Some(v.character)
+pub(super) fn owns(s: &Stored, p: &Value, v: &Viewer) -> bool {
+    uid(p, "characterId") == Some(v.character) || s.controller(p) == Some(v.character)
 }
 fn health(p: &Value) -> Option<&'static str> {
     if p["visibility"]["death"] == true && p["dead"] == true {
@@ -72,7 +72,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
         let mut labels = Vec::new();
         for pid in &row.members {
             let Some(&p) = by_id.get(pid) else { continue };
-            let own = owns(p, v);
+            let own = owns(s, p, v);
             let pc = uid(p, "characterId").is_some();
             let discovered = match s.enc.mode {
                 Mode::Public => true,
@@ -240,6 +240,9 @@ pub(super) async fn read(
     if scope.actor.is_dm {
         let mut ps = s.enc.participants.clone();
         for p in &mut ps {
+            if let Some(controller) = s.controller(p) {
+                p["controller"] = json!(controller);
+            }
             let fields = if include_mechanics {
                 rules::project(tx, &ctx, p, true).await?
             } else {

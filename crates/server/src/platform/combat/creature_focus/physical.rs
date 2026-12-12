@@ -89,7 +89,7 @@ pub(super) async fn request(
     trigger: &'static str,
 ) -> Result<Uuid> {
     let row = &rows[creature_index(rows, participant)?];
-    let controller = uid(row, "controller");
+    let controller = context.controller(row);
     let owner = if let Some(controller) = controller {
         let current = rows
             .iter()
@@ -257,6 +257,7 @@ pub(in crate::platform) async fn change_roll(
     };
     crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     game::concentration::lock(tx, campaign).await?;
+    game::inventory::lock_campaign(tx, campaign, false).await?;
     let mut stored = load(tx, campaign, Some(encounter), true)
         .await?
         .ok_or_else(Problem::missing)?;
@@ -282,7 +283,7 @@ pub(in crate::platform) async fn change_roll(
             || row.account_id != Some(actor.account_id)
             || row.joined_at != Some(actor.joined_at)
             || !subject.is_some_and(suppression::present)
-            || subject.and_then(|subject| uid(subject, "controller")) != Some(controller)
+            || subject.and_then(|subject| stored.controller(subject)) != Some(controller)
         {
             return Err(Problem::missing());
         }

@@ -181,6 +181,8 @@ pub(super) async fn apply(
         | "reattestCreatureCall"
         | "scheduleBoundCreatureCall"
         | "placeBoundCreatureCall"
+        | "dismissBoundCreatureCall"
+        | "attestBoundCreatureElapsedTime"
         | "detachBoundCreatureCall" => {
             detail = bound_creature_calls::command(tx, scope, s, kind, p).await?;
         }
@@ -218,57 +220,15 @@ pub(super) async fn apply(
                 ));
             }
             if kind == "remove" {
-                item_attack_replacement::retire(tx, scope.campaign, s.enc.id, Some(pid)).await?;
-                if uid(&member, "characterId").is_some() {
-                    close_character_entries(tx, s.enc.id, Some(pid)).await?;
-                }
-                let context = s.context(scope);
-                rules::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
                 let despawn = p
                     .get("despawn")
                     .map(|value| decode(value.clone()))
                     .transpose()?
                     .unwrap_or(false);
-                if despawn {
-                    creature_focus::despawn(tx, &context, &mut s.enc.participants, pid).await?;
-                } else {
-                    creature_focus::suspend(tx, &context, &mut s.enc.participants, Some(pid))
-                        .await?;
-                }
-                if let Some(cid) = uid(&member, "characterId") {
-                    if let (Some(roll), Some(owner)) = (s.roll, uid(&member, "account")) {
-                        narrative_rolls::retire_run_rolls(tx, scope.campaign, owner, cid, &[roll])
-                            .await?;
-                    }
-                    for v in &mut s.enc.participants {
-                        if uid(v, "controller") == Some(cid) {
-                            let id = required(v, "id")?;
-                            creature_focus::retire_checks(tx, scope.campaign, s.enc.id, id, None)
-                                .await?;
-                            v["controller"] = Value::Null;
-                        }
-                        if uid(v, "initiativeFollows") == Some(old) {
-                            v.as_object_mut()
-                                .ok_or_else(Problem::internal)?
-                                .remove("initiativeFollows");
-                        }
-                    }
-                }
-                summons::phase_control(tx, scope, s, pid, None).await?;
-                if let Some(target) = s
-                    .enc
-                    .participants
-                    .iter_mut()
-                    .find(|row| uid(row, "id") == Some(pid))
-                {
-                    grapples::remove_target(tx, &context, target).await?;
-                }
-                bound_creature_calls::record_absence(tx, scope, s, pid, despawn).await?;
-                s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
-                help::remove(&mut s.enc, pid);
+                remove_participant(tx, scope, s, pid, despawn).await?;
             }
-            s.enc.unlink(pid);
             if kind == "regroup" {
+                s.enc.unlink(pid);
                 let target = if let Some(row_id) = uid(p, "rowId") {
                     s.enc.row_mut(row_id)?.members.push(pid);
                     row_id
@@ -433,7 +393,14 @@ pub(super) async fn apply(
                 }
             }
             if matches!(kind, "creatureHp" | "creatureLife") {
-                summons::update_health(tx, scope, s, required(p, "participantId")?).await?;
+                let id = required(p, "participantId")?;
+                summons::update_health(tx, scope, s, id).await?;
+                if s.enc
+                    .participant(id)
+                    .is_ok_and(|row| row["dead"] == true || row["life"] == "dead")
+                {
+                    bound_creature_calls::on_death(tx, scope, s, id, None).await?;
+                }
             }
         }
         _ => return Err(Problem::bad("Comando dell’incontro sconosciuto.")),
@@ -451,6 +418,59 @@ pub(super) async fn apply(
     detail["round"] = json!(s.enc.round);
     scope.log(tx, s, "combat.command", detail).await
 }
+pub(super) async fn remove_participant(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    pid: Uuid,
+    despawn: bool,
+) -> Result<()> {
+    let member = s.enc.participant(pid)?.clone();
+    let old = required(&member, "rowId")?;
+    item_attack_replacement::retire(tx, scope.campaign, s.enc.id, Some(pid)).await?;
+    if uid(&member, "characterId").is_some() {
+        close_character_entries(tx, s.enc.id, Some(pid)).await?;
+    }
+    let context = s.context(scope);
+    rules::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
+    if despawn {
+        creature_focus::despawn(tx, &context, &mut s.enc.participants, pid).await?;
+    } else {
+        creature_focus::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
+    }
+    if let Some(cid) = uid(&member, "characterId") {
+        if let (Some(roll), Some(owner)) = (s.roll, uid(&member, "account")) {
+            narrative_rolls::retire_run_rolls(tx, scope.campaign, owner, cid, &[roll]).await?;
+        }
+        for v in &mut s.enc.participants {
+            if uid(v, "controller") == Some(cid) {
+                let id = required(v, "id")?;
+                creature_focus::retire_checks(tx, scope.campaign, s.enc.id, id, None).await?;
+                v["controller"] = Value::Null;
+            }
+            if uid(v, "initiativeFollows") == Some(old) {
+                v.as_object_mut()
+                    .ok_or_else(Problem::internal)?
+                    .remove("initiativeFollows");
+            }
+        }
+    }
+    summons::phase_control(tx, scope, s, pid, None).await?;
+    if let Some(target) = s
+        .enc
+        .participants
+        .iter_mut()
+        .find(|row| uid(row, "id") == Some(pid))
+    {
+        grapples::remove_target(tx, &context, target).await?;
+    }
+    bound_creature_calls::record_absence(tx, scope, s, pid, despawn).await?;
+    s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
+    help::remove(&mut s.enc, pid);
+    s.enc.unlink(pid);
+    Ok(())
+}
+
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
     bound_creature_calls::conclude(tx, s).await?;
     super::creature_cones::end_encounter(tx, scope, s).await?;

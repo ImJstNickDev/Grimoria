@@ -461,7 +461,7 @@ async fn death(
         )
         .await?;
     }
-    game::record_event(
+    let death_event = game::record_event(
         &mut command.tx,
         campaign,
         &actor,
@@ -476,6 +476,16 @@ async fn death(
         },
     )
     .await?;
+    if finalized {
+        crate::platform::combat::bound_creature_bearer_finalized(
+            &mut command.tx,
+            campaign,
+            &actor,
+            character,
+            death_event,
+        )
+        .await?;
+    }
     command.response().await
 }
 

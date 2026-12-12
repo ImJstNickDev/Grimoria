@@ -37,6 +37,17 @@ pub(super) struct Context<'a> {
     pub revised_movement: bool,
     pub frontier: i32,
     pub turn_members: Vec<Uuid>,
+    pub bound_creature_controllers: BTreeMap<Uuid, Uuid>,
+}
+
+impl Context<'_> {
+    pub(super) fn controller(&self, participant: &Value) -> Option<Uuid> {
+        uid(participant, "controller").or_else(|| {
+            self.bound_creature_controllers
+                .get(&uid(participant, "id")?)
+                .copied()
+        })
+    }
 }
 
 fn uid(participant: &Value, key: &str) -> Option<Uuid> {

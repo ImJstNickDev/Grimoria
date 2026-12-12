@@ -279,16 +279,19 @@ export type ItemConditionCleansing = {
   participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn';
   profile: { timing: 'action' | 'bonusAction'; rangeFeet: number; allowSelf: boolean; conditions: CleansableCondition[]; diseaseAtTable: boolean };
 };
-export type BoundCallState = 'bound' | 'absent' | 'ready' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable' | 'detached';
+export type BoundCallState = 'bound' | 'absent' | 'ready' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable'
+  | 'detached' | 'dismissed' | 'expired' | 'bearerDead' | 'creatureDead';
 export type BoundCreatureCall = {
   itemId: string; itemRevision: number | null; itemName: string; participantId: string;
   state: BoundCallState; callId?: string | null; arrivalVisit?: number | null; canSchedule?: boolean; canReattest?: boolean;
+  canDismiss?: boolean; requiresControlConfirmation?: boolean;
   creatureId?: string; creatureName?: string; rangeFeet?: number;
   placement?: { position: string; distanceFeet: number; unoccupied: boolean } | null;
+  presence?: { id: string; state: BoundCallState; elapsedMinutes: number; durationMinutes: number };
 };
 export type BoundCallCandidate = {
   itemId: string; itemRevision: number; itemName: string; participantId: string;
-  bearerName: string; creatures: { id: string; name: string }[];
+  bearerName: string; creatures: { id: string; name: string }[]; requiresControlConfirmation?: boolean;
 };
 export type Encounter = {
   id: string;
