@@ -9,6 +9,15 @@ const INCREASE: &str = "dexterity-two";
 
 fn handbook_with_asi() -> Value {
     let mut handbook = handbook(false);
+    // Use a classic core book alongside a revised supplement. Selecting two
+    // core books deliberately hides the classic class before Builder starts.
+    let revised = handbook["manifest"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|source| source["id"] == "leggio2024")
+        .unwrap();
+    revised["family"] = json!("coastal-supplement");
     let entries = handbook["entries"].as_array_mut().unwrap();
     let class = entries.iter_mut().find(|row| row["id"] == CLASS).unwrap();
     let mut levels: Vec<_> = (1..=8).map(|level| json!({"level":level})).collect();
