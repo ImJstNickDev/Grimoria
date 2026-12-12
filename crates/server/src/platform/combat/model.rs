@@ -138,6 +138,8 @@ pub(super) struct Encounter {
     pub notes: String,
     pub mode: Mode,
     pub phase: Phase,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revised_movement: bool,
     pub round: i32,
     pub current_row: Option<Uuid>,
     #[serde(default)]
@@ -166,6 +168,7 @@ impl Encounter {
             notes: String::new(),
             mode,
             phase: Phase::Preparation,
+            revised_movement: false,
             round: 0,
             current_row: None,
             turn_members: vec![],

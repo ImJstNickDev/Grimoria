@@ -98,6 +98,8 @@ export type Economy = {
   mode: RuleMode;
   pools: EconomyPool[];
   restrictions?: string[];
+  dashModes?: { mode: MovementMode; feet: number; restriction?: string | null }[];
+  dashRestrictions?: string[];
 };
 export type CreatureRecovery = 'shortRest' | 'longRest' | 'shortOrLongRest';
 export type CreatureDamageType = Exclude<import('../game/hp-model').DamageType, 'generic'>;

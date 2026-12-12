@@ -185,6 +185,7 @@ impl Stored {
             actor: s.actor,
             command_id: s.cmd,
             running: self.enc.active_visit(),
+            revised_movement: self.enc.revised_movement,
             turn_members: self
                 .enc
                 .turn_members

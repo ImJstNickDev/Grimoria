@@ -102,6 +102,13 @@ pub(super) async fn start(
     };
     d.check()?;
     let mut enc = Encounter::new(d.title, d.mode);
+    enc.revised_movement = sqlx::query_scalar::<_, bool>(
+        "SELECT ruleset = '2024' FROM grimoria.campaign_catalog_locks WHERE campaign_id = $1",
+    )
+    .bind(campaign)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or_default();
     enc.notes = d.notes;
     let chars: Vec<Uuid> = decode(c.payload.get("characters").cloned().unwrap_or(json!([])))?;
     if chars.len() > 100 || chars.iter().collect::<BTreeSet<_>>().len() != chars.len() {
