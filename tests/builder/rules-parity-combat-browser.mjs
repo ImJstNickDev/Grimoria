@@ -10,7 +10,7 @@ import { createServer } from 'vite';
 import {
   attemptId, bearerId, callId, candidateId, createCallContinuity, createCallReformation, creatureId, effectId, holderId, itemId, itemLabel,
   mockCombat, privateCreature, sources, survivorName, survivorReference,
-  sceneReference, sceneTitle,
+  communicationReference, restrictedLanguage, sceneReference, sceneTitle,
 } from './fixtures/rules-parity-combat.mjs';
 import { createSceneVehicles, vehicleFixtures } from './fixtures/scene-vehicles.mjs';
 
@@ -874,6 +874,45 @@ test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili'
   const observer = await setup(t, 'other', 'survivor', desktop);
   assert.equal(observer.api.reads[0].view.active.participants.some(member => member.own), false);
   assert.equal(await observer.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
+});
+
+test('Comunicazione del partecipante con lingue autorizzate e note consultive', async t => {
+  for (const viewport of [compact, desktop]) {
+    const { page, api } = await setup(t, 'dm', 'communication', viewport);
+    await page.getByRole('button', { name: new RegExp('^' + survivorName, 'u'), pressed: false }).click();
+    const panel = page.getByRole('region', { name: 'Comunicazione', exact: true });
+    const spoken = panel.getByText('Lingua delle maree', { exact: true });
+    await spoken.waitFor();
+    await panel.getByText('Altre modalità di comunicazione al tavolo', { exact: true }).waitFor();
+    const notes = panel.getByText(/Comprende il dialetto delle grotte senza parlarlo/u);
+    assert.match(await notes.textContent(), /Telepatia entro 30 piedi, solo con chi comprende la Lingua delle maree/u);
+    assert.match(await notes.textContent(), /trasmettere emozioni/u);
+    assert.deepEqual(api.communicationReads[0], {
+      releaseId: communicationReference.releaseId, revision: String(communicationReference.revision), includeLinks: 'true',
+    });
+    await assertFits(page, panel);
+    await record(page, 'combat-communication-dm-' + viewport.width);
+    await page.getByText('Voce del Compendium · ' + survivorName, { exact: true }).click();
+    assert.equal(await page.getByText(restrictedLanguage, { exact: true }).count(), 0);
+    assert.equal(await page.getByText('language.synthetic.maree', { exact: true }).count(), 0);
+
+    api.authorizeCommunication(false);
+    await refreshCombat(page);
+    await spoken.waitFor({ state: 'hidden' });
+    await notes.waitFor();
+    assert.equal(await page.getByText('Voce del Compendium · ' + survivorName, { exact: true }).count(), 0);
+    assert.equal(api.commands.length, 0);
+  }
+
+  const player = await setup(t, 'player', 'communication', compact);
+  await player.page.getByRole('status').filter({ hasText: 'È il turno di ' + survivorName }).waitFor();
+  const controlled = player.api.reads[0].view.active.participants.find(member => member.id === holderId);
+  assert.equal(controlled.own, true);
+  assert.equal(controlled.reference, undefined);
+  assert.equal(controlled.statBlock, undefined);
+  assert.equal(await player.page.getByRole('region', { name: 'Comunicazione', exact: true }).count(), 0);
+  assert.equal(await player.page.getByText(/Lingua delle maree|Telepatia entro 30 piedi/u).count(), 0);
+  assert.deepEqual(player.api.communicationReads, []);
 });
 
 test('Talenti del sopravvissuto mostrano la scelta registrata e impediscono di ripeterla', async t => {

@@ -83,3 +83,11 @@ test('expanded combat catalog facts keep other notes and avoid repeating languag
   assert.deepEqual(remainingCombatCatalogFacts(data), { statBlock: { notes: [ordinaryNote], size: 'small' } });
   assert.equal(data.statBlock.languages[0].target, maritime.target);
 });
+
+test('an authorized Combat snapshot keeps its note if the catalog is unavailable', () => {
+  const note = 'Può comunicare soltanto tramite emozioni.';
+  const statBlock = { languages: [{ target: maritime.target }], notes: [languageNote(note)] };
+  assert.deepEqual(creatureCommunication(undefined, statBlock), { spoken: [], notes: [note] });
+  assert.deepEqual(creatureCommunication(undefined), { spoken: [], notes: [] });
+  assert.deepEqual(creatureCommunication(catalogDetail({}, []), statBlock), { spoken: [], notes: [] });
+});

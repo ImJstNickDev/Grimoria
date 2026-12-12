@@ -24,7 +24,10 @@ export function isCommunicationNote(entry: unknown): entry is { name: string; de
     && !('entry' in entry);
 }
 
-export function creatureCommunication(detail: CatalogDetail | undefined) {
+export function creatureCommunication(
+  detail: CatalogDetail | undefined,
+  combatStatBlock?: CombatParticipant['statBlock'],
+) {
   const stats = detail?.data.statBlock as Record<string, unknown> | undefined;
   // Only the catalog projection pairs allowed language targets with localized names.
   const spoken = Array.isArray(stats?.languages) ? stats.languages.flatMap((entry: unknown) => {
@@ -32,8 +35,10 @@ export function creatureCommunication(detail: CatalogDetail | undefined) {
     const link = detail?.links?.find(link => link.target === entry.target);
     return link?.name ? [link.name] : [];
   }) : [];
-  const notes = Array.isArray(stats?.notes)
-    ? stats.notes.filter(isCommunicationNote).map(entry => entry.description)
+  // The Combat view already authorizes its own snapshot for the Dungeon Master.
+  const noteSource = detail ? stats?.notes : combatStatBlock?.notes;
+  const notes = Array.isArray(noteSource)
+    ? noteSource.filter(isCommunicationNote).map(entry => entry.description)
     : [];
   return { spoken, notes };
 }

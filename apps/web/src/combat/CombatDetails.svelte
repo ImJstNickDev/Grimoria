@@ -71,7 +71,7 @@
   const detailScope = $derived({ campaignId, participantId: participant.id, catalogRevision: revision });
   const detail = $derived(currentCombatDetail(loadedDetail, detailScope, participant.reference));
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
-  const communication = $derived(creatureCommunication(detail));
+  const communication = $derived(creatureCommunication(detail, participant.statBlock));
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
   const movement = $derived(participant.creatureMovement);
   const printedSpeeds = $derived(Array.isArray(stats?.movement) ? stats.movement.flatMap(rate =>
@@ -130,7 +130,7 @@
   function sectionText(key: keyof typeof sections): StatText[] {
     const entries = stats?.[key];
     if (!Array.isArray(entries)) return [];
-    return key === 'notes' && participant.reference
+    return key === 'notes'
       ? entries.filter(entry => !isCommunicationNote(entry)) : entries;
   }
 </script>
