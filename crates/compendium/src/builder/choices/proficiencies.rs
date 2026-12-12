@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, Target, issue,
-    values,
+    Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, ProficiencyScope,
+    Target, issue, values,
 };
 use crate::builder::{
     AdvancementProficiency, ProficiencyRank, TranscribedProficiencies, is_skill_or_tool_proficiency,
@@ -132,6 +132,11 @@ struct Claim {
     owners: Vec<Key>,
     identity: Identity,
     conditional: bool,
+    fixed_feature: Option<EntryRef>,
+}
+
+fn feature_with_fixed_grants(entry: &CatalogEntry) -> bool {
+    matches!(entry.kind.as_str(), "feature" | "feat" | "trait")
 }
 
 pub(super) fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
@@ -146,6 +151,7 @@ pub(in crate::builder) struct Rules {
     trained_weapons: BTreeSet<String>,
     offered: BTreeMap<Key, BTreeSet<Identity>>,
     fixed_lineage_grants: BTreeMap<Key, BTreeSet<Identity>>,
+    shared_features: BTreeSet<EntryRef>,
     groups: BTreeSet<String>,
 }
 
@@ -208,6 +214,7 @@ impl Rules {
             trained_weapons: BTreeSet::new(),
             offered: BTreeMap::new(),
             fixed_lineage_grants: BTreeMap::new(),
+            shared_features: BTreeSet::new(),
             groups: BTreeSet::new(),
         }
     }
@@ -228,7 +235,8 @@ impl Rules {
         &mut self,
         catalog: &Catalog<'_>,
         level: u8,
-        owners: Vec<Key>,
+        source: &CatalogEntry,
+        selection: Option<&ProficiencyScope<'_>>,
         benefit: &Benefit,
     ) {
         let (kind, entry) = match benefit {
@@ -250,8 +258,14 @@ impl Rules {
         self.claims.push(Claim {
             identity: self.identity(kind, entry),
             level,
-            owners,
+            owners: selection
+                .map(|scope| scope.owners.clone())
+                .unwrap_or_default(),
             conditional: false,
+            fixed_feature: (kind == Kind::Proficiency
+                && feature_with_fixed_grants(source)
+                && selection.is_some_and(|scope| scope.choice_source != &source.reference))
+            .then(|| source.reference.clone()),
         });
     }
 
@@ -276,16 +290,27 @@ impl Rules {
         ) {
             return;
         }
+        if self.claims.iter().any(|claim| {
+            claim.fixed_feature.as_ref() == Some(&source.reference) && claim.owners != owners
+        }) {
+            self.shared_features.insert(source.reference.clone());
+        }
         // Mechanics are applied once per entry. A second route to the same entry
         // still carries the active automatic benefits for choice precedence.
         let benefits = self.preview(catalog, source, Some(source), &[], None, Some(acquired));
         for identity in benefits {
-            if self.claims.iter().any(|claim| claim.identity == identity) {
+            if self.claims.iter().any(|claim| claim.identity == identity)
+                && !self
+                    .claims
+                    .iter()
+                    .any(|claim| claim.identity == identity && claim.owners == owners)
+            {
                 self.claims.push(Claim {
                     identity,
                     level,
                     owners: owners.clone(),
                     conditional: false,
+                    fixed_feature: None,
                 });
             }
         }
@@ -472,7 +497,15 @@ impl Rules {
                 .last()
                 .and_then(|owner| self.fixed_lineage_grants.get(owner))
                 .is_some_and(|fixed| fixed.contains(&claim.identity));
-            if claim.level <= baseline || claim.owners.is_empty() || fixed_lineage {
+            // A feature owns its fixed training independently of the choice that acquired it.
+            // A second acquisition of the same feature still competes with the existing route.
+            let fixed_feature = !claim.conditional
+                && claim
+                    .fixed_feature
+                    .as_ref()
+                    .is_some_and(|source| !self.shared_features.contains(source));
+            if claim.level <= baseline || claim.owners.is_empty() || fixed_lineage || fixed_feature
+            {
                 owned.insert(identity.clone());
             } else {
                 choices
@@ -624,6 +657,49 @@ impl Rules {
             .into_iter()
             .filter(|identity| identity.0 == Kind::Proficiency && !explicit.contains(identity))
             .collect()
+    }
+
+    pub(super) fn offered_proficiencies(
+        &self,
+        catalog: &Catalog<'_>,
+        source: &CatalogEntry,
+        target: Option<&CatalogEntry>,
+        grants: &[Value],
+        selection: Option<Selection>,
+        acquired: &BTreeSet<EntryRef>,
+    ) -> BTreeSet<Identity> {
+        let is_new_feature = |entry: &CatalogEntry| {
+            feature_with_fixed_grants(entry) && !acquired.contains(&entry.reference)
+        };
+        let is_new_feature_grant = |grant: &Value| {
+            grant["kind"] == "entry"
+                && grant["entry"]["target"]
+                    .as_str()
+                    .and_then(|id| catalog.target(&source.reference, id))
+                    .is_some_and(is_new_feature)
+        };
+        let mut offered = self.preview(catalog, source, target, grants, selection, None);
+        if selection.is_none()
+            && (target.is_some_and(is_new_feature) || grants.iter().any(is_new_feature_grant))
+        {
+            // The option can also declare direct picks. Keep those claims and the older
+            // expertise and mastery handling while excluding fixed training of new features.
+            let direct_grants: Vec<_> = grants
+                .iter()
+                .filter(|grant| !is_new_feature_grant(grant))
+                .cloned()
+                .collect();
+            let direct = self.preview(
+                catalog,
+                source,
+                target.filter(|entry| !is_new_feature(entry)),
+                &direct_grants,
+                None,
+                None,
+            );
+            offered.retain(|identity| identity.0 != Kind::Proficiency || direct.contains(identity));
+        }
+        offered
     }
 
     pub(super) fn preview(

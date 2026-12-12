@@ -94,6 +94,11 @@ struct Choice<'a> {
     proficiency_choice: bool,
 }
 
+struct ProficiencyScope<'a> {
+    owners: Vec<proficiencies::Key>,
+    choice_source: &'a EntryRef,
+}
+
 struct Pending<'a> {
     entry: &'a CatalogEntry,
     source: &'a CatalogEntry,
@@ -168,7 +173,7 @@ struct Evaluation<'a> {
     unique_grants: BTreeMap<(u8, EntryRef), usize>,
     proficiency_rules: proficiencies::Rules,
     blocked_proficiencies: &'a proficiencies::Blocked,
-    proficiency_owners: BTreeMap<String, Vec<proficiencies::Key>>,
+    proficiency_owners: BTreeMap<String, ProficiencyScope<'a>>,
     pending_specializations: Vec<PendingSpecialization<'a>>,
     pending_skill_training: Vec<PendingSkillTraining<'a>>,
     base_languages: Option<&'a CatalogEntry>,
@@ -676,13 +681,9 @@ impl<'a> Evaluation<'a> {
     }
 
     fn add_proficiency_grant(&mut self, source: &CatalogEntry, benefit: Benefit, scope: &str) {
-        let owners = self
-            .proficiency_owners
-            .get(scope)
-            .cloned()
-            .unwrap_or_default();
+        let selection = self.proficiency_owners.get(scope);
         self.proficiency_rules
-            .record(self.catalog, self.level, owners, &benefit);
+            .record(self.catalog, self.level, source, selection, &benefit);
         self.add_grant(source, benefit);
     }
 
@@ -900,7 +901,7 @@ impl<'a> Evaluation<'a> {
             let owners = self
                 .proficiency_owners
                 .get(&pending.scope)
-                .cloned()
+                .map(|scope| scope.owners.clone())
                 .unwrap_or_default();
             self.proficiency_rules.record_shared_source(
                 self.catalog,
@@ -1283,7 +1284,7 @@ impl<'a> Evaluation<'a> {
                         proficiency_owners: self
                             .proficiency_owners
                             .get(scope)
-                            .cloned()
+                            .map(|scope| scope.owners.clone())
                             .unwrap_or_default(),
                         proficiency_choice,
                     });
@@ -1710,7 +1711,13 @@ impl<'a> Evaluation<'a> {
                             let scope = format!("{id}/{}", option.id);
                             let mut owners = proficiency_owners.clone();
                             owners.push((id.clone(), option.id.clone()));
-                            self.proficiency_owners.insert(scope.clone(), owners);
+                            self.proficiency_owners.insert(
+                                scope.clone(),
+                                ProficiencyScope {
+                                    owners,
+                                    choice_source: &source.reference,
+                                },
+                            );
                             self.choice_parents.insert(
                                 scope.clone(),
                                 presentation::ChoiceParent {
@@ -1936,13 +1943,13 @@ impl<'a> Evaluation<'a> {
                 .collect::<Vec<_>>()
             {
                 let target = self.option_target(choice.source, &option);
-                let offered = self.proficiency_rules.preview(
+                let offered = self.proficiency_rules.offered_proficiencies(
                     self.catalog,
                     choice.source,
                     target.filter(|row| !option.grants_target(&row.reference.entry_id)),
                     &option.grants,
                     option.specialization,
-                    None,
+                    &self.acquired,
                 );
                 let fixed_lineage_grants = if choice.presentation.lineage {
                     self.proficiency_rules.lineage_grants(
