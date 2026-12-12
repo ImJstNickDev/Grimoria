@@ -969,9 +969,8 @@ async fn skill_or_tool_choice_uses_locked_official_and_published_homebrew_pins(d
         entry("trait.leggio2024.field-training", "Field training", "public", json!({
             "choices":[{"id":"field-training","min":1,"max":1,"selection":{"kind":"skillOrToolProficiency"}}]
         })),
-        entry("skill.leggio2024.soundings", "Survey", "public", json!({"ability":"wis"})),
-        entry("skill.atlas2014.soundings", "Survey", "public", json!({"ability":"wis"})),
-        entry("skill.leggio2014.soundings", "Survey", "public", json!({"ability":"wis"})),
+        entry("skill.atlas2014.soundings", "Soundings", "public", json!({"ability":"wis"})),
+        entry("skill.leggio2014.soundings", "Soundings", "public", json!({"ability":"wis"})),
         entry("equipment.leggio2024.dyes", "Dye tools", "public", json!({"semanticTags":["grimoria:focus/artisan-tool"]})),
         entry("equipment.leggio2024.instruments", "Instruments", "public", json!({"tags":["ins"]})),
         entry("equipment.leggio2024.secret-kit", "Secret kit", "dm", json!({"category":"tool"})),
