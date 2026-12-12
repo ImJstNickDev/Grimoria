@@ -29,6 +29,7 @@
   import { builderError, readCatalogKinds, readSheet, referenceKey, type CatalogOption, type EntryRef, type Sheet } from './api';
   import AdvancementBuilder from './AdvancementBuilder.svelte';
   import LifecycleControls from './LifecycleControls.svelte';
+  import LegacyPrintingOverrides from './LegacyPrintingOverrides.svelte';
   import TranscribedHitDiceEditor from './TranscribedHitDiceEditor.svelte';
   import './builder.css';
   import './game-sheet.css';
@@ -607,6 +608,10 @@
                         <LifecycleControls {campaignId} {characterId} revision={sheet.revision} deathState={lifecycle.deathState}
                           advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20}
                           mechanicsSuspended={sheet.mechanicsSuspended} canArchiveForCatalogReview={sheet.canArchiveForCatalogReview} {onUpdate} />
+                        {#if isDm && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive' && !sheet.mechanicsSuspended}
+                          <LegacyPrintingOverrides {campaignId} scope={{kind:'advancement', id:characterId, window:lifecycle.advancement.id}}
+                            revision={sheet.revision} {onUpdate} />
+                        {/if}
                         {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive' && !sheet.mechanicsSuspended}
                           {#if catalogFailure}
                             <p class="campaign-problem" role="alert">{catalogFailure}</p>

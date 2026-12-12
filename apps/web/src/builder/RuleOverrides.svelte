@@ -5,6 +5,7 @@
   import { readDraft, referenceKey } from './api';
   import type { ArmorMode, Draft } from './api';
   import { addOverride, dmError, readOverrides } from './dm-api';
+  import LegacyPrintingOverrides from './LegacyPrintingOverrides.svelte';
   import './dm-controls.css';
 
   let {campaignId, draftId, revision, isDm, mode, disabled = false, onUpdate}: {
@@ -140,5 +141,7 @@
     {/if}
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
     {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
+    <LegacyPrintingOverrides {campaignId} scope={{kind:'draft', id:draftId}} {revision} {disabled}
+      onUpdate={async () => onUpdate(await readDraft(campaignId, draftId))} />
   </section>
 {/if}

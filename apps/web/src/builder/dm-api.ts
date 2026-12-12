@@ -49,6 +49,29 @@ export const readOverrides = (campaignId: string, draftId: string, signal?: Abor
 export const addOverride = (campaignId: string, draftId: string, revision: number, entry: Override) =>
   api<RecordedOverride>(`${draftPath(campaignId, draftId)}/overrides`, {method: 'POST', body: {revision, ...entry}});
 
+export type LegacyPrintingScope = {kind: 'draft'; id: string} | {kind: 'advancement'; id: string; window: string};
+export type LegacyPrintingOperation = {kind: 'authorize'; reference: EntryRef; reason: string} | {kind: 'revoke'; id: string};
+export type LegacyPrintingPage = {
+  revision: number;
+  membershipEpoch: string;
+  advancementId: string | null;
+  enabled: boolean;
+  printings: {releaseId: string; reference: EntryRef; name: string; edition: string}[];
+  decisions: {id: string; actorId: string; reference: EntryRef; reason: string; revoked: boolean}[];
+};
+const legacyPrintingPath = (campaignId: string, scope: LegacyPrintingScope) => scope.kind === 'draft'
+  ? `${draftPath(campaignId, scope.id)}/legacy-feat-printings`
+  : `${characterPath(campaignId, scope.id)}/advancement/legacy-feat-printings`;
+
+export const readLegacyPrintings = (campaignId: string, scope: LegacyPrintingScope, signal?: AbortSignal) =>
+  api<LegacyPrintingPage>(legacyPrintingPath(campaignId, scope), {signal});
+
+export const changeLegacyPrinting = (campaignId: string, scope: LegacyPrintingScope, page: LegacyPrintingPage, operation: LegacyPrintingOperation) =>
+  api<LegacyPrintingPage>(legacyPrintingPath(campaignId, scope), {method: 'POST', body: {
+    revision: page.revision, expectedMembershipEpoch: page.membershipEpoch,
+    advancementId: scope.kind === 'advancement' ? scope.window : null, operation,
+  }});
+
 export type AdvancementInput = {revision: number; advancementId: string; build: BuildInput; constitutionModifier?: number};
 export type AdvancementPreview = {
   evaluation: Evaluation;

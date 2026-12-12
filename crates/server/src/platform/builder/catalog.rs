@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     Json,
@@ -14,7 +14,7 @@ use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as SqlJson};
 use uuid::Uuid;
 
-use super::{performance, storage};
+use super::{legacy_printing, performance, storage};
 use crate::platform::{Problem, Result};
 
 mod cache;
@@ -49,6 +49,7 @@ pub(super) struct ResolvedCatalog {
     active: BTreeMap<EntryRef, ResolvedEntry>,
     pinned: BTreeMap<EntryRef, ResolvedEntry>,
     fingerprint: Option<Vec<u8>>,
+    pub(super) legacy_printing_overrides: BTreeSet<EntryRef>,
 }
 
 impl ResolvedCatalog {
@@ -110,6 +111,7 @@ struct Row {
     family: String,
     homebrew: bool,
     sheet_pin: bool,
+    printing_authorized: bool,
     data: Value,
     thumbnail: bool,
     relations: SqlJson<Vec<Relation>>,
@@ -233,6 +235,24 @@ pub(super) async fn with_pins(
     .await
 }
 
+pub(super) async fn for_legacy_printings(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Option<Uuid>,
+    printings: &[legacy_printing::Pin],
+) -> Result<ResolvedCatalog> {
+    resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::Printings(character, printings),
+        false,
+    )
+    .await
+}
+
 /// Resolve acquired casting classes and progressions with the same active and
 /// historical authorization as the guided catalog. Study reads spells separately.
 pub(super) async fn spell_progressions(
@@ -255,6 +275,7 @@ pub(super) async fn spell_progressions(
 
 enum Selection<'a> {
     Guided(Option<Uuid>),
+    Printings(Option<Uuid>, &'a [legacy_printing::Pin]),
     Exact(Option<Uuid>, &'a [EntryRef]),
     SkillOrTool(Option<Uuid>),
     SpellProgressions(Uuid, &'a [EntryRef]),
@@ -347,12 +368,17 @@ async fn resolve(
     selection: Selection<'_>,
     include_fingerprint: bool,
 ) -> Result<ResolvedCatalog> {
-    let (character, kinds, references) = match selection {
-        Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
-        Selection::Exact(character, references) => (character, &[][..], references),
-        Selection::SkillOrTool(character) => (character, &["skill", "equipment"][..], &[][..]),
+    let (character, kinds, references, printings) = match selection {
+        Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..], &[][..]),
+        Selection::Printings(character, printings) => {
+            (character, MECHANICAL_KINDS, &[][..], printings)
+        }
+        Selection::Exact(character, references) => (character, &[][..], references, &[][..]),
+        Selection::SkillOrTool(character) => {
+            (character, &["skill", "equipment"][..], &[][..], &[][..])
+        }
         Selection::SpellProgressions(character, classes) => {
-            (Some(character), &["progression"][..], classes)
+            (Some(character), &["progression"][..], classes, &[][..])
         }
     };
     let sql = performance::phase("catalog_sql");
@@ -364,6 +390,7 @@ async fn resolve(
         .bind(kinds)
         .bind(SqlJson(references))
         .bind(include_fingerprint)
+        .bind(SqlJson(printings))
         .fetch_all(&mut **tx)
         .await?;
     drop(sql);
@@ -374,7 +401,13 @@ async fn resolve(
         ..ResolvedCatalog::default()
     };
     for row in rows {
+        let printing_authorized = row.printing_authorized;
         let entry = ResolvedEntry::from(row);
+        if printing_authorized {
+            resolved
+                .legacy_printing_overrides
+                .insert(entry.metadata.reference.clone());
+        }
         let entries = if entry.engine.selectable {
             &mut resolved.active
         } else {

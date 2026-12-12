@@ -3,6 +3,7 @@ mod catalog;
 pub(in crate::platform) use catalog::{proficiency_catalog, tool_options, visible_tool};
 mod drafts;
 mod initial_state;
+mod legacy_printing;
 mod lifecycle;
 mod migration;
 mod performance;
@@ -54,6 +55,7 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .merge(drafts::routes())
         .merge(lifecycle::routes())
+        .merge(legacy_printing::routes())
         .merge(migration::routes())
         .merge(policy::routes())
         .merge(transcription::routes())

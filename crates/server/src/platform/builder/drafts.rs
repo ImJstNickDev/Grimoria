@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    catalog, performance,
+    catalog, legacy_printing, performance,
     policy::{self, ArmorClassInput, GuidedEvaluation},
     profile, projection, storage,
     transcription::{self, Transcription, TranscriptionEvaluation},
@@ -481,8 +481,27 @@ async fn evaluate_guided(
     build: &BuilderInput,
     input: &ArmorClassInput,
 ) -> Result<GuidedEvaluation> {
-    let catalog = catalog::active(tx, campaign, draft.account_id, false).await?;
+    let catalog = guided_catalog(tx, campaign, draft).await?;
     guided_evaluation(tx, campaign, draft, build, input, &catalog).await
+}
+
+async fn guided_catalog(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    draft: &Draft,
+) -> Result<catalog::ResolvedCatalog> {
+    let printings = legacy_printing::permitted(
+        tx,
+        campaign,
+        draft.account_id,
+        legacy_printing::Target::Draft(draft.id),
+    )
+    .await?;
+    if printings.is_empty() {
+        catalog::active(tx, campaign, draft.account_id, false).await
+    } else {
+        catalog::for_legacy_printings(tx, campaign, draft.account_id, None, &printings).await
+    }
 }
 
 async fn guided_evaluation(
@@ -553,7 +572,27 @@ async fn preview(
     } else if draft.legacy_character_id.is_some() {
         Some(evaluate_guided(&mut tx, campaign, &draft, &input.build, &input.policy).await?)
     } else {
-        let catalog = cache.resolve(&mut tx, campaign, draft.account_id).await?;
+        let printings = legacy_printing::permitted(
+            &mut tx,
+            campaign,
+            draft.account_id,
+            legacy_printing::Target::Draft(draft.id),
+        )
+        .await?;
+        let catalog = if printings.is_empty() {
+            cache.resolve(&mut tx, campaign, draft.account_id).await?
+        } else {
+            Arc::new(
+                catalog::for_legacy_printings(
+                    &mut tx,
+                    campaign,
+                    draft.account_id,
+                    None,
+                    &printings,
+                )
+                .await?,
+            )
+        };
         Some(
             guided_evaluation(
                 &mut tx,
@@ -626,7 +665,7 @@ async fn save(
     let mut draft = get_draft(&mut tx, campaign, viewer.account, false, id, true).await?;
     prepare_update(&mut draft, &mut input)?;
     let evaluation = if draft.mode == "guided" {
-        let catalog = catalog::active(&mut tx, campaign, viewer.account, false).await?;
+        let catalog = guided_catalog(&mut tx, campaign, &draft).await?;
         let evaluation = guided_evaluation(
             &mut tx,
             campaign,
@@ -760,7 +799,7 @@ async fn activate(
         let finalization = transcription::evaluate(&transcription, &build, &catalog)?;
         (catalog, finalization)
     } else {
-        let catalog = catalog::active(&mut tx, campaign, viewer.account, false).await?;
+        let catalog = guided_catalog(&mut tx, campaign, &draft).await?;
         let policy = deserialize(&draft.policy)?;
         let mut evaluation =
             guided_evaluation(&mut tx, campaign, &draft, &build, &policy, &catalog).await?;

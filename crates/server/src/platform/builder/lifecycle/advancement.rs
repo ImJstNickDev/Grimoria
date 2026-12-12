@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::super::{
     REST_PROFICIENCY_ADVANCEMENTS,
     catalog::{self, Metadata, ResolvedCatalog},
+    legacy_printing,
     policy::{self, GuidedEvaluation},
     saved_proficiency_advancements,
     storage::{self, Sheet},
@@ -116,14 +117,35 @@ impl Command<'_> {
         let active_proficiency_changes = self.active_proficiency_changes().await?;
         let previous = &self.sheet.build.0;
         let mut build = input.build.clone();
-        let catalog = catalog::with_pins(
+        let printings = legacy_printing::permitted(
             &mut self.tx,
             self.campaign,
             self.sheet.account_id,
-            false,
-            self.character,
+            legacy_printing::Target::Advancement {
+                character: self.character,
+                window: advancement.id,
+            },
         )
         .await?;
+        let catalog = if printings.is_empty() {
+            catalog::with_pins(
+                &mut self.tx,
+                self.campaign,
+                self.sheet.account_id,
+                false,
+                self.character,
+            )
+            .await?
+        } else {
+            catalog::for_legacy_printings(
+                &mut self.tx,
+                self.campaign,
+                self.sheet.account_id,
+                Some(self.character),
+                &printings,
+            )
+            .await?
+        };
         if previous
             .explicit_references()
             .any(|reference| catalog.find(reference).is_none())
@@ -157,6 +179,7 @@ impl Command<'_> {
             transcription::transcribed_proficiencies(&self.sheet.state).unwrap_or_default()
         });
         let mut basis = policy.prepare(previous, &catalog);
+        basis.legacy_feat_printing_overrides.clear();
         basis.classes = build.classes[..past_class_count].to_vec();
         let mut candidate = policy.prepare(&build, &catalog);
         basis

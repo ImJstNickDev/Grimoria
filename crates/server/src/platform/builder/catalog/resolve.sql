@@ -8,6 +8,11 @@ WITH RECURSIVE visible AS MATERIALIZED (
     JOIN grimoria.catalog_releases r ON r.id=f.release_id
     WHERE f.character_id=$4 AND f.campaign_id=$1 AND ($3 OR f.account_id=$2)
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+), campaign_conflict AS (
+    SELECT e.entry_id FROM grimoria.campaign_catalog_entries e
+    WHERE e.campaign_id=$1 AND NOT EXISTS (
+        SELECT FROM visible v WHERE (v.release_id,v.entry_id)=(e.release_id,e.entry_id)
+    )
 ), available AS MATERIALIZED (
     SELECT v.* FROM visible v
     -- An unreadable historical pin still binds this sheet's exact identity.
@@ -78,11 +83,46 @@ WITH RECURSIVE visible AS MATERIALIZED (
             AND NOT EXISTS (SELECT FROM visible active
                             WHERE (active.release_id,active.entry_id)=(current.release_id,current.entry_id))
       )
+), authorized_printings AS MATERIALIZED (
+    -- This explicit pin bypasses edition precedence only. It never grants access
+    -- to an unselected release or to a revision restricted for this recipient.
+    SELECT e.release_id,e.entry_id FROM jsonb_to_recordset($8) AS pin("releaseId" uuid,
+        "packId" text,"packVersion" text,"entryId" text,revision integer)
+    JOIN grimoria.catalog_entry_details e
+      ON (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=
+         (pin."releaseId",pin."packId",pin."packVersion",pin."entryId",pin.revision)
+    JOIN grimoria.campaign_catalog_packs p ON p.release_id=e.release_id AND p.campaign_id=$1
+    JOIN grimoria.catalog_releases r ON r.id=e.release_id
+    WHERE e.kind='feat' AND (e.edition IN ('2014','2024') OR r.homebrew)
+      AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
+      AND NOT EXISTS (SELECT FROM campaign_conflict WHERE entry_id=e.entry_id)
+      AND NOT EXISTS (SELECT FROM sheet_pins f
+          WHERE (f.pack_id,f.version,f.entry_id,f.revision)=(e.pack_id,e.version,e.entry_id,e.revision)
+            AND f.release_id<>e.release_id)
+), printing_dependencies AS (
+    SELECT release_id,entry_id FROM authorized_printings
+    UNION
+    SELECT rel.target_release_id,rel.target_entry_id
+    FROM printing_dependencies source JOIN grimoria.catalog_relations rel USING(release_id,entry_id)
+    JOIN grimoria.catalog_entries target ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
+    JOIN grimoria.campaign_catalog_packs p ON p.release_id=target.release_id AND p.campaign_id=$1
+    JOIN grimoria.catalog_releases r ON r.id=target.release_id
+    WHERE (rel.kind IN ('grants','prerequisite','equivalentTo')
+           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|spellcasting)/')
+      AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND grimoria.catalog_entry_visible($1,$2,false,target.release_id,target.entry_id,target.visibility)
+      AND NOT EXISTS (SELECT FROM campaign_conflict WHERE entry_id=target.entry_id)
+      AND NOT EXISTS (SELECT FROM sheet_pins f
+          WHERE (f.pack_id,f.version,f.entry_id,f.revision)=(r.pack_id,r.version,target.entry_id,target.revision)
+            AND f.release_id<>target.release_id)
+), restricted_mechanics AS (
+    SELECT * FROM historical UNION SELECT * FROM printing_dependencies
 ), resolved AS (
     SELECT * FROM selected
     UNION ALL
     SELECT h.release_id, h.entry_id, false
-    FROM historical h
+    FROM restricted_mechanics h
     WHERE NOT EXISTS (
         SELECT FROM selected s WHERE (s.release_id,s.entry_id)=(h.release_id,h.entry_id)
     )
@@ -108,6 +148,7 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
        e.source_id, e.source_name, e.edition, e.family,
        r.homebrew,
        EXISTS (SELECT FROM sheet_pins f WHERE (f.release_id,f.entry_id)=(s.release_id,s.entry_id)) AS sheet_pin,
+       EXISTS (SELECT FROM authorized_printings p WHERE (p.release_id,p.entry_id)=(s.release_id,s.entry_id)) AS printing_authorized,
        CASE
            WHEN jsonb_typeof(mechanical.data#>'{cost,amount}')='number'
                THEN jsonb_set(mechanical.data,'{cost,amount}',to_jsonb(mechanical.data#>>'{cost,amount}'))

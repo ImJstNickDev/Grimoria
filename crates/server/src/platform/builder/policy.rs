@@ -191,6 +191,9 @@ impl PolicyContext {
         prepared.origin_rules = self.origin_rules;
         prepared.legacy_asi_feats = self.legacy_asi_feats;
         prepared
+            .legacy_feat_printing_overrides
+            .clone_from(&catalog.legacy_printing_overrides);
+        prepared
             .historical_references
             .extend(catalog.pinned_creation_language_rules().cloned());
         prepared.overrides.clear();

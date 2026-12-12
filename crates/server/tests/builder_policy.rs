@@ -1200,3 +1200,6 @@ async fn skill_or_tool_choice_uses_locked_official_and_published_homebrew_pins(d
 
 #[path = "builder_policy/legacy_asi.rs"]
 mod legacy_asi;
+
+#[path = "builder_policy/legacy_printing.rs"]
+mod legacy_printing;
