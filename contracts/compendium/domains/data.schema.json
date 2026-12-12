@@ -1925,7 +1925,27 @@
             "amount": {
               "type": "integer",
               "minimum": 1
+            },
+            "minLevel": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.",
+                  "x-target-kinds": ["class"]
+                }
+              },
+              "required": ["target"],
+              "additionalProperties": false
             }
+          },
+          "dependentRequired": {
+            "class": ["minLevel"]
           },
           "additionalProperties": false,
           "required": [

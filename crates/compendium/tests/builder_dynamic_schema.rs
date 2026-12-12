@@ -82,6 +82,32 @@ fn always_prepared_grants_require_spell_targets_and_class_owners() {
 }
 
 #[test]
+fn resource_grants_accept_character_and_class_thresholds() {
+    let mut definition = json!({"grants":[{
+        "kind":"resource", "entry":{"target":"resource.demo.reserve"}, "amount":1,
+        "minLevel":5
+    }]});
+    assert!(validate_data("feature", &definition, "/data").is_empty());
+    definition["grants"][0]["class"] = json!({"target":"class.demo.scholar"});
+    let errors = validate_data("feature", &definition, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(references(&definition).contains(&(
+        "/grants/0/class/target".to_owned(),
+        "class.demo.scholar".to_owned()
+    )));
+
+    for invalid in [json!(0), json!(21), json!(2.5)] {
+        definition["grants"][0]["minLevel"] = invalid;
+        assert!(!validate_data("feature", &definition, "/data").is_empty());
+    }
+    let grant = definition["grants"][0].as_object_mut().unwrap();
+    grant.remove("minLevel");
+    assert!(!validate_data("feature", &definition, "/data").is_empty());
+    definition["grants"][0].as_object_mut().unwrap().remove("class");
+    assert!(validate_data("feature", &definition, "/data").is_empty());
+}
+
+#[test]
 fn school_repertoires_require_typed_tracks_and_ordered_exceptions() {
     let mut definition = json!({
         "parent": {"target": "class.demo.keeper"},

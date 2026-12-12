@@ -8,6 +8,9 @@ use sqlx::{ConnectOptions, PgPool};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "builder_lifecycle/reserve_grants.rs"]
+mod reserve_grants;
+
 struct Actor {
     id: Uuid,
     cookie: String,

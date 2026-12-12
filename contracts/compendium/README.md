@@ -124,6 +124,8 @@ I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichi
 
 In `spellGrants` versione 1, `resource.target` identifica la riserva della fonte. `resource.amount` indica la spesa base, con valore predefinito 1. `class.target` rende `minLevel` relativo ai livelli effettivamente acquisiti nella classe collegata. La classe e la riserva devono risolversi ai riferimenti fissati nel catalogo. In assenza di `class`, `minLevel` usa il livello complessivo del personaggio.
 
+Un grant `kind: "resource"` può dichiarare `minLevel` per concedere il proprio contributo al saldo dal livello indicato. Con `class.target`, il Builder usa i livelli acquisiti nella classe fissata dal catalogo. Ogni fonte contribuisce secondo il proprio grant. All'avanzamento il saldo aumenta della nuova capacità e gli usi già spesi vengono conservati.
+
 `scaling` richiede sia `class` sia `resource`. `costPerLevel` indica il costo di ogni cerchia aggiuntiva. `limits` contiene gradini `{ "classLevel": 5, "maximumCost": 3 }` con livelli e spesa massima crescenti. Il massimo comprende la spesa base, si applica al primo livello dichiarato del gradino e resta valido fino al successivo. Sotto il primo gradino si usa la cerchia base. Il pack dichiara i gradini sulle concessioni con un beneficio effettivo a livello superiore. La disponibilità dipende dal saldo attuale della riserva comune e la conferma verifica nuovamente quel saldo.
 
 `targetScope: "self"` limita il lancio via concessione al solo lanciatore. Le modalità con slot continuano ad applicare il targeting proprio dell’incantesimo. `freeComponents: "without-material"` conserva le altre componenti.
