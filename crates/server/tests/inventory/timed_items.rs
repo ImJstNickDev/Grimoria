@@ -915,10 +915,14 @@ async fn automatically_failed_player_save_resolves_item_replacement_without_dice
     table
         .ok(&table.dm, &table.first, use_effect(&item, "worn", &turn))
         .await;
-    for effect in [
+    for modifier in [
         json!({"reference":reference(SAVE_DICE)}),
         json!({"condition":"paralyzed"}),
     ] {
+        let mut effect = json!({"name":"","description":"","concentration":false,"modifiers":[]});
+        for (key, value) in modifier.as_object().unwrap() {
+            effect[key] = value.clone();
+        }
         combat(
             &table,
             "condition",

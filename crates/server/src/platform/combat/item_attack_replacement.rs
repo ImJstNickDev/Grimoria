@@ -415,7 +415,7 @@ pub(super) async fn projection(
                 'targetId',r.target_participant_id,'attackNumber',r.attack_number,'attestedAttackCount',r.attested_attack_count,
                 'dc',r.save_dc,'saveAbility',r.profile->'saveAbility','successDamage',r.profile->'successDamage','damage',r.profile->'damage',
                 'rollId',r.save_roll_id,'recordPhysicalSave',r.target_character_id IS NULL,
-                'recordedSaveSucceeded', NULL)
+                'recordedSaveSucceeded', NULL::boolean)
          FROM grimoria.combat_item_attack_replacements r
          WHERE r.encounter_id=$1 AND r.resolution IS NULL ORDER BY r.visit,r.id",
     )
