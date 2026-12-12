@@ -53,7 +53,9 @@ impl Defenses {
                     let damage_type = key.strip_prefix("damagetype-").unwrap_or(key);
                     let damage_type = serde_json::from_value(json!(damage_type)).ok()?;
                     let applies = match reference.qualifier.as_deref() {
-                        Some(qualifier) => provenance.and_then(|source| source.applies_to(qualifier)),
+                        Some(qualifier) => {
+                            provenance.and_then(|source| source.applies_to(qualifier))
+                        }
                         None => complete.then_some(true),
                     };
                     Some(Defense {
@@ -75,11 +77,16 @@ impl Active {
     fn requires_defense_source(&self) -> bool {
         self.object.is_none()
             && !self.profile.defenses.snapshot_complete
-            && self.profile.defenses.references().into_iter().any(|(_, entries)| {
-                entries
-                    .iter()
-                    .any(|entry| entry.target.starts_with("damage-type."))
-            })
+            && self
+                .profile
+                .defenses
+                .references()
+                .into_iter()
+                .any(|(_, entries)| {
+                    entries
+                        .iter()
+                        .any(|entry| entry.target.starts_with("damage-type."))
+                })
     }
 
     async fn pinned_defenses(
@@ -114,7 +121,9 @@ impl Active {
     }
 
     pub(super) fn projected_defenses(&self) -> Vec<Defense> {
-        self.profile.defenses.resolve(None, !self.requires_defense_source())
+        self.profile
+            .defenses
+            .resolve(None, !self.requires_defense_source())
     }
 
     pub(in crate::platform::game) async fn damage_defenses(

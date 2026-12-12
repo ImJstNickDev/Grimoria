@@ -478,7 +478,8 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let target_effects = format!("/characters/{recipient}/effects");
     let target_hp = format!("/characters/{recipient}/hp");
     if conditional_defenses {
-        let (status, before) = damage_preview(&table, &target_hp, original_damage("fire", None)).await;
+        let (status, before) =
+            damage_preview(&table, &target_hp, original_damage("fire", None)).await;
         assert_eq!(status, 200, "{before}");
         assert_eq!(before["resolution"]["totalDamage"], 2);
     }
@@ -1163,14 +1164,24 @@ async fn conditional_form_damage(
     assert_eq!(status, 409);
     assert_eq!(issue["error"]["code"], "manual_damage_required");
     let projected = read_dm(table, sheet).await;
-    let defenses = projected["runtimeStatistics"]["defenses"].as_array().unwrap();
-    assert!(defenses.iter().any(|entry| {
-        entry["damageType"] == "slashing" && entry["applicability"] == "unknown"
-    }));
-    assert!(defenses.iter().any(|entry| {
-        entry["damageType"] == "cold" && entry["applicability"] == "applies"
-    }));
-    assert!(projected["state"]["transformation"].get("profile").is_none());
+    let defenses = projected["runtimeStatistics"]["defenses"]
+        .as_array()
+        .unwrap();
+    assert!(
+        defenses.iter().any(|entry| {
+            entry["damageType"] == "slashing" && entry["applicability"] == "unknown"
+        })
+    );
+    assert!(
+        defenses
+            .iter()
+            .any(|entry| { entry["damageType"] == "cold" && entry["applicability"] == "applies" })
+    );
+    assert!(
+        projected["state"]["transformation"]
+            .get("profile")
+            .is_none()
+    );
 
     let bind = sqlx::query(
         "DELETE FROM grimoria.catalog_references WHERE campaign_id=$1 AND character_id=$2

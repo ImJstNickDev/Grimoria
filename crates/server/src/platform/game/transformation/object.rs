@@ -1,5 +1,5 @@
-use super::*;
 use super::defenses::DamageReference;
+use super::*;
 use grimoria_compendium::hit_points::{DamageType, DefenseKind};
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
