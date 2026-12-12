@@ -166,6 +166,19 @@ impl Effects {
         observed
     }
 
+    pub(in crate::platform) fn pinned_grappled_condition(
+        &self,
+        id: Uuid,
+        release: Uuid,
+        expected: &EntryRef,
+    ) -> bool {
+        self.0.iter().find(|row| row.id == id).is_some_and(|row| {
+            row.reference.as_ref() == Some(expected)
+                && row.source_release_id.is_none_or(|source| source == release)
+                && row.rule().and_then(QualifiedRule::condition) == Some(Condition::Grappled)
+        })
+    }
+
     pub(in crate::platform) fn condition_code(&self, id: Uuid) -> Option<String> {
         let condition = self
             .0

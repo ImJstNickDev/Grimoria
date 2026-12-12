@@ -238,6 +238,11 @@ pub(super) async fn read(
 ) -> Result<Value> {
     let ctx = s.context(scope);
     if scope.actor.is_dm {
+        let classic_grapple = if include_mechanics && s.enc.active_visit() {
+            super::grapples::classic::sources(tx, &ctx).await?
+        } else {
+            None
+        };
         let mut ps = s.enc.participants.clone();
         for p in &mut ps {
             let fields = if include_mechanics {
@@ -265,6 +270,11 @@ pub(super) async fn read(
                 let grips = super::grapples::view(tx, &ctx, &s.enc, p).await?;
                 if !grips.is_empty() {
                     p["grapples"] = json!(grips);
+                }
+                if let Some(sources) = classic_grapple {
+                    p["classicGrapple"] =
+                        super::grapples::classic::view(tx, &ctx, p, &fields["effects"], sources)
+                            .await?;
                 }
                 if !game::transformation::object::is_effective(p) {
                     let conditions =
@@ -296,6 +306,7 @@ pub(super) async fn read(
                 creature_actions::TEMPORARY_ORIGIN,
                 super::webs::WEBS,
                 super::grapples::LINKS,
+                super::grapples::classic::ATTEMPT,
             ] {
                 p.as_object_mut().unwrap().remove(key);
             }
@@ -384,6 +395,9 @@ pub(super) async fn read(
             Vec::new()
         };
         let mut result = json!({"itemAttackReplacements":item_attack_replacements,"itemConditionCleansing":item_cleansing,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage});
+        if let Some(sources) = classic_grapple {
+            result["classicGrappleSources"] = json!(sources);
+        }
         if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
             result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
         }

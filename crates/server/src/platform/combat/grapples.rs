@@ -7,6 +7,8 @@ use super::{
 };
 use game::effects::combat::Edit;
 
+pub(super) mod classic;
+
 pub(super) const LINKS: &str = "grappleHolders";
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,14 +57,28 @@ pub(super) struct Placement {
     target_size: Option<Size>,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Link {
     encounter_id: Uuid,
     effect_id: Uuid,
     holder_id: Uuid,
-    attack_result_id: Uuid,
-    escape_dc: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attack_result_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    escape_dc: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    classic_source: Option<classic::ClassicLink>,
+}
+
+impl Link {
+    fn matches(&self, effects: &game::effects::combat::Effects) -> bool {
+        if let Some(source) = &self.classic_source {
+            source.matches(effects, self.effect_id)
+        } else {
+            effects.condition_code(self.effect_id).as_deref() == Some("grappled")
+        }
+    }
 }
 
 fn links(member: &Value) -> Result<Vec<Link>> {
@@ -100,7 +116,7 @@ pub(super) async fn held_by(
     Ok(links(target)?.iter().any(|link| {
         link.encounter_id == context.encounter
             && link.holder_id == holder_id
-            && active.condition_code(link.effect_id).as_deref() == Some("grappled")
+            && link.matches(&active)
     }))
 }
 
@@ -193,8 +209,9 @@ pub(super) async fn attack(
                 encounter_id: context.encounter,
                 effect_id,
                 holder_id,
-                attack_result_id,
-                escape_dc: rule.escape_dc,
+                attack_result_id: Some(attack_result_id),
+                escape_dc: Some(rule.escape_dc),
+                classic_source: None,
             });
             store(target, list)?;
             result["grappleEffectId"] = json!(effect_id);
@@ -223,17 +240,25 @@ pub(super) async fn view(
         };
         if link.encounter_id == context.encounter
             && can_hold(tx, context, holder).await?
-            && active.condition_code(link.effect_id).as_deref() == Some("grappled")
+            && link.matches(&active)
         {
-            rows.push(json!({"id":link.effect_id,"holderId":link.holder_id,"holderName":holder["name"],
-                "escapeDc":link.escape_dc,"canEscape":encounter.active_visit() && encounter.legendary_window.is_none()
-                    && uid(member, "id").is_some_and(|id| encounter.is_acting(id))}));
+            let can_escape = encounter.active_visit()
+                && encounter.legendary_window.is_none()
+                && uid(member, "id").is_some_and(|id| encounter.is_acting(id));
+            let mut row = json!({"id":link.effect_id,"holderId":link.holder_id,"holderName":holder["name"],
+                "canEscape":can_escape});
+            match (&link.classic_source, link.escape_dc) {
+                (Some(_), None) => row["contest"] = json!(true),
+                (None, Some(dc)) => row["escapeDc"] = json!(dc),
+                _ => return Err(Problem::internal()),
+            }
+            rows.push(row);
         }
     }
     Ok(rows)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum EscapeCheck {
     Athletics,
@@ -273,6 +298,10 @@ pub(super) async fn escape(
         .into_iter()
         .find(|link| link.effect_id == input.effect_id && link.encounter_id == context.encounter)
         .ok_or_else(Problem::missing)?;
+    let dc = link
+        .escape_dc
+        .filter(|_| link.classic_source.is_none())
+        .ok_or_else(Problem::missing)?;
     let holder = stored.enc.participant(link.holder_id)?;
     if !can_hold(tx, &context, holder).await?
         || rules::creature_effects(tx, &context, target)
@@ -300,13 +329,13 @@ pub(super) async fn escape(
     )
     .await?;
     creature_actions::close_recharge(target, context.frontier)?;
-    let success = input.total >= i32::from(link.escape_dc);
+    let success = input.total >= i32::from(dc);
     if success {
         end(tx, &context, target, link.effect_id).await?;
     }
     Ok(
         json!({"effectId":link.effect_id,"holderId":link.holder_id,"check":input.check,
-        "total":input.total,"dc":link.escape_dc,"success":success,"_dmDetails":true}),
+        "total":input.total,"dc":dc,"success":success,"_dmDetails":true}),
     )
 }
 
@@ -315,11 +344,19 @@ async fn end(
     context: &Context<'_>,
     target: &mut Value,
     effect_id: Uuid,
-) -> Result<()> {
-    rules::end_linked_condition(tx, context, target, effect_id, "grappled").await?;
+) -> Result<bool> {
     let mut list = links(target)?;
+    let ended = if let Some(link) = list.iter().find(|link| link.effect_id == effect_id) {
+        rules::end_effect_when(tx, context, target, effect_id, |effects| {
+            link.matches(effects)
+        })
+        .await?
+    } else {
+        false
+    };
     list.retain(|link| link.effect_id != effect_id);
-    store(target, list)
+    store(target, list)?;
+    Ok(ended)
 }
 
 pub(super) async fn remove_target(
@@ -327,6 +364,7 @@ pub(super) async fn remove_target(
     context: &Context<'_>,
     target: &mut Value,
 ) -> Result<()> {
+    classic::retire_member(tx, context, target).await?;
     for link in links(target)? {
         end(tx, context, target, link.effect_id).await?;
     }
@@ -352,11 +390,7 @@ pub(super) async fn reconcile(
                 || target["dead"] == true
                 || link.encounter_id != context.encounter
                 || !suppression::present(target)
-                || rules::creature_effects(tx, &context, target)
-                    .await?
-                    .condition_code(link.effect_id)
-                    .as_deref()
-                    != Some("grappled")
+                || !link.matches(&rules::creature_effects(tx, &context, target).await?)
             {
                 expired.push(link.effect_id);
             }
@@ -365,5 +399,6 @@ pub(super) async fn reconcile(
             end(tx, &context, &mut stored.enc.participants[index], effect).await?;
         }
     }
+    classic::reconcile(tx, &context, stored).await?;
     Ok(())
 }

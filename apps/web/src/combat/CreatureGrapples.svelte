@@ -5,6 +5,7 @@
   import type { CombatSession } from './session.svelte';
 
   let { participant, session }: { participant: CombatParticipant; session: CombatSession } = $props();
+  const grapples = $derived((participant.grapples ?? []).filter((link): link is CreatureGrapple => !link.contest));
   let escape = $state<CreatureGrapple>();
   let total = $state<number>();
   let check = $state<'athletics' | 'acrobatics'>('athletics');
@@ -22,7 +23,7 @@
 <section class="cb-stat-section" aria-label="Prese">
   <h4>Prese</h4>
   <ul class="cb-list">
-    {#each participant.grapples ?? [] as grapple (grapple.id)}
+    {#each grapples as grapple (grapple.id)}
       <li>Afferrato da {grapple.holderName} · CD {grapple.escapeDc}
         {#if grapple.canEscape && participant.economy?.pools.some(pool => pool.id === 'action' && pool.available)}
           <button type="button" class="shell-button" disabled={session.busy || session.uncertain}

@@ -23,6 +23,7 @@
   import CreatureRetaliations from './CreatureRetaliations.svelte';
   import CreatureHitReactions from './CreatureHitReactions.svelte';
   import CreatureGrapples from './CreatureGrapples.svelte';
+  import ClassicGrapple from './ClassicGrapple.svelte';
   import CombatHelp from './CombatHelp.svelte';
   import ItemAttackReplacement from './ItemAttackReplacement.svelte';
   import ItemCleansing from './ItemCleansing.svelte';
@@ -140,7 +141,13 @@
   {/key}
 {/if}
 {#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
-{#if participant.grapples?.length}{#key participant.id}<CreatureGrapples {participant} {session} />{/key}{/if}
+<!-- Each command is scoped to the participant selected in the encounter. -->
+{#if participant.grapples?.some(link => !link.contest)}
+  {#key participant.id}<CreatureGrapples {participant} {session} />{/key}
+{/if}
+{#if participant.classicGrapple && session.view?.active?.classicGrappleSources}
+  {#key participant.id}<ClassicGrapple {participant} {participants} {session} />{/key}
+{/if}
 {#if participant.characterId && session.view?.active}
   {#key participant.id}<CombatHelp {campaignId} encounter={session.view.active} {participant} {session} />{/key}
   {#key participant.id}<ItemAttackReplacement encounter={session.view.active} {participant} {session} />{/key}
