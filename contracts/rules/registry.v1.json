@@ -531,6 +531,12 @@
       "owner": "Inventory and Character Builder",
       "documentation": "../../docs/inventory-economy.md"
     },
+    "encounterScene": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/encounterScene",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "creatureActionEconomy": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
