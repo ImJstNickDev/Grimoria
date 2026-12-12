@@ -14,8 +14,9 @@ use crate::platform::{
     builder::storage::SheetReference,
     equipment_errata::EquipmentRule,
     game::{
-        BonusActionCapability, BonusActionOption, GameActor, Tx, transformation,
+        BonusActionCapability, BonusActionOption, GameActor, Tx,
         inventory::{self, Field},
+        transformation,
     },
 };
 

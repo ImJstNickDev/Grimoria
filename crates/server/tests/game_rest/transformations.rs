@@ -329,8 +329,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
                 "description":"","concentration":false,"operational":true,
                 "exhaustion":{"level":4,"edition":"2014"}}]),
         )
-        .bind(json!({"abilityScores":{"strength":10,"dexterity":14,"constitution":10,
-            "intelligence":10,"wisdom":10,"charisma":10}}))
+        .bind(
+            json!({"abilityScores":{"strength":10,"dexterity":14,"constitution":10,
+            "intelligence":10,"wisdom":10,"charisma":10}}),
+        )
         .execute(&db)
         .await
         .unwrap();
