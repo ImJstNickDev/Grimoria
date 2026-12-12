@@ -506,21 +506,33 @@ fn distinct_feature_choices_keep_fixed_training_and_provenance_in_either_class_o
             {"id":"sage","entry":{"target":explicit_prerequisite.reference.entry_id}}
         ]})
     };
+    let defender_order = row(
+        "feature.demo.defender-order",
+        json!({"choices":[order("defender-order",&bulwark),
+        {"id":"extra-weapon","min":0,"max":1,"options":[
+            {"id":"martial","grants":[proficiency(martial)]}
+        ]}]}),
+    );
+    let explorer_order = row(
+        "feature.demo.explorer-order",
+        json!({"choices":[order("explorer-order",&scout)]}),
+    );
     let defender = row(
         "class.demo.defender",
-        json!({"hitDie":"d10","levels":[{"level":1,"grants":[proficiency(medium)],
-        "choices":[order("defender-order",&bulwark),
-          {"id":"extra-weapon","min":0,"max":1,"options":[
-            {"id":"martial","grants":[proficiency(martial)]}
-          ]}]}]}),
+        json!({"hitDie":"d10","multiclassGrants":[proficiency(medium)],
+               "levels":[{"level":1,"grants":[proficiency(medium)],
+               "features":[{"target":defender_order.reference.entry_id}]}]}),
     );
     let explorer = row(
         "class.demo.explorer",
-        json!({"hitDie":"d8","levels":[{"level":1,"choices":[order("explorer-order",&scout)]}]}),
+        json!({"hitDie":"d8","levels":[{"level":1,
+               "features":[{"target":explorer_order.reference.entry_id}]}]}),
     );
     let catalog = [
         defender.clone(),
         explorer.clone(),
+        defender_order,
+        explorer_order,
         bulwark.clone(),
         scout.clone(),
         explicit_prerequisite,
