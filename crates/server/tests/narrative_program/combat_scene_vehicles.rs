@@ -1,5 +1,6 @@
 use super::combat::{apply, command, send, snapshot};
 use super::combat_bound_calls::checked;
+use super::combat_scene_branches::campaign;
 use super::*;
 
 const SOURCE: &str = "lore.paper-tides.ferry-crossing";
@@ -7,11 +8,15 @@ const PROVIDER: &str = "vehicle.paper-tides.paper-ferry";
 
 async fn reject(f: &Fixture, actor: &Member, kind: &str, payload: Value, status: StatusCode) {
     let state = snapshot(f, actor).await;
-    checked(
+    let response = checked(
         send(f, actor, &command(&state, kind, payload)).await,
         status,
     )
     .await;
+    assert_ne!(
+        response["error"]["message"], "API route not found",
+        "{kind}"
+    );
     assert_eq!(
         snapshot(f, actor).await,
         state,
@@ -38,7 +43,8 @@ fn operate(id: &Value, crew: u32, operation: Value) -> Value {
 
 async fn select(f: &Fixture, releases: Value) {
     checked(
-        f.api(
+        campaign(
+            f,
             &f.dm,
             Method::PUT,
             "/catalog/lock",
@@ -78,8 +84,7 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
     let release = &installed["releaseId"];
     select(&f, json!([release])).await;
     checked(
-        f.api(&f.dm, Method::POST, "/sessions", Some(json!({})))
-            .await,
+        campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
         StatusCode::OK,
     )
     .await;
@@ -93,11 +98,29 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
     let encounter = opened["id"].as_str().unwrap();
     let source = json!({"releaseId":release,"entryId":SOURCE,"revision":3});
     let provider = json!({"releaseId":release,"entryId":PROVIDER,"revision":2});
-    let path = format!(
-        "/combat/{encounter}/scene-branches?releaseId={}&entryId={SOURCE}&revision=3",
+    let query = format!(
+        "releaseId={}&entryId={SOURCE}&revision=3",
         release.as_str().unwrap()
     );
-    let options = checked(f.api(&f.dm, Method::GET, &path, None).await, StatusCode::OK).await;
+    let path = format!("/combat/{encounter}/scene-branches?{query}");
+    let options = checked(
+        campaign(&f, &f.dm, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let active_options = checked(
+        campaign(
+            &f,
+            &f.dm,
+            Method::GET,
+            &format!("/combat/scene-branches?{query}"),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(options, active_options);
     assert_eq!(
         options["branches"],
         json!([
@@ -107,7 +130,7 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
     );
     assert!(!options.to_string().contains(PROVIDER));
     checked(
-        f.api(&f.players[0], Method::GET, &path, None).await,
+        campaign(&f, &f.players[0], Method::GET, &path, None).await,
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -177,8 +200,14 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
         assert_eq!(vehicle["weapons"]["deck-bolt"]["hp"], 9);
     }
     let details = checked(
-        f.api(&f.dm, Method::GET, &format!("/combat/{encounter}"), None)
-            .await,
+        campaign(
+            &f,
+            &f.dm,
+            Method::GET,
+            &format!("/combat/{encounter}"),
+            None,
+        )
+        .await,
         StatusCode::OK,
     )
     .await;

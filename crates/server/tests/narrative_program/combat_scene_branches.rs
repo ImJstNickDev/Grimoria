@@ -26,7 +26,7 @@ fn creature(id: &str, hp: u8, ac: u8) -> Value {
     )
 }
 
-async fn campaign(
+pub(super) async fn campaign(
     fixture: &Fixture,
     actor: &Member,
     method: Method,
