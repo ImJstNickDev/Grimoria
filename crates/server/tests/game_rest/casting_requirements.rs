@@ -239,19 +239,20 @@ async fn long_cast_uses_the_previewed_surge_and_an_associated_finish_action(db: 
             .await
             .1
     };
-    let caster_row = |view: &Value| {
-        view["active"]["rows"]
+    let caster_participant = |view: &Value| {
+        view["active"]["participants"]
             .as_array()
-            .unwrap()
+            .expect("combat lists the participants")
             .iter()
-            .find(|row| row["characterId"] == json!(caster.character))
-            .unwrap()
+            .find(|member| member["characterId"] == json!(caster.character))
+            .expect("the encounter includes the caster")
             .clone()
     };
     let view = encounter().await;
-    let participant = caster_row(&view)["id"].clone();
+    let member = caster_participant(&view);
+    let participant = member["id"].clone();
     for row in view["active"]["rows"].as_array().unwrap() {
-        let total = if row["id"] == participant { 20 } else { 10 };
+        let total = if row["id"] == member["rowId"] { 20 } else { 10 };
         combat(
             &table,
             "initiative",
@@ -335,7 +336,7 @@ async fn long_cast_uses_the_previewed_surge_and_an_associated_finish_action(db: 
     assert_eq!(send(&start).await.1, started);
     assert_eq!(caster.remaining(&db).await, 2);
     let pool_used = |view: &Value, id: &str| {
-        caster_row(view)["economy"]["pools"]
+        caster_participant(view)["economy"]["pools"]
             .as_array()
             .unwrap()
             .iter()
