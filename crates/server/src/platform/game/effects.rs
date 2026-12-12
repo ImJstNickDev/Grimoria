@@ -35,6 +35,7 @@ mod environmental_suppression;
 pub(in crate::platform) mod exhaustion;
 pub(in crate::platform) mod item_curse;
 mod lifecycle;
+mod qualified_bindings;
 pub(in crate::platform) mod rest_reduction;
 pub(in crate::platform) mod suppression;
 pub(in crate::platform::game) mod timed_items;
@@ -257,15 +258,8 @@ impl QualifiedRule {
         if namespace != edition {
             return None;
         }
-        // These class-list changes do not affect an already applied spell:
-        // the pinned spell, action choices and end condition were compared separately.
-        if (kind, slug, edition) == ("spell", "n-3-haste", "phb-2024")
-            && matches!(
-                (reference.pack_version.as_str(), reference.revision),
-                ("1.6.0-alpha.11.consolidated.1", 15) | ("1.6.0-alpha.12.consolidated.1", 16)
-            )
-        {
-            return Some(Self::Haste);
+        if let Some(rule) = qualified_bindings::resolve(reference) {
+            return Some(rule);
         }
         match (kind, slug, reference.legacy_revision()?) {
             ("spell", "n-1-shield", 3) => Some(Self::Shield),
@@ -856,6 +850,7 @@ fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
         ("1.6.0-alpha.10.consolidated.1", 14),
         ("1.6.0-alpha.11.consolidated.1", 15),
         ("1.6.0-alpha.12.consolidated.1", 16),
+        ("1.6.0-alpha.13.consolidated.1", 17),
     ] {
         let exact = active(version, revision, haste);
         assert_eq!(
@@ -865,10 +860,17 @@ fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
         for key in ["saving-throw.wis", "check.ability.dex"] {
             assert_eq!(roll_condition_modes(&exact, key).unwrap(), (false, false));
         }
+        let mut other_pack = exact.clone();
+        other_pack["effects"][0]["reference"]["packId"] = json!("homebrew.fixture");
+        assert_eq!(
+            roll_condition_modes(&other_pack, "saving-throw.dex").unwrap(),
+            (false, false)
+        );
         for unqualified in [
             active(version, revision - 1, haste),
             active(version, revision, "spell.phb-2024.haste-lookalike"),
             active("1.6.0-alpha.10", revision, haste),
+            active("1.6.0-alpha.14.consolidated.1", revision, haste),
         ] {
             assert_eq!(
                 roll_condition_modes(&unqualified, "saving-throw.dex").unwrap(),

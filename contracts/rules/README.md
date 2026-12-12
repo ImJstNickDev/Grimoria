@@ -108,6 +108,8 @@ Per la formazione in armature e scudi, il runtime verifica la revisione acquisit
 
 Ogni tabella di compatibilità associa il digest dell’identità della fonte alla revisione selezionata e alla revisione del comportamento qualificato. Il resolver usa la tabella della versione esatta. La corrispondenza resta valida soltanto per la revisione indicata.
 
+Il [registro degli adattatori di effetto](qualified-effect-bindings.v1.json) associa una tupla `EntryRef` esatta a un adattatore già implementato. I binding di *Velocità* collegano soltanto i modificatori attivi e l’azione aggiuntiva limitata. La durata e la conseguenza di fine effetto provengono dalla dichiarazione del lancio. Le regole di accesso e le altre clausole dello stesso incantesimo hanno verifiche proprie.
+
 | Lock | Ingressi conservati | Cambiamenti supplementari riesaminati | Ritiri verificati | SHA-256 della tabella |
 | --- | ---: | ---: | ---: | --- |
 | `1.6.0-alpha.1` | 175 | 0 | 1 | `42593a101df53cfeb4570891029f9036575ea4586b418202afb6e895f2246604` |

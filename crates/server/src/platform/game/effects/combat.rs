@@ -1069,12 +1069,15 @@ mod tests {
         };
         let old = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
         let prior = source(current, "1.6.0-alpha.11.consolidated.1", 15);
-        let latest = source(current, "1.6.0-alpha.12.consolidated.1", 16);
+        let alpha12 = source(current, "1.6.0-alpha.12.consolidated.1", 16);
+        let alpha13 = source(legacy, "1.6.0-alpha.13.consolidated.1", 17);
         for (pair, first, second) in [
             (json!([old, prior]), legacy, current),
             (json!([prior, old]), current, legacy),
-            (json!([old, latest]), legacy, current),
-            (json!([latest, old]), current, legacy),
+            (json!([old, alpha12]), legacy, current),
+            (json!([alpha12, old]), current, legacy),
+            (json!([alpha12, alpha13]), current, legacy),
+            (json!([alpha13, alpha12]), legacy, current),
         ] {
             let mut effects = Effects::read(Some(&pair)).unwrap();
             for id in [first, second] {
@@ -1106,8 +1109,8 @@ mod tests {
             .after_current_end();
         let mut effects = Effects::read(Some(&json!([{
             "id":id,"operational":true,"reference":{
-                "packId":"official.phb-2024","packVersion":"1.6.0-alpha.11.consolidated.1",
-                "entryId":"spell.phb-2024.n-3-haste","revision":15
+                "packId":"official.phb-2024","packVersion":"1.6.0-alpha.13.consolidated.1",
+                "entryId":"spell.phb-2024.n-3-haste","revision":17
             },"lifecycle":{"version":1,"onEnd":{
                 "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"
             }}
