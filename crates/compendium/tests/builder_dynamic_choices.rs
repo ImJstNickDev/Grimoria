@@ -1531,6 +1531,245 @@ fn a_new_release_does_not_make_an_existing_nonrepeatable_feat_available_again() 
 }
 
 #[test]
+fn linked_feat_prints_share_acquisition_without_sharing_prerequisites_or_benefits() {
+    let class = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({"hitDie": "d10", "levels": [
+            {"level": 1},
+            {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]},
+            {"level": 3, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let mut earlier = entry("feat.demo.keeper", "demo.core", json!({}));
+    let later = entry(
+        "feat.reprint.guardian",
+        "demo.reprint",
+        json!({"prerequisites": [{"kind": "level", "minimum": 3}]}),
+    );
+    earlier.dependencies.insert(
+        later.reference.pack_id.clone(),
+        later.reference.pack_version.clone(),
+    );
+    earlier.relations.push(Relation {
+        kind: "equivalentTo".into(),
+        target: later.reference.entry_id.clone(),
+    });
+    let mut unrelated = entry("feat.local.keeper", "demo.homebrew", json!({}));
+    unrelated.homebrew = true;
+    unrelated.dependencies.insert(
+        later.reference.pack_id.clone(),
+        later.reference.pack_version.clone(),
+    );
+    unrelated.relations.push(Relation {
+        kind: "variantOf".into(),
+        target: later.reference.entry_id.clone(),
+    });
+    let asi = entry(
+        "feat.demo.increase",
+        "demo.core",
+        json!({"repeatable": true}),
+    );
+    let catalog = [
+        class.clone(),
+        earlier.clone(),
+        later.clone(),
+        unrelated.clone(),
+        asi.clone(),
+    ];
+    let mut build = BuilderInput {
+        classes: vec![class.reference.clone(); 3],
+        ..BuilderInput::default()
+    };
+    let starting = evaluate(&catalog, &build);
+    let slot = |level| {
+        starting
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.label == "Talento")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let first = slot(2);
+    let second = slot(3);
+    assert!(
+        !starting
+            .choices
+            .iter()
+            .find(|row| row.id == first)
+            .unwrap()
+            .options
+            .iter()
+            .find(|option| option.entry.as_ref() == Some(&later.reference))
+            .unwrap()
+            .available
+    );
+    build.choices = BTreeMap::from([
+        (first, vec![earlier.reference.key()]),
+        (second.clone(), vec![later.reference.key()]),
+    ]);
+    // The usual prerequisite exception never waives the acquisition limit.
+    build.prerequisite_waivers.insert(later.reference.clone());
+    let result = evaluate(&catalog, &build);
+    let choices = &result
+        .choices
+        .iter()
+        .find(|row| row.id == second)
+        .unwrap()
+        .options;
+    let candidate = |reference: &EntryRef| {
+        choices
+            .iter()
+            .find(|option| option.entry.as_ref() == Some(reference))
+            .unwrap()
+    };
+    assert!(!candidate(&later.reference).available);
+    assert!(candidate(&unrelated.reference).available);
+    assert!(candidate(&asi.reference).available);
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.path == second && issue.code == "already_acquired")
+    );
+    assert!(result.grants.iter().any(
+        |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == &earlier.reference)
+    ));
+    assert!(!result.grants.iter().any(
+        |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == &later.reference)
+    ));
+
+    // An edition outside the declaring release's dependency is not treated as an alias.
+    let mut unlinked = catalog.clone();
+    unlinked[1]
+        .dependencies
+        .insert(later.reference.pack_id.clone(), "2.0.0".into());
+    assert_eq!(evaluate(&unlinked, &build).retained_choices, build.choices);
+
+    build
+        .choices
+        .insert(second, vec![unrelated.reference.key()]);
+    assert_eq!(evaluate(&catalog, &build).retained_choices, build.choices);
+}
+
+#[test]
+fn a_reprint_blocks_new_acquisition_after_multiclassing_but_preserves_recorded_choices() {
+    let primary = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({"hitDie": "d10", "levels": [
+            {"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let secondary = entry(
+        "class.demo.watcher",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [
+            {"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let mut older = entry("feat.demo.guardian", "demo.core", json!({}));
+    let newer = entry("feat.reprint.keeper", "demo.reprint", json!({}));
+    let mut corrected = older.clone();
+    corrected.reference.pack_version = "2.0.0".into();
+    corrected.reference.revision = 2;
+    corrected.dependencies.insert(
+        newer.reference.pack_id.clone(),
+        newer.reference.pack_version.clone(),
+    );
+    corrected.relations.push(Relation {
+        kind: "revisionOf".into(),
+        target: newer.reference.entry_id.clone(),
+    });
+
+    let repeatable = entry(
+        "feat.demo.increase",
+        "demo.core",
+        json!({"repeatable": true}),
+    );
+    let mut build = BuilderInput {
+        classes: vec![
+            primary.reference.clone(),
+            primary.reference.clone(),
+            secondary.reference.clone(),
+            secondary.reference.clone(),
+        ],
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(
+        &[
+            primary.clone(),
+            secondary.clone(),
+            older.clone(),
+            newer.clone(),
+        ],
+        &build,
+    );
+    let group = |level| {
+        initial
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.label == "Talento")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let original = group(2);
+    let advancement = group(4);
+    build
+        .choices
+        .insert(original.clone(), vec![older.reference.key()]);
+    build.historical_references.insert(older.reference.clone());
+    older.selectable = false;
+    let catalog = [
+        primary,
+        secondary,
+        older.clone(),
+        corrected,
+        newer.clone(),
+        repeatable.clone(),
+    ];
+    let after = evaluate_advancement(&catalog, &build, 3);
+    assert_eq!(after.retained_choices, build.choices);
+    let options = &after
+        .choices
+        .iter()
+        .find(|row| row.id == advancement)
+        .unwrap()
+        .options;
+    assert!(
+        options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&newer.reference) && !option.available)
+    );
+    assert!(
+        options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&repeatable.reference) && option.available)
+    );
+
+    build
+        .choices
+        .insert(advancement.clone(), vec![newer.reference.key()]);
+    build.historical_references.insert(newer.reference.clone());
+    assert!(
+        !evaluate_advancement(&catalog, &build, 3)
+            .retained_choices
+            .contains_key(&advancement)
+    );
+    let recorded = evaluate_advancement(&catalog, &build, 4);
+    assert_eq!(recorded.retained_choices, build.choices);
+    for reference in [&older.reference, &newer.reference] {
+        assert!(
+            recorded.grants.iter().any(
+                |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == reference)
+            )
+        );
+    }
+}
+
+#[test]
 fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
     use grimoria_compendium::builder::preparation_options_with_modifier;
     let class = entry(

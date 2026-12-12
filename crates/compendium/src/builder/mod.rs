@@ -1,4 +1,5 @@
 //! Deterministic Character Builder over an already authorized, versioned catalog.
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,7 @@ pub(crate) struct Catalog<'a> {
     entries: BTreeMap<&'a EntryRef, &'a CatalogEntry>,
     by_id: BTreeMap<&'a str, Vec<&'a CatalogEntry>>,
     historical: BTreeSet<EntryRef>,
+    feat_equivalents: OnceCell<BTreeMap<EntryRef, EntryRef>>,
 }
 
 impl<'a> Catalog<'a> {
@@ -113,6 +115,7 @@ impl<'a> Catalog<'a> {
             entries,
             by_id,
             historical: BTreeSet::new(),
+            feat_equivalents: OnceCell::new(),
         }
     }
 
@@ -151,6 +154,58 @@ impl<'a> Catalog<'a> {
         });
         let choice = dependencies.next()?;
         dependencies.next().is_none().then_some(choice)
+    }
+
+    /// Alternate identities share an acquisition rule while benefits keep their pinned refs.
+    fn equivalents(&self, includes: fn(&str) -> bool) -> BTreeMap<EntryRef, EntryRef> {
+        let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut connect = |left, right| {
+            groups.entry(left).or_default().insert(right);
+            groups.entry(right).or_default().insert(left);
+        };
+        for revisions in self.by_id.values().filter(|rows| rows.len() > 1) {
+            let mut releases = BTreeMap::new();
+            for row in revisions.iter().filter(|row| includes(&row.kind)) {
+                if let Some(previous) = releases.insert(&row.reference.pack_id, &row.reference) {
+                    connect(previous, &row.reference);
+                }
+            }
+        }
+        for row in self.entries().filter(|row| includes(&row.kind)) {
+            for edge in &row.relations {
+                if !matches!(edge.kind.as_str(), "revisionOf" | "equivalentTo") {
+                    continue;
+                }
+                if let Some(other) = self
+                    .target(&row.reference, &edge.target)
+                    .filter(|other| other.kind == row.kind)
+                {
+                    connect(&row.reference, &other.reference);
+                }
+            }
+        }
+        let mut canonical = BTreeMap::new();
+        for root in groups.keys().copied() {
+            let mut pending = vec![root];
+            while let Some(member) = pending.pop() {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    canonical.entry(member.clone())
+                {
+                    slot.insert(root.clone());
+                    pending.extend(groups[member].iter().copied());
+                }
+            }
+        }
+        canonical
+    }
+
+    fn share_feat_acquisition(&self, left: &EntryRef, right: &EntryRef) -> bool {
+        let groups = self
+            .feat_equivalents
+            .get_or_init(|| self.equivalents(|kind| kind == "feat"));
+        groups
+            .get(left)
+            .is_some_and(|group| groups.get(right) == Some(group))
     }
 }
 

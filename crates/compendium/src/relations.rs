@@ -25,7 +25,8 @@ pub(crate) fn check_types(entry: &Entry, path: &str) -> Vec<ValidationError> {
                 target_kind == entry.kind
                     && matches!(
                         target_kind,
-                        "skill"
+                        "feat"
+                            | "skill"
                             | "language"
                             | "proficiency"
                             | "weapon"

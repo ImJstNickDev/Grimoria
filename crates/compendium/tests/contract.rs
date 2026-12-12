@@ -51,6 +51,38 @@ fn editions_keep_distinct_ids_and_errata_keep_the_original_id() {
 }
 
 #[test]
+fn feat_equivalence_uses_a_declared_dependency_and_rejects_a_different_kind() {
+    let mut input = fixture(ALMANAC);
+    input["manifest"]["dependencies"] = json!([{"id": "demo.reprint", "version": "1.1.0"}]);
+    input["entries"] = json!([{
+        "id": "feat.glass2014.guardian", "source": "glass2014", "kind": "feat", "revision": 1,
+        "visibility": "public", "translations": {"en": {"name": "Guardian", "description": "A synthetic feat."}},
+        "data": {}, "relations": [{"kind": "equivalentTo", "target": "feat.glass2024.keeper"}]
+    }]);
+    let pack = parse_pack(&input).expect("valid equivalence between feats");
+    assert!(
+        validate_relations(
+            &pack,
+            &BTreeMap::from([("feat.glass2024.keeper".into(), "feat".into())])
+        )
+        .is_empty()
+    );
+    assert!(
+        validate_relations(&pack, &BTreeMap::new())
+            .iter()
+            .any(|error| error.code == "unresolved_reference")
+    );
+
+    input["entries"][0]["relations"][0]["target"] = json!("class.glass2024.keeper");
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|error| error.code == "wrong_target_kind")
+    );
+}
+
+#[test]
 fn reports_unknown_schema_at_manifest_version() {
     let mut input = fixture(ALMANAC);
     input["manifest"]["schemaVersion"] = json!(8);

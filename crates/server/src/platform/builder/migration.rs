@@ -765,6 +765,18 @@ async fn apply(
             .filter(|reference| !mapping.contains_key(*reference))
             .cloned()
             .collect();
+        // A release correction keeps the recorded acquisition at its original level.
+        sheet.build.0.historical_references.extend(
+            prior_evaluation
+                .iter()
+                .filter_map(|reference| mapping.get(reference))
+                .filter(|reference| {
+                    targets
+                        .find_active(reference)
+                        .is_some_and(|row| row.engine.kind == "feat")
+                })
+                .cloned(),
+        );
         let report = policy::evaluate_for_sheet(
             &mut tx,
             campaign,
