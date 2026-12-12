@@ -170,6 +170,7 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
         || data.pointer("/charges/lastUse/replacement").is_some()
         || data.get("weaponProfile").is_some()
         || data.get("timedItemEffect").is_some()
+        || data.get("boundCreatureCall").is_some()
         || data["charges"]["maximum"]
             .as_u64()
             .is_some_and(|value| value > u64::from(u32::MAX))

@@ -178,6 +178,7 @@ pub(super) async fn apply(
             detail = summons::end(tx, scope, s, kind, p).await?
         }
         "bindCreatureCall"
+        | "reattestCreatureCall"
         | "scheduleBoundCreatureCall"
         | "placeBoundCreatureCall"
         | "detachBoundCreatureCall" => {

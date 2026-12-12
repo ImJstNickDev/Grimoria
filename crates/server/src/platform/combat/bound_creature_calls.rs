@@ -193,17 +193,22 @@ async fn item_pin(tx: &mut Tx<'_>, item: &Item) -> Result<Option<Pins>> {
     }))
 }
 
-fn matches_item(item: &Item, pins: &Pins) -> bool {
+fn matches_source(item: &Item, pins: &Pins) -> bool {
     item.quantity == 1
-        && item.revision == pins.item_revision
         && uid(&item.definition["mechanics"], "releaseId") == Some(pins.item_release)
         && item.definition["reference"] == json!(pins.item)
+}
+
+fn matches_attestation(item: &Item, pins: &Pins) -> bool {
+    matches_source(item, pins)
+        && item.revision == pins.item_revision
         && (!equipment::attunement_required(&item.definition) || item.runtime["attuned"] == true)
 }
 
 fn available_creature(member: &Value, pins: &Pins) -> bool {
     matches!(member["kind"].as_str(), Some("ally" | "neutral" | "enemy"))
         && member["reference"] == json!(pins.creature)
+        && uid(member, "summonId").is_none()
         && member["dead"] != true
         && member["life"] != "dead"
         && member["hp"].as_i64().is_some_and(|hp| hp > 0)
@@ -211,12 +216,11 @@ fn available_creature(member: &Value, pins: &Pins) -> bool {
         && suppression::present(member)
 }
 
-async fn admitted_item(
+async fn visible_item(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
     s: &Stored,
     binding: &Binding,
-    revision: Option<i32>,
 ) -> Result<Option<Item>> {
     let Some((member, character)) = bearer(s, binding.bearer_id) else {
         return Ok(None);
@@ -242,10 +246,7 @@ async fn admitted_item(
         .await?
         .into_iter()
         .find(|item| item.id == binding.item_id);
-    let Some(item) = item.filter(|item| {
-        matches_item(item, &binding.pins)
-            && revision.is_none_or(|revision| revision == item.revision)
-    }) else {
+    let Some(item) = item.filter(|item| matches_source(item, &binding.pins)) else {
         return Ok(None);
     };
     let actor = game::enroll(tx, scope.campaign, viewer.account, false).await?;
@@ -270,14 +271,20 @@ async fn notify_bearer(
         .participant(binding.bearer_id)
         .ok()
         .and_then(|row| uid(row, "account"))
-        && admitted_item(tx, scope, s, binding, None).await?.is_some()
+        && visible_item(tx, scope, s, binding).await?.is_some()
     {
         events::changed_for(tx, scope.campaign, account, "combat.changed").await?;
     }
     Ok(())
 }
 
-async fn bind(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Bind) -> Result<Value> {
+async fn bind(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &Stored,
+    input: Bind,
+    reattest: bool,
+) -> Result<Value> {
     if !input.wearer_confirmed || !input.association_confirmed {
         return Err(Problem::bad(
             "Attesta il portatore e l’associazione con la creatura.",
@@ -293,12 +300,56 @@ async fn bind(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Bind) -> Re
     )
     .await?;
     let pins = item_pin(tx, &item).await?.ok_or_else(unavailable)?;
-    let member = s.enc.participant(input.creature_id)?;
-    if !matches_item(&item, &pins)
+    let existing = if reattest {
+        Some(binding(tx, scope, s, input.item_id).await?)
+    } else {
+        None
+    };
+    let member = s
+        .enc
+        .participant(input.creature_id)
+        .ok()
+        .or(existing
+            .as_ref()
+            .and_then(|binding| binding.absence.as_ref()))
+        .ok_or_else(Problem::missing)?;
+    if !matches_attestation(&item, &pins)
         || !available_creature(member, &pins)
         || uid(member, "controller").is_some_and(|controller| controller != character)
     {
         return Err(unavailable());
+    }
+    if let Some(existing) = existing {
+        if !existing.attached
+            || existing.bearer_id != input.participant_id
+            || existing.creature_id != input.creature_id
+            || existing.pins.item != pins.item
+            || existing.pins.item_release != pins.item_release
+            || existing.pins.range_feet != pins.range_feet
+            || json!(existing.pins.creature) != json!(pins.creature)
+        {
+            return Err(unavailable());
+        }
+        if visible_item(tx, scope, s, &existing).await?.is_none() {
+            return Err(unavailable());
+        }
+        let prior = existing.pins.item_revision;
+        sqlx::query(
+            "UPDATE grimoria.combat_bound_creature_calls SET pins=$3,
+             call_state=CASE WHEN $4 AND call_state->>'state' IN ('scheduled','awaitingPlacement')
+                             THEN jsonb_set(call_state,'{state}','\"unavailable\"') ELSE call_state END
+             WHERE encounter_id=$1 AND item_id=$2",
+        )
+        .bind(s.enc.id)
+        .bind(item.id)
+        .bind(DbJson(&pins))
+        .bind(prior != pins.item_revision)
+        .execute(&mut **tx)
+        .await?;
+        notify_bearer(tx, scope, s, &existing).await?;
+        return Ok(json!({
+            "itemId":item.id,"creatureId":input.creature_id,"previousItemRevision":prior,"pins":pins
+        }));
     }
     let inserted = sqlx::query(
         "INSERT INTO grimoria.combat_bound_creature_calls
@@ -337,7 +388,12 @@ async fn request(
     if binding.bearer_id != input.participant_id {
         return Err(Problem::missing());
     }
-    if !binding.attached
+    let item = visible_item(tx, scope, s, &binding)
+        .await?
+        .ok_or_else(Problem::missing)?;
+    if !matches_attestation(&item, &binding.pins)
+        || item.revision != input.item_revision
+        || !binding.attached
         || binding
             .absence
             .as_ref()
@@ -352,9 +408,6 @@ async fn request(
     {
         return Err(unavailable());
     }
-    admitted_item(tx, scope, s, &binding, Some(input.item_revision))
-        .await?
-        .ok_or_else(unavailable)?;
     let context = s.context(scope);
     let member = s
         .enc
@@ -418,9 +471,11 @@ async fn arrival(
     if !binding.attached
         || !bearer_available
         || s.enc.participant(binding.creature_id).is_ok()
-        || admitted_item(tx, scope, s, binding, Some(call.item_revision))
+        || visible_item(tx, scope, s, binding)
             .await?
-            .is_none()
+            .is_none_or(|item| {
+                !matches_attestation(&item, &binding.pins) || item.revision != call.item_revision
+            })
     {
         call.state = State::Unavailable;
         return Ok(false);
@@ -492,12 +547,17 @@ async fn locate(
         turns::join_current(tx, scope, s, binding.bearer_id, binding.creature_id).await?;
     }
     persist_call(tx, s, binding.item_id, &update).await?;
-    notify_bearer(tx, scope, s, &binding).await?;
+    if update.state != call.state {
+        notify_bearer(tx, scope, s, &binding).await?;
+    }
     Ok(json!({"itemId":input.item_id,"callId":update.id,"state":update.state}))
 }
 
 async fn detach(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Detach) -> Result<Value> {
     let binding = binding(tx, scope, s, input.item_id).await?;
+    if !binding.attached {
+        return Err(unavailable());
+    }
     sqlx::query(
         "UPDATE grimoria.combat_bound_creature_calls SET attached=false,
           call_state=CASE WHEN call_state->>'state' IN ('scheduled','awaitingPlacement')
@@ -508,7 +568,19 @@ async fn detach(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Detach) -
     .bind(binding.item_id)
     .execute(&mut **tx)
     .await?;
-    notify_bearer(tx, scope, s, &binding).await?;
+    if binding
+        .absence
+        .as_ref()
+        .is_some_and(|row| available_creature(row, &binding.pins))
+        || binding.call.as_ref().is_some_and(|call| {
+            matches!(
+                call.state,
+                State::Scheduled | State::AwaitingPlacement | State::Arrived
+            )
+        })
+    {
+        notify_bearer(tx, scope, s, &binding).await?;
+    }
     Ok(json!({"itemId":input.item_id}))
 }
 
@@ -526,7 +598,16 @@ pub(super) async fn command(
         return Err(Problem::forbidden());
     }
     match kind {
-        "bindCreatureCall" => bind(tx, scope, s, decode(input.clone())?).await,
+        "bindCreatureCall" | "reattestCreatureCall" => {
+            bind(
+                tx,
+                scope,
+                s,
+                decode(input.clone())?,
+                kind == "reattestCreatureCall",
+            )
+            .await
+        }
         "placeBoundCreatureCall" => locate(tx, scope, s, decode(input.clone())?).await,
         "detachBoundCreatureCall" => detach(tx, scope, s, decode(input.clone())?).await,
         _ => Err(Problem::bad("Richiamo sconosciuto.")),
@@ -552,6 +633,18 @@ pub(super) async fn record_absence(
     .bind(s.enc.id).bind(participant)
     .bind((!despawn).then_some(row)).bind(despawn)
     .fetch_all(&mut **tx).await?;
+    if !despawn && !change.is_empty() {
+        sqlx::query(
+            "INSERT INTO grimoria.combat_creature_suspensions(encounter_id,participant_id,state)
+             SELECT encounter_id,creature_id,absence FROM grimoria.combat_bound_creature_calls
+             WHERE encounter_id=$1 AND creature_id=$2 AND absence IS NOT NULL
+             ON CONFLICT (encounter_id,participant_id) DO UPDATE SET state=EXCLUDED.state",
+        )
+        .bind(s.enc.id)
+        .bind(participant)
+        .execute(&mut **tx)
+        .await?;
+    }
     for item in change {
         let current = binding(tx, scope, s, item).await?;
         notify_bearer(tx, scope, s, &current).await?;
@@ -656,7 +749,7 @@ pub(super) async fn projection(
                     character == viewer.character && uid(member, "epoch") == Some(viewer.epoch)
                 }) =>
             {
-                admitted_item(tx, scope, s, binding, None).await?
+                visible_item(tx, scope, s, binding).await?
             }
             Some(_) => continue,
             None => {
@@ -718,9 +811,42 @@ pub(super) async fn projection(
                     .as_ref()
                     .and_then(|call| call.placement.as_ref())
             );
+            view["canReattest"] = json!(
+                binding.attached
+                    && item.as_ref().is_some_and(|item| {
+                        matches_source(item, &binding.pins)
+                            && item.revision != binding.pins.item_revision
+                    })
+                    && s.enc
+                        .participant(binding.creature_id)
+                        .ok()
+                        .or(binding.absence.as_ref())
+                        .is_some_and(|row| available_creature(row, &binding.pins))
+            );
         } else {
+            let current = item
+                .as_ref()
+                .is_some_and(|item| matches_attestation(item, &binding.pins));
+            let ready = current && state == "absent";
+            let receipt = current
+                && matches!(
+                    state.as_str(),
+                    Some("scheduled" | "awaitingPlacement" | "arrived")
+                );
+            view["state"] = if receipt {
+                state
+            } else if ready {
+                json!("ready")
+            } else {
+                json!("unavailable")
+            };
+            if !receipt {
+                view.as_object_mut()
+                    .ok_or_else(Problem::internal)?
+                    .remove("callId");
+            }
             view["canSchedule"] =
-                json!(state == "absent" && s.enc.active_visit() && s.is_acting(binding.bearer_id));
+                json!(ready && s.enc.active_visit() && s.is_acting(binding.bearer_id));
         }
         calls.push(view);
     }
@@ -762,7 +888,7 @@ pub(super) async fn projection(
                 continue;
             };
             if let Some(pins) = item_pin(tx, &item).await?
-                && matches_item(&item, &pins)
+                && matches_attestation(&item, &pins)
             {
                 let creatures: Vec<_> = s
                     .enc

@@ -9,7 +9,8 @@
   } = $props();
 
   const labels: Record<BoundCallState, string> = {
-    bound: 'Creatura presente', absent: 'Disponibile al richiamo', scheduled: 'Richiamo in attesa del prossimo turno',
+    bound: 'Creatura presente', absent: 'Disponibile al richiamo', ready: 'Disponibile al richiamo',
+    scheduled: 'Richiamo in attesa del prossimo turno',
     awaitingPlacement: 'Collocazione da confermare', arrived: 'Richiamo risolto',
     unavailable: 'Richiamo indisponibile', detached: 'Associazione terminata',
   };
@@ -18,7 +19,7 @@
   const candidates = $derived(participant ? [] : encounter.boundCreatureCalls?.candidates ?? []);
   const busy = $derived(session.busy || session.uncertain);
 
-  let form = $state<{ mode: 'bind'; source: BoundCallCandidate }
+  let form = $state<{ mode: 'bind' | 'reattest'; source: BoundCallCandidate }
     | { mode: 'schedule' | 'place' | 'detach'; source: BoundCreatureCall }>();
   let revision = $state<number>();
   let creatureId = $state('');
@@ -29,12 +30,20 @@
   let unoccupied = $state(false);
 
   const stale = $derived(revision !== (participant ? participant.economy?.revision : encounter.revision));
-  function openBind(source: BoundCallCandidate) {
-    creatureId = '';
+  function openBind(source: BoundCallCandidate, reattest = false) {
+    creatureId = reattest ? source.creatures[0].id : '';
     wearer = false;
     association = false;
     revision = encounter.revision;
-    form = { mode: 'bind', source };
+    form = { mode: reattest ? 'reattest' : 'bind', source };
+  }
+  function openReattestation(source: BoundCreatureCall) {
+    if (!source.creatureId || !source.creatureName || source.itemRevision === null) return;
+    openBind({
+      itemId: source.itemId, itemRevision: source.itemRevision, itemName: source.itemName,
+      participantId: source.participantId, bearerName: '',
+      creatures: [{ id: source.creatureId, name: source.creatureName }],
+    }, true);
   }
   function openCall(mode: 'schedule' | 'place' | 'detach', source: BoundCreatureCall) {
     revision = participant ? participant.economy?.revision : encounter.revision;
@@ -48,8 +57,8 @@
     if (!form || busy || stale) return;
     const { mode, source } = form;
     let done = false;
-    if (mode === 'bind' && wearer && association) {
-      done = await session.command('bindCreatureCall', {
+    if ((mode === 'bind' || mode === 'reattest') && wearer && association) {
+      done = await session.command(mode === 'reattest' ? 'reattestCreatureCall' : 'bindCreatureCall', {
         itemId: source.itemId, itemRevision: source.itemRevision, participantId: source.participantId,
         creatureId, wearerConfirmed: wearer, associationConfirmed: association,
       }, revision);
@@ -81,13 +90,16 @@
       {/each}
       {#each calls as source (source.itemId)}
         <li class="cb-actions">
-          <span>{source.itemName}{source.creatureName ? ' · ' + source.creatureName : ''} · {participant && source.state === 'bound' ? 'Richiamo non disponibile' : labels[source.state]}</span>
+          <span>{source.itemName}{source.creatureName ? ' · ' + source.creatureName : ''} · {labels[source.state]}</span>
           {#if participant && source.canSchedule}
             <button type="button" class="shell-button"
               disabled={busy || !participant.economy?.pools?.some(pool => pool.id === 'action' && pool.available)}
               onclick={() => openCall('schedule', source)}>Richiama</button>
           {:else if !participant && source.callId && (source.state === 'scheduled' || source.state === 'awaitingPlacement')}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('place', source)}>Conferma collocazione</button>
+          {/if}
+          {#if !participant && source.canReattest}
+            <button type="button" class="shell-button" disabled={busy} onclick={() => openReattestation(source)}>Rinnova attestazione</button>
           {/if}
           {#if !participant && source.state !== 'detached'}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('detach', source)}>Termina associazione</button>
@@ -102,15 +114,19 @@
   <CompanionDialog title="Richiamo di una creatura legata" onclose={() => form = undefined}>
     <form class="narrative cb-form" onsubmit={submit}>
       <p>{form.source.itemName}</p>
-      {#if form.mode === 'bind'}
-        <label>Creatura
-          <select bind:value={creatureId} required>
-            <option value="" disabled>Scegli una creatura</option>
-            {#each form.source.creatures as creature (creature.id)}
-              <option value={creature.id}>{creature.name}</option>
-            {/each}
-          </select>
-        </label>
+      {#if form.mode === 'bind' || form.mode === 'reattest'}
+        {#if form.mode === 'bind'}
+          <label>Creatura
+            <select bind:value={creatureId} required>
+              <option value="" disabled>Scegli una creatura</option>
+              {#each form.source.creatures as creature (creature.id)}
+                <option value={creature.id}>{creature.name}</option>
+              {/each}
+            </select>
+          </label>
+        {:else}
+          <p>{form.source.creatures[0].name}</p>
+        {/if}
         <label><input type="checkbox" bind:checked={wearer} required /> Il personaggio indossa l’esemplare e ne soddisfa i requisiti.</label>
         <label><input type="checkbox" bind:checked={association} required /> Attesto che la creatura è già legata a questo esemplare.</label>
       {:else if form.mode === 'place'}

@@ -35,6 +35,73 @@ async fn checked(response: Response, expected: StatusCode) -> Value {
     result
 }
 
+fn inventory_path(f: &Fixture) -> String {
+    format!(
+        "{}/characters/{}/inventory",
+        f.base,
+        f.players[0].character.unwrap()
+    )
+}
+
+async fn inventory_view(f: &Fixture) -> Value {
+    checked(
+        call(&f.app, &f.dm, Method::GET, &inventory_path(f), None).await,
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn inventory_operation(f: &Fixture, operation: Value, expected: StatusCode) -> Value {
+    let bag = inventory_view(f).await;
+    checked(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &inventory_path(f),
+            Some(json!({
+                "protocolVersion":1,"commandId":Uuid::new_v4(),
+                "expectedRevision":bag["revision"],"expectedSessionId":bag["sessionId"],
+                "expectedMembershipEpoch":bag["membershipEpoch"],"operation":operation
+            })),
+        )
+        .await,
+        expected,
+    )
+    .await
+}
+
+async fn reveal(f: &Fixture, item: &Value, revealed: bool) {
+    let bag = inventory_view(f).await;
+    let item = bag["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == *item)
+        .unwrap();
+    let property = item["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|property| property["field"] == "mechanics")
+        .unwrap();
+    let owner = bag["recipients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|recipient| recipient["characterId"] == json!(f.players[0].character))
+        .unwrap();
+    inventory_operation(
+        f,
+        json!({
+            "kind":"revealProperty","itemId":item["id"],"expectedItemRevision":item["revision"],
+            "propertyId":property["id"],"recipientId":owner["id"],"revealed":revealed
+        }),
+        StatusCode::OK,
+    )
+    .await;
+}
+
 async fn setup(db: &PgPool, dead: bool) -> CallFixture {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
@@ -102,41 +169,17 @@ async fn setup(db: &PgPool, dead: bool) -> CallFixture {
             VALUES($1,$2,$3,'transcription',1,'{}','{\"hitPoints\":{\"current\":10,\"maximum\":10,\"temporary\":0}}','{}')")
             .bind(player.character).bind(f.campaign).bind(player.id).execute(db).await.unwrap();
     }
-    let inventory = format!(
-        "{}/characters/{}/inventory",
-        f.base,
-        f.players[0].character.unwrap()
-    );
-    let bag = checked(
-        call(&f.app, &f.dm, Method::GET, &inventory, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    let assigned = checked(call(&f.app, &f.dm, Method::POST, &inventory, Some(json!({
-        "protocolVersion":1,"commandId":Uuid::new_v4(),
-        "expectedRevision":bag["revision"],"expectedSessionId":bag["sessionId"],
-        "expectedMembershipEpoch":bag["membershipEpoch"],
-        "operation":{"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
-            "item":{"reference":{"packId":"demo.brasswork","packVersion":"1.0.0","entryId":ITEM,"revision":1}}}}
-    }))).await, StatusCode::OK).await;
+    let assigned = inventory_operation(&f, json!({
+        "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+            "item":{"reference":{"packId":"demo.brasswork","packVersion":"1.0.0","entryId":ITEM,"revision":1},
+                "secrets":[{"field":"mechanics","label":"Richiamo riservato"}]}}
+    }), StatusCode::OK).await;
     let item = assigned["itemId"].clone();
-    let bag = checked(
-        call(&f.app, &f.dm, Method::GET, &inventory, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    checked(call(&f.app, &f.dm, Method::POST, &inventory, Some(json!({
-        "protocolVersion":1,"commandId":Uuid::new_v4(),
-        "expectedRevision":bag["revision"],"expectedSessionId":bag["sessionId"],
-        "expectedMembershipEpoch":bag["membershipEpoch"],
-        "operation":{"kind":"attune","itemId":item,"attuned":true,"overrideReason":"Preparazione del tavolo di prova"}
-    }))).await, StatusCode::OK).await;
-    let bag = checked(
-        call(&f.app, &f.dm, Method::GET, &inventory, None).await,
-        StatusCode::OK,
-    )
-    .await;
-    let item_revision = bag["items"][0]["revision"].clone();
+    inventory_operation(&f, json!({
+        "kind":"attune","itemId":item,"attuned":true,"overrideReason":"Preparazione del tavolo di prova"
+    }), StatusCode::OK).await;
+    reveal(&f, &item, true).await;
+    let item_revision = inventory_view(&f).await["items"][0]["revision"].clone();
     assert!(item_revision.is_number());
     apply(
         &f,
@@ -413,4 +456,154 @@ async fn bound_creature_death_does_not_spend_the_bearers_action_or_restore_the_p
     assert_eq!(projected_call(&view)["state"], "unavailable");
     assert!(projected_call(&view)["callId"].is_null());
     assert!(member(&view, &c.individual).is_none());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn bound_creature_authorization_redacts_revocation_and_reattests_only_the_same_live_binding(
+    db: PgPool,
+) {
+    let c = setup(&db, false).await;
+    let f = &c.f;
+    inventory_operation(f, json!({
+        "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+            "item":{"name":"Richiamo senza riferimento","mechanics":{"kind":"magic-item","data":{
+                "rarity":"uncommon","boundCreatureCall":{
+                    "version":1,"actor":"bearer","timing":"action","arrival":"startOfNextBearerTurn",
+                    "initiative":"withBearer","rangeFeet":20,"statBlock":{"target":CREATURE}
+                }
+            }}}}
+    }), StatusCode::BAD_REQUEST).await;
+    let other = snapshot(f, &f.players[1]).await;
+    assert_eq!(other["active"]["boundCreatureCalls"]["calls"], json!([]));
+    let view = snapshot(f, &f.players[0]).await;
+    assert_eq!(projected_call(&view)["state"], "ready");
+    assert!(projected_call(&view).get("creatureId").is_none());
+    assert!(projected_call(&view).get("callId").is_none());
+
+    reveal(f, &c.item, false).await;
+    let hidden = snapshot(f, &f.players[0]).await;
+    assert_eq!(hidden["active"]["boundCreatureCalls"]["calls"], json!([]));
+    let revoked = request(&c, 0, &c.bearer).await;
+    let mut random = revoked.clone();
+    random["commandId"] = json!(Uuid::new_v4());
+    random["payload"]["itemId"] = json!(Uuid::new_v4());
+    let revoked_error = checked(
+        send(f, &f.players[0], &revoked).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let nonexistent_error =
+        checked(send(f, &f.players[0], &random).await, StatusCode::NOT_FOUND).await;
+    assert_eq!(revoked_error["error"], nonexistent_error["error"]);
+
+    reveal(f, &c.item, true).await;
+    inventory_operation(
+        f,
+        json!({
+            "kind":"customizeItem","itemId":c.item,"expectedItemRevision":c.item_revision,
+            "name":"Orologio inciso","reason":"Aggiorna il nome annotato"
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let current = inventory_view(f).await["items"][0]["revision"].clone();
+    assert_ne!(current, c.item_revision);
+    assert_eq!(
+        projected_call(&snapshot(f, &f.players[0]).await)["state"],
+        "unavailable"
+    );
+    let mut pending = request(&c, 0, &c.bearer).await;
+    pending["payload"]["itemRevision"] = current.clone();
+    checked(send(f, &f.players[0], &pending).await, StatusCode::CONFLICT).await;
+
+    let confirm = |creature: &Value| {
+        json!({
+            "itemId":c.item,"itemRevision":current,"participantId":c.bearer,"creatureId":creature,
+            "wearerConfirmed":true,"associationConfirmed":true
+        })
+    };
+    let view = snapshot(f, &f.dm).await;
+    let wrong = command(&view, "reattestCreatureCall", confirm(&c.second));
+    checked(send(f, &f.dm, &wrong).await, StatusCode::CONFLICT).await;
+    let attestation = command(&view, "reattestCreatureCall", confirm(&c.individual));
+    let confirmed = checked(send(f, &f.dm, &attestation).await, StatusCode::OK).await;
+    assert_eq!(
+        checked(send(f, &f.dm, &attestation).await, StatusCode::OK).await,
+        confirmed
+    );
+    let view = snapshot(f, &f.dm).await;
+    let audit = view["active"]["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["detail"]["operation"] == "reattestCreatureCall")
+        .unwrap();
+    assert_eq!(audit["detail"]["previousItemRevision"], c.item_revision);
+    assert_eq!(audit["detail"]["pins"]["itemRevision"], current);
+    assert_eq!(audit["detail"]["pins"]["item"]["entryId"], ITEM);
+    assert_eq!(audit["detail"]["pins"]["creature"]["entryId"], CREATURE);
+    assert_eq!(
+        projected_call(&snapshot(f, &f.players[0]).await)["state"],
+        "ready"
+    );
+
+    pending["commandId"] = json!(Uuid::new_v4());
+    checked(send(f, &f.players[0], &pending).await, StatusCode::OK).await;
+    apply(
+        f,
+        &f.dm,
+        "detachBoundCreatureCall",
+        json!({"itemId":c.item}),
+    )
+    .await;
+    let detached = projected_call(&snapshot(f, &f.players[0]).await);
+    assert_eq!(detached["state"], "unavailable");
+    assert!(detached.get("callId").is_none());
+    let final_view = snapshot(f, &f.dm).await;
+    let blocked = command(&final_view, "reattestCreatureCall", confirm(&c.individual));
+    checked(send(f, &f.dm, &blocked).await, StatusCode::CONFLICT).await;
+    let placement = command(
+        &final_view,
+        "placeBoundCreatureCall",
+        json!({
+            "itemId":c.item,"callId":pending["commandId"],
+            "placement":{"position":"Al riparo","distanceFeet":20,"unoccupied":true}
+        }),
+    );
+    checked(send(f, &f.dm, &placement).await, StatusCode::CONFLICT).await;
+    assert!(member(&final_view, &c.individual).is_none());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn bound_creature_absence_preserves_the_native_historical_return(db: PgPool) {
+    let c = setup(&db, false).await;
+    let f = &c.f;
+    let source = snapshot(f, &f.dm).await["active"]["id"].clone();
+    apply(f, &f.dm, "conclude", json!({})).await;
+    apply(
+        f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Incontro successivo","mode":"hidden","characters":[f.players[0].character],
+        }),
+    )
+    .await;
+    apply(
+        f,
+        &f.dm,
+        "returnCreature",
+        json!({
+            "sourceEncounterId":source,"participantId":c.individual,"controller":null
+        }),
+    )
+    .await;
+    let after = snapshot(f, &f.dm).await;
+    let creature = member(&after, &c.individual).unwrap();
+    assert_eq!(creature["hp"], 4);
+    assert_eq!(creature["reference"]["entryId"], CREATURE);
+    assert!(creature["controller"].is_null());
+    assert_eq!(after["active"]["boundCreatureCalls"]["calls"], json!([]));
 }
