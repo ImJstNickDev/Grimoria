@@ -62,7 +62,7 @@ async fn install_fixture(
             .unwrap();
     assert_eq!(status, 200, "{installed}");
     let release = serde_json::from_value(installed["releaseId"].clone()).unwrap();
-    super::physical_formula_matrix::activate(table, &[release]).await;
+    table.activate_releases(&[release]).await;
     release
 }
 

@@ -50,6 +50,20 @@ struct Table {
 }
 
 impl Table {
+    async fn activate_releases(&self, releases: &[Uuid]) {
+        let (status, lock) = self
+            .request(
+                &self.dm,
+                Method::PUT,
+                "/catalog/lock",
+                Some(&json!({
+                    "ruleset":"2024","releaseIds":releases,"expectedReleaseIds":[],
+                })),
+            )
+            .await;
+        assert_eq!(status, 200, "{lock}");
+    }
+
     fn router(db: &PgPool, web: &tempfile::TempDir) -> Router {
         grimoria_server::http::router(
             grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {

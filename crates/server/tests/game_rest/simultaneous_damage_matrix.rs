@@ -1,7 +1,5 @@
 //! Qualification using exact, externally supplied pack archives.
-use super::physical_formula_matrix::{
-    Archive, activate, command, digest, install, ok, seed_caster,
-};
+use super::physical_formula_matrix::{Archive, command, digest, install, ok, seed_caster};
 use super::*;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -231,7 +229,7 @@ async fn simultaneous_damage_qualifies_the_exact_reviewed_spell_archives(db: PgP
             .filter(|archive| edition == "2024" || archive.id == pack)
             .map(|archive| releases[&archive.id])
             .collect::<Vec<_>>();
-        activate(&table, &sequence).await;
+        table.activate_releases(&sequence).await;
         let spell_refs = cases.iter().map(|case| &case.reference).collect::<Vec<_>>();
         let (caster, _) = seed_caster(
             &db,

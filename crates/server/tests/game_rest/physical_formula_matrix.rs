@@ -90,20 +90,6 @@ fn parse_id(raw: &Value) -> Uuid {
     Uuid::parse_str(raw.as_str().unwrap()).unwrap()
 }
 
-pub(super) async fn activate(table: &Table, releases: &[Uuid]) {
-    let (status, lock) = table
-        .request(
-            &table.dm,
-            Method::PUT,
-            "/catalog/lock",
-            Some(&json!({
-                "ruleset":"2024","releaseIds":releases,"expectedReleaseIds":[],
-            })),
-        )
-        .await;
-    assert_eq!(status, 200, "{lock}");
-}
-
 async fn pin(db: &PgPool, table: &Table, character: Uuid, reference: &Value, release: Uuid) {
     sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
         VALUES ($1,$2,$3,$4,'character-test',$5,$6,$7)")
@@ -503,7 +489,7 @@ async fn physical_formula_matrix_checks_exact_imports_through_cast_and_health(db
                 continue;
             }
             let table = Table::new(&db).await;
-            activate(&table, &sequence).await;
+            table.activate_releases(&sequence).await;
             let spells = full.iter().map(|case| &case.reference).collect::<Vec<_>>();
             let (caster, mut balances) =
                 seed_caster(&db, &table, class, &spells, &releases, char_level).await;
