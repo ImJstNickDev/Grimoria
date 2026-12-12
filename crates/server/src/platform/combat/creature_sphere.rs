@@ -201,10 +201,13 @@ pub(super) async fn move_sphere(
             tx,
             &context,
             stored,
-            participant,
-            &sphere.action_id,
-            &sphere.action,
-            sphere.effect.physical_save,
+            physical::SaveSource {
+                participant,
+                action_id: &sphere.action_id,
+                action: &sphere.action,
+                definition: sphere.effect.physical_save,
+                supported: false,
+            },
             physical::PhysicalSave::single(ram.target_id, ram.total, ram.damage),
         )
         .await?;
@@ -327,7 +330,7 @@ pub(super) async fn resolve_end(
             pending.id == input.opportunity_id && current_opportunity(&stored.enc, pending)
         })
         .ok_or_else(Problem::missing)?;
-    let opportunity = &stored.enc.sphere_ends[index];
+    let opportunity = stored.enc.sphere_ends[index].clone();
     let qualified = opportunity.sphere.effect;
     let result = match (input.distance_feet <= qualified.radius_feet, input.result) {
         (true, Some(roll)) => {
@@ -337,10 +340,13 @@ pub(super) async fn resolve_end(
                     tx,
                     &context,
                     stored,
-                    opportunity.source,
-                    &opportunity.sphere.action_id,
-                    &opportunity.sphere.action,
-                    qualified.physical_save,
+                    physical::SaveSource {
+                        participant: opportunity.source,
+                        action_id: &opportunity.sphere.action_id,
+                        action: &opportunity.sphere.action,
+                        definition: qualified.physical_save,
+                        supported: false,
+                    },
                     physical::PhysicalSave::single(opportunity.target, roll.total, roll.damage),
                 )
                 .await?,

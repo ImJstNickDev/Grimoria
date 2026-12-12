@@ -48,6 +48,8 @@ impl ActionPool {
 struct Resolution {
     replacement_id: Uuid,
     physical_save_total: Option<i32>,
+    expected_physical_dice: Option<String>,
+    expected_mode: Option<physical_save_dice::Mode>,
     damage_totals: Vec<u32>,
 }
 
@@ -252,25 +254,56 @@ pub(super) async fn resolve(
     if uid(target, "characterId") != pending.target_character_id {
         return Err(Problem::missing());
     }
-    let total = match (
+    let (total, receipt) = match (
         pending.target_character_id,
         pending.save_roll_id,
         input.physical_save_total,
     ) {
-        (Some(character), Some(roll), None) => {
-            narrative_rolls::answered_item_save_total(tx, scope.campaign, character, roll)
-                .await?
-                .ok_or_else(|| {
-                    Problem::conflict("Il tiro salvezza fisico non è ancora registrato.")
-                })?
+        (Some(character), Some(roll), None)
+            if input.expected_physical_dice.is_none() && input.expected_mode.is_none() =>
+        {
+            let receipt = narrative_rolls::answered_combat_save(
+                tx,
+                scope.campaign,
+                context.session,
+                character,
+                roll,
+            )
+            .await?
+            .ok_or_else(|| Problem::conflict("Il tiro salvezza fisico non è ancora registrato."))?;
+            let total = receipt["total"]
+                .as_i64()
+                .and_then(|total| i32::try_from(total).ok())
+                .ok_or_else(Problem::internal)?;
+            (total, Some(receipt))
         }
-        (None, None, Some(total)) if (-1000..=1000).contains(&total) => total,
+        (None, None, Some(total)) if (-1000..=1000).contains(&total) => {
+            let receipt = physical_save_dice::confirm(
+                tx,
+                stored,
+                physical_save_dice::Subject {
+                    context: &context,
+                    participant: pending.target_participant_id,
+                    ability: pending.profile.0.save_ability,
+                    origin: physical_save_dice::Origin::Replacement(pending.id),
+                },
+                physical_save_dice::Attestation {
+                    total,
+                    expected_token: input.expected_physical_dice.as_deref(),
+                    expected_mode: input.expected_mode,
+                },
+            )
+            .await?
+            .map(|receipt| json!(receipt));
+            (total, receipt)
+        }
         _ => {
             return Err(Problem::bad(
                 "Registra il tiro fisico dal canale previsto per il bersaglio.",
             ));
         }
     };
+    let target = target_present(stored, pending.target_participant_id)?;
     let succeeded = total >= pending.save_dc;
     let (result_id, damage) = creature_action_results::replacement_damage(
         tx,
@@ -294,9 +327,12 @@ pub(super) async fn resolve(
         } else {
             None
         };
-    let result = json!({"replacementId":pending.id,"targetId":pending.target_participant_id,
+    let mut result = json!({"replacementId":pending.id,"targetId":pending.target_participant_id,
         "dc":pending.save_dc,"total":total,"succeeded":succeeded,"damage":damage,"resultId":result_id,
         "conditionEffectId":condition_effect,"_dmDetails":true});
+    if let Some(receipt) = receipt {
+        result["savingThrow"] = receipt;
+    }
     sqlx::query("UPDATE grimoria.combat_item_attack_replacements SET resolution=$2 WHERE id=$1")
         .bind(pending.id)
         .bind(&result)
@@ -369,7 +405,7 @@ pub(super) async fn projection(
             }
         }
     }
-    let pending: Vec<Value> = sqlx::query_scalar(
+    let mut pending: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'participantId',r.source_participant_id,
                 'targetId',r.target_participant_id,'attackNumber',r.attack_number,'attestedAttackCount',r.attested_attack_count,
                 'dc',r.save_dc,'saveAbility',r.profile->'saveAbility','successDamage',r.profile->'successDamage','damage',r.profile->'damage',
@@ -383,6 +419,28 @@ pub(super) async fn projection(
     .bind(context.encounter)
     .fetch_all(&mut **tx)
     .await?;
+    for row in &mut pending {
+        let (Some(id), Some(target)) = (uid(row, "id"), uid(row, "targetId")) else {
+            continue;
+        };
+        if row["recordPhysicalSave"] != true || target_present(stored, target).is_err() {
+            continue;
+        }
+        let ability: Ability =
+            serde_json::from_value(row["saveAbility"].clone()).map_err(|_| Problem::internal())?;
+        let offer = physical_save_dice::projection(
+            tx,
+            stored,
+            physical_save_dice::Subject {
+                context: &context,
+                participant: target,
+                ability,
+                origin: physical_save_dice::Origin::Replacement(id),
+            },
+        )
+        .await?;
+        row["physicalSaveOffer"] = json!(offer);
+    }
     Ok(json!({"available":available,"pending":pending}))
 }
 

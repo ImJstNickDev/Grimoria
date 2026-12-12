@@ -611,6 +611,7 @@ impl Effects {
             applied.definition = next.definition.clone();
             applied.source_release_id = next.source_release_id;
             applied.lifecycle = next.lifecycle.clone();
+            applied.physical_bonus_nonce = next.physical_bonus_nonce;
             applied.suppression_source = next.suppression_source;
             applied.antimagic_area_immune = next.antimagic_area_immune;
             applied.cast_origin = next.cast_origin;

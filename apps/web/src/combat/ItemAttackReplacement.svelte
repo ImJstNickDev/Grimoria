@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { advantages } from '../narrative/rolls';
   import { abilityLabels } from '../builder/labels';
   import { damageTypes } from '../game/hp-model';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
@@ -81,7 +82,9 @@
     event.preventDefault();
     if (!resolution || !canResolve || stale || busy) return;
     if (await session.command('resolveItemAttackReplacement', {
-      replacementId: resolution.id, physicalSaveTotal, damageTotals: needsDamage ? [...damageTotals] : [],
+      replacementId: resolution.id, physicalSaveTotal,
+      expectedPhysicalDice: resolution.physicalSaveOffer?.physicalDice?.token,
+      expectedMode: resolution.physicalSaveOffer?.mode, damageTotals: needsDamage ? [...damageTotals] : [],
     }, revision)) close();
   }
 </script>
@@ -137,6 +140,15 @@
       <form class="cb-form" onsubmit={resolve}>
         <p>{selectedTarget?.name} · TS {abilityLabels[resolution.saveAbility]} CD {resolution.dc}</p>
         {#if resolution.recordPhysicalSave}
+          {@const offer = resolution.physicalSaveOffer}
+          {#if offer?.automaticFailure}<small>Fallimento automatico previsto.</small>
+          {:else if offer}
+            <small>{advantages[offer.mode]}
+              {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
+                · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
+              {/each}
+            </small>
+          {/if}
           <label class="shell-field">Totale fisico del tiro salvezza<input type="number" step="1" min="-1000" max="1000" bind:value={physicalSaveTotal} required /></label>
         {/if}
         {#if needsDamage}

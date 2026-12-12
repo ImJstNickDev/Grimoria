@@ -99,6 +99,13 @@ export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'mel
 export type CreatureSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
 export type CreatureGrappleAttack = {rule: CreaturePhysicalAttack; rangeFeet: number; maximumSize: CreatureSize};
 export type CreatureGrapple = {id: string; holderId: string; holderName: string; escapeDc: number; canEscape: boolean};
+export type PhysicalSaveMode = 'normal' | 'advantage' | 'disadvantage';
+export type PhysicalSaveOffer = {
+  mode: PhysicalSaveMode;
+  automaticFailure: boolean;
+  bonusDice?: import('../narrative/rolls').PhysicalDie[];
+  physicalDice?: { token: string; dice: import('../narrative/rolls').PhysicalDie[] };
+};
 export type CreaturePhysicalSave = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; dc: number;
   success: 'half' | 'none'; canTargetSource: boolean; damage: CreatureDamageDice[]};
 export type CreaturePhysicalWeb = {modifier: number; armorClass: number; hitPoints: number; escapeDc: number;
@@ -235,6 +242,7 @@ export type ItemReplacementPending = {
   id: string; participantId: string; targetId: string; attackNumber: number; attestedAttackCount: number; dc: number;
   saveAbility: ReplacementSaveAbility; successDamage: 'half' | 'none'; damage: CreaturePhysicalSave['damage'];
   rollId: string | null; recordPhysicalSave: boolean; recordedSaveSucceeded: boolean | null;
+  physicalSaveOffer?: PhysicalSaveOffer;
 };
 export type ItemConditionCleansing = {
   participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn';

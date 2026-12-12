@@ -104,6 +104,23 @@
     return lines;
   }
 
+  function savingThrows(data: Record<string, unknown>) {
+    const group = fields(data.physicalSave);
+    const rows = Array.isArray(group.results) ? group.results.map(fields) : [data];
+    return rows.flatMap(row => {
+      const result = fields(row.savingThrow);
+      if (typeof result.total !== 'number') return [];
+      const name = encounter.participants.find(participant => participant.id === row.targetId)?.name;
+      const dice = Array.isArray(result.bonusDice) ? result.bonusDice.map(fields).flatMap(die =>
+        typeof die.count === 'number' && typeof die.sides === 'number'
+          ? [`${die.sign === 'subtract' ? '−' : '+'}${die.count}d${die.sides}`] : []) : [];
+      const mode = result.mode === 'advantage' ? 'Vantaggio' : result.mode === 'disadvantage' ? 'Svantaggio' : undefined;
+      const success = row.success ?? row.succeeded;
+      return [[name, `TS ${result.total}`, success === true ? 'Riuscito' : success === false ? 'Fallito' : undefined,
+        mode, ...dice].filter(Boolean).join(' · ')];
+    });
+  }
+
   function detail(item: LogEvent) {
     if (typeof item.detail === 'string') return item.detail;
     const data = asDetail(item);
@@ -117,8 +134,8 @@
       typeof data.face === 'number' ? `d6 ${data.face} · ${data.recharged === true || data.after === true ? 'Ricaricata' : 'Non ricaricata'}` : undefined,
       typeof data.before === 'number' && typeof data.after === 'number' ? `Saldo ${data.before} → ${data.after}` : undefined,
       typeof data.amount === 'number' ? String(data.amount) : undefined,
-      typeof data.total === 'number' ? 'Totale ' + data.total : undefined,
-      ...changes(data), typeof data.reason === 'string' ? data.reason : undefined,
+      typeof data.total === 'number' && !data.savingThrow ? 'Totale ' + data.total : undefined,
+      ...savingThrows(data), ...changes(data), typeof data.reason === 'string' ? data.reason : undefined,
     ].filter(Boolean).join(' · ');
   }
 

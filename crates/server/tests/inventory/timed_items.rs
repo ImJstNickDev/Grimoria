@@ -5,6 +5,7 @@ use super::{
 
 const CHARM: &str = "magic-item.timed-gear.flame-charm";
 const CROWN: &str = "magic-item.timed-gear.air-crown";
+const SAVE_DICE: &str = "spell.timed-gear.test-save-dice";
 const MANTLE: &str = "magic-item.timed-gear.frost-mantle";
 
 async fn setup(db: PgPool) -> Table {
@@ -19,6 +20,12 @@ async fn setup(db: PgPool) -> Table {
             "sources":[{"id":"timed-gear","name":"Timed Gear","family":"test","edition":"system"}],
             "languages":["en"],"dependencies":[]},
         "entries":[
+            {"id":SAVE_DICE,"kind":"spell","source":"timed-gear","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Physical Save Dice","description":"Synthetic example."}},"relations":[],
+            "data":{"level":0,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"self"},
+                "components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+                "effectLifecycle":{"version":1,"savingThrowAdvantages":["dex"],"physicalRollBonus":{
+                    "scopes":["save"],"count":1,"sides":4,"sign":"subtract","consume":"nextEligibleRoll"}}}},
             {"id":CHARM,"kind":"magic-item","source":"timed-gear","revision":1,"visibility":"public",
             "translations":{"en":{"name":"Flame Charm","description":"Synthetic example."}},"relations":[],
             "data":{"timedItemEffect":{"version":1,"timing":"bonusAction","presence":"touch","durationRounds":1,
@@ -377,6 +384,12 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
     let profile = &view["active"]["itemAttackReplacements"]["available"][0];
     assert_eq!(profile["dc"], 15, "{view}");
     assert_eq!(profile["saveAbility"], "dex");
+    let effect = |target: &Value| {
+        json!({"participantId":target,"operation":"apply","effect":{
+            "name":"","description":"","reference":reference(SAVE_DICE),"concentration":false,"modifiers":[]
+        }})
+    };
+    combat(&table, "condition", effect(&target)).await;
     let attempt = |target, feet| {
         json!({"participantId":source,"itemId":item,"itemRevision":profile["itemRevision"],
         "targetId":target,"pool":"action","attackNumber":2,"attestedAttackCount":2,"distanceFeet":feet,"visibleTarget":true,"presence":"worn"})
@@ -421,6 +434,9 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
     assert_eq!(status, StatusCode::OK, "{roll}");
     assert_eq!(roll["stat"], "saving-throw.dex");
     assert!(roll["dc"].is_null());
+    let token = &roll["recipients"][0]["physicalDice"]["token"];
+    assert!(token.is_string());
+    assert_eq!(roll["recipients"][0]["mode"], "advantage");
     let leave = json!({"replacementId":pending["id"],"damageTotals":[12]});
     assert_eq!(
         combat_command(&table, "resolveItemAttackReplacement", leave.clone())
@@ -432,7 +448,7 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
     let (status, answer) = table.request(&table.second, Method::PUT,
         &format!("{rolls_path}/{}", table.second.character),
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
-            "expectedRevision":1,"action":"answer","total":14})).await;
+            "expectedRevision":1,"action":"answer","total":14,"expectedPhysicalDice":token})).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let mut invalid_damage = leave.clone();
     invalid_damage["damageTotals"] = json!([18]);
@@ -446,7 +462,29 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
         combat_view(&table).await["active"]["itemAttackReplacements"]["pending"][0]["recordedSaveSucceeded"],
         false
     );
+    combat(&table, "condition", effect(&target)).await;
     combat(&table, "resolveItemAttackReplacement", leave.clone()).await;
+    let result: Value = sqlx::query_scalar(
+        "SELECT resolution FROM grimoria.combat_item_attack_replacements WHERE id=$1::uuid",
+    )
+    .bind(pending["id"].as_str().unwrap())
+    .fetch_one(&table.db)
+    .await
+    .unwrap();
+    assert_eq!(result["savingThrow"]["id"], pending["rollId"]);
+    assert_eq!(result["savingThrow"]["mode"], "advantage");
+    assert_eq!(result["savingThrow"]["total"], 14);
+    let dice_remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.character_sheets s
+         CROSS JOIN LATERAL jsonb_array_elements(s.state->'effects') effect
+         WHERE s.character_id=$1 AND effect ? 'physicalBonusNonce'",
+    )
+    .bind(table.second.character)
+    .fetch_one(&table.db)
+    .await
+    .unwrap();
+    assert_eq!(dice_remaining, 1);
+
     assert_eq!(
         combat_command(&table, "resolveItemAttackReplacement", leave)
             .await
@@ -517,18 +555,65 @@ async fn item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequenc
     assert!(payment["recordedActionId"].is_string());
     let mut recorded = attempt(&creature, 10);
     recorded["recordedActionId"] = payment["recordedActionId"].clone();
+    combat(&table, "condition", effect(&creature)).await;
     combat(&table, "prepareItemAttackReplacement", recorded).await;
     let view = combat_view(&table).await;
     let pending = &view["active"]["itemAttackReplacements"]["pending"][0];
     assert_eq!(pending["recordPhysicalSave"], true);
-    let hit = |damage_totals: Value| json!({"replacementId":pending["id"],"physicalSaveTotal":15,"damageTotals":damage_totals});
+    let offer = &pending["physicalSaveOffer"];
+    let token = &offer["physicalDice"]["token"];
+    assert!(token.is_string());
+    assert_eq!(offer["mode"], "advantage");
+    let hit = |damage_totals: Value| {
+        json!({"replacementId":pending["id"],"physicalSaveTotal":15,
+        "expectedPhysicalDice":token,"expectedMode":"advantage","damageTotals":damage_totals})
+    };
+    let wrong = json!({"replacementId":pending["id"],"physicalSaveTotal":15,
+        "expectedPhysicalDice":token,"expectedMode":"normal","damageTotals":[]});
+    assert_eq!(
+        combat_command(&table, "resolveItemAttackReplacement", wrong)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+
     assert_eq!(
         combat_command(&table, "resolveItemAttackReplacement", hit(json!([12])))
             .await
             .0,
         StatusCode::BAD_REQUEST
     );
-    combat(&table, "resolveItemAttackReplacement", hit(json!([]))).await;
+    let command = json!({
+        "commandId":Uuid::new_v4(),"protocolVersion":1,"kind":"resolveItemAttackReplacement",
+        "payload":hit(json!([])),"expectedRevision":view["active"]["revision"],
+        "encounterId":view["active"]["id"],"expectedSessionId":view["sessionId"],
+        "expectedMembershipEpoch":view["membershipEpoch"],
+    });
+    let receipt = table
+        .request(&table.dm, Method::POST, "combat/commands", command.clone())
+        .await;
+    assert_eq!(receipt.0, StatusCode::OK, "{}", receipt.1);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "combat/commands", command)
+            .await,
+        receipt
+    );
+    let result: Value = sqlx::query_scalar(
+        "SELECT resolution FROM grimoria.combat_item_attack_replacements WHERE id=$1::uuid",
+    )
+    .bind(pending["id"].as_str().unwrap())
+    .fetch_one(&table.db)
+    .await
+    .unwrap();
+    assert_eq!(result["savingThrow"]["total"], 15);
+    assert_eq!(result["savingThrow"]["mode"], "advantage");
+    assert_eq!(
+        result["savingThrow"]["bonusDice"],
+        json!([{"count":1,"sides":4,"sign":"subtract"}])
+    );
+    assert!(result["savingThrow"]["id"].is_string());
+    assert!(result["resultId"].is_null());
     let view = combat_view(&table).await;
     assert_eq!(view["active"]["creatureActionDamage"], json!([]));
     let member = view["active"]["participants"]

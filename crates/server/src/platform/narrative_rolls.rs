@@ -636,6 +636,32 @@ pub(in crate::platform) async fn answered_item_save_total(
     .flatten())
 }
 
+pub(in crate::platform) async fn answered_combat_save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    session: Uuid,
+    character: Uuid,
+    roll: Uuid,
+) -> Result<Option<Value>> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',r.id,'total',t.total,'mode',COALESCE(t.effective_mode,r.mode),
+                'bonusDice',t.bonus_dice)
+         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
+         JOIN grimoria.characters c ON (c.campaign_id,c.id,c.account_id)=(t.campaign_id,t.character_id,t.account_id)
+         JOIN grimoria.memberships m ON (m.campaign_id,m.account_id,m.joined_at)=(t.campaign_id,t.account_id,t.joined_at)
+         JOIN grimoria.accounts a ON a.id=t.account_id
+         WHERE (t.campaign_id,r.session_id,t.character_id,t.roll_id)=($1,$2,$3,$4)
+           AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended AND c.status='active'
+           AND r.kind='save' AND t.status='answered' AND t.total IS NOT NULL AND NOT t.automatic_failure",
+    )
+    .bind(campaign)
+    .bind(session)
+    .bind(character)
+    .bind(roll)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
 pub(super) struct ConcentrationRoll {
     pub campaign: Uuid,
     pub character: Uuid,

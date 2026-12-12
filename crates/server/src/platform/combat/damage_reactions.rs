@@ -235,14 +235,20 @@ pub(super) async fn resolve(
         rules::PaymentPurpose::Ability,
     )
     .await?;
+    let action = rule
+        .ability(&stored.enc.participants[index]["statBlock"])
+        .clone();
     let mut result = physical::saving_throws(
         tx,
         context,
         stored,
-        input.participant_id,
-        &rule.id,
-        rule.ability(&stored.enc.participants[index]["statBlock"]),
-        rule.physical_save,
+        physical::SaveSource {
+            participant: input.participant_id,
+            action_id: &rule.id,
+            action: &action,
+            definition: rule.physical_save,
+            supported: false,
+        },
         input.physical_save,
     )
     .await?;

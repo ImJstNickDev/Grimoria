@@ -462,6 +462,17 @@ pub(super) async fn command(
                     "Il tiro della creatura non è disponibile.",
                 ));
             }
+            if game::effects::next_physical_dice(
+                participant.get("ruleEffects"),
+                game::effects::CheckScope::Save,
+                input.opportunity_id,
+            )?
+            .is_some()
+            {
+                return Err(Problem::conflict(
+                    "Questo percorso non può confermare i dadi fisici monouso.",
+                ));
+            }
             let effects = Effects::read(participant.get("ruleEffects"))?;
             let id = effect_saves::consume_creature(
                 tx,

@@ -1,11 +1,13 @@
 <script lang="ts">
+  import { combatError } from './api';
+  import { advantages } from '../narrative/rolls';
   import { damageTypes } from '../game/hp-model';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CreatureActionConcentration, { type ActionConcentration } from './CreatureActionConcentration.svelte';
   import type { CreatureDamageDice, CreatureGrappleAttack, CreaturePhysicalAttack,
-    CreaturePhysicalSave, CreaturePhysicalWeb, CreatureSize } from './model';
+    CreaturePhysicalSave, CreaturePhysicalWeb, CreatureSize, PhysicalSaveOffer } from './model';
   import type { CombatSession } from './session.svelte';
   import { movementText } from './presentation';
 
@@ -36,6 +38,9 @@
   let targets = $state<string[]>([]);
   let areaConfirmed = $state(false);
   let saves = $state<Record<string, number | undefined>>({});
+  let offers = $state<Record<string, PhysicalSaveOffer>>({});
+  let offersLoading = $state(false);
+  let offersError = $state('');
   let replaceTemporary = $state(false);
   let healingTotal = $state<number>();
   let concentration = $state<ActionConcentration | null>();
@@ -60,6 +65,35 @@
   function within(value: number | undefined, minimum: number, maximum: number) {
     return value !== undefined && Number.isInteger(value) && value >= minimum && value <= maximum;
   }
+  $effect(() => {
+    const current = session.view?.active, chosen = choice, selected = [...targets];
+    if (chosen.kind !== 'save' || !selected.length || !current || revision !== current.revision) {
+      offers = {};
+      offersLoading = false;
+      offersError = '';
+      return;
+    }
+    const pending = new AbortController();
+    offersLoading = true;
+    offersError = '';
+    void session.previewSaves(current.id, participantId, chosen.id, selected, current.revision, pending.signal)
+      .then(reply => {
+        if (pending.signal.aborted) return;
+        const next = Object.fromEntries(reply.targets.map(row => [row.participantId, row.offer]));
+        for (const id of selected) {
+          const prior = offers[id];
+          if (prior && (prior.physicalDice?.token !== next[id]?.physicalDice?.token || prior.mode !== next[id]?.mode))
+            saves[id] = undefined;
+        }
+        offers = next;
+      })
+      .catch(cause => {
+        if (!pending.signal.aborted) offersError = combatError(cause, 'Impossibile verificare i dadi del tiro.');
+      })
+      .finally(() => { if (!pending.signal.aborted) offersLoading = false; });
+    return () => pending.abort();
+  });
+
   const ready = $derived(
     (!needsDamage || limits.every((part, index) => within(damage[index], part.minimum, part.maximum))) &&
     (choice.kind === 'disruption' ? !!targetId : choice.kind !== 'save' && choice.kind !== 'damageReaction'
@@ -70,6 +104,7 @@
           || (within(distanceFeet, 0, choice.grapple.rangeFeet) && (!hit || !!selectedSize || !!targetSize)))
         && (choice.kind !== 'attack' || choice.rangeFeet === undefined || within(distanceFeet, 0, choice.rangeFeet))
       : targets.length > 0 && targets.every(id => saves[id] !== undefined && Number.isInteger(saves[id]))
+        && (choice.kind !== 'save' || (!offersLoading && !offersError && targets.every(id => offers[id])))
         && (choice.kind !== 'damageReaction' || areaConfirmed))
   );
 
@@ -77,7 +112,8 @@
     event.preventDefault();
     if (!ready || stale || concentration === null) return;
     const physicalSave = {
-      targets: targets.map(id => ({ targetParticipantId: id, total: saves[id] })),
+      targets: targets.map(id => ({ targetParticipantId: id, total: saves[id],
+        expectedPhysicalDice: offers[id]?.physicalDice?.token, expectedMode: offers[id]?.mode })),
       damage: limits.map((_, index) => damage[index]),
     };
     if (choice.kind === 'damageReaction') {
@@ -165,10 +201,21 @@
         {#each participants as target (target.id)}
           <label><input type="checkbox" bind:group={targets} value={target.id} /> {target.name}</label>
           {#if targets.includes(target.id)}
-            <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1" bind:value={saves[target.id]} /></label>
+            {@const offer = offers[target.id]}
+            {#if offer?.automaticFailure}<small>Fallimento automatico previsto.</small>
+            {:else if offer}
+              <small>{advantages[offer.mode]}
+                {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
+                  · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
+                {/each}
+              </small>
+            {/if}
+            <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1"
+              disabled={choice.kind === 'save' && (offersLoading || !offer)} bind:value={saves[target.id]} /></label>
           {/if}
         {/each}
       </fieldset>
+      {#if offersError}<p class="campaign-problem" role="alert">{offersError}</p>{/if}
       {#if choice.kind === 'damageReaction'}
         {#if choice.conditionOnFailure}
           <p>Chi fallisce riceve la condizione {choice.conditionOnFailure.name} per {choice.conditionOnFailure.rounds} round</p>

@@ -669,6 +669,12 @@ fn legendary_window(enc: &Encounter, participant: Uuid) -> Option<&LegendaryWind
     })
 }
 
+pub(super) fn physical_save_of(member: &Value, id: &str) -> Result<Option<physical::Save>> {
+    Ok(Profile::read(member)?
+        .and_then(|profile| profile.recharge.into_iter().find(|action| action.id == id))
+        .and_then(|action| action.physical_save))
+}
+
 pub(super) fn view(enc: &Encounter, member: &Value, economy: &Value) -> Result<Option<Value>> {
     let Some(profile) = Profile::read(member)? else {
         return Ok(None);
@@ -1097,19 +1103,25 @@ pub(super) async fn apply(
                 })
                 .transpose()?;
             let saves = match (action.physical_save, physical_save) {
-                (Some(definition), Some(roll)) => Some(
-                    physical::saving_throws(
-                        tx,
-                        &context,
-                        stored,
-                        participant_id,
-                        &action_id,
-                        &member["statBlock"][action.section.key()][action.index],
-                        definition,
-                        roll,
+                (Some(definition), Some(roll)) => {
+                    let profile = member["statBlock"][action.section.key()][action.index].clone();
+                    Some(
+                        physical::saving_throws(
+                            tx,
+                            &context,
+                            stored,
+                            physical::SaveSource {
+                                participant: participant_id,
+                                action_id: &action_id,
+                                action: &profile,
+                                definition,
+                                supported: true,
+                            },
+                            roll,
+                        )
+                        .await?,
                     )
-                    .await?,
-                ),
+                }
                 (None, None) => None,
                 _ => {
                     return Err(Problem::bad(

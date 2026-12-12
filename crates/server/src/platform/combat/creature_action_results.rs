@@ -1,5 +1,5 @@
 //! Recorded physical results that the normal HP command can apply once.
-use super::{Stored, Tx, hit_reactions, model::uid, retaliations, rules};
+use super::{Stored, Tx, hit_reactions, model::uid, physical_save_dice, retaliations, rules};
 use crate::platform::{
     Problem, Result,
     game::{
@@ -8,6 +8,7 @@ use crate::platform::{
     },
 };
 use grimoria_compendium::{
+    builder::Ability,
     hit_points::{AttackSource, DamageBasis, DamageType},
     rules::{
         AttackMode,
@@ -31,7 +32,7 @@ pub(super) struct Attack {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Save {
-    ability: Ability,
+    pub ability: Ability,
     dc: u8,
     success: Success,
     #[serde(default)]
@@ -43,17 +44,6 @@ pub(super) struct Save {
 enum Success {
     Half,
     None,
-}
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Ability {
-    Str,
-    Dex,
-    Con,
-    Int,
-    Wis,
-    Cha,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +72,8 @@ impl PhysicalSave {
             targets: vec![SavingThrow {
                 target_participant_id,
                 total,
+                expected_physical_dice: None,
+                expected_mode: None,
             }],
             damage,
         }
@@ -93,6 +85,8 @@ impl PhysicalSave {
 pub(super) struct SavingThrow {
     pub(super) target_participant_id: Uuid,
     total: i32,
+    expected_physical_dice: Option<String>,
+    expected_mode: Option<physical_save_dice::Mode>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -435,16 +429,29 @@ pub(super) async fn attack(
     )
 }
 
+pub(super) struct SaveSource<'a> {
+    pub participant: Uuid,
+    pub action_id: &'a str,
+    pub action: &'a Value,
+    pub definition: Save,
+    pub supported: bool,
+}
+
 pub(super) async fn saving_throws(
     tx: &mut Tx<'_>,
     context: &rules::Context<'_>,
-    stored: &Stored,
-    source: Uuid,
-    action_id: &str,
-    action: &Value,
-    definition: Save,
+    stored: &mut Stored,
+    source: SaveSource<'_>,
     roll: PhysicalSave,
 ) -> Result<Value> {
+    let SaveSource {
+        participant,
+        action_id,
+        action,
+        definition,
+        supported,
+    } = source;
+
     if roll.targets.is_empty() || roll.targets.len() > stored.enc.participants.len() {
         return Err(Problem::bad("Seleziona i bersagli presenti nell’area."));
     }
@@ -461,11 +468,32 @@ pub(super) async fn saving_throws(
                 "Ogni bersaglio può effettuare un solo tiro salvezza.",
             ));
         }
-        if entry.target_participant_id == source && !definition.can_target_source {
+        if entry.target_participant_id == participant && !definition.can_target_source {
             return Err(Problem::bad(
                 "La capacità non include la creatura che la usa.",
             ));
         }
+        target(stored, entry.target_participant_id)?;
+        let subject = physical_save_dice::Subject {
+            context,
+            participant: entry.target_participant_id,
+            ability: definition.ability,
+            origin: physical_save_dice::Origin::Action {
+                source: participant,
+                action_id,
+            },
+        };
+        let confirmation = physical_save_dice::Attestation {
+            total: entry.total,
+            expected_token: entry.expected_physical_dice.as_deref(),
+            expected_mode: entry.expected_mode,
+        };
+        let receipt = if supported {
+            physical_save_dice::confirm(tx, stored, subject, confirmation).await?
+        } else {
+            physical_save_dice::guard_unhandled(tx, stored, subject, confirmation).await?;
+            None
+        };
         let target = target(stored, entry.target_participant_id)?;
         let success = entry.total >= i32::from(definition.dc);
         let mut damage = raw.clone();
@@ -484,7 +512,7 @@ pub(super) async fn saving_throws(
                     insert(
                         tx,
                         context.encounter,
-                        source,
+                        participant,
                         target,
                         action_id,
                         false,
@@ -498,10 +526,12 @@ pub(super) async fn saving_throws(
                 )
             }
         };
-        results.push(
-            json!({"targetId":entry.target_participant_id,"total":entry.total,
-            "success":success,"damage":damage,"resultId":id}),
-        );
+        let mut result = json!({"targetId":entry.target_participant_id,"total":entry.total,
+            "success":success,"damage":damage,"resultId":id});
+        if let Some(receipt) = receipt {
+            result["savingThrow"] = json!(receipt);
+        }
+        results.push(result);
     }
     Ok(json!({"ability":definition.ability,"dc":definition.dc,"results":results}))
 }

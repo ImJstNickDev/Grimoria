@@ -2049,3 +2049,210 @@ async fn creature_concentration_spends_physical_dice_only_for_the_exact_subject_
     .await;
     assert!(rolls(&f, &f.dm).await[0]["recipients"][0]["physicalDice"].is_null());
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_action_saves_consume_each_subject_once_and_keep_the_attested_totals(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    let character = f.players[0].character.unwrap();
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+        VALUES($1,$2,$3,'transcription','{}','{\"hitPoints\":{\"current\":18,\"maximum\":18}}') ON CONFLICT DO NOTHING")
+        .bind(character).bind(f.campaign).bind(f.players[0].id).execute(&db).await.unwrap();
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,statBlock}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(CREATURE).bind(json!({
+            "hitPoints":36,"armorClass":10,"actions":[{
+                "name":"Onda sintetica","description":"Soffio di prova.",
+                "damage":[{"type":{"target":"damage-type.fixture.damagetype-force"},"dice":{"count":2,"sides":6}}]
+            }],
+            "actionEconomy":{"version":1,"recharge":[{"id":"glass-wave","section":"actions","index":0,"minimum":6,
+                "physicalSave":{"ability":"dex","dc":14,"success":"none"}}]}
+        })).execute(&db).await.unwrap();
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,effectLifecycle}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(SPELL_A).bind(json!({"version":1,"savingThrowAdvantages":["dex"],
+            "physicalRollBonus":{"scopes":["save"],"sign":"subtract","count":1,"sides":4,"consume":"nextEligibleRoll"}}))
+        .execute(&db).await.unwrap();
+    let opened = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    apply(&f, &f.dm, "startEncounter", json!({
+        "title":"Soffio sintetico","mode":"hidden","characters":[character,f.players[1].character],
+        "creatures":[
+            {"name":"Origine","kind":"enemy","quantity":1,"reference":{"releaseId":release,"entryId":CREATURE,"revision":1}},
+            {"name":"Creatura bersaglio","kind":"enemy","quantity":1,"maxHp":24,"armorClass":10}
+        ]
+    })).await;
+    let view = snapshot(&f, &f.dm).await;
+    let source = &participant(&view, "Origine")["id"];
+    let npc = &participant(&view, "Creatura bersaglio")["id"];
+    let pc = &participant(&view, "Viandante 0")["id"];
+    for (name, total) in [
+        ("Origine", 20),
+        ("Viandante 0", 15),
+        ("Viandante 1", 10),
+        ("Creatura bersaglio", 5),
+    ] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({
+                "rowId":participant(&view, name)["rowId"],"total":total
+            }),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    for target in [pc, npc] {
+        apply(&f, &f.dm, "condition", json!({"participantId":target,"operation":"apply","effect":{
+            "name":"","description":"","reference":reference(SPELL_A),"concentration":false,"modifiers":[]
+        }})).await;
+    }
+    apply(
+        &f,
+        &f.dm,
+        "condition",
+        json!({"participantId":npc,"operation":"apply","effect":{
+            "name":"","description":"","condition":"restrained","concentration":false,"modifiers":[]
+        }}),
+    )
+    .await;
+    let current = snapshot(&f, &f.dm).await;
+    let preview_path = format!("{}/combat/saving-throws/preview", f.base);
+    let query = json!({"encounterId":current["active"]["id"],"expectedRevision":current["active"]["revision"],
+        "participantId":source,"actionId":"glass-wave","targetIds":[pc,npc]});
+    let private = call(
+        &f.app,
+        &f.players[0],
+        Method::POST,
+        &preview_path,
+        Some(query.clone()),
+    )
+    .await;
+    assert_eq!(private.status(), StatusCode::NOT_FOUND);
+    let preview = async || {
+        let response = call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &preview_path,
+            Some(query.clone()),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body(response).await
+    };
+    let offers = preview().await;
+    assert_eq!(offers, preview().await);
+    let get_offer = |id: &Value| {
+        offers["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["participantId"] == *id)
+            .unwrap()["offer"]
+            .clone()
+    };
+    let creature = get_offer(npc);
+    let person = get_offer(pc);
+    assert_eq!(creature["mode"], "normal");
+    assert_eq!(person["mode"], "advantage");
+    assert_eq!(
+        creature["physicalDice"]["dice"],
+        json!([{"count":1,"sides":4,"sign":"subtract"}])
+    );
+    let creature_token = &creature["physicalDice"]["token"];
+    let person_token = &person["physicalDice"]["token"];
+    assert!(
+        creature_token.is_string() && person_token.is_string() && creature_token != person_token
+    );
+    assert!(!offers.to_string().contains(SPELL_A));
+    let use_action = |npc_token: &Value, mode: &str| {
+        command(
+            &current,
+            "creatureAction",
+            json!({
+                "operation":"useRecharge","actionId":"glass-wave","participantId":source,
+                "visit":participant(&current,"Origine")["creatureActions"]["visit"],
+                "physicalSave":{"targets":[
+                    {"targetParticipantId":pc,"total":13,"expectedPhysicalDice":person_token,"expectedMode":"advantage"},
+                    {"targetParticipantId":npc,"total":14,"expectedPhysicalDice":npc_token,"expectedMode":mode}
+                ],"damage":[7]}
+            }),
+        )
+    };
+    for (token, mode) in [(person_token, "normal"), (creature_token, "disadvantage")] {
+        assert_eq!(
+            send(&f, &f.dm, &use_action(token, mode)).await.status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(preview().await, offers);
+    }
+    let fresh = use_action(creature_token, "normal");
+    let recorded = send(&f, &f.dm, &fresh).await;
+    assert_eq!(recorded.status(), StatusCode::OK);
+    let receipt = body(recorded).await;
+    let retry = send(&f, &f.dm, &fresh).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, receipt);
+
+    let result: Value = sqlx::query_scalar(
+        "SELECT after_state#>'{physicalSave,results}' FROM grimoria.game_events
+        WHERE campaign_id=$1 AND command_id=$2::uuid AND after_state ? 'physicalSave'",
+    )
+    .bind(f.campaign)
+    .bind(fresh["commandId"].as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(result[0]["savingThrow"]["total"], 13);
+    assert_eq!(result[1]["savingThrow"]["total"], 14);
+    assert_ne!(
+        result[0]["savingThrow"]["id"],
+        result[1]["savingThrow"]["id"]
+    );
+    assert_eq!(result[0]["damage"], json!([{"type":"force","amount":7}]));
+    assert_eq!(result[1]["damage"], json!([]));
+    assert!(result[1]["resultId"].is_null());
+    let owner_event: Value = sqlx::query_scalar(
+        "SELECT after_state FROM grimoria.game_events
+        WHERE character_id=$1 AND command_id=$2::uuid AND kind='character.physical_save_recorded'",
+    )
+    .bind(character)
+    .bind(fresh["commandId"].as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(owner_event["savingThrow"], result[0]["savingThrow"]);
+    assert!(owner_event["dc"].is_null());
+    let history = format!("{}/history?characterId={character}", f.base);
+    for (actor, visible) in [(&f.players[0], true), (&f.players[1], false)] {
+        let response = call(&f.app, actor, Method::GET, &history, None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = body(response).await;
+        let event = saved["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["kind"] == "character.physical_save_recorded");
+        assert_eq!(event.is_some(), visible);
+        if let Some(event) = event {
+            assert_eq!(event["after"]["savingThrow"], owner_event["savingThrow"]);
+            assert!(event["after"]["dc"].is_null());
+        }
+    }
+    let after = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        after["active"]["creatureActionDamage"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

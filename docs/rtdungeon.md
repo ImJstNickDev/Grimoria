@@ -61,6 +61,8 @@ Il Dungeon Master può richiedere da Magic il tiro salvezza del destinatario dic
 
 Per le creature dell’incontro i dadi monouso dedicati alla concentrazione si confermano nel tiro della creatura interessata. La CD usa il danno finale dopo le difese. La modalità assistita lascia la decisione al Dungeon Master.
 
+Quando un’azione o un soffio di una creatura richiede un tiro salvezza in Combattimento, Il Dungeon Master vede la modalità e i dadi disponibili per ogni bersaglio. La conferma conserva il totale fisico e una ricevuta per bersaglio, anche se il tiro riuscito evita ogni danno. Per un attacco sostitutivo contro un personaggio, Combattimento usa il tiro già registrato in RTDungeon. Per un bersaglio creatura la conferma usa il tiro dell’attacco sostitutivo. Il consumo avviene nella stessa transazione dell’esito e il dato del personaggio compare nel suo storico.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

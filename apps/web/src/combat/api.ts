@@ -1,7 +1,7 @@
 import type { DamageType } from '../game/hp-model';
 import { campaignPath } from '../campaigns/api';
 import { ApiError, api, errorMessage } from '../ui/api';
-import type { CombatView, Encounter, LogEvent } from './model';
+import type { CombatView, Encounter, LogEvent, PhysicalSaveOffer } from './model';
 import type { HitPointPreview, PreparedOperation } from '../game/hp-model';
 
 const combatPath = (campaignId: string) => `${campaignPath(campaignId)}/combat`;
@@ -63,6 +63,13 @@ export function readEncounterLog(campaignId: string, encounterId: string, offset
   return api<{ items: LogEvent[]; nextOffset?: number | null }>(
     `${combatPath(campaignId)}/${encodeURIComponent(encounterId)}/history?offset=${offset}`, { signal },
   );
+}
+
+export function previewCombatSaves(campaignId: string, encounterId: string, participantId: string,
+    actionId: string, targetIds: string[], expectedRevision: number, signal: AbortSignal) {
+  return api<{targets: {participantId: string; offer: PhysicalSaveOffer}[]}>(`${combatPath(campaignId)}/saving-throws/preview`, {
+    method: 'POST', signal, body: {encounterId, participantId, actionId, targetIds, expectedRevision},
+  });
 }
 
 export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal) {
