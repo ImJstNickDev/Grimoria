@@ -90,5 +90,7 @@ export type Roll = {
   weaponDamageBonus?: number;
   attackTargetName?: string;
   sessionId: string | null;
+  spellRecognition?: {canResolve?: boolean; success?: boolean | null; spellName?: string;
+    spell?: import('../builder/api').EntryRef};
   recipients: RollPerson[];
 };

@@ -20,6 +20,7 @@ mod reports;
 mod saving_throw;
 pub(super) mod sentient;
 mod sources;
+pub(in crate::platform) mod recognition;
 mod target_usage;
 pub(super) use sources::has_nonitem_spell;
 
@@ -50,6 +51,7 @@ pub(super) fn routes() -> Router<PgPool> {
             post(command),
         )
         .merge(reactions::routes())
+        .merge(recognition::routes())
         .merge(consequences::routes())
         .merge(health::routes())
         .merge(sentient::routes())

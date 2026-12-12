@@ -26,6 +26,7 @@
   import SentientCasts from './magic/SentientCasts.svelte';
   import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
   import SpellFacts from './magic/SpellFacts.svelte';
+  import SpellRecognition from './magic/SpellRecognition.svelte';
   import ReactionReview from './magic/ReactionReview.svelte';
   import { readMagicSheet, type CastRecord, type MagicSheet, type SpellReactionTrigger } from './magic/api';
   import { reactionTriggers } from './magic/presentation';
@@ -560,6 +561,7 @@
         <CastLedger casts={magic?.casts ?? []} bind:open={magicLedgerOpen} onChoose={openCastRecord} />
         {#if isDm && runtime}
           <ReactionReview {campaignId} {characterId} reactions={magic?.reactions ?? []} context={runtime} onUpdate={castChanged} />
+          {#key magicScope}<SpellRecognition {campaignId} {characterId} revision={revision + magicLoad} onUpdate={castChanged} />{/key}
         {/if}
       </div>
     {/if}

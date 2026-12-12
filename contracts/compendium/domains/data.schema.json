@@ -6440,6 +6440,7 @@
       "properties": {
         "help": {"$ref":"#/$defs/help"},
         "grappleEscape": {"$ref": "#/$defs/grappleEscape"},
+        "spellRecognition": {"$ref": "#/$defs/spellRecognition"},
         "economy": {
           "type": "string",
           "enum": [
@@ -6482,6 +6483,18 @@
           "uniqueItems": true
         }
       },
+      "additionalProperties": false
+    },
+    "spellRecognition": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "ability": {"const": "int"},
+        "skill": {"const": "arcana"},
+        "baseDc": {"type": "integer", "minimum": 1, "maximum": 30},
+        "advantage": {"const": "sameCastingClass"}
+      },
+      "required": ["version", "ability", "skill", "baseDc", "advantage"],
       "additionalProperties": false
     },
     "condition": {

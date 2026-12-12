@@ -6,6 +6,9 @@
   import { signed } from '../game/runtime/model';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import D20Substitution from './D20Substitution.svelte';
+  import { resolveSpellRecognition } from '../game/magic/api';
+  import { readEntry, type CatalogDetail } from '../catalog/api';
+  import EntryFacts from '../catalog/EntryFacts.svelte';
   import { api } from '../ui/api';
   import { observeReading } from './reading';
   import { commandWriter, message, narrativePath } from './api';
@@ -22,6 +25,8 @@
     busy = $state(false),
     error = $state(''),
     status = $state('');
+  let spellOpen = $state(false);
+  let spellDetail = $state<CatalogDetail>();
   let attackDecision = $state<'' | 'miss' | 'hit' | 'critical'>('');
   let editingOutcome = $state(false);
   let article = $state<HTMLElement>();
@@ -91,6 +96,34 @@
     expired: 'Scaduta',
   };
   const targetId = (recipient: RollPerson) => recipient.participantId ?? recipient.characterId;
+  $effect(() => {
+    const spell = roll.spellRecognition?.spell;
+    const campaign = campaignId;
+    spellDetail = undefined;
+    if (!spellOpen || !spell) return;
+    const controller = new AbortController();
+    void readEntry(campaign, spell, undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) spellDetail = result;
+    }).catch(cause => {
+      if (!controller.signal.aborted) error = message(cause);
+    });
+    return () => controller.abort();
+  });
+  async function resolveRecognition(person: RollPerson) {
+    if (!isDm || busy || !person.characterId || !roll.sessionId) return;
+    busy = true;
+    error = '';
+    try {
+      await resolveSpellRecognition(campaignId, person.characterId, roll.id, epoch,
+        roll.sessionId, person.revision, crypto.randomUUID());
+      status = 'Esito della prova confermato.';
+    } catch (cause) {
+      error = message(cause);
+    } finally {
+      busy = false;
+      onUpdate();
+    }
+  }
   async function submit(action: 'answer' | 'correct' | 'cancel' | 'confirmFailure' | 'resolveEffectSave' | 'resolveAttack', r: RollPerson,
       concentrationOutcome?: 'retained' | 'lost') {
     const total = concentrationOutcome && active !== targetId(r) ? r.total : value;
@@ -137,6 +170,14 @@
     <h3>{roll.label}</h3>
   </header>
   {#if roll.instructions}<p class="n-prose n-plain">{roll.instructions}</p>{/if}
+  {#if roll.spellRecognition?.spellName}
+    <details bind:open={spellOpen}>
+      <summary>Incantesimo identificato · {roll.spellRecognition.spellName}</summary>
+      {#if spellDetail}<EntryFacts data={spellDetail.data} language={spellDetail.language} />{/if}
+    </details>
+  {:else if isDm && roll.spellRecognition?.success != null}
+    <p>{roll.spellRecognition.success ? 'Incantesimo identificato' : 'Incantesimo non identificato'}</p>
+  {/if}
   {#if roll.weaponDamageBonus != null}<p>Bonus dell’arma al danno del colpo · <strong>+{roll.weaponDamageBonus}</strong></p>{/if}
   {#if isDm && roll.attackTargetName}<p>Bersaglio · <strong>{roll.attackTargetName}</strong></p>{/if}
   {#if isDm && roll.attackContext?.redirectedFrom}
@@ -222,6 +263,12 @@
         <div class="n-actions">
           <button type="button" class="n-primary" disabled={busy}
             onclick={() => submit('resolveEffectSave', r)}>Conferma esito del tiro salvezza</button>
+        </div>
+      {/if}
+      {#if isDm && roll.spellRecognition?.canResolve && r.status === 'answered' && active !== targetId(r)}
+        <div class="n-actions">
+          <button type="button" class="n-primary" disabled={busy}
+            onclick={() => resolveRecognition(r)}>Conferma esito dell’identificazione</button>
         </div>
       {/if}
       {#if r.automaticFailure && (r.status === 'pending' || r.status === 'answered')}

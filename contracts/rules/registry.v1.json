@@ -75,6 +75,13 @@
   },
   "unsupported": {},
   "domainAdapters": {
+    "spellRecognition": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellRecognition",
+      "trigger": ["perceivedCasting", "perceivedEffect"],
+      "owner": "Magic, Combat and RTDungeon",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "creatureRetaliation": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/retaliations",
