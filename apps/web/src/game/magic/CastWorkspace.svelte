@@ -754,6 +754,7 @@
 
   function focusMaterialChoice(event: Event) {
     component = (event.currentTarget as HTMLSelectElement).value;
+    if (component) createdOrigin = undefined;
     attestations.material = false;
   }
 
