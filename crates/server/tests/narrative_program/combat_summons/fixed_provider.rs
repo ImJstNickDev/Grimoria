@@ -16,7 +16,7 @@ async fn setup_item(db: &PgPool) -> (Fixture, Uuid) {
         let item = entries.iter_mut().find(|row| row["id"] == ITEM).unwrap();
         item["data"]["base"] = json!({"target":"weapon.balance.practice-blade"});
         item["data"]["weaponBonusAllocation"] =
-            json!({"version":1,"total":3,"trigger":"attackAction"});
+            json!({"version":1,"total":3,"trigger":"firstAttackOnOwnTurn"});
         item["data"]["summon"] = json!({
             "version":1,
             "statBlock":{"packId":"demo.earthen","packVersion":"1.0.0","entryId":PROVIDER,"revision":1},
