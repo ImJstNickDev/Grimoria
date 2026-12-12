@@ -1,6 +1,7 @@
 //! Release-pinned spellcasting policy and tables for physical dice.
 use crate::hit_points::DamageType;
 use serde::{Deserialize, Serialize};
+pub mod creation;
 mod metamagic;
 pub use metamagic::{PhysicalDie, SpellTraits, elemental, target_max};
 

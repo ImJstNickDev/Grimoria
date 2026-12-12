@@ -152,6 +152,15 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "L’oggetto deve essere il bersaglio di un incantesimo a distanza con stabilizzazione della forma.",
         )];
     }
+    if data.get("createdObject").is_some()
+        && (kind != "spell" || crate::magic::creation::Profile::read(data).is_none())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/createdObject"),
+            "invalid_created_object_profile",
+            "La creazione richiede livello, gittata, dimensioni e durate dei materiali valide.",
+        )];
+    }
     if data.get("creatureToObject").is_some()
         && (kind != "spell"
             || data["concentration"] != true
