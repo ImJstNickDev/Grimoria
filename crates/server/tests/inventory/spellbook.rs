@@ -275,6 +275,18 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         json!([reference(shared)])
     );
     table.ok(dm,owner,json!({"kind":"attune","itemId":first,"attuned":false,"overrideReason":"Sintonia cessata"})).await;
+    let owner_view = table.view(owner, owner).await;
+    assert_eq!(gear(&owner_view, &first)["spellbookStudy"], json!([]));
+    assert_eq!(
+        gear(&owner_view, &second)["spellbookStudy"][0]["candidates"][0]["reference"],
+        reference(alternate)
+    );
+    let manager_view = table.view(dm, owner).await;
+    assert_eq!(gear(&manager_view, &first)["spellbookStudy"], json!([]));
+    assert_eq!(
+        gear(&manager_view, &second)["spellbookStudy"],
+        gear(&owner_view, &second)["spellbookStudy"]
+    );
     let checked = table.request(owner, Method::GET, &path, Value::Null).await;
     assert_eq!(checked.0, StatusCode::OK, "{}", checked.1);
     assert_eq!(checked.1["preparedSpells"][0]["prepared"], json!([]));

@@ -226,6 +226,7 @@ pub(in crate::platform::game) async fn item_views(
     let mut recordings =
         super::spellbook_recording::views(tx, campaign, actor, sheet, &items, can_record_spellbook)
             .await?;
+    let mut study = spellbooks::StudyView::new(campaign, actor, sheet);
     let mut projected = Vec::with_capacity(items.len());
     for item in &items {
         let mut view = inventory::view_item(tx, campaign, actor, item).await?;
@@ -237,6 +238,7 @@ pub(in crate::platform::game) async fn item_views(
             item,
             context.as_ref(),
             active_turn,
+            &mut study,
         )
         .await?;
         if !gear.is_null() {
@@ -334,6 +336,7 @@ async fn item_view(
     item: &Item,
     context: Option<&super::super::offense::WeaponContext>,
     active_turn: Option<AbilityTurn>,
+    study: &mut spellbooks::StudyView<'_>,
 ) -> Result<Value> {
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Ok(Value::Null);
@@ -366,7 +369,7 @@ async fn item_view(
     let rule = charge_rule(&item.definition);
     let blocked = charges::blocked(item);
     let study = if !melded && charges && eligible {
-        spellbooks::view(tx, campaign, actor, sheet, item).await?
+        study.plans(tx, item).await?
     } else {
         Vec::new()
     };

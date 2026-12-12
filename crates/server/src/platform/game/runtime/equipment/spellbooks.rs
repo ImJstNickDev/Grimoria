@@ -13,7 +13,7 @@ use crate::platform::{
     Problem, Result,
     builder::{
         rest_preparation,
-        storage::{pin_reference, sheet_references},
+        storage::{SheetReference, pin_reference, sheet_references},
     },
     game::{
         GameActor, Tx,
@@ -169,12 +169,19 @@ struct StudyChoice {
     requires_attuned_source: bool,
 }
 
+#[derive(Default)]
+struct StudyReads {
+    pins: Option<Vec<SheetReference>>,
+    ranks: BTreeMap<EntryRef, Option<u8>>,
+}
+
 async fn options(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &GameActor,
     sheet: &LockedSheet,
     item: &Item,
+    reads: &mut StudyReads,
 ) -> Result<Vec<StudyPlan>> {
     let rule = &item.definition["mechanics"]["data"]["spellbookStudy"];
     if !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?
@@ -206,15 +213,20 @@ async fn options(
          WHERE (r.release_id,r.entry_id)=($1,$2) AND r.kind ~ '^/spellbookStudy/classes/[0-9]+/target$'
            AND e.kind='class'",
     ).bind(release).bind(&source.entry_id).fetch_all(&mut **tx).await?;
-    let pins = sheet_references(
-        tx,
-        campaign,
-        actor.account_id,
-        actor.is_dm,
-        sheet.character_id,
-    )
-    .await?;
-    if !attunement::permits(tx, campaign, actor, sheet, &pins, item).await? {
+    if reads.pins.is_none() {
+        reads.pins = Some(
+            sheet_references(
+                tx,
+                campaign,
+                actor.account_id,
+                actor.is_dm,
+                sheet.character_id,
+            )
+            .await?,
+        );
+    }
+    let pins = reads.pins.as_deref().ok_or_else(Problem::internal)?;
+    if !attunement::permits(tx, campaign, actor, sheet, pins, item).await? {
         return Ok(Vec::new());
     }
     let mut classes = BTreeMap::<EntryRef, u8>::new();
@@ -227,18 +239,37 @@ async fn options(
             *level = level.saturating_add(1);
         }
     }
-    let ranks =
-        rest_preparation::study_ranks(tx, campaign, sheet.account_id, sheet.character_id, &classes)
-            .await?;
+    let uncached = classes
+        .iter()
+        .filter(|(class, _)| !reads.ranks.contains_key(*class))
+        .map(|(class, &level)| (class.clone(), level))
+        .collect::<BTreeMap<_, _>>();
+    if !uncached.is_empty() {
+        let ranks = rest_preparation::study_ranks(
+            tx,
+            campaign,
+            sheet.account_id,
+            sheet.character_id,
+            &uncached,
+        )
+        .await?;
+        reads.ranks.extend(uncached.into_keys().map(|class| {
+            let rank = ranks.get(&class).copied();
+            (class, rank)
+        }));
+    }
     let mut plans = Vec::new();
-    for (class, rank) in ranks {
+    for class in classes.into_keys() {
+        let Some(rank) = reads.ranks.get(&class).copied().flatten() else {
+            continue;
+        };
         let Some(pin) = pins
             .iter()
             .find(|pin| pin.kind == "class" && super::super::same_reference(pin, &class))
         else {
             continue;
         };
-        let Some((removals, retained)) = rest_rules::study_preparation(sheet, &pins, &class) else {
+        let Some((removals, retained)) = rest_rules::study_preparation(sheet, pins, &class) else {
             continue;
         };
         if removals.is_empty() || rank == 0 {
@@ -304,17 +335,34 @@ fn snapshot(sheet: &Sheet) -> LockedSheet {
     }
 }
 
-pub(super) async fn view(
-    tx: &mut Tx<'_>,
+/// Share only character-side reads across the items in one inventory projection.
+/// The actor, campaign and immutable sheet bind this value to that projection.
+pub(super) struct StudyView<'a> {
     campaign: Uuid,
-    actor: &GameActor,
-    sheet: &Sheet,
-    item: &Item,
-) -> Result<Vec<StudyPlan>> {
-    if !declared(&item.definition) || !held(item) {
-        return Ok(Vec::new());
+    actor: &'a GameActor,
+    sheet: &'a Sheet,
+    snapshot: Option<LockedSheet>,
+    reads: StudyReads,
+}
+
+impl<'a> StudyView<'a> {
+    pub(super) fn new(campaign: Uuid, actor: &'a GameActor, sheet: &'a Sheet) -> Self {
+        Self {
+            campaign,
+            actor,
+            sheet,
+            snapshot: None,
+            reads: StudyReads::default(),
+        }
     }
-    options(tx, campaign, actor, &snapshot(sheet), item).await
+
+    pub(super) async fn plans(&mut self, tx: &mut Tx<'_>, item: &Item) -> Result<Vec<StudyPlan>> {
+        if !declared(&item.definition) || !held(item) {
+            return Ok(Vec::new());
+        }
+        let sheet = self.snapshot.get_or_insert_with(|| snapshot(self.sheet));
+        options(tx, self.campaign, self.actor, sheet, item, &mut self.reads).await
+    }
 }
 
 pub(super) struct StudySelection<'a> {
@@ -338,7 +386,7 @@ pub(super) async fn study(
         ));
     }
     let mut snap = snapshot(sheet);
-    let plans = options(tx, campaign, actor, &snap, item).await?;
+    let plans = options(tx, campaign, actor, &snap, item, &mut StudyReads::default()).await?;
     let plan = plans
         .iter()
         .find(|plan| plan.class == *selection.class)
