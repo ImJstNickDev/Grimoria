@@ -98,6 +98,13 @@
       "owner": "Combat, RTDungeon and Hit Points",
       "documentation": "../../docs/combat-encounters.md"
     },
+    "typedHitFeat": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/typedHitFeat",
+      "trigger": ["attackHit", "criticalHit"],
+      "owner": "Combat, RTDungeon, Effects and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
     "creatureDamageReaction": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/damageReaction",

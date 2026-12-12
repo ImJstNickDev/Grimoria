@@ -57,6 +57,9 @@ pub(super) struct PhysicalAttack {
     pub(super) critical: bool,
     #[serde(default)]
     pub(super) damage: Vec<u32>,
+    pub(super) mode_evidence: Option<super::typed_hit_feats::attack_mode::Evidence>,
+    #[serde(skip)]
+    pub(super) mode_validated_by_reaction: bool,
 }
 
 #[derive(Deserialize)]
@@ -375,6 +378,8 @@ pub(super) async fn attack(
     }
     let target = target(stored, roll.target_participant_id)?;
     let attacker = stored.enc.participant(source)?;
+    let mode_evidence =
+        super::typed_hit_feats::attack_mode::validate(tx, context, stored, source, &roll).await?;
     let rule = definition.action(&attacker["statBlock"]);
     let total = i32::from(roll.natural) + i32::from(definition.modifier);
     let critical = roll.hit && (roll.natural == 20 || roll.critical);
@@ -416,12 +421,14 @@ pub(super) async fn attack(
     } else {
         (None, Vec::new())
     };
-    Ok(
-        json!({"action":rule["name"],"targetId":roll.target_participant_id,"natural":roll.natural,
+    let mut result = json!({"action":rule["name"],"targetId":roll.target_participant_id,"natural":roll.natural,
         "modifier":definition.modifier,"total":total,"mode":definition.mode,
         "outcome":if critical {"critical"} else if roll.hit {"hit"} else {"miss"},
-        "damage":damage,"resultId":result}),
-    )
+        "damage":damage,"resultId":result});
+    if let Some(evidence) = mode_evidence {
+        result["physicalMode"] = evidence;
+    }
+    Ok(result)
 }
 
 pub(super) struct SaveSource<'a> {

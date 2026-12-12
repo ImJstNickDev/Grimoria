@@ -3008,6 +3008,7 @@
     "feature": {
       "type": "object",
       "properties": {
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
         "transformation": {"$ref": "#/$defs/transformation"},
         "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
         "restSong": {"$ref":"#/$defs/restSong"},
@@ -3122,6 +3123,7 @@
     "trait": {
       "type": "object",
       "properties": {
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
         "transformation": {"$ref": "#/$defs/transformation"},
         "prerequisites": {
           "type": "array",
@@ -3781,6 +3783,7 @@
     "feat": {
       "type": "object",
       "properties": {
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
         "prerequisites": {
           "type": "array",
           "items": {
@@ -3839,6 +3842,18 @@
           "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
+      "additionalProperties": false
+    },
+    "typedHitFeat": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "damageType": {"$ref": "#/$defs/itemDamageType"},
+        "onHit": {"enum": ["moveFiveFeet", "rerollDamageDie", "reduceSpeedTenFeet"]},
+        "onCritical": {"enum": ["attacksAgainstAdvantage", "extraTypedDamageDie", "targetAttackDisadvantage"]}
+      },
+      "required": ["version", "damageType"],
+      "anyOf": [{"required": ["onHit"]}, {"required": ["onCritical"]}],
       "additionalProperties": false
     },
     "castingTime": {

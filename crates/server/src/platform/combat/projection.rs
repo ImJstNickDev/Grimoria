@@ -266,6 +266,13 @@ pub(super) async fn read(
                 if !grips.is_empty() {
                     p["grapples"] = json!(grips);
                 }
+                let conditions = game::effects::attacks::Conditions::read(p.get("ruleEffects"))?;
+                if conditions.typed_attacks_against_advantage() {
+                    p["typedHitAttacksAgainstAdvantage"] = json!(true);
+                }
+                if conditions.typed_attack_disadvantage() {
+                    p["typedHitAttackDisadvantage"] = json!(true);
+                }
             }
             let webs = super::webs::view(p, true, fields.get("effects"));
             if !webs.is_empty() {
@@ -279,6 +286,7 @@ pub(super) async fn read(
                 "creatureActionState",
                 super::creature_movement::WALK_OVERRIDE,
                 super::damage_reactions::STATE,
+                super::typed_hit_feats::STATE,
                 "creatureConcentration",
                 creature_sphere::STATE_KEY,
                 creature_actions::TEMPORARY_DURATION,
@@ -347,8 +355,21 @@ pub(super) async fn read(
             .filter(|p| p["creatureActions"]["retaliationCanUseMeleeHit"] == true)
             .filter_map(|p| uid(p, "id"))
             .collect();
-        let unapplied_hits =
-            super::retaliations::unapplied_hits(tx, &ctx, &retaliation_targets).await?;
+        let feat_targets: Vec<_> = ps
+            .iter()
+            .filter(|p| include_mechanics && uid(p, "characterId").is_none())
+            .filter_map(|p| uid(p, "id"))
+            .collect();
+        let mut unapplied_hits =
+            super::retaliations::unapplied_hits(tx, &ctx, &retaliation_targets, &feat_targets)
+                .await?;
+        super::typed_hit_feats::annotate_attacks(
+            tx,
+            &ctx,
+            &s.enc.participants,
+            &mut unapplied_hits,
+        )
+        .await?;
         let item_attack_replacements = if include_mechanics && s.enc.phase != Phase::Concluded {
             super::item_attack_replacement::projection(tx, scope, s).await?
         } else {

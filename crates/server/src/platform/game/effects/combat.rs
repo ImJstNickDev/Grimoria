@@ -22,6 +22,7 @@ use grimoria_compendium::rules::timed_items::CleansableCondition;
 pub(crate) enum Edit {
     Apply(Value),
     ApplyTimed(Value, Duration),
+    ApplyTypedHit(EntryRef, Uuid, typed_hit::Consequence, Duration),
     Correct(Uuid, Value),
     Anchor(Uuid, Duration),
     Resume(Uuid, Uuid, Uuid, Option<Uuid>),
@@ -55,7 +56,10 @@ fn cleansable_condition(effect: &Effect) -> Option<CleansableCondition> {
 
 impl Edit {
     pub(crate) fn applies_new_effect(&self) -> bool {
-        matches!(self, Self::Apply(_) | Self::ApplyTimed(..))
+        matches!(
+            self,
+            Self::Apply(_) | Self::ApplyTimed(..) | Self::ApplyTypedHit(..)
+        )
     }
 }
 
@@ -498,6 +502,15 @@ impl Effects {
         let affected = match edit {
             Edit::Apply(input) => return self.apply_declared(input, None),
             Edit::ApplyTimed(input, duration) => return self.apply_declared(input, Some(duration)),
+            Edit::ApplyTypedHit(source, release, consequence, duration) => {
+                let effect = typed_hit::effect(source, release, consequence, duration)?;
+                self.0.push(effect.clone());
+                return Ok(Change {
+                    kind: "character.effect_applied",
+                    previous: None,
+                    next: Some(effect),
+                });
+            }
             Edit::Correct(id, _)
             | Edit::Anchor(id, _)
             | Edit::Resume(id, ..)
@@ -575,7 +588,7 @@ impl Effects {
                     next: None,
                 });
             }
-            Edit::Apply(_) | Edit::ApplyTimed(..) => unreachable!(),
+            Edit::Apply(_) | Edit::ApplyTimed(..) | Edit::ApplyTypedHit(..) => unreachable!(),
         };
         Ok(Change {
             kind,
@@ -591,7 +604,10 @@ impl Effects {
         character: Option<Uuid>,
         edit: Edit,
     ) -> Result<Vec<Change>> {
-        let changes_definition = edit.applies_new_effect() || matches!(edit, Edit::Correct(..));
+        let changes_definition = matches!(
+            edit,
+            Edit::Apply(_) | Edit::ApplyTimed(..) | Edit::Correct(..)
+        );
         let mut primary = self.edit(edit)?;
         if changes_definition && let Some(next) = primary.next.as_mut() {
             declarative::hydrate(tx, campaign, character, primary.previous.as_ref(), next).await?;
@@ -844,7 +860,7 @@ pub(in crate::platform) async fn resolve_effect_save(
     Ok(())
 }
 
-fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
+pub(super) fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
     let fields = input
         .as_object_mut()
         .ok_or_else(|| Problem::bad("Effetto non valido."))?;

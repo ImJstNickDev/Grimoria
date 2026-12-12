@@ -115,6 +115,7 @@ pub(super) struct Origin {
     mode: Option<AttackMode>,
     within_five_feet: Option<bool>,
     witness: Option<Witness>,
+    observed_attack_visit: Option<i32>,
 }
 
 impl Origin {
@@ -139,11 +140,16 @@ impl Origin {
             mode: result.mode,
             within_five_feet: result.within_five_feet.or(within),
             witness: result.witness,
+            observed_attack_visit: None,
         })
     }
 
     pub(super) fn is_attack(&self) -> bool {
         self.mode.is_some() || matches!(self.kind, OriginKind::NarrativeHit)
+    }
+
+    pub(super) fn observed_attack_visit(&self) -> Option<i32> {
+        self.observed_attack_visit
     }
 }
 
@@ -159,6 +165,7 @@ struct PrintedHit {
     character_id: Uuid,
     attack_context: Value,
     attack_outcome: String,
+    attack_observed_visit: Option<i32>,
     retaliation_witness: Option<sqlx::types::Json<Witness>>,
 }
 
@@ -170,12 +177,13 @@ pub(super) async fn narrative_hit(
     link: NarrativeAttack,
     within: Option<bool>,
     operation: &mut Operation,
+    consume: bool,
 ) -> Result<Origin> {
     let Operation::Damage { critical, .. } = operation else {
         return Err(Problem::bad("Collega il tiro alla risoluzione dei danni."));
     };
     let hit: PrintedHit = sqlx::query_as(
-        "SELECT t.character_id,r.attack_context,t.attack_outcome,t.retaliation_witness
+        "SELECT t.character_id,r.attack_context,t.attack_outcome,t.retaliation_witness,t.attack_observed_visit
          FROM grimoria.narrative_rolls r JOIN grimoria.narrative_roll_targets t ON t.roll_id=r.id
          WHERE r.id=$1 AND r.campaign_id=$2 AND r.session_id=$3 AND r.kind='attack'
            AND r.attack_context#>>'{target,kind}'='creature'
@@ -225,19 +233,21 @@ pub(super) async fn narrative_hit(
             "La distanza deve corrispondere al tiro registrato.",
         ));
     }
-    let done = sqlx::query(
-        "INSERT INTO grimoria.combat_narrative_attack_damage (roll_id,encounter_id,command_id)
+    if consume {
+        let done = sqlx::query(
+            "INSERT INTO grimoria.combat_narrative_attack_damage (roll_id,encounter_id,command_id)
         VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-    )
-    .bind(link.roll_id)
-    .bind(context.encounter)
-    .bind(context.command_id.ok_or_else(Problem::internal)?)
-    .execute(&mut **tx)
-    .await?;
-    if done.rows_affected() != 1 {
-        return Err(Problem::conflict(
-            "Il danno del tiro è già stato applicato.",
-        ));
+        )
+        .bind(link.roll_id)
+        .bind(context.encounter)
+        .bind(context.command_id.ok_or_else(Problem::internal)?)
+        .execute(&mut **tx)
+        .await?;
+        if done.rows_affected() != 1 {
+            return Err(Problem::conflict(
+                "Il danno del tiro è già stato applicato.",
+            ));
+        }
     }
     Ok(Origin {
         kind: OriginKind::NarrativeHit,
@@ -246,6 +256,7 @@ pub(super) async fn narrative_hit(
         mode,
         within_five_feet: recorded.or(within),
         witness: hit.retaliation_witness.map(|witness| witness.0),
+        observed_attack_visit: hit.attack_observed_visit,
     })
 }
 
@@ -340,6 +351,7 @@ pub(super) async fn contact(
         mode: None,
         within_five_feet: input.within_five_feet,
         witness: witness(context.frontier, defender)?,
+        observed_attack_visit: None,
     };
     let queued = open(tx, context, input.participant_id, origin, &Value::Null).await?;
     if queued.is_empty() {
@@ -434,26 +446,30 @@ pub(super) async fn unapplied_hits(
     tx: &mut Tx<'_>,
     context: &rules::Context<'_>,
     targets: &[Uuid],
+    feat_targets: &[Uuid],
 ) -> Result<Vec<Value>> {
-    if !context.running || targets.is_empty() {
+    if !context.running || (targets.is_empty() && feat_targets.is_empty()) {
         return Ok(Vec::new());
     }
     let targets: Vec<_> = targets.iter().map(Uuid::to_string).collect();
+    let feat_targets: Vec<_> = feat_targets.iter().map(Uuid::to_string).collect();
     Ok(sqlx::query_scalar(
         "SELECT jsonb_build_object('rollId',r.id,'revision',t.revision,'label',r.label,
             'targetId',r.attack_context#>>'{target,participantId}', 'attackerId',p->>'id',
             'critical',t.attack_outcome='critical','attackSource',r.attack_context->'attackSource',
-            'withinFiveFeet',r.attack_context->'withinFiveFeet')
+            'withinFiveFeet',r.attack_context->'withinFiveFeet', 'observedVisit',t.attack_observed_visit,
+            'physicalMelee',COALESCE(r.attack_context->>'attackMode'='melee' AND r.attack_context#>>'{target,participantId}'=ANY($4),false))
          FROM grimoria.narrative_rolls r JOIN grimoria.narrative_roll_targets t ON t.roll_id=r.id
          JOIN grimoria.combat_encounters e ON e.id=$3
          CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') p
          WHERE r.campaign_id=$1 AND r.session_id=$2 AND r.kind='attack'
-           AND r.attack_context#>>'{target,kind}'='creature' AND r.attack_context->>'attackMode'='melee'
+           AND r.attack_context#>>'{target,kind}'='creature'
            AND r.attack_context#>>'{target,encounterId}'=$3::uuid::text
-           AND r.attack_context#>>'{target,participantId}'=ANY($4)
+           AND (r.attack_context->>'attackMode'='melee' AND r.attack_context#>>'{target,participantId}'=ANY($4)
+                OR t.attack_observed_visit=$5 AND r.attack_context#>>'{target,participantId}'=ANY($6))
            AND p->>'characterId'=t.character_id::text AND t.status='answered' AND t.attack_outcome IN ('hit','critical')
            AND NOT EXISTS (SELECT FROM grimoria.combat_narrative_attack_damage done WHERE done.roll_id=r.id)
          ORDER BY r.created_at DESC,r.id")
-        .bind(context.campaign).bind(context.session).bind(context.encounter).bind(targets)
+        .bind(context.campaign).bind(context.session).bind(context.encounter).bind(targets).bind(context.frontier).bind(feat_targets)
         .fetch_all(&mut **tx).await?)
 }

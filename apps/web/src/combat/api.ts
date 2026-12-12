@@ -1,8 +1,8 @@
 import type { DamageType } from '../game/hp-model';
 import { campaignPath } from '../campaigns/api';
 import { ApiError, api, errorMessage } from '../ui/api';
-import type { CombatView, Encounter, LogEvent, PhysicalSaveOffer } from './model';
-import type { HitPointPreview, PreparedOperation } from '../game/hp-model';
+import type { CombatView, CreatureAttackCircumstances, CreatureAttackMode, Encounter, LogEvent, PhysicalSaveOffer, TypedHitChoice } from './model';
+import type { HitPointContext, HitPointPreview, PreparedOperation } from '../game/hp-model';
 
 const combatPath = (campaignId: string) => `${campaignPath(campaignId)}/combat`;
 export type Command = {
@@ -75,7 +75,8 @@ export function previewCombatSaves(campaignId: string, encounterId: string, part
   });
 }
 
-export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal) {
+export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal,
+    linked?: {attackRoll: {rollId: string; revision: number}; withinFiveFeet?: boolean; typedHitFeats: TypedHitChoice[]}) {
   return api<HitPointPreview>(`${combatPath(campaignId)}/preview`, {
     method: 'POST', signal, body: {
       protocolVersion: 1,
@@ -83,7 +84,18 @@ export function previewCreatureHp(campaignId: string, encounterId: string, parti
       expectedSessionId: prepared.sessionId,
       expectedRevision: prepared.revision,
       encounterId, kind: 'creatureHp',
-      payload: { participantId, operation: prepared.operation },
+      payload: { participantId, operation: prepared.operation, ...linked },
+    },
+  });
+}
+
+export function previewCreatureAttackMode(campaignId: string, encounterId: string, participantId: string,
+    targetId: string, circumstances: CreatureAttackCircumstances, context: HitPointContext, signal: AbortSignal) {
+  return api<CreatureAttackMode>(`${combatPath(campaignId)}/preview`, {
+    method: 'POST', signal, body: {
+      protocolVersion: 1, expectedMembershipEpoch: context.membershipEpoch, expectedSessionId: context.sessionId,
+      expectedRevision: context.revision, encounterId, kind: 'creatureAttackMode',
+      payload: {participantId, targetId, circumstances},
     },
   });
 }

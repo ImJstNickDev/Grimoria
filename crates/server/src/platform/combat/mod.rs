@@ -17,6 +17,7 @@ mod initiative;
 mod item_attack_replacement;
 mod item_cleansing;
 mod library;
+mod typed_hit_feats;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
 pub(in crate::platform) mod physical_save_dice;
@@ -661,7 +662,7 @@ async fn preview(
     if !actor.is_dm {
         return Err(Problem::missing());
     }
-    if c.protocol_version != 1 || c.kind != "creatureHp" {
+    if c.protocol_version != 1 || !matches!(c.kind.as_str(), "creatureHp" | "creatureAttackMode") {
         return Err(Problem::bad("Anteprima non disponibile."));
     }
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
@@ -671,11 +672,27 @@ async fn preview(
         .filter(|s| s.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     check_revision(s.revision, c.expected_revision)?;
-    Ok(Json(rules::preview(
-        &s.enc.participants,
-        c.payload,
-        s.revision,
-    )?))
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: None,
+    };
+    if c.kind == "creatureAttackMode" {
+        return Ok(Json(
+            typed_hit_feats::attack_mode::preview(&mut tx, &s.context(&scope), &s, c.payload)
+                .await?,
+        ));
+    }
+    Ok(Json(
+        rules::preview(
+            &mut tx,
+            &s.context(&scope),
+            &s.enc.participants,
+            c.payload,
+            s.revision,
+        )
+        .await?,
+    ))
 }
 pub(super) async fn roll_result(
     tx: &mut Tx<'_>,

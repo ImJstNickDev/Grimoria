@@ -74,6 +74,12 @@ Un personaggio riceve il tiro salvezza fisico in RTDungeon. Per una creatura Il 
 
 Con la proprietà attiva, Il Dungeon Master apre **Scegli una condizione** dal dettaglio del portatore. Seleziona un bersaglio a portata e l’istanza rimovibile, quindi attesta la distanza e la visibilità al tavolo. Grimoria spende l’azione prevista e termina quella sola istanza. Gli effetti che combinano la condizione con altre conseguenze richiedono una decisione al tavolo. Quando la fonte consente di curare una malattia, Il Dungeon Master ne risolve la cura al tavolo e registra l’azione in Combattimento.
 
+## Colpi fisici e talenti
+
+Il Dungeon Master può collegare il danno a un colpo fisico confermato da un personaggio contro una creatura dell’incontro. Combat legge le concessioni esatte acquisite dal personaggio e propone i benefici compatibili con le componenti del danno. Sul colpo il Dungeon Master può attestare uno spostamento di 5 piedi in uno spazio libero con le taglie richieste, sostituire la faccia fisica di un dado dell’attacco o applicare la riduzione di 10 piedi alle velocità. Il ritiro usa sempre la nuova faccia della componente selezionata. Se la componente partiva da zero, Il Dungeon Master attesta il subtotale senza quel dado.
+
+Su un critico il profilo può concedere un dado fisico della componente richiesta, il vantaggio agli attacchi contro il bersaglio o lo svantaggio agli attacchi del bersaglio. Gli effetti durano fino all’inizio del prossimo turno dell’attaccante. Il Dungeon Master registra i dadi con il danno originale e Grimoria applica le difese una volta al totale risultante. Per i successivi attacchi fisici della creatura, Combat propone la modalità dalle circostanze note e dalle attestazioni del tavolo. Il Dungeon Master registra uno o due d20 fisici secondo quella modalità.
+
 ## Durata degli effetti
 
 Quando configuri una durata, scegli i round residui, il partecipante e la transizione prevista dalla fonte. Per un effetto di tre round ancorato al ritorno del capitano, il turno della sentinella lascia il residuo a tre. Al successivo inizio effettivo del turno del capitano scende a due. Le finestre di fine turno seguono la stessa identità del partecipante anche quando più creature condividono una riga.

@@ -154,6 +154,7 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `charges.recoveryRoll`, `charges.lastUse` | Inventory convalida il tiro fisico e tiene traccia dell’evento sul singolo esemplare. |
 | `magicSuppression`, `transformation` | Effects risolve la fonte e la durata. Il servizio PF applica il profilo dei punti ferita della forma. |
 | `actionEconomy.retaliations` | Combat collega la capacità al colpo o al contatto attestato. Il Dungeon Master conferma distanza e circostanze richieste. Il servizio PF applica il risultato fisico al destinatario della ritorsione. |
+| `typedHitFeat` | Combat verifica la concessione acquisita, il colpo fisico e il tipo di danno al momento dell’applicazione. Le opzioni sul colpo seguono il turno effettivo. Gli effetti del critico e gli eventuali dadi aggiuntivi hanno condizioni separate. |
 | `actionEconomy.hitReactions` | Un colpo confermato apre una finestra di reazione sulla singola creatura. Il Dungeon Master attesta la distanza quando la fonte lo richiede e sceglie fra gli attacchi ammessi. Combat registra la spesa della reazione, RTDungeon raccoglie il tiro fisico e il servizio PF applica il danno confermato. |
 | `timedItemEffect` | Inventario conserva la disponibilità sul singolo esemplare. Combat verifica il costo del turno e il servizio Effetti applica le difese o la velocità dichiarate per la durata prevista. Il Dungeon Master registra l’alba quando la fonte la usa per il recupero. |
 | `summon.durationAnchor` | Un blocco fisso con durata finita e termine alla perdita di concentrazione può dichiarare l’orologio del lanciatore. La durata deve coincidere con quella dell’incantesimo. Combat conserva il conteggio già avviato dal lancio e usa lo stesso orologio dopo la ripresa. |
@@ -163,6 +164,8 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `spellGrant.targetUsage` | Magia lega l’uso al bersaglio e alla fonte acquisita. Quando il tipo della creatura è riservato, Il Dungeon Master riceve l’esito di ammissibilità. L’anteprima del giocatore conserva la riservatezza del bersaglio. |
 
 I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)
+
+`data.typedHitFeat` dichiara `version: 1`, un `damageType` e almeno una conseguenza fra `onHit` e `onCritical`. Il beneficio `onHit` è facoltativo e ciascuna concessione può usarlo una volta per turno effettivo, durante il turno di qualsiasi partecipante. L’eventuale `onCritical` segue il risultato registrato per lo stesso colpo. Le durate fino al turno seguente si ancorano all’inizio effettivo del turno dell’attaccante. Combat conserva sia le attestazioni sia il consumo con il comando che applica il danno. [Colpi fisici e talenti](combat-encounters.md#colpi-fisici-e-talenti)
 
 ## Profili di trasformazione
 

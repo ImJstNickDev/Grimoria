@@ -49,6 +49,7 @@ pub(in crate::platform) use lifecycle::{
     remove_unarmored_formulas, verify_physical_dice,
 };
 pub(in crate::platform) mod timing;
+pub(in crate::platform) mod typed_hit;
 use conditions::Condition;
 use timing::Duration;
 
@@ -69,6 +70,9 @@ pub(super) fn routes() -> Router<PgPool> {
     deny_unknown_fields
 )]
 enum Modifier {
+    TypedHit {
+        consequence: typed_hit::Consequence,
+    },
     ArmorClass {
         amount: i32,
     },
@@ -160,7 +164,8 @@ impl Modifier {
             | Self::SpeedFactor { .. }
             | Self::Disadvantage { .. }
             | Self::SavingThrowAdvantage { .. }
-            | Self::Advantage { .. } => false,
+            | Self::Advantage { .. }
+            | Self::TypedHit { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
             Self::RestReduction { amount, .. } => amount > 0,
         }
@@ -183,6 +188,7 @@ impl Modifier {
     fn stat_adjustment(self, key: &str) -> Option<(ModifierOperation, f64)> {
         use ModifierOperation::{Add, Advantage, Disadvantage, Maximum, Multiply};
         match self {
+            Self::TypedHit { consequence } => consequence.modifier()?.stat_adjustment(key),
             Self::Disadvantage { scope } if scope.matches(key) => Some((Disadvantage, 0.0)),
             Self::Advantage { scope } if scope.matches(key) => Some((Advantage, 0.0)),
             Self::SavingThrowAdvantage { ability }
@@ -449,6 +455,13 @@ struct Effect {
 }
 
 impl Effect {
+    fn typed_hit(&self, consequence: typed_hit::Consequence) -> bool {
+        self.operational
+            && self
+                .modifiers()
+                .any(|modifier| modifier == Modifier::TypedHit { consequence })
+    }
+
     fn suppressed(&self) -> bool {
         !self.suppressed_by.is_empty()
     }
@@ -823,6 +836,11 @@ fn condition_modes(effects: &[Effect], key: &str) -> (bool, bool) {
                 .flat_map(QualifiedRule::modifiers)
                 .copied()
                 .chain(effect.lifecycle_defenses())
+                .chain(
+                    effect
+                        .modifiers()
+                        .filter(|modifier| matches!(modifier, Modifier::TypedHit { .. })),
+                )
         })
         .filter_map(|modifier| modifier.stat_adjustment(key))
         .chain(exhaustion::active(effects).and_then(|value| value.adjust(key)))
@@ -1017,6 +1035,7 @@ pub(in crate::platform) fn apply_statistics(
         let mut caps = Vec::new();
         let mut floors = Vec::new();
         let mut factors = Vec::new();
+        let mut typed_hit_speed = false;
         for (effect, (rule, rows)) in effects.iter().zip(&evaluated) {
             let pin = effect.visible_reference(pins);
             let adjustments = effect
@@ -1027,7 +1046,17 @@ pub(in crate::platform) fn apply_statistics(
                         .flat_map(QualifiedRule::modifiers)
                         .copied(),
                 )
-                .filter_map(|m| m.stat_adjustment(key))
+                .filter_map(|m| {
+                    if key.starts_with("movement.")
+                        && m == (Modifier::TypedHit {
+                            consequence: typed_hit::Consequence::ReduceSpeed,
+                        })
+                        && std::mem::replace(&mut typed_hit_speed, true)
+                    {
+                        return None;
+                    }
+                    m.stat_adjustment(key)
+                })
                 .chain(rows.iter().filter_map(|r| r.adjustment(key)))
                 .chain(
                     active_exhaustion

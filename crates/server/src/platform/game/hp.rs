@@ -256,6 +256,12 @@ pub(in crate::platform) struct PartInput {
 }
 
 impl PartInput {
+    pub(in crate::platform) fn set_rolled_damage(&mut self, signed_amount: i64) -> Result<()> {
+        self.amount = u32::try_from(signed_amount.max(0))
+            .map_err(|_| Problem::bad("Il totale del dado attestato non è valido."))?;
+        Ok(())
+    }
+
     pub(in crate::platform) fn damage_part(&self) -> DamagePart {
         DamagePart {
             amount: self.amount,

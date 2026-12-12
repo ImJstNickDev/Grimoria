@@ -15,7 +15,7 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext, recordedAttack, evidence, evidenceReady = true }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext, recordedAttack, evidence, evidenceReady = true, evidenceKey = '' }: {
     snapshot: HitPointView;
     initial?: Operation;
     subject?: string;
@@ -23,8 +23,9 @@
     reactionTarget?: ReactionTarget;
     damageContext?: DamageContextFields;
     recordedAttack?: {critical: boolean; attackSource?: DamageProvenance['attackSource']};
-    evidence?: Snippet;
+    evidence?: Snippet<[parts: {type: DamageType; amount: number}[], original: boolean]>;
     evidenceReady?: boolean;
+    evidenceKey?: string;
     onReactionChanged?: () => void;
     busy: boolean;
     checking: boolean;
@@ -58,7 +59,7 @@
   let replace = $state<boolean>();
   let preparing = $state(false);
   let previewProblem = $state('');
-  let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview }>();
+  let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview; evidenceKey: string }>();
   let partList = $state<HTMLDivElement>();
   let reactionOptions = $state.raw<ReactionOption[]>([]);
   let reactionChoice = $state('');
@@ -110,7 +111,7 @@
     return null;
   });
 
-  const result = $derived(accepted && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
+  const result = $derived(accepted && accepted.evidenceKey === evidenceKey && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
   const ready = $derived(evidenceReady && !!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
 
   const selectedReaction = $derived(reactionOptions.find(option => option.source.entryId === reactionChoice));
@@ -141,8 +142,9 @@
   });
 
   $effect(() => {
+    const observedEvidence = evidenceKey;
     const requestedOperation = requested;
-    const input = !checking && requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
+    const input = !checking && evidenceReady && requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
     previewProblem = '';
     if (!input) {
       preparing = false;
@@ -153,7 +155,7 @@
     const timer = window.setTimeout(async () => {
       try {
         const reply = await preview(input, request.signal);
-        if (request.current() && reply.revision === input.revision) accepted = { input, reply };
+        if (request.current() && reply.revision === input.revision) accepted = { input, reply, evidenceKey: observedEvidence };
       } catch (error) {
         if (request.current()) previewProblem = hitPointError(error, 'Impossibile calcolare il risultato.');
       } finally {
@@ -316,7 +318,7 @@
                   <DamageAttestations bind:value={attestations} {damageContext} fixedSource={recordedAttack?.attackSource} shield={rangedWeaponShield}
                     onSourceChanged={source => rangedWeapon = source === 'rangedWeapon'} />
                 {/if}
-                {#if evidence}{@render evidence()}{/if}
+                {#if evidence}{@render evidence(groups, basis === 'original' && !override)}{/if}
                 {#if recordedAttack?.critical}<p>Colpo critico</p>{/if}
                 {#if !recordedAttack && canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}
