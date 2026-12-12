@@ -127,13 +127,13 @@ async fn wild_resurgence_shares_one_observed_visit_between_runtime_and_rest(db: 
     assert_eq!(offer(&own)["source"], reference(FEATURE, 3));
     assert!(turn.is_object());
     let dm_view = get(&table, &helper, &runtime).await;
-    assert!(offer(&dm_view).is_null());
+    assert_eq!(offer(&dm_view)["expectedTurn"], turn);
     post(
         &table,
         &helper,
         &runtime,
-        &runtime_command(&dm_view, convert(&turn)),
-        403,
+        &runtime_command(&dm_view, legacy.clone()),
+        409,
     )
     .await;
     post(
@@ -145,11 +145,11 @@ async fn wild_resurgence_shares_one_observed_visit_between_runtime_and_rest(db: 
     )
     .await;
     let fight_before = get(&table, &table.dm, "/combat").await;
-    let first = runtime_command(&own, convert(&turn));
-    let committed = post(&table, &table.player, &runtime, &first, 200).await;
+    let first = runtime_command(&dm_view, convert(&turn));
+    let committed = post(&table, &helper, &runtime, &first, 200).await;
     table.app = Table::router(&db, &table.web);
     assert_eq!(
-        post(&table, &table.player, &runtime, &first, 200).await,
+        post(&table, &helper, &runtime, &first, 200).await,
         committed
     );
     let fight_after = get(&table, &table.dm, "/combat").await;
@@ -218,7 +218,7 @@ async fn wild_resurgence_shares_one_observed_visit_between_runtime_and_rest(db: 
         assert!(offer(&get(&table, &table.player, &runtime).await).is_null());
     }
     assert_eq!(
-        post(&table, &table.player, &runtime, &first, 200).await,
+        post(&table, &helper, &runtime, &first, 200).await,
         committed
     );
     combat(&table, &helper, "nextTurn", json!({})).await;
@@ -237,6 +237,7 @@ async fn wild_resurgence_shares_one_observed_visit_between_runtime_and_rest(db: 
     )
     .await;
     let command = resolution(&reopened, choice, rest_convert(next));
+    post(&table, &helper, &choice_path, &command, 403).await;
     let resolved = post(&table, &table.player, &choice_path, &command, 200).await;
     assert_eq!(
         post(&table, &table.player, &choice_path, &command, 200).await,
