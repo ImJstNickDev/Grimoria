@@ -102,6 +102,8 @@ Le 51 righe di `coverage.v1.json` conservano i risultati storici. Ogni fotografi
 
 ## Corrispondenze Rules Parity
 
+Per la formazione in armature e scudi, il runtime verifica la revisione acquisita della classe e legge le competenze effettive della scheda. Sul candidato alpha.11 il registro dedicato conserva le dodici revisioni di classe verificate per questa regola. Una fonte sconosciuta o una scheda priva del rapporto conserva lo stato indeterminato. [Registro di compatibilità della formazione](armor-training-bindings.v1-1.6.0-alpha.11.consolidated.1.json)
+
 Ogni tabella di compatibilità associa il digest dell’identità della fonte alla revisione selezionata e alla revisione del comportamento qualificato. Il resolver usa la tabella della versione esatta. La corrispondenza resta valida soltanto per la revisione indicata.
 
 | Lock | Ingressi conservati | Cambiamenti supplementari riesaminati | Ritiri verificati | SHA-256 della tabella |

@@ -496,7 +496,7 @@ pub(in crate::platform::game::runtime) fn armor_training(
     build: &Value,
 ) -> Option<bool> {
     let source = read_reference(&build["classes"][0])?;
-    if source.pack_id != "official.phb-2024" || source.legacy_revision().is_none() {
+    if !source.uses_revised_armor_training() {
         return None;
     }
     let proficiency = match kind(definition)? {

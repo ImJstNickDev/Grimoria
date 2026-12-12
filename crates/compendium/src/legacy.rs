@@ -100,6 +100,15 @@ static PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>>
         .expect("validated consolidated Rules Parity alpha.11 adapter bindings")
     });
 
+// These class revisions establish the armor training rules only. Their other
+// features can have changed independently of the four proficiency grants.
+static WAVE_11_ARMOR_TRAINING_BINDINGS: LazyLock<Vec<(String, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/armor-training-bindings.v1-1.6.0-alpha.11.consolidated.1.json"
+    ))
+    .expect("validated armor training class revisions")
+});
+
 static WAVE_11_REST_FEATURE_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.11.consolidated.1.json"
@@ -266,17 +275,21 @@ pub fn rest_feature_revision(pack: &str, version: &str, entry: &str, selected: i
     revision(pack, version, entry, selected)
 }
 
+fn binding_key(pack: &str, entry: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(pack.as_bytes());
+    hash.update(b"/");
+    hash.update(entry.as_bytes());
+    hex::encode(hash.finalize())
+}
+
 fn bound_revision(
     bindings: &[(String, i32, i32)],
     pack: &str,
     entry: &str,
     revision: i32,
 ) -> Option<i32> {
-    let mut hash = Sha256::new();
-    hash.update(pack.as_bytes());
-    hash.update(b"/");
-    hash.update(entry.as_bytes());
-    let key = hex::encode(hash.finalize());
+    let key = binding_key(pack, entry);
     let index = bindings
         .binary_search_by(|(digest, _, _)| digest.cmp(&key))
         .ok()?;
@@ -285,6 +298,16 @@ fn bound_revision(
 }
 
 impl EntryRef {
+    pub fn uses_revised_armor_training(&self) -> bool {
+        self.pack_id == "official.phb-2024"
+            && self.entry_id.starts_with("class.")
+            && (self.legacy_revision().is_some()
+                || (self.pack_version == PARITY_WAVE_11_CONSOLIDATED_1
+                    && WAVE_11_ARMOR_TRAINING_BINDINGS
+                        .binary_search(&(binding_key(&self.pack_id, &self.entry_id), self.revision))
+                        .is_ok()))
+    }
+
     pub fn legacy_revision(&self) -> Option<i32> {
         revision(
             &self.pack_id,

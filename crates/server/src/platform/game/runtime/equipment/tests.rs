@@ -98,6 +98,53 @@ fn official_shield_training_is_optional_when_the_sheet_lacks_qualified_records()
 }
 
 #[test]
+fn guided_wave_11_training_uses_the_acquired_grant_and_exact_class_revision() {
+    let version = "1.6.0-alpha.11.consolidated.1";
+    let shield =
+        json!({"mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2}}});
+    let class = |name: &str, pack: &str, revision: i32| json!({"classes":[{"packId":pack,"packVersion":version,"revision":revision,"entryId":name}]});
+    let grant = |pack: &str| {
+        json!({"stats":{"proficiencies":[{"entry":{"packId":pack,"packVersion":version,
+            "revision":1,"entryId":"shield.phb-2024.shield"}}]}})
+    };
+    let wizard = class("class.phb-2024.wizard", "official.phb-2024", 16);
+    let fighter = class("class.phb-2024.fighter", "official.phb-2024", 16);
+    let empty = json!({"stats":{"proficiencies":[]}});
+    assert_eq!(
+        mechanics::armor_training(&shield, &empty, &wizard),
+        Some(false)
+    );
+    assert_eq!(
+        mechanics::armor_training(&shield, &grant("official.phb-2024"), &fighter),
+        Some(true)
+    );
+    assert_eq!(
+        mechanics::armor_training(&shield, &grant("homebrew.demo"), &wizard),
+        Some(false)
+    );
+    assert_eq!(
+        mechanics::armor_training(&shield, &json!({}), &wizard),
+        None
+    );
+    assert_eq!(
+        mechanics::armor_training(
+            &shield,
+            &empty,
+            &class("class.phb-2024.wizard", "official.phb-2024", 17)
+        ),
+        None
+    );
+    assert_eq!(
+        mechanics::armor_training(
+            &shield,
+            &empty,
+            &class("class.phb-2024.wizard", "homebrew.demo", 16)
+        ),
+        None
+    );
+}
+
+#[test]
 fn cast_instrument_and_granted_item_can_be_equipped_without_stat_modifiers() {
     for data in [
         json!({"semanticTags":["grimoria:focus/holy"]}),
