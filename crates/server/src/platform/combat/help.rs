@@ -262,19 +262,23 @@ pub(super) async fn grant(
             "Verifica la fonte, i partecipanti e il tiro da aiutare.",
         ));
     }
-    if let Match::Tool {
-        tool_reference: Some(tool),
-        ..
-    } = &input.scope
-    {
-        confirm_tool_training(
-            tx,
-            scope.campaign,
-            &stored.enc.participants[index],
-            stored.enc.participant(input.allies[0])?,
-            tool,
-        )
-        .await?;
+    let helper = &stored.enc.participants[index];
+    match &input.scope {
+        Match::Skill { stat } => confirm_skill_training(tx, scope.campaign, helper, stat).await?,
+        Match::Tool {
+            tool_reference: Some(tool),
+            ..
+        } => {
+            confirm_tool_training(
+                tx,
+                scope.campaign,
+                helper,
+                stored.enc.participant(input.allies[0])?,
+                tool,
+            )
+            .await?;
+        }
+        _ => {}
     }
     let context = stored.context(scope);
     rules::payment(
@@ -300,6 +304,68 @@ pub(super) async fn grant(
     Ok(result)
 }
 
+async fn current_character_owner(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    participant: &Value,
+) -> Result<(Uuid, Uuid)> {
+    let character = uid(participant, "characterId").ok_or_else(Problem::missing)?;
+    let (account, joined): (Uuid, time::OffsetDateTime) = sqlx::query_as(
+        "SELECT c.account_id,m.joined_at FROM grimoria.characters c
+         JOIN grimoria.memberships m USING(campaign_id,account_id)
+         JOIN grimoria.accounts a ON a.id=c.account_id
+         WHERE c.campaign_id=$1 AND c.id=$2 AND c.status='active'
+         AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(Problem::missing)?;
+    if uid(participant, "account") != Some(account)
+        || uid(participant, "epoch") != Some(game::membership_epoch(campaign, account, joined))
+    {
+        return Err(Problem::missing());
+    }
+    Ok((character, account))
+}
+
+async fn confirm_skill_training(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    helper: &Value,
+    stat: &str,
+) -> Result<()> {
+    let (character, owner) = current_character_owner(tx, campaign, helper).await?;
+    if !options::module_available_tx(tx, campaign, "character-builder").await? {
+        return Ok(());
+    }
+    let sheet: Option<(String, Value, Value, Option<Value>)> = sqlx::query_as(
+        "SELECT mode,build,state,evaluation FROM grimoria.character_sheets
+         WHERE campaign_id=$1 AND character_id=$2 AND account_id=$3 FOR SHARE",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(owner)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((mode, build, state, report)) = sheet else {
+        return Ok(());
+    };
+    let refs = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
+    let stats = builder::runtime_statistics::project(&mode, &build, &state, report.as_ref(), &refs);
+    if stats
+        .proficiency_ranks
+        .get(stat)
+        .is_some_and(|rank| *rank < ProficiencyRank::Proficient)
+    {
+        return Err(Problem::conflict(
+            "Chi aiuta deve avere la competenza nell’abilità selezionata.",
+        ));
+    }
+    Ok(())
+}
+
 async fn confirm_tool_training(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -308,29 +374,13 @@ async fn confirm_tool_training(
     tool: &EntryRef,
 ) -> Result<()> {
     options::require_module_tx(tx, campaign, "character-builder").await?;
-    for participant in [helper, ally] {
-        let character = uid(participant, "characterId").ok_or_else(Problem::missing)?;
-        let (account, joined): (Uuid, time::OffsetDateTime) = sqlx::query_as(
-            "SELECT c.account_id,m.joined_at FROM grimoria.characters c
-             JOIN grimoria.memberships m USING(campaign_id,account_id)
-             JOIN grimoria.accounts a ON a.id=c.account_id
-             WHERE c.campaign_id=$1 AND c.id=$2 AND c.status='active'
-             AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended",
-        )
-        .bind(campaign)
-        .bind(character)
-        .fetch_optional(&mut **tx)
-        .await?
-        .ok_or_else(Problem::missing)?;
-        if uid(participant, "account") != Some(account)
-            || uid(participant, "epoch") != Some(game::membership_epoch(campaign, account, joined))
-            || !builder::visible_tool(tx, campaign, account, character, tool).await?
-        {
+    let (character, owner) = current_character_owner(tx, campaign, helper).await?;
+    let ally = current_character_owner(tx, campaign, ally).await?;
+    for (character, account) in [(character, owner), ally] {
+        if !builder::visible_tool(tx, campaign, account, character, tool).await? {
             return Err(Problem::missing());
         }
     }
-    let character = uid(helper, "characterId").ok_or_else(Problem::missing)?;
-    let owner = uid(helper, "account").ok_or_else(Problem::missing)?;
     let (state, report): (Value, Option<Value>) = sqlx::query_as(
         "SELECT state,evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 AND account_id=$3",
     ).bind(campaign).bind(character).bind(owner).fetch_optional(&mut **tx).await?

@@ -656,9 +656,17 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
             .unwrap();
     let entry = "action.codex.assist";
     let legacy = "action.codex.legacy-assist";
-    for (id, check, attack) in [
-        (entry, "proficientSkillOrTool", "firstAlly"),
-        (legacy, "task", "selectedAlly"),
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+         VALUES ($1,'classic','Codice classico','2014','phb')",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    for (id, source_id, check, attack) in [
+        (entry, "codex", "proficientSkillOrTool", "firstAlly"),
+        (legacy, "classic", "task", "selectedAlly"),
     ] {
         sqlx::query(
             "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
@@ -672,11 +680,12 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
         sqlx::query(
             "INSERT INTO grimoria.catalog_entries
             (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
-            VALUES ($1,$2,$3,'codex','action',1,'synthetic','dm',$4)",
+            VALUES ($1,$2,$3,$4,'action',1,'synthetic','dm',$5)",
         )
         .bind(release)
         .bind(pack)
         .bind(id)
+        .bind(source_id)
         .bind(json!({"data":{"economy":"action","help":{
             "version":1,"check":check,"attack":attack,"expires":"startOfHelperNextTurn"
         }}}))
@@ -692,6 +701,20 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
             VALUES($1,$2,$3,'transcription','{}','{}')")
             .bind(member.character).bind(f.campaign).bind(member.id).execute(&db).await.unwrap();
     }
+    sqlx::query("UPDATE grimoria.character_sheets SET state=$2 WHERE character_id=$1")
+        .bind(helper.character)
+        .bind(json!({
+            "level": 5,
+            "abilityScores":{"strength":10,"dexterity":10,"constitution":10,"intelligence":10,"wisdom":10,"charisma":10},
+            "proficiencyRanksLevel": 5,
+            "proficiencyRanks": {
+                "skill.athletics":"expertise", "skill.acrobatics":"none",
+                "skill.stealth":"half", "skill.history":"proficient"
+            }
+        }))
+        .execute(&db)
+        .await
+        .unwrap();
 
     apply(
         &f,
@@ -720,6 +743,45 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
         json!({"participantId":helper_id,"allies":[ally_id],"scope":scope,
         "source":source,"secret":true,"confirm":true})
     };
+    for stat in ["skill.acrobatics", "skill.stealth"] {
+        let refused = send(
+            &f,
+            &f.dm,
+            &command(
+                &active,
+                "grantHelp",
+                grant(json!({"kind":"skill","stat":stat})),
+            ),
+        )
+        .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::CONFLICT,
+            "{}",
+            body(refused).await
+        );
+        let unchanged = snapshot(&f, &f.dm).await;
+        assert!(unchanged["active"]["help"].as_array().unwrap().is_empty());
+        assert_eq!(
+            participant(&unchanged, "Viandante 0")["economy"],
+            participant(&active, "Viandante 0")["economy"]
+        );
+    }
+    for stat in ["skill.history", "skill.arcana"] {
+        apply(
+            &f,
+            &f.dm,
+            "grantHelp",
+            grant(json!({"kind":"skill","stat":stat})),
+        )
+        .await;
+        let helped = snapshot(&f, &f.dm).await;
+        assert_eq!(helped["active"]["help"][0]["scope"]["stat"], stat);
+        for _ in 0..3 {
+            apply(&f, &f.dm, "nextTurn", json!({})).await;
+        }
+    }
+    let active = snapshot(&f, &f.dm).await;
     let grant_skill = grant(json!({"kind":"skill","stat":"skill.athletics"}));
     let cmd = command(&active, "grantHelp", grant_skill.clone());
     let first = send(&f, &f.dm, &cmd).await;
@@ -994,14 +1056,22 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
         .unwrap();
     apply(&f, &f.dm, "nextTurn", json!({})).await;
 
-    let task = "Sollevare l’argano";
+    let task = "Scavalcare il parapetto con una capriola";
     let mut grant_task = grant(json!({"kind":"task","task":task}));
+    let active = snapshot(&f, &f.dm).await;
+    let wrong_edition = send(
+        &f,
+        &f.dm,
+        &command(&active, "grantHelp", grant_task.clone()),
+    )
+    .await;
+    assert_eq!(wrong_edition.status(), StatusCode::BAD_REQUEST);
     grant_task["source"]["entryId"] = json!(legacy);
     apply(&f, &f.dm, "grantHelp", grant_task).await;
     let wrong_task = new_help_roll(
         &f,
         "ability",
-        "str",
+        "dex",
         "normal",
         ally_character,
         Some(json!({"kind":"task","task":"Raddrizzare il paletto"})),
@@ -1015,7 +1085,7 @@ async fn help_is_private_and_consumed_by_the_first_compatible_physical_roll(db: 
     let matched_task = new_help_roll(
         &f,
         "ability",
-        "str",
+        "dex",
         "normal",
         ally_character,
         Some(json!({"kind":"task","task":task})),
