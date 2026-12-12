@@ -142,7 +142,7 @@ def reconcile(packs, configuration, obligations, artifact_root):
                 if (ref_key(review) != key or review["digest"] != fingerprint or claimed != obligations_for_entry
                         or (status == "reviewed") != bool(claimed or review.get("representedBy"))
                         or ("representedBy" in review and (status != "reviewed" or not review["representedBy"]))
-                        or (status == "consultative" and markers and not consultative_review(
+                        or (status == "consultative" and (markers or "artifact" in review) and not consultative_review(
                             review.get("artifact"), artifact_root, key, fingerprint, markers))):
                     status = "stale"
                 if status == "reviewed" and "representedBy" in review:

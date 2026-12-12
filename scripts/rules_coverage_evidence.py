@@ -406,9 +406,12 @@ def consultative_review(location, root, entry_key, fingerprint, markers):
     artifact = attestation(location, root)
     if not artifact:
         return False
-    return (artifact.get("schemaVersion") == 1 and artifact.get("kind") == "consultative-review"
-            and artifact.get("reference") == list(entry_key) and artifact.get("digest") == fingerprint
-            and artifact.get("disposition") == "non-operational" and sorted(artifact.get("screenedFamilies", [])) == sorted(markers))
+    families = artifact.get("screenedFamilies")
+    return (type(artifact.get("schemaVersion")) is int and artifact["schemaVersion"] == 1
+            and artifact.get("kind") == "consultative-review" and same_json(artifact.get("reference"), list(entry_key))
+            and artifact.get("digest") == fingerprint and artifact.get("disposition") == "non-operational"
+            and isinstance(families, list) and all(isinstance(name, str) for name in families)
+            and sorted(families) == sorted(markers))
 
 
 def represented_source_review(location, root, entry_key, fingerprint, archive, representations):

@@ -358,6 +358,32 @@ class RulesCoverageTests(unittest.TestCase):
             "reference": ref, "digest": fingerprint, "disposition": "non-operational", "screenedFamilies": ["activation"]})
         self.assertEqual(self.audit()["entities"][0]["status"], "consultative")
 
+    def test_unsignalled_consultative_entry_verifies_its_supplied_receipt(self):
+        entry = self.pack["entries"][0]
+        entry["data"] = {}
+        entry["translations"]["en"]["description"] = "Atelier illustrations."
+        self.configuration["obligations"] = []
+        reference = [*self.release, entry["id"], entry["revision"]]
+        review = dict(zip(("pack", "version", "entry", "revision"), reference),
+                      status="consultative", reason="Atelier illustrations.", obligations=[],
+                      digest=coverage.entity_digest(entry))
+        self.configuration["entityReviews"] = [review]
+        receipt = {"schemaVersion": 1, "kind": "consultative-review", "reference": reference,
+                   "digest": review["digest"], "disposition": "non-operational", "screenedFamilies": []}
+        review["artifact"] = self.artifact("consultation.json", receipt)
+        verified = self.audit()["entities"][0]
+        self.assertEqual(verified["families"], {})
+        self.assertEqual(verified["status"], "consultative")
+
+        for change in ({"schemaVersion": True}, {"reference": [*reference[:-1], True]},
+                       {"screenedFamilies": None}, {"screenedFamilies": ["activation"]},
+                       {"digest": "9" * 64}):
+            with self.subTest(change=change):
+                review["artifact"] = self.artifact("consultation.json", receipt | change)
+                self.assertEqual(self.audit()["entities"][0]["status"], "stale")
+        (self.artifacts / "consultation.json").unlink()
+        self.assertEqual(self.audit()["entities"][0]["status"], "stale")
+
     def test_new_source_revision_does_not_inherit_the_previous_evidence(self):
         self.configuration["obligations"][0]["references"][0]["revision"] = 2
         self.pack["entries"][0]["revision"] = 2
