@@ -8,7 +8,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import {
-  attemptId, bearerId, callId, candidateId, createCallContinuity, creatureId, effectId, holderId, itemId, itemLabel,
+  attemptId, bearerId, callId, candidateId, createCallContinuity, createCallReformation, creatureId, effectId, holderId, itemId, itemLabel,
   mockCombat, privateCreature, sources,
 } from './fixtures/rules-parity-combat.mjs';
 
@@ -27,7 +27,7 @@ before(async () => {
     cacheDir: join(temporary, 'vite'),
     clearScreen: false,
     plugins: [svelte()],
-    optimizeDeps: { entries: ['test/browser/rules-parity/index.html'] },
+    optimizeDeps: { noDiscovery: true, include: ['markdown-it', 'socket.io-client'] },
     server: { host: '127.0.0.1', port: 0, watch: null, ws: false },
   });
   await vite.listen();
@@ -42,9 +42,9 @@ after(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true });
 });
 
-async function setup(t, role, scenario, viewport, continuity) {
+async function setup(t, role, scenario, viewport, lifecycle) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  const api = await mockCombat(context, origin, role, scenario, continuity);
+  const api = await mockCombat(context, origin, role, scenario, lifecycle);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -54,9 +54,23 @@ async function setup(t, role, scenario, viewport, continuity) {
     assert.deepEqual(errors, [], 'Client exceptions');
     assert.deepEqual(api.unexpected, [], 'Unmocked network or unexpected commands');
   });
-  await page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
-    waitUntil: 'domcontentloaded', timeout: 15_000,
-  });
+  const initialCombat = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/synthetic-combat/combat') && !url.search;
+  }, { timeout: 15_000 });
+  try {
+    await Promise.all([
+      page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
+        waitUntil: 'domcontentloaded', timeout: 15_000,
+      }),
+      initialCombat,
+    ]);
+  } catch (error) {
+    t.diagnostic('Stato del caricamento ' + role + ': ' + JSON.stringify({
+      clientErrors: errors, reads: api.reads.length, document: await page.locator('body').textContent(),
+    }));
+    throw error;
+  }
   return { page, api };
 }
 
@@ -360,6 +374,133 @@ for (const [nextBearerTurn, description] of [
     assert.equal(player.api.commands.length, 1);
   });
 }
+
+test('Ciclo Richiamo, servizio già apparso conserva collocazione e orologio', async t => {
+  const lifecycle = createCallContinuity({ appeared: true });
+  const dm = await setup(t, 'dm', 'continuity', desktop, lifecycle);
+  const player = await setup(t, 'player', 'continuity', compact, lifecycle);
+  const dmSection = recall(dm.page);
+  const playerSection = recall(player.page);
+  await dmSection.getByText(/Richiamo risolto/u).waitFor();
+  await playerSection.getByText(/Richiamo risolto/u).waitFor();
+  const before = dm.api.reads.at(-1).view.active.boundCreatureCalls.calls[0];
+  assert.equal(before.presence.elapsedMinutes, 15);
+  assert.equal(before.presence.appearanceEncounterId, lifecycle.source);
+  assert.equal(before.placement.position, 'L’arcata originaria');
+
+  lifecycle.changeEncounter();
+  await refreshCombat(dm.page);
+  await refreshCombat(player.page);
+  await playerSection.waitFor({state: 'hidden'});
+  await press(dm.page, dmSection.getByRole('button', {name: 'Trasferisci il legame'}));
+  const modal = dialog(dm.page);
+  const minutes = modal.getByRole('spinbutton', {name: /dalla comparsa originaria/u});
+  assert.equal(await minutes.inputValue(), '15');
+  assert.equal(await modal.getByRole('textbox').count(), 0);
+  assert.equal(await modal.getByRole('spinbutton').count(), 1);
+  assert.equal(await modal.getByRole('combobox').count(), 0);
+  await modal.getByRole('checkbox', {name: /indossa ancora/u}).check();
+  await modal.getByRole('checkbox', {name: /stessa creatura è ancora valido/u}).check();
+  await modal.getByRole('checkbox', {name: /Affido la creatura/u}).check();
+  await minutes.fill('14');
+  await confirm(modal).click();
+  assert.equal(await minutes.evaluate(input => input.validity.rangeUnderflow), true);
+  assert.equal(dm.api.commands.length, 0);
+  await minutes.fill('35');
+  await assertFits(dm.page, modal);
+  await record(dm.page, 'richiamo-servizio-gia-apparso-dm-1280');
+  await press(dm.page, confirm(modal));
+  await modal.waitFor({state: 'hidden'});
+  checkEnvelope(dm.api.commands[0], dm.api, 70, 'transferBoundCreatureCall', {
+    sourceEncounterId: lifecycle.source, itemId, itemRevision: 5, participantId: lifecycle.returningBearer,
+    wearerConfirmed: true, associationConfirmed: true, controlConfirmed: true, elapsedMinutes: 35,
+  });
+
+  const after = dm.api.reads.at(-1).view.active.boundCreatureCalls.calls[0];
+  assert.equal(after.creatureId, before.creatureId);
+  assert.equal(after.callId, before.callId);
+  assert.deepEqual(after.placement, before.placement);
+  assert.deepEqual(after.presence, { ...before.presence, elapsedMinutes: 35 });
+  await dmSection.getByRole('button', {name: 'Registra il tempo trascorso'}).click();
+  await modal.getByText('Minuti registrati 35 di 60.').waitFor();
+  await dm.page.keyboard.press('Escape');
+  await dm.page.locator('dialog').waitFor({state: 'detached'});
+
+  const playerView = await refreshCombat(player.page);
+  await playerSection.getByText(/Richiamo risolto/u).waitFor();
+  const receipt = playerView.active.boundCreatureCalls.calls[0];
+  assert.equal(receipt.callId, callId);
+  assert.equal(receipt.participantId, lifecycle.returningBearer);
+  assert.equal(playerView.active.participants[0].economy.pools[0].used, 0);
+  for (const key of ['creatureId', 'creatureName', 'presence', 'arrivalEncounterId', 'placement']) {
+    assert.equal(Object.hasOwn(receipt, key), false);
+  }
+  assert.doesNotMatch(JSON.stringify(playerView), /arcata originaria|quarzo riservato|Il ponte dei vetrai/u);
+  assert.equal(await playerSection.getByRole('button', {name: /Richiama|Trasferisci il legame|Registra il tempo trascorso/u}).count(), 0);
+  await record(player.page, 'richiamo-servizio-gia-apparso-player-390');
+  assert.equal(player.api.commands.length, 0);
+});
+
+test('Ciclo Richiamo, riformazione con episodio e tempi distinti', async t => {
+  const lifecycle = createCallReformation();
+  const dm = await setup(t, 'dm', 'reformation', compact, lifecycle);
+  const player = await setup(t, 'player', 'reformation', compact, lifecycle);
+  const playerSection = recall(player.page);
+  const dead = playerSection.getByRole('listitem').filter({ hasText: lifecycle.selected.itemName });
+  await dead.getByText(/Richiamo indisponibile/u).waitFor();
+  assert.equal(await playerSection.getByRole('button', {name: 'Attesta riformazione'}).count(), 0);
+  assert.equal(await dead.getByRole('button', {name: 'Richiama', exact: true}).count(), 0);
+  assert.ok(player.api.reads[0].view.active.boundCreatureCalls.calls.every(row => !Object.hasOwn(row, 'reformation')));
+
+  const dmSection = recall(dm.page);
+  const selected = dmSection.getByRole('listitem').filter({ hasText: lifecycle.selected.itemName });
+  await press(dm.page, selected.getByRole('button', {name: 'Attesta riformazione'}));
+  const modal = dialog(dm.page);
+  const attestation = modal.getByRole('checkbox', {name: /Cisterna di quarzo riservata/u});
+  await attestation.check();
+  const reform = modal.getByRole('spinbutton', {name: /dalla morte alla riformazione/u});
+  const observe = modal.getByRole('spinbutton', {name: /dalla morte all’osservazione/u});
+  const hp = modal.getByRole('spinbutton', {name: /PF attuali scelti al tavolo/u});
+  await reform.fill('61');
+  await observe.fill('75');
+  await hp.fill('17');
+  await confirm(modal).click();
+  assert.equal(await reform.evaluate(input => input.validity.rangeOverflow), true);
+  await reform.fill('32');
+  await observe.fill('31');
+  await confirm(modal).click();
+  assert.equal(await observe.evaluate(input => input.validity.rangeUnderflow), true);
+  await observe.fill('75');
+  await hp.fill('25');
+  await confirm(modal).click();
+  assert.equal(await hp.evaluate(input => input.validity.rangeOverflow), true);
+  assert.equal(dm.api.commands.length, 0);
+  await hp.fill('17');
+  await assertFits(dm.page, modal);
+  await record(dm.page, 'richiamo-riformazione-dm-390');
+  await press(dm.page, confirm(modal));
+  await modal.waitFor({state: 'hidden'});
+  checkEnvelope(dm.api.commands[0], dm.api, 40, 'attestBoundCreatureReformation', {
+    itemId, episodeId: lifecycle.selected.episodeId, destinationConfirmed: true,
+    destinationLabel: lifecycle.selected.destinationLabel, reformedAtMinutes: 32, observedAtMinutes: 75, hitPoints: 17,
+  });
+
+  const rows = dm.api.reads.at(-1).view.active.boundCreatureCalls.calls;
+  assert.equal(rows[1].creatureId, creatureId);
+  assert.equal(rows[1].reformation.pending, false);
+  assert.deepEqual(rows[1].reformation.confirmation, {
+    commandId: dm.api.commands[0].commandId, reformedAtMinutes: 32, observedAtMinutes: 75, hitPoints: 17,
+  });
+  assert.equal(rows[0].reformation.episodeId, lifecycle.earlier.episodeId);
+  assert.equal(rows[0].reformation.pending, true);
+  const resumed = await refreshCombat(player.page);
+  await dead.getByRole('button', {name: 'Richiama', exact: true}).waitFor();
+  assert.equal(await playerSection.getByRole('button', {name: 'Richiama', exact: true}).count(), 1);
+  assert.ok(resumed.active.boundCreatureCalls.calls.every(row => !Object.hasOwn(row, 'reformation')));
+  assert.doesNotMatch(JSON.stringify(resumed), /Cisterna di quarzo|Deposito delle anfore|observedAtMinutes|episodeId/u);
+  assert.equal(await playerSection.getByRole('button', {name: 'Attesta riformazione'}).count(), 0);
+  assert.equal(player.api.commands.length, 0);
+});
 
 const grapple = page => page.getByRole('region', {name: 'Prese con prova contrapposta'});
 
