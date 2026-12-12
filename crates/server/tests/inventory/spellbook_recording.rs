@@ -284,6 +284,21 @@ async fn recording_is_paid_per_copy_and_study_uses_only_the_written_instance(db:
         );
     }
     let issued = command(&view, &book, &source, COPY, 120, json!({"kind":"wallet"}));
+    let inventory = format!("characters/{}/inventory", owner.character);
+    assert_eq!(
+        table
+            .request(&table.second, Method::GET, &inventory, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        table
+            .submit(&table.second, owner, issued.clone(), true)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     let mut stale_source = issued.clone();
     stale_source["operation"]["expectedSourceItemRevision"] =
         json!(row(&view, &source)["revision"].as_i64().unwrap() + 1);
