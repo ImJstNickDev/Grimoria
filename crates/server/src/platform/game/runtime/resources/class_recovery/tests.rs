@@ -85,11 +85,12 @@ fn legacy_sorcerous_restoration_refreshes_up_to_four_points_only_when_acquired_a
 
 #[test]
 fn bardic_inspiration_requires_the_acquired_font_for_short_rests_in_each_edition() {
-    for (pack, inspiration, font, wave_11_revision) in [
+    for (pack, inspiration, font, wave_11_revision, wave_12_revision) in [
         (
             "official.phb-2014",
             "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
             "feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration",
+            13,
             13,
         ),
         (
@@ -97,11 +98,13 @@ fn bardic_inspiration_requires_the_acquired_font_for_short_rests_in_each_edition
             "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
             "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
             15,
+            16,
         ),
     ] {
         for (version, revision) in [
             ("1.3.0", 3),
             ("1.6.0-alpha.11.consolidated.1", wave_11_revision),
+            ("1.6.0-alpha.12.consolidated.1", wave_12_revision),
         ] {
             let pins = [inspiration, font].map(|entry| SheetReference {
                 pack_version: version.into(),

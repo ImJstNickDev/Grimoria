@@ -257,24 +257,14 @@ impl QualifiedRule {
         if namespace != edition {
             return None;
         }
-        // The Wave 11 Haste closure changes only starting money on two class
-        // references. Applying an existing spell effect uses neither class.
-        if matches!(
-            (
-                kind,
-                slug,
-                edition,
-                reference.pack_version.as_str(),
-                reference.revision
-            ),
-            (
-                "spell",
-                "n-3-haste",
-                "phb-2024",
-                "1.6.0-alpha.11.consolidated.1",
-                15
+        // These class-list changes do not affect an already applied spell:
+        // the pinned spell, action choices and end condition were compared separately.
+        if (kind, slug, edition) == ("spell", "n-3-haste", "phb-2024")
+            && matches!(
+                (reference.pack_version.as_str(), reference.revision),
+                ("1.6.0-alpha.11.consolidated.1", 15) | ("1.6.0-alpha.12.consolidated.1", 16)
             )
-        ) {
+        {
             return Some(Self::Haste);
         }
         match (kind, slug, reference.legacy_revision()?) {
@@ -865,6 +855,7 @@ fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
         ("1.6.0-alpha.7", 11),
         ("1.6.0-alpha.10.consolidated.1", 14),
         ("1.6.0-alpha.11.consolidated.1", 15),
+        ("1.6.0-alpha.12.consolidated.1", 16),
     ] {
         let exact = active(version, revision, haste);
         assert_eq!(

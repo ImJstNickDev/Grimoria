@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 const PARITY_CONSOLIDATED_1: &str = "1.6.0-alpha.10.consolidated.1";
 const PARITY_WAVE_11_CONSOLIDATED_1: &str = "1.6.0-alpha.11.consolidated.1";
+const PARITY_WAVE_12: &str = "1.6.0-alpha.12.consolidated.1";
 
 static BUILDER_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
@@ -187,6 +188,27 @@ static EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32
         .expect("validated consolidated alpha.11 equipment errata bindings")
     });
 
+static WAVE_12_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
+    ))
+    .expect("validated alpha.12 legacy-bindings")
+});
+
+static WAVE_12_EQUIPMENT: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.12.consolidated.1.json"
+    ))
+    .expect("validated alpha.12 equipment-errata")
+});
+
+static WAVE_12_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
+    ))
+    .expect("validated alpha.12 rest-feature-bindings")
+});
+
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
     json!({
         "pack": "official.tasha",
@@ -241,6 +263,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.9" => &PARITY_ALPHA_9_BINDINGS,
         PARITY_CONSOLIDATED_1 => &PARITY_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_11_CONSOLIDATED_1 => &PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS,
+        PARITY_WAVE_12 => &WAVE_12_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -259,6 +282,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.9" => &EQUIPMENT_ALPHA_9_BINDINGS,
         PARITY_CONSOLIDATED_1 => &EQUIPMENT_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_11_CONSOLIDATED_1 => &EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS,
+        PARITY_WAVE_12 => &WAVE_12_EQUIPMENT,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -266,13 +290,13 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
 
 /// Resolves exact acquired features whose rest mechanics are still qualified.
 pub fn rest_feature_revision(pack: &str, version: &str, entry: &str, selected: i32) -> Option<i32> {
-    if version == PARITY_WAVE_11_CONSOLIDATED_1
-        && let Some(historical) =
-            bound_revision(&WAVE_11_REST_FEATURE_BINDINGS, pack, entry, selected)
-    {
-        return Some(historical);
-    }
-    revision(pack, version, entry, selected)
+    let scoped = match version {
+        PARITY_WAVE_11_CONSOLIDATED_1 => &*WAVE_11_REST_FEATURE_BINDINGS,
+        PARITY_WAVE_12 => &*WAVE_12_REST_FEATURES,
+        _ => return revision(pack, version, entry, selected),
+    };
+    bound_revision(scoped, pack, entry, selected)
+        .or_else(|| revision(pack, version, entry, selected))
 }
 
 fn binding_key(pack: &str, entry: &str) -> String {
@@ -321,7 +345,7 @@ impl EntryRef {
 #[cfg(test)]
 mod tests {
     use super::{
-        PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, equipment_revision,
+        PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, PARITY_WAVE_12, equipment_revision,
         rest_feature_revision, revision,
     };
 
@@ -397,6 +421,44 @@ mod tests {
         }
         assert_eq!(
             rest_feature_revision(pack, version, "spell.phb-2024.n-3-haste", 15),
+            None
+        );
+    }
+
+    #[test]
+    fn wave_12_bindings_are_specific_to_the_adapter_and_acquired_revision() {
+        let pack = "official.phb-2024";
+        let version = PARITY_WAVE_12;
+        let font = "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration";
+        let pool = "resource.phb-2024.cleric-channel-divinity-1-1";
+        let item = "magic-item.dmg.armor-of-vulnerability-bludgeoning";
+        assert_eq!(rest_feature_revision(pack, version, font, 16), Some(3));
+        assert_eq!(rest_feature_revision(pack, version, font, 15), None);
+        assert_eq!(revision(pack, version, font, 16), None);
+        assert_eq!(revision(pack, version, pool, 1), Some(1));
+        assert_eq!(revision(pack, version, pool, 2), None);
+        assert_eq!(
+            revision(pack, version, "spell.phb-2024.n-3-haste", 16),
+            None
+        );
+        assert_eq!(
+            equipment_revision("official.dmg", version, item, 1),
+            Some(1)
+        );
+        assert_eq!(equipment_revision("homebrew.demo", version, item, 1), None);
+        assert_eq!(equipment_revision("official.dmg", version, item, 2), None);
+        let stone = "magic-item.dmg.ioun-stone-protection";
+        assert_eq!(
+            equipment_revision("official.dmg", version, stone, 17),
+            Some(5)
+        );
+        assert_eq!(equipment_revision("official.dmg", version, stone, 16), None);
+        assert_eq!(
+            equipment_revision("official.dmg", version, "magic-item.dmg.staff-of-power", 17),
+            None
+        );
+        assert_eq!(
+            equipment_revision("official.dmg", "1.6.0-alpha.12", item, 1),
             None
         );
     }
