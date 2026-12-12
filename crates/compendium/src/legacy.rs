@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 const PARITY_CONSOLIDATED_1: &str = "1.6.0-alpha.10.consolidated.1";
 const PARITY_WAVE_11_CONSOLIDATED_1: &str = "1.6.0-alpha.11.consolidated.1";
 const PARITY_WAVE_12: &str = "1.6.0-alpha.12.consolidated.1";
+const PARITY_WAVE_13: &str = "1.6.0-alpha.13.consolidated.1";
 
 static BUILDER_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
@@ -202,6 +203,13 @@ static WAVE_12_EQUIPMENT: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     .expect("validated alpha.12 equipment-errata")
 });
 
+static WAVE_13_EQUIPMENT: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.13.consolidated.1.json"
+    ))
+    .expect("validated alpha.13 equipment-errata")
+});
+
 static WAVE_12_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
@@ -283,6 +291,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         PARITY_CONSOLIDATED_1 => &EQUIPMENT_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_11_CONSOLIDATED_1 => &EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_12 => &WAVE_12_EQUIPMENT,
+        PARITY_WAVE_13 => &WAVE_13_EQUIPMENT,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -345,9 +354,67 @@ impl EntryRef {
 #[cfg(test)]
 mod tests {
     use super::{
-        PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, PARITY_WAVE_12, equipment_revision,
-        rest_feature_revision, revision,
+        PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, PARITY_WAVE_12, PARITY_WAVE_13,
+        equipment_revision, rest_feature_revision, revision,
     };
+
+    #[test]
+    fn alpha_thirteen_resolves_only_rebound_equipment_revisions() {
+        let official = "official.dmg";
+        let model = "magic-item.dmg.defender";
+        assert_eq!(
+            equipment_revision(official, PARITY_WAVE_12, model, 17),
+            Some(5)
+        );
+        assert_eq!(
+            equipment_revision(official, PARITY_WAVE_13, model, 18),
+            Some(5)
+        );
+        assert_eq!(
+            equipment_revision(official, PARITY_WAVE_13, model, 17),
+            None
+        );
+        assert_eq!(
+            equipment_revision("homebrew.fixture", PARITY_WAVE_13, model, 18),
+            None
+        );
+        assert_eq!(
+            equipment_revision(
+                official,
+                PARITY_WAVE_13,
+                "magic-item.dmg.defender-longsword",
+                12
+            ),
+            None
+        );
+        assert_eq!(
+            equipment_revision(
+                official,
+                PARITY_WAVE_13,
+                "magic-item.dmg.rod-of-alertness",
+                18
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            equipment_revision(
+                "official.tasha",
+                PARITY_WAVE_13,
+                "magic-item.tasha.teeth-of-dahlver-nar",
+                14
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            equipment_revision(
+                "official.fizban",
+                PARITY_WAVE_13,
+                "magic-item.fizban.platinum-scarf",
+                1
+            ),
+            Some(1)
+        );
+    }
 
     #[test]
     fn consolidated_lock_keeps_declarative_sources_out_of_the_historical_tables() {
