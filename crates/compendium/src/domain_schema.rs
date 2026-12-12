@@ -98,6 +98,16 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if kind == "spell"
+        && data["effectLifecycle"]["tracksEffectState"] == true
+        && data["duration"]["kind"] != "timed"
+    {
+        return vec![ValidationError::new(
+            format!("{path}/effectLifecycle/tracksEffectState"),
+            "invalid_effect_tracking_duration",
+            "Il tracciamento di un effetto di incantesimo richiede una durata.",
+        )];
+    }
     if data.get("objectToCreature").is_some()
         && (kind != "spell"
             || data["concentration"] != true

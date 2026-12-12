@@ -142,6 +142,11 @@ un partecipante e indica la fonte della condizione. L'eccezione si applica
 quando le due identità coincidono. Con `distinctFromTarget`, il pack
 richiede che chi ricopre il ruolo sia un partecipante distinto dal bersaglio.
 
+Un riferimento usato per la difesa può dichiarare `tracksEffectState`
+nel suo `effectLifecycle`. Il lancio rende osservabile la presenza
+dell'istanza. L'eventuale finestra del pack documenta l'idoneità del
+bersaglio. Un effetto terminato esce dallo stato corrente.
+
 Il comando `condition` accetta `defenseAttestation` con `kind: "effectState"`,
 `effectTarget` e `active`, oppure con `kind: "roleSource"`, `role`,
 `roleParticipantId` ed `effectSourceId`. L'attestazione richiede la

@@ -8159,6 +8159,7 @@
         "version": {
           "const": 1
         },
+        "tracksEffectState": {"const": true},
         "castingRestriction": {
           "type": "object",
           "properties": {

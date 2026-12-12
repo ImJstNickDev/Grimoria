@@ -21,6 +21,8 @@ pub(super) struct Lifecycle {
     casting_restriction: Option<CastingRestriction>,
     recovery_restriction: Option<RecoveryRestriction>,
     whole_target_inside: Option<AreaConsequences>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tracks_effect_state: bool,
     pub(super) condition: Option<GrantedCondition>,
     pub(super) end_on_save: Option<SaveEnd>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,6 +53,7 @@ impl Lifecycle {
             && self.casting_restriction.is_none()
             && self.recovery_restriction.is_none()
             && self.whole_target_inside.is_none()
+            && !self.tracks_effect_state
             && !self.prevent_healing
             && !self.has_defenses()
     }
@@ -290,6 +293,7 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.whole_target_inside.is_none()
             && definition.condition.is_none()
             && definition.end_on_save.is_none()
+            && !definition.tracks_effect_state
             && !definition.prevent_healing
             && !definition.end_on_damage
             && !definition.has_defenses())
