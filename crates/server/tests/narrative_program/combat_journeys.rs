@@ -1388,18 +1388,26 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
 
     let context = |selected: &str| json!({"kind":"tool","tool":"Nome dichiarato","toolReference":reference(selected)});
     let recipient = revised.character.unwrap();
-    for (tool, expected) in [
-        (Some(context(other_tool)), "normal"),
-        (
-            Some(json!({"kind":"tool","tool":"Nome dichiarato"})),
-            "normal",
-        ),
+    for tool in [
+        context(other_tool),
+        json!({"kind":"tool","tool":"Nome dichiarato"}),
     ] {
-        let roll = new_help_roll(&f, "skill", "skill.perception", "normal", recipient, tool).await;
+        let roll = new_help_roll(
+            &f,
+            "skill",
+            "skill.perception",
+            "normal",
+            recipient,
+            Some(tool),
+        )
+        .await;
         let view = help_roll_detail(&f, revised, &roll).await;
-        assert!(view["recipients"][0].get("helpId").is_none(), "{view}");
-        assert_eq!(view["recipients"][0]["mode"], expected);
-        assert_eq!(view["recipients"][0]["modifier"], 4.0);
+        let facts = &view["recipients"][0];
+        assert_eq!(facts["characterId"], json!(recipient), "{view}");
+        assert!(facts.get("helpId").is_none(), "{view}");
+        assert!(facts.get("mode").is_none(), "{view}");
+        assert_eq!(view["mode"], "normal", "{view}");
+        assert_eq!(facts["modifier"], 4.0, "{view}");
     }
     let ability = new_help_roll(
         &f,
@@ -1425,8 +1433,12 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
     )
     .await;
     let detail = help_roll_detail(&f, classic, &classic_roll).await;
-    assert_eq!(detail["recipients"][0]["mode"], "normal");
-    assert_eq!(detail["recipients"][0]["modifier"], 4.0);
+    let facts = &detail["recipients"][0];
+    assert_eq!(facts["characterId"], json!(classic.character), "{detail}");
+    assert!(facts.get("helpId").is_none(), "{detail}");
+    assert!(facts.get("mode").is_none(), "{detail}");
+    assert_eq!(detail["mode"], "normal", "{detail}");
+    assert_eq!(facts["modifier"], 4.0, "{detail}");
 
     let mut named = context(kit);
     named["tool"] = json!("Altro nome per lo stesso riferimento");
@@ -1442,7 +1454,25 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
     let detail = help_roll_detail(&f, revised, &revised_roll).await;
     let facts = &detail["recipients"][0];
     assert_eq!(facts["modifier"], 4.0);
+    assert_eq!(detail["mode"], "disadvantage");
     assert_eq!(facts["mode"], "normal");
+    assert!(facts["helpId"].is_string(), "{detail}");
+    assert!(detail.get("_helpContext").is_none(), "{detail}");
+    assert!(
+        !detail.to_string().contains(source),
+        "The player must not receive the private catalog source: {detail}"
+    );
+    assert_eq!(
+        f.api(
+            classic,
+            Method::GET,
+            &format!("/rolls/{revised_roll}"),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
     let answer = help_roll_change(&f, revised, &detail, Some(&facts["helpId"]), "answer").await;
     let path = format!("/rolls/{revised_roll}/{recipient}");
     let response = f
@@ -1471,6 +1501,7 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
     )
     .await;
     let detail = help_roll_detail(&f, revised, &plain).await;
+    assert!(detail["recipients"][0].get("helpId").is_none(), "{detail}");
     assert_eq!(detail["recipients"][0]["mode"], "advantage");
     assert_eq!(detail["recipients"][0]["modifier"], 4.0);
     sqlx::query(
