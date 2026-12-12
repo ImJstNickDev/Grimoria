@@ -47,7 +47,7 @@ jobs:
       - name: Testa le integrazioni PostgreSQL
         env:
           DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_test
-        run: cargo test --workspace --locked -- --ignored
+        run: cargo test --workspace --locked --no-fail-fast -- --ignored
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
