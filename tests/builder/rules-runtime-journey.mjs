@@ -19,12 +19,15 @@ const navigation = page => page.getByRole('navigation', { name: 'Navigazione cam
 
 function entry(kind, id, name, data, relations = []) {
   return { id, kind, source: 'rules-runtime', revision: 1, visibility: 'public', data, relations,
-    translations: { it: { name, description: `${name} della campagna sintetica.` } } };
+    translations: {
+      en: { name, description: 'Synthetic campaign entry.' },
+      it: { name, description: `${name} della campagna sintetica.` },
+    } };
 }
 
 const pack = {
   manifest: {
-    schemaVersion: 1, id: 'qa.rules-runtime', version: '1.0.0', name: 'Prove fisiche sintetiche', languages: ['it'],
+    schemaVersion: 1, id: 'qa.rules-runtime', version: '1.0.0', name: 'Prove fisiche sintetiche', languages: ['en', 'it'],
     sources: [{ id: 'rules-runtime', name: 'Prove fisiche sintetiche', edition: '2024', family: 'rules-runtime' }],
     dependencies: [],
   },
