@@ -489,7 +489,7 @@ pub(in crate::platform) fn item_suppressed(
 ) -> Result<bool> {
     let magical = magical_item(definition);
     let presence = Presence::read(state)?;
-    Ok(magical && (presence.items.contains_key(&id) || !presence.character.is_empty()))
+    Ok(magical && presence.items.contains_key(&id))
 }
 
 pub(in crate::platform) async fn activate_center(
