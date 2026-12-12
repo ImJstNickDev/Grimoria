@@ -275,7 +275,8 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .bind(caster)
         .bind(json!({"classes":[cl]}))
         .bind(evaluation)
-        .bind(json!({"resources":resources,"abilityScores":{"wisdom":16}}))
+        .bind(json!({"resources":resources,"abilityScores":{"strength":10,"dexterity":10,
+            "constitution":10,"intelligence":10,"wisdom":16,"charisma":10}}))
         .execute(&db).await.unwrap();
     sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
         .bind(recipient)
@@ -443,6 +444,19 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     .await
     .unwrap();
     assert_eq!(remaining, 0);
+    let target_effects = format!("/characters/{recipient}/effects");
+    let target_hp = format!("/characters/{recipient}/hp");
+    let before_object_save = if matches!(ending, "objectSaved" | "objectExternalSave") {
+        let history = read_dm(&table, "/magic").await;
+        let record = visible_cast(&history, &cast["intentId"]);
+        assert_eq!(record["intentRevision"], cast["intentRevision"]);
+        assert_eq!(record["preview"]["option"]["saveDc"], 13);
+        let hp = read_dm(&table, &target_hp).await["hitPoints"].clone();
+        assert_eq!(hp, json!({"current":12,"maximum":24,"temporary":2}));
+        Some((read_dm(&table, &target_effects).await, hp))
+    } else {
+        None
+    };
     let cast = if ending == "objectSaved" {
         let mut report = command(json!({"kind":"report","intentId":cast["intentId"],
             "intentRevision":cast["intentRevision"],"total":30,"resultKind":"saveTotal",
@@ -457,7 +471,31 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             )
             .await;
         assert_eq!(status, 200, "{reported}");
-        assert_eq!(reported["result"]["entries"][0]["total"], 30);
+        assert_eq!(reported["status"], "confirmed");
+        assert_eq!(
+            reported["intentRevision"].as_i64().unwrap(),
+            cast["intentRevision"].as_i64().unwrap() + 1
+        );
+        let (status, own) = table
+            .request(&table.player, Method::GET, &magic, None)
+            .await;
+        assert_eq!(status, 200, "{own}");
+        let history = read_dm(&table, "/magic").await;
+        for view in [&own, &history] {
+            let record = visible_cast(view, &reported["intentId"]);
+            assert_eq!(record["intentRevision"], reported["intentRevision"]);
+            let result = &record["result"]["entries"][0];
+            assert_eq!(result["kind"], "saveTotal");
+            assert_eq!(result["targetIndex"], 0);
+            assert_eq!(result["total"], 30);
+        }
+        assert_eq!(
+            table
+                .request(&table.other, Method::GET, "/magic", None)
+                .await
+                .0,
+            403
+        );
         reported
     } else {
         cast
@@ -465,6 +503,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let route = format!("/magic/{}/effects", cast["intentId"].as_str().unwrap());
     let (status, panel) = table.request(&table.dm, Method::GET, &route, None).await;
     assert_eq!(status, 200, "{panel}");
+    assert_eq!(panel["castRevision"], cast["intentRevision"]);
     assert_eq!(panel["requiresForm"], true);
     assert_eq!(panel["requiredOutcome"], "failedSave");
     let forms = if creature_target {
@@ -529,22 +568,48 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             "/magic/{}/saving-throw-receipts",
             cast["intentId"].as_str().unwrap()
         );
-        let (status, requested) = table.request(&table.dm, Method::POST, &saves, Some(&json!({
+        let picker = format!("{saves}?targetIndex=0");
+        assert_eq!(
+            read_dm(&table, &picker).await,
+            json!({"choices":[],"canRequest":true,"pending":false})
+        );
+        let mut request = json!({
             "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
-            "expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":cast["intentRevision"],"targetIndex":0
-        }))).await;
+            "expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":panel["castRevision"],"targetIndex":0
+        });
+        let mut outdated = request.clone();
+        outdated["castRevision"] = json!(panel["castRevision"].as_i64().unwrap() - 1);
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &saves, Some(&outdated))
+                .await
+                .0,
+            409
+        );
+        assert_eq!(
+            table
+                .request(&table.other, Method::POST, &saves, Some(&request))
+                .await
+                .0,
+            403
+        );
+        request["commandId"] = json!(Uuid::new_v4());
+        let (status, requested) = table
+            .request(&table.dm, Method::POST, &saves, Some(&request))
+            .await;
         assert_eq!(status, 200, "{requested}");
+        assert_eq!(
+            read_dm(&table, &picker).await,
+            json!({"choices":[],"canRequest":false,"pending":true})
+        );
         let roll = format!(
             "/narrative/rolls/{}/{recipient}",
             requested["rollId"].as_str().unwrap()
         );
-        let before = read_dm(&table, &format!("/characters/{recipient}/effects")).await;
-        assert_eq!(
+        assert_object_rejection(
             table
                 .request(&table.dm, Method::POST, &route, Some(&application))
-                .await
-                .0,
-            409
+                .await,
         );
         let (_, owner) = table
             .request(
@@ -566,17 +631,18 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             )
             .await;
         assert_eq!(status, 200, "{answered}");
-        assert_eq!(
+        let observed = read_dm(&table, &picker).await;
+        assert_eq!(observed["pending"], false);
+        assert_eq!(observed["choices"][0]["rollId"], requested["rollId"]);
+        assert_eq!(observed["choices"][0]["total"], 30);
+        assert_object_rejection(
             table
                 .request(&table.dm, Method::POST, &route, Some(&application))
-                .await
-                .0,
-            409
+                .await,
         );
-        assert_eq!(
-            read_dm(&table, &format!("/characters/{recipient}/effects")).await,
-            before
-        );
+        let (effects, hp) = before_object_save.unwrap();
+        assert_eq!(read_dm(&table, &target_effects).await, effects);
+        assert_eq!(read_dm(&table, &target_hp).await["hitPoints"], hp);
         return;
     }
     let roller = if ending == "objectCharacter" {
@@ -594,11 +660,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .request(&table.dm, Method::POST, &route, Some(&application))
         .await;
     if ending == "objectSaved" {
-        assert_eq!(status, 409, "{applied}");
-        assert!(
-            read_dm(&table, &format!("/characters/{recipient}/effects")).await["transformation"]
-                .is_null()
-        );
+        assert_object_rejection((status, applied));
+        let (effects, hp) = before_object_save.unwrap();
+        assert_eq!(read_dm(&table, &target_effects).await, effects);
+        assert_eq!(read_dm(&table, &target_hp).await["hitPoints"], hp);
         return;
     }
     assert_eq!(status, 200, "{applied}");
@@ -1010,6 +1075,23 @@ async fn read_dm(table: &Table, path: &str) -> Value {
     let (status, view) = table.request(&table.dm, Method::GET, path, None).await;
     assert_eq!(status, 200, "{view}");
     view
+}
+
+fn visible_cast<'a>(view: &'a Value, id: &Value) -> &'a Value {
+    view["casts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cast| cast["id"] == *id)
+        .expect("the exact cast is visible in the authorized history")
+}
+
+fn assert_object_rejection((status, reply): (StatusCode, Value)) {
+    assert_eq!(status, 409, "{reply}");
+    assert_eq!(
+        reply["error"]["message"],
+        "La forma oggetto richiede un solo bersaglio e un esito compatibile con il lancio registrato."
+    );
 }
 
 struct CompletionTest<'a> {
