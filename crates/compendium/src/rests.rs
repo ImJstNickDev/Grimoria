@@ -126,3 +126,50 @@ fn consolidated_bardic_inspiration_retains_its_short_rest_source() {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn editorial_rest_features_require_the_reviewed_printing() {
+    let official = "official.phb-2024";
+    let editorial = "1.6.0-alpha.14.consolidated.1";
+    let inspiration = "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration";
+    let font = "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration";
+    let resurgence = "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence";
+    for feature in [inspiration, font, resurgence] {
+        assert_eq!(
+            rest_feature_revision(official, editorial, feature, 18),
+            Some(3)
+        );
+        for (pack, version, revision) in [
+            (official, editorial, 17),
+            (official, editorial, 19),
+            ("official.phb-2014", editorial, 18),
+            ("homebrew.atelier", editorial, 18),
+            (official, "1.6.0-alpha.14.consolidated.2", 18),
+            (official, "1.6.0-alpha.13.consolidated.1", 18),
+        ] {
+            assert_eq!(
+                rest_feature_revision(pack, version, feature, revision),
+                None
+            );
+        }
+    }
+    assert_eq!(
+        rest_feature_revision(official, editorial, "spell.phb-2024.n-3-haste", 18),
+        None
+    );
+    let pool = EntryRef {
+        pack_id: official.into(),
+        pack_version: editorial.into(),
+        entry_id: inspiration.into(),
+        revision: 18,
+    };
+    assert_eq!(bardic_inspiration_font(&pool), Some(font));
+    assert_eq!(
+        bardic_inspiration_font(&EntryRef {
+            revision: 17,
+            ..pool
+        }),
+        None
+    );
+}
