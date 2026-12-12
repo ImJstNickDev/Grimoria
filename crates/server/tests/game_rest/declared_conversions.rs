@@ -17,7 +17,9 @@ async fn publish(table: &Table) {
     .unwrap();
     pack["manifest"]["id"] = json!("homebrew.atelier");
     let entries = pack["entries"].as_array_mut().unwrap();
+    entries.retain(|entry| !matches!(entry["kind"].as_str(), Some("shield" | "rule")));
     let feature = entries.iter_mut().find(|row| row["id"] == FEATURE).unwrap();
+    feature["data"].as_object_mut().unwrap().remove("rules");
     feature["data"]["resourceConversions"] = json!({"version":1,"options":[
         {"id":"fill-spark", "spend":{"pool":{"kind":"spellSlot","kindFilter":"standard","level":1},"amount":2},
          "grant":{"pool":{"kind":"acquiredResource","target":RESOURCE},"amount":2,"capacity":"recover"},
