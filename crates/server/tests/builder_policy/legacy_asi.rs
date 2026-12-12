@@ -284,7 +284,7 @@ async fn legacy_asi_policy_gates_new_feats_and_preserves_acquired_benefits(db: P
         .push(reference(PACK, CLASS));
     let intent = json!({
         "revision":unlocked["revision"],"advancementId":unlocked["lifecycle"]["advancement"]["id"],
-        "build":next,"constitutionModifier":2
+        "build":next
     });
     let preview_path = format!("{advancement}/preview");
     let complete_path = format!("{advancement}/complete");
