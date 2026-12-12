@@ -5,7 +5,7 @@ WITH pins AS (
 , inventory_pins AS (
     SELECT * FROM unnest($6::uuid[], $7::text[]) AS p(release_id, entry_id)
 )
-SELECT e.release_id, e.entry_id, e.entry->'data' AS data,
+SELECT e.release_id, r.pack_id, e.entry_id, e.entry->'data' AS data,
     COALESCE((
         SELECT jsonb_object_agg(d.entry_id, tr.summary->>'name')
         FROM grimoria.catalog_relations rel
@@ -23,6 +23,7 @@ SELECT e.release_id, e.entry_id, e.entry->'data' AS data,
                  AND NOT grimoria.catalog_entry_visible($1,$2,$3,cur.release_id,cur.entry_id,cur.visibility))
     ), '{}'::jsonb) AS damage_names
 FROM pins JOIN grimoria.catalog_entries e USING(release_id,entry_id)
+JOIN grimoria.catalog_releases r ON r.id=e.release_id
 WHERE e.kind IN ('weapon','spell','action','proficiency')
    OR (e.kind IN ('equipment','magic-item') AND EXISTS (
        SELECT FROM inventory_pins owned WHERE (owned.release_id,owned.entry_id)=(e.release_id,e.entry_id)))

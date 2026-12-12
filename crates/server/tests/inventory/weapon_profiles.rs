@@ -444,6 +444,103 @@ async fn homebrew_weapon_profiles_resolve_pins_and_preserve_mundane_fallback(db:
     }
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn bracers_use_the_pinned_bow_source_in_inventory_and_favorites(db: PgPool) {
+    let table = Table::new(db).await;
+    authorize(&table).await;
+    let mut pack = json!({
+        "manifest":{"schemaVersion":1,"id":"homebrew.atelier","version":"1.0.0","name":"Atelier",
+            "languages":["en"],"dependencies":[],"sources":[
+                {"id":"atelier","name":"Atelier","family":"test","edition":"system"},
+                {"id":"phb-2024","name":"Synthetic label","family":"test","edition":"system"}
+            ]},
+        "entries":[
+            {"id":"damage-type.atelier.cut","kind":"damage-type","source":"atelier","revision":1,
+                "visibility":"public","translations":{"en":{"name":"Cut","description":"Synthetic damage."}},
+                "data":{},"relations":[]},
+            {"id":"magic-item.atelier.rangers-cuffs","kind":"magic-item","source":"atelier","revision":1,
+                "visibility":"public","translations":{"en":{"name":"Ranger Cuffs","description":"Synthetic training."}},
+                "data":{"attunement":true,"rules":{"version":1,"trigger":"itemPassive",
+                    "requires":{"op":"all","terms":[
+                        {"op":"itemState","state":"equipped"},{"op":"itemState","state":"attuned"},
+                        {"op":"attackWeaponTag","tag":"grimoria:weapon/bow"}
+                    ]},"contributions":[
+                        {"stat":"weapon.damage","operation":"add","value":{"op":"constant","value":2}},
+                        {"stat":"weapon.proficiency","operation":"grant"}
+                    ]}},"relations":[]}
+        ]
+    });
+    let untagged = "weapon.phb-2024.longbow";
+    let tagged = "weapon.atelier.stage-bow";
+    for (id, source, tags) in [
+        (untagged, "phb-2024", json!([])),
+        (tagged, "atelier", json!(["grimoria:weapon/bow"])),
+    ] {
+        pack["entries"].as_array_mut().unwrap().push(json!({
+            "id":id,"kind":"weapon","source":source,"revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Stage weapon","description":"Synthetic weapon."}},
+            "data":{"tags":["r","martial"],"semanticTags":tags,
+                "damage":[{"dice":{"count":1,"sides":6},"type":{"target":"damage-type.atelier.cut"}}]},
+            "relations":[]
+        }));
+    }
+    let (status, result) = install(&table, pack).await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    adopt(&table, vec![result["releaseId"].clone()]).await;
+    let reference = |entry| json!({"packId":"homebrew.atelier","packVersion":"1.0.0","entryId":entry,"revision":1});
+    let untagged = grant(&table, &reference(untagged)).await;
+    let tagged = grant(&table, &reference(tagged)).await;
+    let bracers = grant(&table, &reference("magic-item.atelier.rangers-cuffs")).await;
+    for item in [&untagged, &tagged, &bracers] {
+        table
+            .ok(
+                &table.dm,
+                &table.first,
+                json!({"kind":"equip","itemId":item,"equipped":true}),
+            )
+            .await;
+    }
+    let ordinary = table.view(&table.dm, &table.first).await;
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"attune","itemId":bracers,"attuned":true,
+        "overrideReason":"Prova sintetica della fonte della competenza"}),
+        )
+        .await;
+    let enhanced = table.view(&table.dm, &table.first).await;
+    assert_eq!(
+        row(&enhanced, &untagged)["gear"]["weapon"],
+        row(&ordinary, &untagged)["gear"]["weapon"]
+    );
+    let eligible = &row(&enhanced, &tagged)["gear"]["weapon"];
+    assert_eq!(eligible["proficient"], true);
+    assert_damage(&eligible["options"][0], 6, 2, "Cut");
+
+    let (status, runtime) = table
+        .request(
+            &table.dm,
+            Method::GET,
+            &format!("characters/{}/runtime", table.first.character),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    for item in [&untagged, &tagged] {
+        let gear = &row(&enhanced, item)["gear"]["weapon"];
+        let favorite = runtime["eligibleFavorites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["itemId"] == *item)
+            .unwrap();
+        assert_eq!(favorite["damage"], gear["damage"]);
+        assert_eq!(favorite["attackBonus"], gear["attackBonus"]);
+    }
+}
+
 #[cfg(feature = "private-corpus-qa")]
 async fn review_source(db: PgPool, family: &str) {
     #[derive(Deserialize)]

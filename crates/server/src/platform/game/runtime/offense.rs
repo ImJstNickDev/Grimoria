@@ -169,6 +169,7 @@ struct WeaponLoadout {
 fn weapon_loadout(
     items: &[mechanics::CombatItem],
     item_id: Uuid,
+    legacy_bow: bool,
     hit_points: Option<HitPoints>,
     stats: &RuntimeStatistics,
 ) -> WeaponLoadout {
@@ -181,15 +182,6 @@ fn weapon_loadout(
     };
     for item in items.iter().filter(|item| item.equipped) {
         if item.id == item_id {
-            let legacy_bow = weapon_base(&item.definition).is_some_and(|(_, id)| {
-                matches!(
-                    id,
-                    "weapon.phb-2014.longbow"
-                        | "weapon.phb-2014.shortbow"
-                        | "weapon.phb-2024.longbow"
-                        | "weapon.phb-2024.shortbow"
-                )
-            });
             let bonuses =
                 mechanics::passive::weapon_bonuses(items, item, legacy_bow, hit_points, stats);
             loadout.attack = item
@@ -335,9 +327,25 @@ fn weapon_proficiency(
 #[derive(sqlx::FromRow)]
 struct Mechanics {
     release_id: Uuid,
+    pack_id: String,
     entry_id: String,
     data: Value,
     damage_names: Value,
+}
+
+impl Mechanics {
+    fn is_legacy_bow(&self) -> bool {
+        matches!(
+            (self.pack_id.as_str(), self.entry_id.as_str()),
+            (
+                "official.phb-2014",
+                "weapon.phb-2014.longbow" | "weapon.phb-2014.shortbow"
+            ) | (
+                "official.phb-2024",
+                "weapon.phb-2024.longbow" | "weapon.phb-2024.shortbow"
+            )
+        )
+    }
 }
 
 pub(super) async fn candidates(
@@ -571,7 +579,11 @@ pub(super) async fn candidates(
                 .map(|row| &row.damage_names)
                 .unwrap_or(&Value::Null)
         });
-        let loadout = weapon_loadout(&items, item.id, hit_points, &stats);
+        let legacy_bow = weapon
+            .base
+            .and_then(|pin| data.get(&pin).copied())
+            .is_some_and(Mechanics::is_legacy_bow);
+        let loadout = weapon_loadout(&items, item.id, legacy_bow, hit_points, &stats);
         let proficiency = if loadout.item_proficiency {
             Some(true)
         } else {
@@ -665,6 +677,28 @@ mod tests {
             Some(5)
         );
         assert_eq!(weapon_bonus(&json!({"rangeFeet":30}), &stats, true), None);
+    }
+
+    #[test]
+    fn legacy_bow_fallback_is_scoped_to_the_pinned_base_pack() {
+        for (pack, id, expected) in [
+            ("official.phb-2014", "weapon.phb-2014.longbow", true),
+            ("official.phb-2014", "weapon.phb-2014.shortbow", true),
+            ("official.phb-2024", "weapon.phb-2024.longbow", true),
+            ("official.phb-2024", "weapon.phb-2024.shortbow", true),
+            ("official.phb-2024", "weapon.phb-2024.light-crossbow", false),
+            ("official.phb-2014", "weapon.phb-2024.longbow", false),
+            ("homebrew.atelier", "weapon.phb-2024.longbow", false),
+        ] {
+            let base = Mechanics {
+                release_id: Uuid::new_v4(),
+                pack_id: pack.into(),
+                entry_id: id.into(),
+                data: Value::Null,
+                damage_names: Value::Null,
+            };
+            assert_eq!(base.is_legacy_bow(), expected, "{pack}/{id}");
+        }
     }
 
     #[test]
@@ -970,7 +1004,15 @@ pub(super) fn inventory_weapon_details(
     let data = weapon.data;
     let base = weapon.base;
     let reference = reference(&item.definition["reference"]);
-    let loadout = weapon_loadout(items, item.id, *hit_points, stats);
+    let dependency = |pin| {
+        dependencies
+            .iter()
+            .find(|row| (row.release_id, row.entry_id.as_str()) == pin)
+    };
+    let legacy_bow = base
+        .and_then(dependency)
+        .is_some_and(Mechanics::is_legacy_bow);
+    let loadout = weapon_loadout(items, item.id, legacy_bow, *hit_points, stats);
     let allocation = items
         .iter()
         .find(|row| row.id == item.id)
@@ -989,10 +1031,9 @@ pub(super) fn inventory_weapon_details(
         )
     };
     let names = ["damage", "alternateDamage"].map(|field| {
-        let origin = weapon.origin(field);
-        dependencies
-            .iter()
-            .find(|row| Some((row.release_id, row.entry_id.as_str())) == origin)
+        weapon
+            .origin(field)
+            .and_then(dependency)
             .map(|row| &row.damage_names)
             .unwrap_or(&Value::Null)
     });
