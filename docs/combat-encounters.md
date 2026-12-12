@@ -104,6 +104,8 @@ Una capacità di presa dichiarata nel profilo usa il risultato fisico del suo at
 
 Nel turno della creatura afferrata, Il Dungeon Master apre il tentativo e sceglie con il giocatore Atletica o Acrobazia. Il tentativo spende un’azione. Chi trattiene tira Atletica. I giocatori inseriscono i totali fisici nelle rispettive richieste. Per una creatura senza scheda, Il Dungeon Master attesta il totale nel dettaglio del partecipante. La fuga riesce soltanto se il totale della creatura afferrata supera quello di chi la trattiene. Il pareggio conserva la presa. Se intanto il legame termina, i risultati pendenti perdono efficacia.
 
+Un Content Pack può usare lo stesso confronto dichiarando `data.grappleEscape` sull’azione di fuga. Il profilo `opposedSkillCheck` versione 1 collega `grappleAction.target` all’azione che stabilisce la presa e `condition.target` alla condizione Afferrato pertinente. Il Compendium risolve entrambi i riferimenti nelle release autorizzate per la campagna. Il Dungeon Master può associare il profilo soltanto all’istanza di effetto corrispondente.
+
 
 **Spezzare concentrazione** spende due usi leggendari e termina la concentrazione del solo bersaglio ancora afferrato dallo stesso drago. Il Dungeon Master registra il totale fisico di 3d12 psichici e può applicarlo una volta dai PF del bersaglio usando la ricevuta dell’azione.
 
