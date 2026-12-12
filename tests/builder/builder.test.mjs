@@ -5,6 +5,7 @@ import { catalogBatchJourney } from './catalog-batch.test.mjs';
 import { catalogLoadingJourney } from './catalog-loading.mjs';
 import { characterFirstJourney } from './character-first-journey.mjs';
 import { guidedExitJourney } from './exit-journey.mjs';
+import { rulesRuntimeJourney } from './rules-runtime-journey.mjs';
 import { campaignNavigationJourney, offlineThemeJourney, playerPreferencesJourney } from './workspace-journey.mjs';
 import {
   conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
@@ -235,5 +236,9 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
 
   await t.test('Scheda privata, PF e storico si riallineano fra giocatori e Dungeon Master', async () => {
     await characterFirstJourney(browser, environment);
+  });
+
+  await t.test('Aiutare, Focus e tiri salvezza automatici con personaggi sintetici', { timeout: 45_000 }, async t => {
+    await rulesRuntimeJourney(browser, environment.owner, t);
   });
 });
