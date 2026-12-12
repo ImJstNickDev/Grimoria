@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use grimoria_compendium::builder::{
-    Contribution, DerivedValue, EntryRef, ModifierOperation, RuntimeStatistics,
+    ArmorTraining, Contribution, DerivedValue, EntryRef, ModifierOperation, RuntimeStatistics,
 };
 use grimoria_compendium::rules::AttackMode;
 use serde_json::{Value, json};
@@ -496,15 +496,18 @@ pub(in crate::platform::game::runtime) fn armor_training(
     build: &Value,
 ) -> Option<bool> {
     let source = read_reference(&build["classes"][0])?;
+    let kind = kind(definition)?;
+    let category = base_data(definition)["category"].as_str();
+    if let Some(profile) = report.get("armorTraining") {
+        let training: ArmorTraining = serde::Deserialize::deserialize(profile).ok()?;
+        return training.trained(&source, kind, category);
+    }
     if !source.uses_revised_armor_training() {
         return None;
     }
-    let proficiency = match kind(definition)? {
+    let proficiency = match kind {
         "shield" => "shield.phb-2024.shield".to_owned(),
-        "armor" => format!(
-            "proficiency.phb-2024.{}-armor",
-            base_data(definition)["category"].as_str()?
-        ),
+        "armor" => format!("proficiency.phb-2024.{}-armor", category?),
         _ => return None,
     };
     Some(

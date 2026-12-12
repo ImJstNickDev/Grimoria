@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::Relation;
 
+pub(crate) mod armor_training;
 mod choices;
 mod dynamic_choices;
 mod mechanics;
@@ -17,6 +18,7 @@ mod rest_proficiency;
 mod shop;
 mod stats;
 
+pub use armor_training::ArmorTraining;
 pub use choices::proficiency_equivalences;
 pub use dynamic_choices::{
     PreparationOptions, preparation_options, preparation_options_with_modifier, preparation_rank,
@@ -491,6 +493,8 @@ pub struct GrantedSpell {
 #[serde(rename_all = "camelCase")]
 pub struct BuilderResult {
     pub origin_rules: OriginRules,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armor_training: Option<ArmorTraining>,
     pub origin_choices_need_review: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_ability_plan: Option<OriginAbilityPlan>,

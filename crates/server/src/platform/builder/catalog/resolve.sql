@@ -56,7 +56,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
     FROM selected s
     JOIN links_to_unselected rel USING(release_id,entry_id)
     WHERE rel.kind IN ('grants','prerequisite')
-       OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements)/'
+       OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements|armorTraining)/'
 ), historical AS (
     SELECT release_id, entry_id FROM roots WHERE NOT selectable
     UNION
@@ -69,7 +69,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
       ON (target.release_id,target.entry_id)=(rel.target_release_id,rel.target_entry_id)
     JOIN grimoria.catalog_releases r ON r.id=target.release_id
     WHERE (rel.kind IN ('grants','prerequisite')
-           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements|features|subclasses|resources|resource|spellcasting)/')
+           OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements|features|subclasses|resources|resource|spellcasting|armorTraining)/')
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
       AND grimoria.catalog_entry_visible($1,$2,$3,target.release_id,target.entry_id,target.visibility)
       AND NOT EXISTS (
