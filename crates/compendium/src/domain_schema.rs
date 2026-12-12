@@ -864,7 +864,8 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             {
                 let mut ids = HashSet::new();
                 for (i, row) in rows.iter().enumerate() {
-                    if !ids.insert(row["id"].as_str()) {
+                    // Scalar choice enums have their own schema uniqueness constraint.
+                    if row.is_object() && !ids.insert(row["id"].as_str()) {
                         report(
                             format!("{path}/{field}/{i}/id"),
                             "Identificativo duplicato nel gruppo.",

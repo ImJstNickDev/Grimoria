@@ -210,9 +210,31 @@ fn original_turn_effect_declaration_rejects_unscoped_factors_and_extra_magic() {
     invalid("spell", &wrong);
     assert!(definition(&wrong).validate().is_err());
     spell["effectLifecycle"]["additionalAction"]["choices"] = json!(["dash", "dash"]);
-    invalid("spell", &spell);
+    assert!(
+        invalid("spell", &spell)
+            .iter()
+            .any(|error| error.path == "/data/effectLifecycle/additionalAction/choices")
+    );
     spell["effectLifecycle"]["additionalAction"]["choices"] = json!(["cast"]);
-    invalid("spell", &spell);
+    assert!(
+        invalid("spell", &spell)
+            .iter()
+            .any(|error| error.path == "/data/effectLifecycle/additionalAction/choices/0")
+    );
+}
+
+#[test]
+fn choice_objects_with_a_repeated_id_are_still_rejected() {
+    let pack = atlas();
+    let mut feat = find(&pack, "feat.lantern.branch").data.clone();
+    let options = feat["choices"][0]["options"].as_array_mut().unwrap();
+    assert_ne!(options[0]["id"], options[1]["id"]);
+    options[1]["id"] = options[0]["id"].clone();
+    assert!(
+        invalid("feat", &feat)
+            .iter()
+            .any(|error| error.path == "/data/choices/0/options/1/id")
+    );
 }
 
 #[test]
