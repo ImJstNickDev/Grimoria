@@ -105,7 +105,7 @@ Per la v0.5.11 il release manager verifica la qualifica privata sul commit candi
 | Campo dell’attestazione JSON | Valore verificato |
 | --- | --- |
 | `schemaVersion`, `tag`, `candidateSha` | Intero 1, `v0.5.11`, SHA Git completo del candidato |
-| `aggregateSha256`, `lockSha256` | SHA-256 dei byte dell’aggregato nel commit e del lock privato |
+| `aggregateSha256`, `lockSha256` | SHA-256 del file aggregato nel commit e dell’elenco canonico degli archivi verificati, rispettivamente |
 | `audit.candidateSha`, `audit.lockSha256` | Commit e lock sui quali sono stati eseguiti i due audit |
 | `audit.reportSha256`, `audit.replaySha256` | Digest del rapporto di ciascuna esecuzione |
 | `qualification.candidateSha`, `qualification.lockSha256` | Commit e lock sottoposti a qualifica |

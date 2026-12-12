@@ -145,6 +145,12 @@ Quando la fotografia confronta il lavoro con le fonti operative del censimento p
 La fotografia Rules Parity distingue le 5.746 voci operative Z8 già esaminate per Magia e Condizioni dal loro successivo riesame sull’intero regolamento. La proiezione pubblica di parità riporta soltanto i conteggi della coda storica. Il gate della v0.5.11 verifica il completamento di quel riesame insieme a revisioni, obblighi applicabili e prove sul candidato.
 
 
+### Identità degli archivi e dell’indice
+
+Il campo `lockSha256` dell’aggregato pubblico identifica la selezione degli archivi. `scripts/rules_coverage.py` ordina le release per `id` e `version`, conserva per ciascuna `id`, `version` e `sha256` e calcola il digest del loro array JSON. La serializzazione usa UTF-8, chiavi ordinate, indentazione di due spazi e un LF finale. Il release gate confronta questo digest con quelli dichiarati dall’audit e dalla qualifica.
+
+Le prove di esecuzione conservano anche `lockIndex.sha256`, calcolato sui byte del file indice effettivamente aperto dal runner. Quel file include percorsi locali e dipendenze. Per verificare la provenienza di una prova si controllano il suo indice, i digest degli ZIP e l’identità della selezione pubblica ricavata dagli stessi archivi.
+
 ### Citazioni esterne al lock
 
 Il riesame di una citazione registra l’edizione, la voce del pack che la richiama e il motivo della decisione. Nella vista Provenienza si possono consultare le citazioni di contesto, le operazioni facoltative, le dipendenze operative e le ristampe individuate. Le operazioni facoltative e le ristampe conservano una verifica aperta finché il comportamento richiamato richiede lavoro. Le decisioni di solo contesto e di assenza di citazioni entranti valgono per la fotografia esaminata. Un archivio diverso o una prova mancante riportano in sospeso le fonti originarie. Il riepilogo pubblico contiene soltanto i conteggi per decisione.
