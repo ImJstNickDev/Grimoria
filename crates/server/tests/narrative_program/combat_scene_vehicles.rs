@@ -1,6 +1,6 @@
 use super::combat::{apply, command, send, snapshot};
 use super::combat_bound_calls::checked;
-use super::combat_scene_branches::campaign;
+use super::combat_scene_branches::{campaign, select_lock};
 use super::*;
 
 const SOURCE: &str = "lore.paper-tides.ferry-crossing";
@@ -41,21 +41,6 @@ fn operate(id: &Value, crew: u32, operation: Value) -> Value {
     json!({"vehicleId":id,"weaponId":"deck-bolt","availableCrew":crew,"actionAttested":true,"operation":operation})
 }
 
-async fn select(f: &Fixture, releases: Value) {
-    checked(
-        campaign(
-            f,
-            &f.dm,
-            Method::PUT,
-            "/catalog/lock",
-            Some(json!({"ruleset":"2014","releaseIds":releases})),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-}
-
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: PgPool) {
@@ -82,7 +67,7 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
     )
     .await;
     let release = &installed["releaseId"];
-    select(&f, json!([release])).await;
+    select_lock(&f, json!([release])).await;
     checked(
         campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
         StatusCode::OK,
@@ -433,7 +418,7 @@ async fn exact_vehicle_branch_uses_private_hull_and_physical_weapon_state(db: Pg
         StatusCode::CONFLICT,
     )
     .await;
-    select(&f, json!([])).await;
+    select_lock(&f, json!([])).await;
     reject(
         &f,
         &f.dm,

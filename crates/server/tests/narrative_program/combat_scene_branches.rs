@@ -43,7 +43,7 @@ pub(super) async fn campaign(
     .await
 }
 
-async fn select_lock(fixture: &Fixture, releases: Value) {
+pub(super) async fn select_lock(fixture: &Fixture, releases: Value) {
     checked(
         campaign(
             fixture,
