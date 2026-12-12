@@ -1,0 +1,215 @@
+use super::combat::{apply, command, send, snapshot};
+use super::*;
+
+const CREATURE: &str = "creature.brasswork.messenger";
+const NAME: &str = "Messaggero di latta";
+
+fn participant(view: &Value) -> &Value {
+    view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == NAME)
+        .unwrap()
+}
+
+fn pool(view: &Value) -> &Value {
+    participant(view)["economy"]["pools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pool| pool["id"] == "movement")
+        .unwrap()
+}
+
+fn mode<'a>(view: &'a Value, mode: &str) -> &'a Value {
+    pool(view)["movementModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["mode"] == mode)
+        .unwrap()
+}
+
+async fn setup(db: &PgPool) -> Fixture {
+    let f = Fixture::new(db).await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(db)
+        .await
+        .unwrap();
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/summon.fixture.json"
+    ))
+    .unwrap();
+    let block = &mut pack["entries"][0]["data"]["statBlock"];
+    block["movement"] = json!([
+        {"mode":"walk","feet":30}, {"mode":"fly","feet":60}, {"mode":"hover","equals":"fly"},
+        {"mode":"swim","feet":20}, {"mode":"climb","equals":"walk"}
+    ]);
+    block["notes"] =
+        json!([{"name":"Movement","description":"Può scavare soltanto in materiali attestati."}]);
+    pack["manifest"]["sources"][0]["edition"] = json!("2024");
+    let installed = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        Some(pack),
+    )
+    .await;
+    let status = installed.status();
+    let installed = body(installed).await;
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let release = &installed["releaseId"];
+    let lock = call(
+        &f.app,
+        &f.dm,
+        Method::PUT,
+        &format!("{}/catalog/lock", f.base),
+        Some(json!({
+            "ruleset":"2024","releaseIds":[release],"expectedReleaseIds":[],
+        })),
+    )
+    .await;
+    assert_eq!(lock.status(), StatusCode::OK, "{}", body(lock).await);
+    let opened = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    apply(&f, &f.dm, "startEncounter", json!({
+        "title":"Movimento sintetico","mode":"public","characters":[f.players[0].character,f.players[1].character],
+        "creatures":[{"name":NAME,"kind":"familiar","quantity":1,"controller":f.players[0].character,
+            "visibility":{"identity":true,"initiative":true},
+            "reference":{"releaseId":release,"entryId":CREATURE,"revision":1}}]
+    })).await;
+    let initial = snapshot(&f, &f.dm).await;
+    let row_id = &participant(&initial)["rowId"];
+    for (index, row) in initial["active"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let total = if &row["id"] == row_id { 30 } else { 12 - index };
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    f
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditions(db: PgPool) {
+    let f = setup(&db).await;
+    let dm = &f.dm;
+    let controller = &f.players[0];
+    let observer = &f.players[1];
+    let view = snapshot(&f, dm).await;
+    let member = participant(&view);
+    let id = &member["id"];
+    assert_eq!(member["creatureMovement"]["hover"], true);
+    assert_eq!(
+        member["creatureMovement"]["notes"][0],
+        "Può scavare soltanto in materiali attestati."
+    );
+    assert_eq!(mode(&view, "walk")["remaining"], 30);
+    assert_eq!(mode(&view, "fly")["remaining"], 60);
+    assert_eq!(mode(&view, "climb")["remaining"], 30);
+    assert_eq!(mode(&view, "swim")["remaining"], 20);
+    assert_eq!(pool(&view)["movementModes"].as_array().unwrap().len(), 4);
+
+    let observer_view = snapshot(&f, observer).await;
+    assert!(
+        participant(&observer_view)
+            .get("creatureMovement")
+            .is_none()
+    );
+    assert!(participant(&observer_view).get("economy").is_none());
+    let flight = json!({"participantId":id,"poolId":"movement","operation":"spend","movementMode":"fly","amount":20});
+    let unauthorized = command(&observer_view, "economy", flight.clone());
+    assert_eq!(
+        send(&f, observer, &unauthorized).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Existing clients still spend walking movement when they omit movementMode.
+    apply(
+        &f,
+        dm,
+        "economy",
+        json!({"participantId":id,"poolId":"movement","operation":"spend","amount":5}),
+    )
+    .await;
+    let owned = snapshot(&f, controller).await;
+    assert!(participant(&owned).get("creatureMovement").is_none());
+    assert_eq!(mode(&owned, "fly")["remaining"], 55);
+    let mut request = command(&owned, "economy", flight);
+    request["expectedRevision"] = participant(&owned)["economy"]["revision"].clone();
+    for _ in 0..2 {
+        assert_eq!(
+            send(&f, controller, &request).await.status(),
+            StatusCode::OK
+        );
+    }
+    let view = snapshot(&f, dm).await;
+    assert_eq!(pool(&view)["used"], 25);
+    assert_eq!(mode(&view, "walk")["remaining"], 5);
+    assert_eq!(mode(&view, "fly")["remaining"], 35);
+    assert_eq!(mode(&view, "climb")["remaining"], 5);
+    assert_eq!(mode(&view, "swim")["remaining"], 0);
+    let unavailable = command(
+        &view,
+        "economy",
+        json!({"participantId":id,"poolId":"movement",
+        "operation":"spend","movementMode":"swim","amount":1}),
+    );
+    assert_eq!(
+        send(&f, dm, &unavailable).await.status(),
+        StatusCode::CONFLICT
+    );
+
+    apply(
+        &f,
+        dm,
+        "condition",
+        json!({"participantId":id,"operation":"apply",
+        "effect":{"condition":"restrained","name":"Trattenuto"}}),
+    )
+    .await;
+    let view = snapshot(&f, dm).await;
+    assert_eq!(pool(&view)["used"], 25);
+    assert!(
+        pool(&view)["movementModes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|mode| mode["remaining"] == 0)
+    );
+    assert_eq!(participant(&view)["creatureMovement"]["hover"], true);
+    let effect = participant(&view)["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|effect| effect["name"] == "Trattenuto")
+        .unwrap();
+    apply(
+        &f,
+        dm,
+        "endEffect",
+        json!({"participantId":id,"effectId":effect["id"]}),
+    )
+    .await;
+    assert_eq!(mode(&snapshot(&f, dm).await, "fly")["remaining"], 35);
+}

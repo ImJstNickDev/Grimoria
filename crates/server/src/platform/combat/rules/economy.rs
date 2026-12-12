@@ -99,6 +99,8 @@ mod tests {
             playable: true,
             speed: 30,
             speed_without_effects: 30,
+            creature_speeds: None,
+            can_hover: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -182,6 +184,8 @@ mod tests {
             playable: true,
             speed: 30,
             speed_without_effects: 30,
+            creature_speeds: None,
+            can_hover: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -194,6 +198,7 @@ mod tests {
             amount: 1,
             confirm: false,
             choice: None,
+            movement_mode: None,
         };
         assert!(
             economy
@@ -215,6 +220,84 @@ mod tests {
     }
 
     #[test]
+    fn a_fly_only_creature_uses_shared_movement_and_has_no_walking_fallback() {
+        let mut economy = Economy::default();
+        let speeds = BTreeMap::from([(
+            MovementMode::Fly,
+            Speed {
+                base: Some(60.0),
+                current: 60.0,
+            },
+        )]);
+        let tags = Tags::default();
+        let window = Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            speed: 0,
+            speed_without_effects: 0,
+            creature_speeds: Some(&speeds),
+            can_hover: false,
+            tags: &tags,
+            surge: None,
+            bonus_options: &[],
+        };
+        let spend = |movement_mode| Movement {
+            participant_id: Uuid::nil(),
+            pool_id: "movement".into(),
+            operation: Operation::Spend,
+            amount: 40,
+            reason: None,
+            confirm: false,
+            choice: None,
+            movement_mode,
+        };
+        assert!(economy.apply(spend(None), &window, true).is_err());
+        assert!(
+            economy
+                .apply(spend(Some(MovementMode::Walk)), &window, true)
+                .is_err()
+        );
+        economy
+            .apply(spend(Some(MovementMode::Fly)), &window, true)
+            .unwrap();
+        assert!(
+            economy
+                .apply(spend(Some(MovementMode::Fly)), &window, true)
+                .is_err()
+        );
+        economy.reset_start();
+        assert!(
+            economy
+                .apply(spend(Some(MovementMode::Fly)), &window, true)
+                .is_ok()
+        );
+
+        let revised = Tags {
+            revised_incapacitated: true,
+            ..Tags::default()
+        };
+        let mut window = Window {
+            tags: &revised,
+            ..window
+        };
+        assert_eq!(
+            economy.mode_capacity(&window, MovementMode::Fly, 0),
+            Some(0)
+        );
+        window.can_hover = true;
+        assert_eq!(
+            economy.mode_capacity(&window, MovementMode::Fly, 0),
+            Some(60)
+        );
+        economy.dash.insert("action".into(), 1);
+        assert_eq!(
+            economy.mode_capacity(&window, MovementMode::Fly, 0),
+            Some(0)
+        );
+    }
+
+    #[test]
     fn manual_speed_and_assisted_confirmation_are_distinct() {
         let tags = Tags {
             no_movement: true,
@@ -227,6 +310,8 @@ mod tests {
             playable: true,
             speed: 0,
             speed_without_effects: 30,
+            creature_speeds: None,
+            can_hover: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -253,6 +338,7 @@ mod tests {
             amount: 1,
             confirm,
             choice: None,
+            movement_mode: None,
         };
         assert!(economy.apply(movement(false), &window, false).is_err());
         economy.apply(movement(true), &window, false).unwrap();
@@ -267,6 +353,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::platform::{Problem, Result, game::effects::combat::Tags};
+
+use super::super::creature_movement::{Mode as MovementMode, Speed};
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -371,6 +459,7 @@ pub(super) struct Movement {
     #[serde(default)]
     confirm: bool,
     choice: Option<String>,
+    movement_mode: Option<MovementMode>,
 }
 
 impl Configuration {
@@ -410,6 +499,8 @@ pub(super) struct Window<'a> {
     pub playable: bool,
     pub speed: u32,
     pub speed_without_effects: u32,
+    pub creature_speeds: Option<&'a BTreeMap<MovementMode, Speed>>,
+    pub can_hover: bool,
     pub tags: &'a Tags,
     pub surge: Option<&'a Surge>,
     pub bonus_options: &'a [String],
@@ -541,11 +632,48 @@ impl Economy {
     }
 
     fn speed(&self, window: &Window<'_>) -> u32 {
-        if self.mode == Mode::Manual {
+        if let Some(speeds) = window.creature_speeds {
+            speeds
+                .get(&MovementMode::Walk)
+                .map_or(0, |speed| self.feet_for_budget(speed))
+        } else if self.mode == Mode::Manual {
             window.speed_without_effects
         } else {
             window.speed
         }
+    }
+
+    fn feet_for_budget(&self, speed: &Speed) -> u32 {
+        if self.mode == Mode::Manual {
+            speed.base.unwrap_or_default() as u32
+        } else {
+            speed.current as u32
+        }
+    }
+
+    fn mode_capacity(&self, window: &Window<'_>, mode: MovementMode, walking: u32) -> Option<u32> {
+        let speed = window.creature_speeds?.get(&mode)?;
+        if mode == MovementMode::Walk {
+            return Some(walking);
+        }
+        if !window.playable
+            || self.mode != Mode::Manual
+                && (window.tags.no_movement
+                    || window.tags.prone
+                    || self.mode_at_table(mode)
+                    || mode == MovementMode::Fly
+                        && window.tags.revised_incapacitated
+                        && !window.can_hover)
+        {
+            return Some(0);
+        }
+        Some(self.feet_for_budget(speed))
+    }
+
+    fn mode_at_table(&self, mode: MovementMode) -> bool {
+        self.mode != Mode::Manual
+            && mode != MovementMode::Walk
+            && self.dash.values().any(|&count| count > 0)
     }
 
     fn can_spend(&self, pool: &Pool, window: &Window<'_>) -> bool {
@@ -680,6 +808,7 @@ impl Economy {
                 reason: None,
                 confirm: true,
                 choice: None,
+                movement_mode: None,
             },
             window,
             false,
@@ -713,6 +842,7 @@ impl Economy {
                 reason: None,
                 confirm: true,
                 choice: None,
+                movement_mode: None,
             },
             window,
             false,
@@ -738,6 +868,24 @@ impl Economy {
                 if pool.id == "bonusAction" && !window.bonus_options.is_empty() {
                     row["options"] = json!(window.bonus_options);
                 }
+                if pool.id == "movement" && let Some(speeds) = window.creature_speeds {
+                    let used = self.used.get("movement").copied().unwrap_or_default();
+                    let modes: Vec<_> = speeds
+                        .keys()
+                        .filter_map(|&mode| {
+                            let mut scoped = pool.clone();
+                            scoped.maximum = self.mode_capacity(window, mode, pool.maximum)?;
+                            let at_table = self.mode_at_table(mode);
+                            Some(json!({"mode":mode,"maximum":(!at_table).then_some(scoped.maximum),
+                                "remaining":(!at_table).then_some(scoped.maximum.saturating_sub(used)),
+                                "atTable":at_table,"available":self.can_spend(&scoped, window)}))
+                        })
+                        .collect();
+                    row["movementModes"] = json!(modes);
+                    if self.mode != Mode::Manual && window.tags.prone && pool.maximum > 0 {
+                        row["restrictions"] = json!(["Prono · registra il costo per rialzarsi o strisciare."]);
+                    }
+                }
                 row
             })
             .collect();
@@ -754,6 +902,21 @@ impl Economy {
             }
             if window.tags.prone && !window.tags.no_movement {
                 restrictions.push("Prono · registra il costo per rialzarsi o strisciare.");
+            }
+            if window
+                .creature_speeds
+                .is_some_and(|speeds| speeds.keys().any(|&mode| self.mode_at_table(mode)))
+            {
+                restrictions.push("Scatto registrato · Il Dungeon Master può correggere il totale per le velocità speciali.");
+            }
+            if window.tags.revised_incapacitated
+                && !window.can_hover
+                && window
+                    .creature_speeds
+                    .is_some_and(|speeds| speeds.contains_key(&MovementMode::Fly))
+            {
+                restrictions
+                    .push("Incapacitato · verifica al tavolo se la creatura resta in aria.");
             }
         }
         json!({"revision":self.revision,"canTrack":window.running && window.playable,"mode":self.mode,
@@ -804,17 +967,40 @@ impl Economy {
             reason,
             confirm,
             choice,
+            movement_mode,
         } = input;
+        if movement_mode.is_some()
+            && (pool_id != "movement" || !matches!(operation, Operation::Spend))
+        {
+            return Err(Problem::bad(
+                "La modalità si sceglie quando si registra il movimento.",
+            ));
+        }
         let pools = self.resolve(
             self.speed(window),
             window.tags,
             window.surge,
             !window.playable,
         );
-        let pool = pools
-            .iter()
+        let mut pool = pools
+            .into_iter()
             .find(|pool| pool.id == pool_id)
             .ok_or_else(Problem::missing)?;
+        if let Some(mode) = movement_mode {
+            pool.maximum = self
+                .mode_capacity(window, mode, pool.maximum)
+                .ok_or_else(|| {
+                    Problem::conflict("Questa modalità di movimento non è disponibile.")
+                })?;
+        }
+        if pool_id == "movement"
+            && window.creature_speeds.is_some()
+            && self.mode != Mode::Manual
+            && window.tags.prone
+        {
+            pool.restrictions
+                .push("Prono · registra il costo per rialzarsi o strisciare.".into());
+        }
         let used = self.used.get(&pool_id).copied().unwrap_or_default();
         let reason = if matches!(operation, Operation::Spend) {
             None
@@ -827,7 +1013,7 @@ impl Economy {
         let new = match operation {
             Operation::Spend => {
                 if amount == 0
-                    || !self.can_spend(pool, window)
+                    || !self.can_spend(&pool, window)
                     || amount > pool.maximum.saturating_sub(used)
                 {
                     return Err(Problem::conflict(
@@ -889,10 +1075,11 @@ impl Economy {
         }
         self.used.insert(pool_id.clone(), new);
         self.changed();
-        Ok((
-            json!({"poolId":pool_id,"before":used,"after":new,"reason":reason}),
-            surge,
-        ))
+        let mut detail = json!({"poolId":pool_id,"before":used,"after":new,"reason":reason});
+        if let Some(mode) = movement_mode {
+            detail["movementMode"] = json!(mode);
+        }
+        Ok((detail, surge))
     }
 }
 

@@ -10,7 +10,7 @@
   import { readRuntime, type RuntimeView } from '../game/runtime-api';
   import { damageTypes, type DamageType } from '../game/hp-model';
   import { signed } from '../game/runtime/model';
-  import { movementText } from './presentation';
+  import { movementLabels, movementText } from './presentation';
   import { creatureKinds, type CombatParticipant } from './model';
   import type { CombatSession } from './session.svelte';
   import CombatHealth from './CombatHealth.svelte';
@@ -44,7 +44,6 @@
   const sizes: Record<string, string> = {
     tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
   };
-  const movements: Record<string, string> = { walk:'Terrestre', fly:'Volare', climb:'Scalare', swim:'Nuotare', burrow:'Scavare', hover:'Fluttuare' };
   const proficiencies = $derived.by(() => ({
     saves: values(stats?.saves, 'ability'), skills: values(stats?.skills, 'name'),
   }));
@@ -67,7 +66,10 @@
   const entryRevision = $derived(participant.reference?.revision);
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
-  const rates = $derived(Array.isArray(stats?.movement) ? stats.movement as { mode: string; feet: number }[] : []);
+  const movement = $derived(participant.creatureMovement);
+  const printedSpeeds = $derived(Array.isArray(stats?.movement) ? stats.movement.flatMap(rate =>
+    rate && typeof rate.mode === 'string' && typeof rate.feet === 'number'
+      ? [`${movementLabels[rate.mode as keyof typeof movementLabels] ?? rate.mode} ${movementText(rate.feet)}`] : []) : []);
   const subtype = $derived([stats?.type, typeof stats?.size === 'string' ? sizes[stats.size] : undefined].filter(Boolean).join(' · '));
 
   $effect(() => {
@@ -190,9 +192,20 @@
     {/each}
   </section>
 {/if}
-{#if rates.length || proficiencies.saves || proficiencies.skills || Array.isArray(stats?.senses)}
+{#if movement?.speeds.length || movement?.notes.length || movement?.unresolvedModes?.length || !movement && printedSpeeds.length || proficiencies.saves || proficiencies.skills || Array.isArray(stats?.senses)}
   <dl class="cb-stat-facts">
-    {#if rates.length}<div><dt>Velocità</dt><dd>{rates.map(rate => [movements[rate.mode] ?? rate.mode, movementText(rate.feet)].join(' ')).join(' · ')}</dd></div>{/if}
+    {#if movement?.speeds.length}
+      <div><dt>Velocità</dt><dd>{movement.speeds.map(rate =>
+        `${movementLabels[rate.mode]} ${movementText(rate.feet)}${rate.baseFeet !== null && rate.baseFeet !== rate.feet
+          ? ` (base ${movementText(rate.baseFeet)})` : ''}`).join(' · ')}</dd></div>
+    {:else if !movement && printedSpeeds.length}
+      <div><dt>Velocità</dt><dd>{printedSpeeds.join(' · ')}</dd></div>
+    {/if}
+    {#if movement?.hover}<div><dt>Volo stazionario</dt><dd>Può restare in aria anche con velocità zero.</dd></div>{/if}
+    {#if movement?.notes.length}<div><dt>Movimento al tavolo</dt><dd>{movement.notes.join(' · ')}</dd></div>{/if}
+    {#if movement?.unresolvedModes?.length}
+      <div><dt>Velocità da verificare al tavolo</dt><dd>{movement.unresolvedModes.map(mode => movementLabels[mode]).join(' · ')}</dd></div>
+    {/if}
     {#if proficiencies.saves}<div><dt>Tiri salvezza</dt><dd>{proficiencies.saves}</dd></div>{/if}
     {#if proficiencies.skills}<div><dt>Abilità</dt><dd>{proficiencies.skills}</dd></div>{/if}
     {#if Array.isArray(stats?.senses) && stats.senses.length}<div><dt>Sensi</dt><dd>{stats.senses.join(' · ')}</dd></div>{/if}

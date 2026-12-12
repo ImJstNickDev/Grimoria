@@ -12,6 +12,7 @@ pub(crate) struct Tags {
     pub(crate) haste: bool,
     pub(crate) slow: bool,
     pub(crate) prone: bool,
+    pub(crate) revised_incapacitated: bool,
 }
 
 pub(crate) struct Effects(Vec<Effect>);
@@ -311,6 +312,7 @@ impl Effects {
                     tags.no_actions = true;
                     tags.no_movement = true;
                 }
+                QualifiedRule::Incapacitated2024(_) => tags.revised_incapacitated = true,
                 QualifiedRule::Haste => tags.haste = true,
                 QualifiedRule::Slow => tags.slow = true,
                 _ => {}
@@ -380,22 +382,21 @@ impl Effects {
     pub(crate) fn statistics(
         &self,
         armor: Option<u32>,
-        speed: Option<u32>,
+        movement: impl IntoIterator<Item = (&'static str, f64)>,
     ) -> Result<RuntimeStatistics> {
         let mut statistics = RuntimeStatistics::default();
-        for (key, value) in [("armor.class", armor), ("movement.walk", speed)] {
-            if let Some(value) = value {
-                statistics.values.insert(
-                    key.to_owned(),
-                    DerivedValue {
-                        base: f64::from(value),
-                        value: f64::from(value),
-                        unit: None,
-                        contributions: Vec::new(),
-                        override_value: None,
-                    },
-                );
-            }
+        let armor = armor.map(|value| ("armor.class", f64::from(value)));
+        for (key, value) in armor.into_iter().chain(movement) {
+            statistics.values.insert(
+                key.to_owned(),
+                DerivedValue {
+                    base: value,
+                    value,
+                    unit: key.starts_with("movement.").then(|| "feet".to_owned()),
+                    contributions: Vec::new(),
+                    override_value: None,
+                },
+            );
         }
         apply_statistics(&mut statistics, &json!({"effects":self.0}), &[])?;
         Ok(statistics)
@@ -1045,14 +1046,18 @@ mod tests {
         ] {
             let mut effects = Effects::read(Some(&pair)).unwrap();
             for id in [first, second] {
-                let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+                let statistics = effects
+                    .statistics(Some(16), [("movement.walk", 30.0)])
+                    .unwrap();
                 assert_eq!(statistics.values["armor.class"].value, 18.0);
                 assert_eq!(statistics.values["movement.walk"].value, 60.0);
                 assert!(effects.tags().haste);
                 assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
                 effects.edit(Edit::End(id)).unwrap();
             }
-            let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+            let statistics = effects
+                .statistics(Some(16), [("movement.walk", 30.0)])
+                .unwrap();
             assert_eq!(statistics.values["armor.class"].value, 16.0);
             assert_eq!(statistics.values["movement.walk"].value, 30.0);
             assert!(!effects.tags().haste);
@@ -1078,7 +1083,9 @@ mod tests {
         .unwrap();
         let ended = effects.edit(Edit::End(id)).unwrap();
         effects.on_ended_creature(&[ended], &duration);
-        let stats = effects.statistics(Some(16), Some(30)).unwrap();
+        let stats = effects
+            .statistics(Some(16), [("movement.walk", 30.0)])
+            .unwrap();
         assert_eq!(stats.values["armor.class"].value, 16.0);
         assert_eq!(stats.values["movement.walk"].value, 0.0);
         assert!(!effects.tags().haste);
@@ -1094,7 +1101,9 @@ mod tests {
         assert!(effects.tags().no_actions);
         effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::End);
         assert!(!effects.tags().no_actions);
-        let stats = effects.statistics(Some(16), Some(30)).unwrap();
+        let stats = effects
+            .statistics(Some(16), [("movement.walk", 30.0)])
+            .unwrap();
         assert_eq!(stats.values["movement.walk"].value, 30.0);
     }
 
@@ -1109,7 +1118,9 @@ mod tests {
             }])))
             .unwrap();
             assert!(effects.tags().no_actions);
-            let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+            let statistics = effects
+                .statistics(Some(16), [("movement.walk", 30.0)])
+                .unwrap();
             assert_eq!(statistics.values["movement.walk"].value, speed);
         }
     }

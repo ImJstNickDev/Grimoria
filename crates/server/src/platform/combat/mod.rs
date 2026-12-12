@@ -5,6 +5,7 @@ mod creature_action_results;
 mod creature_actions;
 mod creature_cones;
 pub(super) mod creature_focus;
+mod creature_movement;
 mod creature_sphere;
 mod creature_stats;
 mod damage_reactions;

@@ -1,13 +1,13 @@
 //! Transactional combat rules and per-participant projections.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use grimoria_compendium::builder::RuntimeStatistics;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Tx, effect_saves, physical_save_dice};
+use super::{Tx, creature_movement, effect_saves, physical_save_dice};
 use crate::platform::{
     Problem, Result,
     builder::storage::{CombatRuntime, combat_runtime},
@@ -1320,6 +1320,10 @@ struct Mechanics {
     effects: Effects,
     tags: Tags,
     statistics: RuntimeStatistics,
+    movement: Option<(
+        creature_movement::Profile,
+        BTreeMap<creature_movement::Mode, creature_movement::Speed>,
+    )>,
     sheet: Option<CombatRuntime>,
     surge: Option<Surge>,
     playable: bool,
@@ -1357,6 +1361,7 @@ impl Mechanics {
                     effects: Effects::read(None)?,
                     tags: Tags::default(),
                     statistics: RuntimeStatistics::default(),
+                    movement: None,
                     sheet: None,
                     surge: None,
                     playable: false,
@@ -1381,6 +1386,7 @@ impl Mechanics {
                 effects,
                 tags,
                 statistics,
+                movement: None,
                 sheet: Some(sheet),
                 surge,
                 playable,
@@ -1389,25 +1395,27 @@ impl Mechanics {
         }
         let effects = Self::body_effects(participant, "ruleEffects")?;
         let tags = effects.tags();
-        let statistics = if game::transformation::object::is_effective(participant) {
-            Effects::read(None)?.statistics(
-                number(participant, "armorClass"),
-                number(participant, "speedFeet"),
-            )?
+        let object_form = game::transformation::object::is_effective(participant);
+        let (statistics, movement) = if object_form {
+            let statistics =
+                Effects::read(None)?.statistics(number(participant, "armorClass"), [])?;
+            (statistics, None)
         } else {
-            effects.statistics(
-                number(participant, "armorClass"),
-                number(participant, "speedFeet"),
-            )?
+            let profile = creature_movement::Profile::read(participant);
+            let statistics =
+                effects.statistics(number(participant, "armorClass"), profile.statistics())?;
+            let speeds = profile.speeds(&statistics);
+            (statistics, Some((profile, speeds)))
         };
         let playable = super::suppression::present(participant)
-            && !game::transformation::object::is_effective(participant)
+            && !object_form
             && !is_dead(participant)
             && number(participant, "hp").is_none_or(|hp| hp > 0);
         Ok(Self {
             effects,
             tags,
             statistics,
+            movement,
             sheet: None,
             surge: None,
             playable,
@@ -1425,6 +1433,11 @@ impl Mechanics {
                 || number(participant, "speedFeet").unwrap_or_default(),
                 |sheet| sheet.movement_without_effects.unwrap_or_default() as u32,
             ),
+            creature_speeds: self.movement.as_ref().map(|(_, speeds)| speeds),
+            can_hover: self
+                .movement
+                .as_ref()
+                .is_some_and(|(profile, _)| profile.can_hover()),
             tags: &self.tags,
             surge: self.surge.as_ref(),
             bonus_options: &self.bonus_options,
@@ -1500,6 +1513,10 @@ pub(super) async fn project(
         fields["effects"] = json!(projected);
         fields["armorClass"] = json!(mechanics.stat("armor.class"));
         fields["speedFeet"] = json!(mechanics.stat("movement.walk"));
+        if let Some((profile, speeds)) = &mechanics.movement {
+            fields["creatureMovement"] =
+                profile.view(speeds, participant, mechanics.tags.no_movement);
+        }
         if let Some(sheet) = &mechanics.sheet {
             fields["sheetRevision"] = json!(sheet.revision);
             if let Ok(points) = game::effects::exhaustion::hit_points(&sheet.state) {

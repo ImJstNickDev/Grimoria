@@ -70,6 +70,14 @@ export type CombatEffect = {
   antimagicAreaImmune?: boolean;
   suppressingSources?: string[];
 };
+export type MovementMode = 'walk' | 'fly' | 'climb' | 'swim' | 'burrow';
+export type MovementBudget = { mode: MovementMode; maximum: number | null; remaining: number | null; available: boolean; atTable: boolean };
+export type CreatureMovement = {
+  speeds: { mode: MovementMode; baseFeet: number | null; feet: number }[];
+  hover: boolean;
+  notes: string[];
+  unresolvedModes: MovementMode[];
+};
 export type EconomyPool = {
   id: string;
   kind: 'action' | 'bonusAction' | 'reaction' | 'movement' | 'capacity';
@@ -80,6 +88,7 @@ export type EconomyPool = {
   source?: string;
   restrictions?: string[];
   options?: string[];
+  movementModes?: MovementBudget[];
   available: boolean;
   reset?: 'startTurn' | 'encounter' | 'manual';
 };
@@ -205,6 +214,7 @@ export type CombatParticipant = {
   webs?: CreatureWeb[];
   grapples?: CreatureGrapple[];
   statBlock?: Record<string, unknown>;
+  creatureMovement?: CreatureMovement;
   reference?: CreatureSeed['reference'];
   notes?: string;
   effects?: CombatEffect[];

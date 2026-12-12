@@ -1,0 +1,215 @@
+//! Resolve the active creature profile before applying turn and effect mechanics.
+use std::collections::{BTreeMap, BTreeSet};
+
+use grimoria_compendium::builder::RuntimeStatistics;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
+    Walk,
+    Fly,
+    Climb,
+    Swim,
+    Burrow,
+}
+
+impl Mode {
+    fn parse(value: &Value) -> Option<Self> {
+        Some(match value.as_str()? {
+            "walk" => Self::Walk,
+            "fly" => Self::Fly,
+            "climb" => Self::Climb,
+            "swim" => Self::Swim,
+            "burrow" => Self::Burrow,
+            _ => return None,
+        })
+    }
+
+    pub(super) const fn stat(self) -> &'static str {
+        match self {
+            Self::Walk => "movement.walk",
+            Self::Fly => "movement.fly",
+            Self::Climb => "movement.climb",
+            Self::Swim => "movement.swim",
+            Self::Burrow => "movement.burrow",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rate {
+    Feet(f64),
+    Linked(Mode),
+}
+
+const MODE_COUNT: usize = 5;
+const MODES: [Mode; MODE_COUNT] = [Mode::Walk, Mode::Fly, Mode::Climb, Mode::Swim, Mode::Burrow];
+
+#[derive(Default)]
+pub(super) struct Profile {
+    base: BTreeMap<Mode, f64>,
+    unresolved: BTreeSet<Mode>,
+    hover: bool,
+}
+
+impl Profile {
+    pub(super) fn read(participant: &Value) -> Self {
+        let mut rates = BTreeMap::new();
+        let mut ambiguous = BTreeSet::new();
+        let mut hover = false;
+        let block = &participant["statBlock"];
+        for row in block["movement"].as_array().into_iter().flatten() {
+            if row["mode"] == "hover" && row["equals"] == "fly" {
+                hover = true;
+            }
+            let Some(mode) = Mode::parse(&row["mode"]) else {
+                continue;
+            };
+            let rate = feet(&row["feet"])
+                .map(Rate::Feet)
+                .or_else(|| Mode::parse(&row["equals"]).map(Rate::Linked));
+            if let Some(rate) = rate
+                && *rates.entry(mode).or_insert(rate) != rate
+            {
+                ambiguous.insert(mode);
+            }
+        }
+        rates.retain(|mode, _| !ambiguous.contains(mode));
+        // Existing encounter rows keep the Dungeon Master's scalar walking override. A
+        // transformed participant instead uses its current block, which may omit walking.
+        let transformed = participant.get("formOriginalBlock").is_some()
+            && participant["transformation"]["suspended"].is_null();
+        if !transformed && let Some(walk) = feet(&participant["speedFeet"]) {
+            rates.insert(Mode::Walk, Rate::Feet(walk));
+            ambiguous.remove(&Mode::Walk);
+        }
+        let base: BTreeMap<_, _> = MODES
+            .into_iter()
+            .filter_map(|mode| resolve(mode, &rates).map(|value| (mode, value)))
+            .collect();
+        ambiguous.extend(
+            rates
+                .keys()
+                .filter(|mode| !base.contains_key(*mode))
+                .copied(),
+        );
+        Self {
+            hover: hover && base.contains_key(&Mode::Fly),
+            unresolved: ambiguous,
+            base,
+        }
+    }
+
+    pub(super) fn can_hover(&self) -> bool {
+        self.hover
+    }
+
+    pub(super) fn statistics(&self) -> impl Iterator<Item = (&'static str, f64)> + '_ {
+        self.base.iter().map(|(mode, &feet)| (mode.stat(), feet))
+    }
+
+    pub(super) fn speeds(&self, statistics: &RuntimeStatistics) -> BTreeMap<Mode, Speed> {
+        MODES
+            .into_iter()
+            .filter_map(|mode| {
+                let base = self.base.get(&mode).copied();
+                let current = statistics.values.get(mode.stat())?.value;
+                Some((mode, Speed { base, current }))
+            })
+            .collect()
+    }
+
+    pub(super) fn view(
+        &self,
+        speeds: &BTreeMap<Mode, Speed>,
+        participant: &Value,
+        blocked: bool,
+    ) -> Value {
+        let speeds: Vec<_> = speeds
+            .iter()
+            .map(|(mode, speed)| {
+                json!({"mode":mode,"baseFeet":speed.base,"feet":if blocked { 0.0 } else { speed.current }})
+            })
+            .collect();
+        let notes: Vec<_> = participant["statBlock"]["notes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|note| matches!(note["name"].as_str(), Some("Movement" | "Movimento")))
+            .filter_map(|note| note["description"].as_str())
+            .collect();
+        json!({"speeds":speeds,"hover":self.hover,"notes":notes,"unresolvedModes":self.unresolved})
+    }
+}
+
+pub(super) struct Speed {
+    pub base: Option<f64>,
+    pub current: f64,
+}
+
+fn feet(value: &Value) -> Option<f64> {
+    value.as_f64().filter(|feet| *feet >= 0.0)
+}
+
+fn resolve(mut mode: Mode, rates: &BTreeMap<Mode, Rate>) -> Option<f64> {
+    // Each mode can occur once in an acyclic chain.
+    for _ in 0..MODE_COUNT {
+        match rates.get(&mode)? {
+            Rate::Feet(feet) => return Some(*feet),
+            Rate::Linked(dependency) => mode = *dependency,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_linked_rates_and_keeps_hover_out_of_speed_statistics() {
+        let profile = Profile::read(&json!({"speedFeet":25,"statBlock":{"movement":[
+            {"mode":"walk","feet":30}, {"mode":"climb","equals":"walk"},
+            {"mode":"fly","feet":60}, {"mode":"hover","equals":"fly"},
+            {"mode":"swim","equals":"burrow"}, {"mode":"burrow","equals":"swim"}
+        ]}}));
+        assert_eq!(
+            profile.statistics().collect::<Vec<_>>(),
+            vec![
+                ("movement.walk", 25.0),
+                ("movement.fly", 60.0),
+                ("movement.climb", 25.0)
+            ]
+        );
+        assert!(profile.hover);
+        assert!(profile.unresolved.contains(&Mode::Swim));
+        assert!(profile.unresolved.contains(&Mode::Burrow));
+    }
+
+    #[test]
+    fn uses_the_active_form_and_preserves_a_missing_walking_rate() {
+        let profile = Profile::read(&json!({"speedFeet":0,"formOriginalBlock":{},"statBlock":{
+            "movement":[{"mode":"fly","feet":60}]
+        }}));
+        assert_eq!(
+            profile.statistics().collect::<Vec<_>>(),
+            vec![("movement.fly", 60.0)]
+        );
+        assert!(!profile.hover);
+    }
+
+    #[test]
+    fn suspended_form_uses_the_original_walking_override() {
+        let profile = Profile::read(
+            &json!({"speedFeet":25,"formOriginalBlock":{},"transformation":{"suspended":{}},
+                "statBlock":{"movement":[{"mode":"walk","feet":30}]}
+            }),
+        );
+        assert_eq!(
+            profile.statistics().collect::<Vec<_>>(),
+            vec![("movement.walk", 25.0)]
+        );
+    }
+}
