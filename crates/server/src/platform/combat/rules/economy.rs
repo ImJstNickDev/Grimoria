@@ -306,8 +306,10 @@ mod tests {
         economy.dash.insert("action".into(), 1);
         assert_eq!(
             economy.mode_capacity(&window, MovementMode::Fly, 0),
-            Some(0)
+            Some(60)
         );
+        assert!(economy.dash_bonus_at_table(MovementMode::Fly));
+        assert!(!economy.dash_bonus_at_table(MovementMode::Walk));
     }
 
     #[test]
@@ -672,15 +674,14 @@ impl Economy {
             return Some(walking);
         }
         if !window.playable
-            || self.mode != Mode::Manual
-                && (window.tags.no_movement || window.tags.prone || self.mode_at_table(mode))
+            || self.mode != Mode::Manual && (window.tags.no_movement || window.tags.prone)
         {
             return Some(0);
         }
         Some(self.feet_for_budget(speed))
     }
 
-    fn mode_at_table(&self, mode: MovementMode) -> bool {
+    fn dash_bonus_at_table(&self, mode: MovementMode) -> bool {
         self.mode != Mode::Manual
             && mode != MovementMode::Walk
             && self.dash.values().any(|&count| count > 0)
@@ -907,10 +908,10 @@ impl Economy {
                         .filter_map(|&mode| {
                             let mut scoped = pool.clone();
                             scoped.maximum = self.mode_capacity(window, mode, pool.maximum)?;
-                            let at_table = self.mode_at_table(mode);
-                            Some(json!({"mode":mode,"maximum":(!at_table).then_some(scoped.maximum),
-                                "remaining":(!at_table).then_some(scoped.maximum.saturating_sub(used)),
-                                "atTable":at_table,"available":self.can_spend(&scoped, window),
+                            let dash_bonus_at_table = scoped.maximum > 0 && self.dash_bonus_at_table(mode);
+                            Some(json!({"mode":mode,"maximum":scoped.maximum,
+                                "remaining":scoped.maximum.saturating_sub(used),
+                                "dashBonusAtTable":dash_bonus_at_table,"available":self.can_spend(&scoped, window),
                                 "restriction":self.flight_restriction(window, mode)}))
                         })
                         .collect();
@@ -936,9 +937,9 @@ impl Economy {
             }
             if window
                 .creature_speeds
-                .is_some_and(|speeds| speeds.keys().any(|&mode| self.mode_at_table(mode)))
+                .is_some_and(|speeds| speeds.keys().any(|&mode| self.dash_bonus_at_table(mode)))
             {
-                restrictions.push("Scatto registrato · Il Dungeon Master può correggere il totale per le velocità speciali.");
+                restrictions.push("Scatto registrato · la quota aggiuntiva delle velocità speciali si risolve al tavolo.");
             }
             if window.tags.revised_incapacitated
                 && !window.can_hover

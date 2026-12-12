@@ -43,7 +43,7 @@
   const close = () => { selected = undefined; configuring = false; onDialog?.(false); };
 
   function counter(pool: EconomyPool) {
-    if (pool.movementModes) return movementText(Math.max(0, ...pool.movementModes.map(option => option.remaining ?? 0)));
+    if (pool.movementModes) return movementText(Math.max(0, ...pool.movementModes.map(option => option.remaining)));
     if (!isDm && pool.maximum === 0) return '—';
     if (pool.kind === 'movement') return movementText(pool.remaining);
     if (pool.maximum !== 1) return `${pool.remaining} / ${pool.maximum}`;
@@ -162,7 +162,7 @@
         <label class="shell-field">Modalità di movimento
           <select required bind:value={movementMode} onchange={() => { confirm = false; }}>
             {#each livePool.movementModes ?? [] as option (option.mode)}
-              <option value={option.mode} disabled={!option.available}>{movementLabels[option.mode]} · {option.atTable ? 'Al tavolo' : movementText(option.remaining ?? 0)}</option>
+              <option value={option.mode} disabled={!option.available}>{movementLabels[option.mode]} · {movementText(option.remaining)}{option.dashBonusAtTable ? ' · Scatto al tavolo' : ''}</option>
             {/each}
           </select>
         </label>

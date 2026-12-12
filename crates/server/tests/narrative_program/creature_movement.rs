@@ -222,4 +222,21 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
     )
     .await;
     assert_eq!(mode(&snapshot(&f, dm).await, "fly")["remaining"], 35);
+
+    apply(&f, dm, "economy", json!({"participantId":id,"poolId":"action","operation":"spend","amount":1,"choice":"dash"})).await;
+    let after_dash = snapshot(&f, dm).await;
+    assert_eq!(mode(&after_dash, "walk")["remaining"], 35);
+    assert_eq!(mode(&after_dash, "fly")["remaining"], 35);
+    assert_eq!(mode(&after_dash, "fly")["dashBonusAtTable"], true);
+    apply(
+        &f,
+        dm,
+        "economy",
+        json!({"participantId":id,"poolId":"movement","operation":"spend",
+        "movementMode":"fly","amount":5,"confirm":true}),
+    )
+    .await;
+    let resumed = snapshot(&f, dm).await;
+    assert_eq!(pool(&resumed)["used"], 30);
+    assert_eq!(mode(&resumed, "fly")["remaining"], 30);
 }
