@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+
 const epoch = '10000000-0000-4000-8000-000000000001';
 const session = '10000000-0000-4000-8000-000000000002';
 const id = '10000000-0000-4000-8000-000000000003';
@@ -30,7 +32,8 @@ const actors = [
   { id: holderId, rowId: 'row-custode', name: holderName, kind: 'enemy', turnActive: false, hp: 18, maxHp: 24 },
 ];
 
-export async function mockCombat(context, origin, role, scenario) {
+export async function mockCombat(context, origin, role, scenario, continuity) {
+  const membershipEpoch = continuity && role === 'dm' ? '10000000-0000-4000-8000-000000000018' : epoch;
   const commands = [];
   const unexpected = [];
   const reads = [];
@@ -103,7 +106,7 @@ export async function mockCombat(context, origin, role, scenario) {
         bearer.grapples = [{ id: effectId, holderId, holderName, contest: true, canEscape: true, escapeSource }];
       }
     }
-    return { membershipEpoch: epoch, sessionId: session, active };
+    return { membershipEpoch, sessionId: session, active };
   }
 
   function apply(command) {
@@ -165,6 +168,7 @@ export async function mockCombat(context, origin, role, scenario) {
     if (request.method() === 'GET') {
       if (url.pathname === path + '/combat') {
         const view = projection();
+        continuity?.project(role, view.active);
         reads.push({ search: url.search, view });
         return route.fulfill({ json: view });
       }
@@ -176,7 +180,7 @@ export async function mockCombat(context, origin, role, scenario) {
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/hp') {
         return route.fulfill({ json: {
-          revision: 1, sessionId: session, membershipEpoch: epoch, mode: 'automatic',
+          revision: 1, sessionId: session, membershipEpoch, mode: 'automatic',
           hitPoints: { current: 18, maximum: 21, temporary: 0 },
           life: { state: 'healthy', successes: 0, failures: 0 }, capabilities: {},
         } });
@@ -195,6 +199,10 @@ export async function mockCombat(context, origin, role, scenario) {
         const status = await reply.release;
         if (status !== 200) return route.fulfill({ status, json: { error: { code: 'fixture_failure' } } });
       }
+      if (continuity) {
+        continuity.apply(role, command);
+        return route.fulfill({ json: { id: continuity.encounter, revision: continuity.revision } });
+      }
       apply(command);
       return route.fulfill({ json: { id, revision } });
     }
@@ -203,7 +211,8 @@ export async function mockCombat(context, origin, role, scenario) {
   });
 
   return {
-    commands, reads, unexpected, epoch, session, id,
+    commands, reads, unexpected, epoch: membershipEpoch, session,
+    get id() { return continuity?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
     answer() { attempt.target = { kind: 'requestedRoll', rollId, status: 'answered', revision: 13 }; },
@@ -212,6 +221,103 @@ export async function mockCombat(context, origin, role, scenario) {
       const gate = Promise.withResolvers();
       nextReply = { observe: awaited.resolve, release: gate.promise };
       return { requested: awaited.promise, reply: (status = 200) => gate.resolve(status) };
+    },
+  };
+}
+export function createCallContinuity() {
+  const destination = '10000000-0000-4000-8000-000000000016';
+  const returningBearer = '10000000-0000-4000-8000-000000000017';
+  const sourceTitle = 'Il ponte dei vetrai';
+  let encounter = id;
+  let revision = 40;
+  let actionRevision = 12;
+  let ownTurn = true;
+  let paid = false;
+  let transferred = false;
+  let callState = 'ready';
+  let placement;
+
+  function project(role, active) {
+    const bearer = active.participants[0];
+    active.id = encounter;
+    if (role === 'dm') active.revision = revision;
+    bearer.economy.revision = actionRevision;
+    const action = bearer.economy.pools[0];
+    action.used = Number(encounter === id && paid);
+    action.remaining = 1 - action.used;
+    action.available = ownTurn && action.used === 0;
+    if (encounter === destination) {
+      active.title = 'L’officina sulla riva';
+      active.round = 1;
+      active.rows[0].members[0] = returningBearer;
+      bearer.id = returningBearer;
+      bearer.turnActive = ownTurn;
+      active.participants[1].turnActive = !ownTurn;
+      active.currentRow = ownTurn ? bearer.rowId : active.participants[1].rowId;
+    }
+
+    active.boundCreatureCalls = { calls: [], candidates: [] };
+    if (encounter === destination && !transferred) {
+      if (role === 'dm') {
+        active.boundCreatureCalls.transfers = [{
+          sourceEncounterId: id, sourceTitle, creatureName: privateCreature, itemId,
+          itemName: itemLabel, itemRevision: 5, participantId: returningBearer,
+          state: 'scheduled', rangeFeet: 60, requiresControlConfirmation: true, service: null,
+        }];
+      }
+      return;
+    }
+    const call = { itemId, itemName: itemLabel, itemRevision: 5, participantId: bearer.id, state: callState };
+    if (paid) call.callId = callId;
+    if (role === 'dm') {
+      Object.assign(call, { creatureId, creatureName: privateCreature, rangeFeet: 60, placement });
+    } else {
+      call.canSchedule = !paid;
+    }
+    active.boundCreatureCalls.calls.push(call);
+  }
+
+  function apply(role, command) {
+    switch (command.kind) {
+      case 'scheduleBoundCreatureCall':
+        assert.ok(role === 'player' && encounter === id && !paid);
+        paid = true;
+        callState = 'scheduled';
+        actionRevision++;
+        break;
+      case 'transferBoundCreatureCall':
+        assert.ok(role === 'dm' && encounter === destination && paid && !transferred);
+        assert.ok(['waiting', 'attestedElapsed'].includes(command.payload.nextBearerTurn));
+        transferred = true;
+        if (command.payload.nextBearerTurn === 'attestedElapsed') callState = 'awaitingPlacement';
+        break;
+      case 'nextTurn':
+        assert.ok(role === 'dm' && encounter === destination && transferred && !ownTurn);
+        ownTurn = true;
+        actionRevision++;
+        callState = 'awaitingPlacement';
+        break;
+      case 'placeBoundCreatureCall':
+        assert.ok(role === 'dm' && callState === 'awaitingPlacement');
+        callState = 'arrived';
+        placement = command.payload.placement;
+        break;
+      default:
+        assert.fail('Unexpected continuity command: ' + command.kind);
+    }
+    revision++;
+  }
+
+  return {
+    source: id, destination, returningBearer, sourceTitle, project, apply,
+    get encounter() { return encounter; },
+    get revision() { return revision; },
+    changeEncounter() {
+      assert.ok(paid && encounter === id);
+      encounter = destination;
+      revision = 70;
+      actionRevision = 21;
+      ownTurn = false;
     },
   };
 }

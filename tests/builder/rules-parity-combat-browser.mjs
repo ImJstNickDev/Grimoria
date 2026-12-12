@@ -8,7 +8,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import {
-  attemptId, bearerId, callId, candidateId, creatureId, effectId, holderId, itemId, itemLabel,
+  attemptId, bearerId, callId, candidateId, createCallContinuity, creatureId, effectId, holderId, itemId, itemLabel,
   mockCombat, privateCreature, sources,
 } from './fixtures/rules-parity-combat.mjs';
 
@@ -41,9 +41,9 @@ after(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true });
 });
 
-async function setup(t, role, scenario, viewport) {
+async function setup(t, role, scenario, viewport, continuity) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  const api = await mockCombat(context, origin, role, scenario);
+  const api = await mockCombat(context, origin, role, scenario, continuity);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -249,6 +249,114 @@ test('Richiamo con risposta incerta ripete lo stesso comando', async t => {
   assert.deepEqual(api.commands[1], first);
   await modal.waitFor({state: 'hidden'});
 });
+
+async function refreshCombat(page) {
+  const read = page.waitForResponse(response => new URL(response.url()).searchParams.get('scope') === 'active');
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:combat-changed')));
+  return (await read).json();
+}
+
+for (const [nextBearerTurn, description] of [
+  ['waiting', 'il turno deve ancora iniziare'],
+  ['attestedElapsed', 'il turno è già trascorso'],
+]) {
+  test('Richiamo trasferito con azione già spesa, ' + description, async t => {
+    const continuity = createCallContinuity();
+    const player = await setup(t, 'player', 'continuity', compact, continuity);
+    const dm = await setup(t, 'dm', 'continuity', desktop, continuity);
+    assert.notEqual(player.api.epoch, dm.api.epoch);
+    const playerSection = recall(player.page);
+    const dmSection = recall(dm.page);
+    await press(player.page, playerSection.getByRole('button', {name: 'Richiama', exact: true}));
+    await press(player.page, confirm(dialog(player.page)));
+    await playerSection.getByText(/in attesa del prossimo turno/u).waitFor();
+    checkEnvelope(player.api.commands[0], player.api, 12, 'scheduleBoundCreatureCall', {
+      itemId, itemRevision: 5, participantId: bearerId,
+    });
+    const previous = player.api.reads.at(-1).view.active;
+    assert.equal(previous.id, continuity.source);
+    assert.equal(previous.participants[0].economy.pools[0].used, 1);
+    assert.equal(previous.boundCreatureCalls.calls[0].callId, callId);
+
+    await dmSection.getByText(privateCreature, {exact: false}).waitFor();
+    continuity.changeEncounter();
+    const newPlayerView = await refreshCombat(player.page);
+    const newDmView = await refreshCombat(dm.page);
+    await playerSection.waitFor({state: 'hidden'});
+    assert.equal(newPlayerView.active.id, continuity.destination);
+    assert.equal(newPlayerView.active.participants[0].id, continuity.returningBearer);
+    assert.equal(newPlayerView.active.boundCreatureCalls.transfers, undefined);
+    assert.deepEqual(newPlayerView.active.boundCreatureCalls.calls, []);
+    assert.doesNotMatch(JSON.stringify(newPlayerView), /Il ponte dei vetrai|quarzo riservato/u);
+    assert.equal(await player.page.getByRole('button', {name: 'Trasferisci il legame'}).count(), 0);
+    const transfer = newDmView.active.boundCreatureCalls.transfers[0];
+    assert.equal(transfer.sourceEncounterId, continuity.source);
+    assert.equal(transfer.sourceTitle, continuity.sourceTitle);
+    await dmSection.getByText(privateCreature + ' · ' + continuity.sourceTitle).waitFor();
+
+    await press(dm.page, dmSection.getByRole('button', {name: 'Trasferisci il legame'}));
+    const modal = dialog(dm.page);
+    const turn = modal.getByRole('combobox', {name: /^Turno successivo del portatore/u});
+    assert.equal(await turn.inputValue(), '');
+    await modal.getByRole('checkbox', {name: /indossa ancora/u}).check();
+    await modal.getByRole('checkbox', {name: /stessa creatura è ancora valido/u}).check();
+    await modal.getByRole('checkbox', {name: /Affido la creatura al portatore/u}).check();
+    await confirm(modal).click();
+    assert.equal(dm.api.commands.length, 0);
+    await turn.selectOption(nextBearerTurn);
+    await assertFits(dm.page, modal);
+    await record(dm.page, 'richiamo-trasferimento-' + nextBearerTurn + '-dm-1280');
+    await press(dm.page, confirm(modal));
+    await modal.waitFor({state: 'hidden'});
+    checkEnvelope(dm.api.commands[0], dm.api, 70, 'transferBoundCreatureCall', {
+      sourceEncounterId: continuity.source,
+      itemId, itemRevision: 5, participantId: continuity.returningBearer,
+      wearerConfirmed: true, associationConfirmed: true, controlConfirmed: true, nextBearerTurn,
+    });
+    assert.equal(await dmSection.getByRole('button', {name: 'Trasferisci il legame'}).count(), 0);
+
+    const transferred = await refreshCombat(player.page);
+    const expectedState = nextBearerTurn === 'waiting' ? 'scheduled' : 'awaitingPlacement';
+    const resumeLabel = nextBearerTurn === 'waiting' ? /in attesa del prossimo turno/u : /Collocazione da confermare/u;
+    await playerSection.getByText(resumeLabel).waitFor();
+    assert.equal(transferred.active.participants[0].economy.pools[0].used, 0);
+    const receipt = transferred.active.boundCreatureCalls.calls[0];
+    assert.equal(receipt.callId, callId);
+    assert.equal(receipt.participantId, continuity.returningBearer);
+    assert.equal(receipt.state, expectedState);
+    assert.equal(receipt.canSchedule, false);
+    for (const key of ['creatureId', 'creatureName', 'rangeFeet', 'placement']) assert.equal(Object.hasOwn(receipt, key), false);
+    assert.equal(await playerSection.getByRole('button', {name: 'Richiama', exact: true}).count(), 0);
+    assert.equal(await playerSection.getByRole('button', {name: 'Conferma collocazione'}).count(), 0);
+    await record(player.page, 'richiamo-trasferimento-' + nextBearerTurn + '-player-390');
+
+    if (nextBearerTurn === 'waiting') {
+      await dm.page.getByRole('button', {name: 'Prossimo turno', exact: true}).click();
+      await dmSection.getByText(/Collocazione da confermare/u).waitFor();
+      checkEnvelope(dm.api.commands[1], dm.api, 71, 'nextTurn', {});
+    }
+
+    await dmSection.getByRole('button', {name: 'Conferma collocazione'}).click();
+    await modal.getByLabel('Posizione').fill('La soglia dell’officina');
+    await modal.getByRole('spinbutton', {name: /Distanza dal portatore/u}).fill('30');
+    await modal.getByRole('checkbox', {name: /spazio è libero/u}).check();
+    await confirm(modal).click();
+    await dmSection.getByText(/Richiamo risolto/u).waitFor();
+    const revision = nextBearerTurn === 'waiting' ? 72 : 71;
+    checkEnvelope(dm.api.commands.at(-1), dm.api, revision, 'placeBoundCreatureCall', {
+      itemId, callId, placement: { position: 'La soglia dell’officina', distanceFeet: 30, unoccupied: true },
+    });
+    const arrivedDm = dm.api.reads.at(-1).view.active.boundCreatureCalls.calls[0];
+    assert.equal(arrivedDm.creatureId, creatureId);
+    assert.equal(arrivedDm.callId, callId);
+    const arrivedPlayer = await refreshCombat(player.page);
+    await playerSection.getByText(/Richiamo risolto/u).waitFor();
+    assert.equal(arrivedPlayer.active.boundCreatureCalls.calls[0].callId, callId);
+    assert.equal(arrivedPlayer.active.participants[0].economy.pools[0].used, 0);
+    assert.doesNotMatch(JSON.stringify(arrivedPlayer), /quarzo riservato|soglia dell’officina|Il ponte dei vetrai/u);
+    assert.equal(player.api.commands.length, 1);
+  });
+}
 
 const grapple = page => page.getByRole('region', {name: 'Prese con prova contrapposta'});
 
