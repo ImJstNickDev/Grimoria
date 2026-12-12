@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  creatureCommunication, currentCombatDetail, isCommunicationNote, remainingCombatCatalogFacts,
+  communicationForm, creatureCommunication, currentCombatDetail, isCommunicationNote, remainingCombatCatalogFacts,
 } from '../src/combat/communication.ts';
 
 const reference = { entryId: 'creature.fixture.messenger', releaseId: 'fixture-release', revision: 3 };
@@ -89,5 +89,28 @@ test('an authorized Combat snapshot keeps its note if the catalog is unavailable
   const statBlock = { languages: [{ target: maritime.target }], notes: [languageNote(note)] };
   assert.deepEqual(creatureCommunication(undefined, statBlock), { spoken: [], notes: [note] });
   assert.deepEqual(creatureCommunication(undefined), { spoken: [], notes: [] });
-  assert.deepEqual(creatureCommunication(catalogDetail({}, []), statBlock), { spoken: [], notes: [] });
+  assert.deepEqual(creatureCommunication(catalogDetail({}, []), statBlock), { spoken: [], notes: [note] });
+});
+
+test('effective form languages use the exact form and active snapshot, while suppressed forms use the original', () => {
+  const form = { entryId: 'creature.fixture.moth', packId: 'fixture.atlas', packVersion: '1.2.0', revision: 6 };
+  const formLanguage = { target: 'language.fixture.moon', name: 'Lingua lunare' };
+  const block = { languages: [{ target: formLanguage.target }], notes: [languageNote('Telepatia verso le falene.')] };
+  const formDetail = { ...catalogDetail(block, [formLanguage]), id: form.entryId, packId: form.packId,
+    version: form.packVersion, revision: form.revision };
+  const original = catalogDetail({ languages: [{ target: maritime.target }] }, [maritime]);
+  const projection = { form, blocksSpeech: false, retained: [] };
+  const loaded = { ...scope, detail: formDetail };
+  assert.equal(communicationForm(projection), form);
+  assert.equal(communicationForm({ ...projection, suppressed: true }), undefined);
+  assert.equal(communicationForm({ ...projection, retained: ['speech'] }), undefined);
+  assert.equal(communicationForm({ ...projection, blocksSpeech: true }), undefined);
+  assert.equal(currentCombatDetail(loaded, scope, { ...form, packId: 'other' }), undefined);
+  assert.equal(currentCombatDetail(loaded, scope, { ...form, packVersion: '2.0.0' }), undefined);
+  assert.deepEqual(creatureCommunication(currentCombatDetail(loaded, scope, form), block),
+    { spoken: ['Lingua lunare'], notes: ['Telepatia verso le falene.'] });
+  assert.deepEqual(creatureCommunication(original, block), { spoken: [], notes: ['Telepatia verso le falene.'] });
+  assert.deepEqual(creatureCommunication(formDetail, block, true), { spoken: [], notes: ['Telepatia verso le falene.'] });
+  assert.deepEqual(creatureCommunication(original, { languages: [{ target: maritime.target }] }),
+    { spoken: ['Lingua delle maree'], notes: [] });
 });

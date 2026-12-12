@@ -1,4 +1,5 @@
 import type { CatalogDetail } from '../catalog/api';
+import type { EntryRef } from '../builder/api';
 import type { CombatParticipant } from './model';
 
 type DetailScope = { campaignId: string; participantId: string; catalogRevision: number };
@@ -7,13 +8,20 @@ export type CombatCatalogDetail = DetailScope & { detail: CatalogDetail };
 export function currentCombatDetail(
   loaded: CombatCatalogDetail | undefined,
   scope: DetailScope,
-  reference: CombatParticipant['reference'],
+  reference: CombatParticipant['reference'] | EntryRef,
 ) {
   if (!loaded || !reference || loaded.campaignId !== scope.campaignId
     || loaded.participantId !== scope.participantId || loaded.catalogRevision !== scope.catalogRevision) return;
   const { detail } = loaded;
-  if (detail.id === reference.entryId && detail.releaseId === reference.releaseId
-    && detail.revision === reference.revision) return detail;
+  if (detail.id !== reference.entryId || detail.revision !== reference.revision) return;
+  if ('releaseId' in reference
+    ? detail.releaseId === reference.releaseId
+    : detail.packId === reference.packId && detail.version === reference.packVersion) return detail;
+}
+
+export function communicationForm(transformation: CombatParticipant['transformation']) {
+  if (transformation && !transformation.suppressed && !transformation.blocksSpeech
+    && !transformation.retained?.includes('speech')) return transformation.form;
 }
 
 // Imported communication qualifiers use a standard stat block note.
@@ -27,20 +35,30 @@ export function isCommunicationNote(entry: unknown): entry is { name: string; de
 export function creatureCommunication(
   detail: CatalogDetail | undefined,
   combatStatBlock?: CombatParticipant['statBlock'],
+  blocksSpeech = false,
 ) {
   const stats = detail?.data.statBlock as Record<string, unknown> | undefined;
-  // Only the catalog projection pairs allowed language targets with localized names.
-  const spoken = Array.isArray(stats?.languages) ? stats.languages.flatMap((entry: unknown) => {
-    if (!entry || typeof entry !== 'object' || !('target' in entry)) return [];
-    const link = detail?.links?.find(link => link.target === entry.target);
-    return link?.name ? [link.name] : [];
-  }) : [];
-  // The Combat view already authorizes its own snapshot for the Dungeon Master.
-  const noteSource = detail ? stats?.notes : combatStatBlock?.notes;
+  const active = combatStatBlock ?? stats;
+  // The Combat projection selects the current body's languages. The catalog
+  // projection authorizes the targets and supplies their localized names.
+  const allowed = new Set(languageTargets(stats));
+  const spoken = blocksSpeech ? [] : languageTargets(active).flatMap(target => {
+    const name = allowed.has(target) ? detail?.links?.find(link => link.target === target)?.name : undefined;
+    return name ? [name] : [];
+  });
+  const noteSource = active?.notes;
   const notes = Array.isArray(noteSource)
     ? noteSource.filter(isCommunicationNote).map(entry => entry.description)
     : [];
   return { spoken, notes };
+}
+
+function languageTargets(stats: CombatParticipant['statBlock']) {
+  if (!Array.isArray(stats?.languages)) return [];
+  return stats.languages.flatMap((entry: unknown) =>
+    entry && typeof entry === 'object' && 'target' in entry && typeof entry.target === 'string'
+      ? [entry.target] : [],
+  );
 }
 
 export function remainingCombatCatalogFacts(data: CatalogDetail['data']) {

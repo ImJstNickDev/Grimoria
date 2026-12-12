@@ -10,7 +10,7 @@ import { createServer } from 'vite';
 import {
   attemptId, bearerId, callId, candidateId, createCallContinuity, createCallReformation, creatureId, effectId, holderId, itemId, itemLabel,
   mockCombat, privateCreature, sources, survivorName, survivorReference,
-  communicationReference, restrictedLanguage, sceneReference, sceneTitle,
+  communicationForm, communicationReference, restrictedLanguage, sceneReference, sceneTitle,
 } from './fixtures/rules-parity-combat.mjs';
 import { createSceneVehicles, vehicleFixtures } from './fixtures/scene-vehicles.mjs';
 
@@ -901,6 +901,26 @@ test('Comunicazione del partecipante con lingue autorizzate e note consultive', 
     await spoken.waitFor({ state: 'hidden' });
     await notes.waitFor();
     assert.equal(await page.getByText('Voce del Compendium · ' + survivorName, { exact: true }).count(), 0);
+
+    api.authorizeCommunication(true);
+    api.changeCommunicationForm('active');
+    await refreshCombat(page);
+    const formLanguage = panel.getByText('Lingua lunare', { exact: true });
+    await formLanguage.waitFor();
+    assert.equal(await spoken.count(), 0);
+    await panel.getByText('Con la telepatia comunica soltanto emozioni.', { exact: true }).waitFor();
+    assert.deepEqual(api.communicationFormReads[0], {
+      packId: communicationForm.packId, packVersion: communicationForm.packVersion,
+      revision: String(communicationForm.revision), includeLinks: 'true',
+    });
+    api.changeCommunicationForm('blocked');
+    await refreshCombat(page);
+    await formLanguage.waitFor({ state: 'hidden' });
+    await panel.getByText('Con la telepatia comunica soltanto emozioni.', { exact: true }).waitFor();
+    api.changeCommunicationForm('suppressed');
+    await refreshCombat(page);
+    await spoken.waitFor();
+    assert.equal(await formLanguage.count(), 0);
     assert.equal(api.commands.length, 0);
   }
 
@@ -913,6 +933,7 @@ test('Comunicazione del partecipante con lingue autorizzate e note consultive', 
   assert.equal(await player.page.getByRole('region', { name: 'Comunicazione', exact: true }).count(), 0);
   assert.equal(await player.page.getByText(/Lingua delle maree|Telepatia entro 30 piedi/u).count(), 0);
   assert.deepEqual(player.api.communicationReads, []);
+  assert.deepEqual(player.api.communicationFormReads, []);
 });
 
 test('Talenti del sopravvissuto mostrano la scelta registrata e impediscono di ripeterla', async t => {

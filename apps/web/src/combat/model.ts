@@ -222,6 +222,7 @@ export type CombatParticipant = {
   own?: boolean;
   actionRevision?: number;
   formExit?: {effectId: string; available: boolean};
+  transformation?: {form?: EntryRef; suppressed?: boolean; retained?: string[]; blocksSpeech: boolean};
   summonId?: string;
   transformedObject?: string;
   summoner?: string;

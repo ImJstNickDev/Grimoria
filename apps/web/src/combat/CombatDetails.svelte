@@ -13,7 +13,8 @@
   import { movementLabels, movementText } from './presentation';
   import { creatureKinds, type CombatParticipant } from './model';
   import {
-    creatureCommunication, currentCombatDetail, isCommunicationNote, remainingCombatCatalogFacts, type CombatCatalogDetail,
+    communicationForm, creatureCommunication, currentCombatDetail, isCommunicationNote, remainingCombatCatalogFacts,
+    type CombatCatalogDetail,
   } from './communication';
   import type { CombatSession } from './session.svelte';
   import CombatHealth from './CombatHealth.svelte';
@@ -57,6 +58,7 @@
   let runtime = $state.raw<RuntimeView>();
   let weapons = $state.raw<Item[]>([]);
   let loadedDetail = $state.raw<CombatCatalogDetail>();
+  let loadedCommunicationForm = $state.raw<CombatCatalogDetail>();
   let selectedAbility = $state.raw<CatalogLink>();
   let abilityDetail = $state.raw<CatalogDetail>();
   let abilityError = $state('');
@@ -71,7 +73,12 @@
   const detailScope = $derived({ campaignId, participantId: participant.id, catalogRevision: revision });
   const detail = $derived(currentCombatDetail(loadedDetail, detailScope, participant.reference));
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
-  const communication = $derived(creatureCommunication(detail, participant.statBlock));
+  const communicationReference = $derived(communicationForm(participant.transformation));
+  const communicationDetail = $derived(communicationReference
+    ? currentCombatDetail(loadedCommunicationForm, detailScope, communicationReference) : detail);
+  const communication = $derived(creatureCommunication(
+    communicationDetail, participant.statBlock, participant.transformation?.blocksSpeech,
+  ));
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
   const movement = $derived(participant.creatureMovement);
   const printedSpeeds = $derived(Array.isArray(stats?.movement) ? stats.movement.flatMap(rate =>
@@ -101,6 +108,17 @@
     void readEntry(scope.campaignId, { ...reference, includeLinks: true }, undefined, controller.signal).then(result => {
       if (!controller.signal.aborted) loadedDetail = { ...scope, detail: result };
     }).catch(() => { if (!controller.signal.aborted) loadedDetail = undefined; });
+    return () => controller.abort();
+  });
+
+  $effect(() => {
+    const scope = detailScope;
+    const reference = communicationReference;
+    if (!reference) return;
+    const controller = new AbortController();
+    void readEntry(scope.campaignId, { ...reference, includeLinks: true }, undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) loadedCommunicationForm = { ...scope, detail: result };
+    }).catch(() => { if (!controller.signal.aborted) loadedCommunicationForm = undefined; });
     return () => controller.abort();
   });
 

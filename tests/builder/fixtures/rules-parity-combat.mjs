@@ -30,6 +30,16 @@ const communicationStatBlock = {
   notes: [{ name: 'Languages', description:
     'Comprende il dialetto delle grotte senza parlarlo. Telepatia entro 30 piedi, solo con chi comprende la Lingua delle maree. Può trasmettere emozioni tramite questa telepatia.' }],
 };
+export const communicationForm = {
+  entryId:'creature.synthetic.moth', revision:2, packId:'synthetic.atlas', packVersion:'1.0.0',
+};
+const communicationFormLink = {
+  ...communicationLink, target:'language.synthetic.lunare', name:'Lingua lunare',
+};
+const communicationFormBlock = {
+  languages:[{ target:communicationFormLink.target }],
+  notes:[{ name:'Languages', description:'Con la telepatia comunica soltanto emozioni.' }],
+};
 export const sceneReference = {
   entryId:'lore.synthetic.paper-gates', releaseId:'10000000-0000-4000-8000-000000000023', revision:4,
 };
@@ -66,7 +76,9 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   const reads = [];
   const sceneReads = [];
   const communicationReads = [];
+  const communicationFormReads = [];
   let communicationAuthorized = true;
+  let communicationFormState;
   let sceneAuthorized = true;
   let sceneChosen = false;
   let mounted = false;
@@ -168,6 +180,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         holder.statBlock = { ...communicationStatBlock, languages: [
           ...communicationStatBlock.languages, { target: restrictedLanguage },
         ] };
+        if (communicationFormState) {
+          const suppressed = communicationFormState === 'suppressed';
+          holder.transformation = { form:communicationForm, retained:[], suppressed,
+            blocksSpeech:communicationFormState === 'blocked' };
+          if (!suppressed) holder.statBlock = communicationFormBlock;
+        }
       } else {
         bearer.own = false;
         bearer.turnActive = false;
@@ -387,6 +405,18 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
           description:'Profilo sintetico.', data:{statBlock:communicationStatBlock}, links:[communicationLink],
         } });
       }
+      if (scenario === 'communication' && url.pathname === path + '/catalog/entries/' + communicationForm.entryId) {
+        communicationFormReads.push(Object.fromEntries(url.searchParams));
+        if (role !== 'dm' || !communicationAuthorized) {
+          return route.fulfill({ status:404, json:{error:{code:'not_found'}} });
+        }
+        return route.fulfill({ json:{
+          id:communicationForm.entryId, name:'Falena', sourceName:'Atlante di prova',
+          revision:communicationForm.revision, releaseId:communicationReference.releaseId, language:'it',
+          packId:communicationForm.packId, version:communicationForm.packVersion, description:'Forma sintetica.',
+          data:{statBlock:communicationFormBlock}, links:[communicationFormLink],
+        } });
+      }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/inventory') {
         if (scenario === 'grip') {
           const damage = [{formula:'1d10',damageType:'piercing'}];
@@ -451,12 +481,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   });
 
   return {
-    commands, attackRequests, reads, sceneReads, communicationReads, unexpected, epoch: membershipEpoch, session,
+    commands, attackRequests, reads, sceneReads, communicationReads, communicationFormReads, unexpected, epoch: membershipEpoch, session,
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
     authorizeScene(allowed) { sceneAuthorized = allowed; },
     authorizeCommunication(allowed) { communicationAuthorized = allowed; revision++; },
+    changeCommunicationForm(state) { communicationFormState = state; revision++; },
     advanceEncounterRevision() { revision++; },
     changeSurvivorStatus(status) { survivorStatus = status; revision++; },
     changeSurvivorSource() { survivorSource = { ...survivorSource, revision: survivorSource.revision + 1 }; },
