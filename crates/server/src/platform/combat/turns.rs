@@ -169,6 +169,7 @@ async fn activate(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored, row: Uuid)
     s.enc.turn_members.clear();
     s.enc.ended_turn_members.clear();
     s.enc.legendary_window = None;
+    bound_creature_calls::on_start(tx, scope, s, row).await?;
     boundary(tx, scope, s, row, rules::Boundary::Start).await?;
     sqlx::query(
         "INSERT INTO grimoria.combat_visits(encounter_id,visit,row_id,cycle,round,members)

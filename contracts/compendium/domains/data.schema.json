@@ -5574,6 +5574,7 @@
         "itemCurse": {"$ref": "#/$defs/itemCurse"},
         "itemDamageDefense": {"$ref": "#/$defs/itemDamageDefense"},
         "timedItemEffect": {"$ref": "#/$defs/timedItemEffect"},
+        "boundCreatureCall": {"$ref": "#/$defs/boundCreatureCall"},
         "attunement": {
           "type": "boolean"
         },
@@ -7107,6 +7108,31 @@
     },
     "itemDamageType": {
       "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
+    "boundCreatureCall": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "actor": {"const": "bearer"},
+        "timing": {"const": "action"},
+        "arrival": {"const": "startOfNextBearerTurn"},
+        "initiative": {"const": "withBearer"},
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "statBlock": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["creature"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "actor", "timing", "arrival", "initiative", "rangeFeet", "statBlock"],
+      "additionalProperties": false
     },
     "timedItemEffect": {
       "type": "object",

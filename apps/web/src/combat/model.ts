@@ -279,6 +279,17 @@ export type ItemConditionCleansing = {
   participantId: string; itemId: string; itemRevision: number; name: string; presence: 'held' | 'worn';
   profile: { timing: 'action' | 'bonusAction'; rangeFeet: number; allowSelf: boolean; conditions: CleansableCondition[]; diseaseAtTable: boolean };
 };
+export type BoundCallState = 'bound' | 'absent' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable' | 'detached';
+export type BoundCreatureCall = {
+  itemId: string; itemRevision: number | null; itemName: string; participantId: string;
+  state: BoundCallState; callId: string | null; arrivalVisit: number | null; canSchedule?: boolean;
+  creatureId?: string; creatureName?: string; rangeFeet?: number;
+  placement?: { position: string; distanceFeet: number; unoccupied: boolean } | null;
+};
+export type BoundCallCandidate = {
+  itemId: string; itemRevision: number; itemName: string; participantId: string;
+  bearerName: string; creatures: { id: string; name: string }[];
+};
 export type Encounter = {
   id: string;
   title: string;
@@ -306,6 +317,7 @@ export type Encounter = {
   retaliationAttackRolls?: RetaliationAttackRoll[];
   itemAttackReplacements?: { available: ItemReplacementSource[]; pending: ItemReplacementPending[] } | null;
   itemConditionCleansing?: ItemConditionCleansing[];
+  boundCreatureCalls?: { calls: BoundCreatureCall[]; candidates: BoundCallCandidate[] };
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {

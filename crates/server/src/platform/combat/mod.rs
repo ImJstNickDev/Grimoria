@@ -1,5 +1,6 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
 mod activation;
+mod bound_creature_calls;
 mod commands;
 mod creature_action_results;
 mod creature_actions;
@@ -446,7 +447,12 @@ async fn command(
     if !actor.is_dm
         && !matches!(
             c.kind.as_str(),
-            "economy" | "withdrawHelp" | "dismissSummon" | "escapeCreatureWeb" | "endCreatureForm"
+            "economy"
+                | "withdrawHelp"
+                | "dismissSummon"
+                | "escapeCreatureWeb"
+                | "endCreatureForm"
+                | "scheduleBoundCreatureCall"
         )
         && !creature_focus::accepts_player(&c.kind)
     {
@@ -482,6 +488,9 @@ async fn command(
             | "skipTurn"
             | "prepareItemAttackReplacement"
             | "cleanseItemCondition"
+            | "bindCreatureCall"
+            | "scheduleBoundCreatureCall"
+            | "placeBoundCreatureCall"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }

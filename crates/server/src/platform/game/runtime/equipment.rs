@@ -122,6 +122,9 @@ pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: 
         || !runtime["charges"].is_null()
         || definition.pointer("/mechanics/data/summon").is_some()
         || definition
+            .pointer("/mechanics/data/boundCreatureCall")
+            .is_some()
+        || definition
             .pointer("/mechanics/data/timedItemEffect")
             .is_some()
         || definition.get("depletionOrigin").is_some()

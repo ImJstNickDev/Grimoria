@@ -11,6 +11,7 @@
   import CreatureFormExit from './CreatureFormExit.svelte';
   import CreatureWebs from './CreatureWebs.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
+  import BoundCreatureCalls from './BoundCreatureCalls.svelte';
   import SummonLifecycle from './SummonLifecycle.svelte';
   import { currentTurnNotice } from './presentation';
   import type { CombatSession } from './session.svelte';
@@ -144,6 +145,7 @@
         {#key participant.id}
           {#if !suppressed}
             <CombatPools {participant} {session} onDialog={open => dialogActor = open ? participant?.id : undefined} />
+            <BoundCreatureCalls {encounter} {participant} {session} />
             {#if participant.kind !== 'character'}
               <CreatureConcentration {campaignId} {participant} {session} />
               <CreatureFormExit {participant} {session} />

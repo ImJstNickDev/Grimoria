@@ -126,6 +126,14 @@ Una fase di creatura può richiedere più evocazioni. Dopo la transizione, Il Du
 
 Il Dungeon Master può registrare il tempo di gioco trascorso o l’avvenuta alba quando la fonte lo richiede. Le proprietà variabili si attestano sull’esemplare che le possiede. [Definizione per i Content Pack](../contracts/compendium/README.md#creature-evocate)
 
+### Richiamo di una creatura legata
+
+Un oggetto magico può dichiarare `boundCreatureCall` con il riferimento a un blocco di creatura e la portata del richiamo. Il Dungeon Master associa un esemplare acquisito alla creatura già registrata nell’incontro. Attesta l’associazione e verifica chi indossa l’esemplare. La creatura diventa richiamabile dopo la sua uscita dall’iniziativa. Una creatura morta o a 0 PF resta indisponibile.
+
+Il giocatore autorizzato conferma il richiamo durante il proprio turno e spende un’azione. All’inizio del suo prossimo turno effettivo, Combat registra la visita che attiva il richiamo. Il Dungeon Master attesta uno spazio libero entro la portata. Se la collocazione è già nota, la creatura entra insieme al portatore. Se arriva dopo la chiusura del turno, la creatura compare sulla sua riga e potrà agire da un nuovo inizio. PF, identità, riferimenti e controllo già assegnato seguono il partecipante originario. La visibilità resta quella dell’incontro.
+
+Il Dungeon Master può terminare l’associazione e annullare una richiesta in sospeso. I richiami descritti qui operano nello stesso incontro con un portatore giocante. Cessazione a tempo, congedo, richiamo da parte di un PNG e ricostituzione dopo la morte richiedono i rispettivi contratti di gioco.
+
 ## Contratti di integrazione
 
 Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.
