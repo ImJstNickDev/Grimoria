@@ -76,6 +76,24 @@ fn weapon_allocation_import_requires_a_concrete_attuned_weapon_without_exported_
 }
 
 #[test]
+fn variant_selection_accepts_only_the_supported_magic_item_model() {
+    use grimoria_compendium::{domain_schema::validate_data, semantic::requires_concrete_variant};
+
+    let model = json!({"variantSelection":{"version":1},"rarity":"rare"});
+    assert!(validate_data("magic-item", &model, "/data").is_empty());
+    assert!(requires_concrete_variant(&model));
+    assert!(!validate_data("item", &model, "/data").is_empty());
+    for data in [
+        json!({"variantSelection":{"version":2}}),
+        json!({"variantSelection":{"version":1,"autoSelect":true}}),
+        json!({"variantSelection":{"version":1},"base":{"target":"weapon.testatelier.training-sword"}}),
+        json!({"variantSelection":{"version":1},"modifiers":[{"stat":"attack","operation":"add","value":1}]}),
+    ] {
+        assert!(!validate_data("magic-item", &data, "/data").is_empty());
+    }
+}
+
+#[test]
 fn attack_redirection_requires_a_shield_and_the_supported_distance() {
     let mut input = fixture();
     input["entries"].as_array_mut().unwrap().push(json!({

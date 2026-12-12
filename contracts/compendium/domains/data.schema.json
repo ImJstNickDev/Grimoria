@@ -5749,6 +5749,12 @@
           "$ref": "#/$defs/ruleDefinition"
         },
         "weaponProfile": {"$ref": "#/$defs/weaponProfile"},
+        "variantSelection": {
+          "type": "object",
+          "properties": {"version": {"const": 1}},
+          "required": ["version"],
+          "additionalProperties": false
+        },
         "weaponBonusAllocation": {
           "$ref": "#/$defs/weaponBonusAllocation"
         },

@@ -14,6 +14,11 @@ pub const WEAPON: &str = "grimoria:equipment/weapon";
 pub const SHIELD: &str = "grimoria:equipment/shield";
 pub const ARMOR: &str = "grimoria:equipment/armor";
 
+/// A catalog model acquired by selecting a concrete entry with a `variantOf` link.
+pub fn requires_concrete_variant(data: &Value) -> bool {
+    data["variantSelection"]["version"] == 1
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "source", rename_all = "camelCase", deny_unknown_fields)]
 enum Membership {

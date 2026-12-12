@@ -6,7 +6,10 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
-use grimoria_compendium::{Entry, domain_schema::creature_token, physical_lookup::PhysicalLookup};
+use grimoria_compendium::{
+    Entry, domain_schema::creature_token, physical_lookup::PhysicalLookup,
+    semantic::requires_concrete_variant,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgPool};
@@ -46,6 +49,7 @@ struct Detail {
     readable_table_targets: Vec<String>,
     relations: Value,
     links: Value,
+    variants: Value,
 }
 
 fn hidden_reference(value: &Value, allowed: &HashSet<String>) -> bool {
@@ -204,11 +208,13 @@ pub(super) async fn get(
             "vtt":{"size":token.size,"tokenAsset":token.token_asset,"footprint":token.footprint}})
     } else {
         let allowed = detail.allowed_targets.into_iter().collect();
-        if let Some((pack, version)) = detail.summary["packId"]
+        let equipment_rule = detail.summary["packId"]
             .as_str()
             .zip(detail.summary["version"].as_str())
-            && let Some(rule) = EquipmentRule::for_entry(pack, version, &entry.id, entry.revision)
-        {
+            .and_then(|(pack, version)| {
+                EquipmentRule::for_entry(pack, version, &entry.id, entry.revision)
+            });
+        if let Some(rule) = equipment_rule {
             rule.project_data(&mut entry.data);
         }
         // The root describes the authorized entry. Its independent fields,
@@ -262,11 +268,17 @@ pub(super) async fn get(
             detail.summary["price"] = price;
         }
         detail.summary["visibility"] = json!(entry.visibility);
-        detail.summary["data"] = std::mem::take(&mut entry.data);
         detail.summary["relations"] = detail.relations;
         if query.include_links == Some(true) {
             detail.summary["links"] = detail.links;
+            if entry.kind == "magic-item"
+                && (requires_concrete_variant(&entry.data)
+                    || equipment_rule.is_some_and(EquipmentRule::requires_concrete_variant))
+            {
+                detail.summary["variants"] = detail.variants;
+            }
         }
+        detail.summary["data"] = std::mem::take(&mut entry.data);
         detail.summary
     };
     tx.commit().await?;

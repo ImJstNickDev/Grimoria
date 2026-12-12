@@ -46,6 +46,7 @@ export type CatalogDetail = CatalogItem & {
   data: Record<string, unknown>;
   relations: { kind: string; target: string; releaseId: string; revision: number; name?: string; language?: string }[];
   links?: CatalogLink[];
+  variants?: CatalogLink[];
   visibility: string;
 };
 export type SearchResult = {

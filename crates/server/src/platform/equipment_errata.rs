@@ -18,6 +18,7 @@ pub(super) enum EquipmentRule {
     BracersOfArchery,
     BracersOfDefense,
     UnboundTemplate,
+    VariantModel,
     DeferredArmorBonus(i64),
     PlantedAura,
     MissileAttractionShield,
@@ -53,6 +54,14 @@ impl EquipmentRule {
                 "magic-item.dmg.arrow-catching-shield" => Some(Self::ArrowCatchingShield),
                 "magic-item.dmg.bracers-of-archery" => Some(Self::BracersOfArchery),
                 "magic-item.dmg.bracers-of-defense" => Some(Self::BracersOfDefense),
+                "magic-item.dmg.defender"
+                    if matches!(
+                        version,
+                        "1.6.0-alpha.12.consolidated.1" | "1.6.0-alpha.13.consolidated.1"
+                    ) =>
+                {
+                    Some(Self::VariantModel)
+                }
                 "magic-item.dmg.defender"
                 | "magic-item.dmg.armor-of-vulnerability"
                 | "magic-item.dmg.dragon-scale-mail"
@@ -173,7 +182,11 @@ impl EquipmentRule {
     }
 
     pub(super) fn catalog_only(self) -> bool {
-        self == Self::UnboundTemplate
+        matches!(self, Self::UnboundTemplate | Self::VariantModel)
+    }
+
+    pub(super) fn requires_concrete_variant(self) -> bool {
+        self == Self::VariantModel
     }
 
     pub(super) fn suppresses(self, modifier: &Value) -> bool {
@@ -206,7 +219,7 @@ impl EquipmentRule {
                 Self::SwordOfKas => {
                     matches!(statistic, Some("attack" | "damage")) && value == Some(3)
                 }
-                Self::UnboundTemplate | Self::MissileAttractionShield => false,
+                Self::UnboundTemplate | Self::VariantModel | Self::MissileAttractionShield => false,
             }
     }
 
@@ -352,6 +365,36 @@ mod tests {
                 .unwrap()
                 .catalog_only()
         );
+    }
+
+    #[test]
+    fn rebound_defender_models_expose_selection_without_static_bonuses() {
+        for (version, revision) in [
+            ("1.6.0-alpha.12.consolidated.1", 17),
+            ("1.6.0-alpha.13.consolidated.1", 18),
+        ] {
+            let rule = EquipmentRule::for_entry(
+                "official.dmg",
+                version,
+                "magic-item.dmg.defender",
+                revision,
+            )
+            .unwrap();
+            assert!(rule.catalog_only());
+            assert!(rule.requires_concrete_variant());
+            let mut data = json!({"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":1}]});
+            rule.project_data(&mut data);
+            assert_eq!(data, json!({"attunement":true}));
+            assert!(
+                EquipmentRule::for_entry(
+                    "official.dmg",
+                    version,
+                    "magic-item.dmg.defender",
+                    revision - 1
+                )
+                .is_none()
+            );
+        }
     }
 
     #[test]

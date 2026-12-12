@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { readEntry, readLanguage, searchCatalog, type CatalogItem } from '../../catalog/api';
+  import { readEntry, readLanguage, searchCatalog, type CatalogItem, type CatalogLink } from '../../catalog/api';
   import { builderError } from '../../builder/api';
   import TypedFields from '../../catalog/homebrew/TypedFields.svelte';
   import Icon from '../../ui/Icon.svelte';
@@ -15,6 +15,8 @@
     searching = $state(false),
     error = $state('');
   let matches = $state.raw<CatalogItem[]>([]);
+  let choices = $state.raw<{name: string; variants: CatalogLink[]} | undefined>();
+  let selecting: AbortController | undefined;
   let sourceName = $state('');
   $effect(() => {
     const ref = item.reference,
@@ -50,6 +52,7 @@
       group = kind,
       id = campaignId;
     matches = [];
+    choices = undefined;
     error = '';
     searching = false;
     if (!q) return;
@@ -87,21 +90,43 @@
     return () => {
       clearTimeout(timer);
       ctl.abort();
+      selecting?.abort();
     };
   });
-  function choose(entry: CatalogItem) {
+  function choose(reference: NonNullable<ItemInput['reference']>) {
     onChange({
       ...item,
       name: item.name?.trim() || undefined,
       description: item.description?.trim() || undefined,
-      reference: {
+      reference,
+    });
+    choices = undefined;
+    query = '';
+  }
+  async function inspect(entry: CatalogItem) {
+    selecting?.abort();
+    const ctl = new AbortController();
+    selecting = ctl;
+    error = '';
+    choices = undefined;
+    try {
+      const selected = await readEntry(campaignId, {
+        releaseId: entry.releaseId,
         entryId: entry.id,
         packId: entry.packId,
         packVersion: entry.version,
         revision: entry.revision,
-      },
-    });
-    query = '';
+        includeLinks: true,
+      }, undefined, ctl.signal);
+      if (ctl.signal.aborted) return;
+      if (selected.variants) {
+        choices = { name: selected.name, variants: selected.variants };
+      } else {
+        choose({ entryId: selected.id, packId: selected.packId, packVersion: selected.version, revision: selected.revision });
+      }
+    } catch (e) {
+      if (!ctl.signal.aborted) error = builderError(e, 'Voce del Compendium non disponibile.');
+    }
   }
   function changeSecret(index: number, patch: Partial<Secret>) {
     onChange({ ...item, secrets: item.secrets?.map((row, i) => (i === index ? { ...row, ...patch } : row)) });
@@ -137,9 +162,21 @@
       {#if searching}<small role="status">Ricerca in corso…</small>{:else if error}<small role="alert"
           >{error}</small
         >{:else if query.trim() && !matches.length}<small>Nessun bene corrispondente.</small>{/if}
-      {#if matches.length}<ul class="inv-picks">
+      {#if choices}
+        <p>Scegli una variante di {choices.name}.</p>
+        {#if choices.variants.length}
+          <ul class="inv-picks">
+            {#each choices.variants as variant (variant.releaseId + variant.target)}
+              <li><button type="button" onclick={() => choose({ entryId: variant.target, packId: variant.packId, packVersion: variant.packVersion, revision: variant.revision })}
+                ><strong>{variant.name}</strong></button
+              ></li>
+            {/each}
+          </ul>
+        {:else}<small>Nessuna variante disponibile per questa voce.</small>{/if}
+        <button type="button" class="inv-link" onclick={() => (choices = undefined)}>Torna ai risultati</button>
+      {:else if matches.length}<ul class="inv-picks">
           {#each matches as entry (entry.releaseId + entry.id)}<li>
-              <button type="button" onclick={() => choose(entry)}
+              <button type="button" onclick={() => inspect(entry)}
                 ><strong>{entry.name}</strong><small>{entry.sourceName}</small></button
               >
             </li>{/each}

@@ -66,6 +66,8 @@ Le voci `equipment` e `magic-item` possono dichiarare `weaponProfile` con `versi
 
 Inventario ed Elementi offensivi applicano il profilo magico all’istanza equipaggiata quando è disponibile e soddisfa la sintonia richiesta. Quando il profilo magico è inattivo, la proiezione usa l’eventuale arma base. I modificatori `attack` e `damage` di un oggetto si applicano all’opzione di attacco della sua istanza equipaggiata. Una voce con categoria di focus conserva quella funzione sulla stessa istanza.
 
+Un `magic-item` con `variantSelection: {"version": 1}` è un modello da consultare e richiede una variante concreta per una nuova acquisizione. La variante dichiara una relazione `variantOf` verso il modello e conserva riferimento e dati meccanici propri. Il dettaglio del modello con `includeLinks=true` restituisce `variants` con le sole voci attive e leggibili che puntano alla release esatta del modello. Il Dungeon Master può selezionare la variante nell’editor dei beni. I riferimenti degli oggetti già acquisiti restano associati alla revisione originale.
+
 ## Selezioni da progressione nel Character Builder
 
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.

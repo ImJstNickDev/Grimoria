@@ -414,6 +414,22 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
     let attuned_base = (kind == "magic-item" && data["attunement"] == true)
         .then(|| data["base"]["target"].as_str())
         .flatten();
+    if crate::semantic::requires_concrete_variant(data)
+        && [
+            "base",
+            "weaponProfile",
+            "weaponBonusAllocation",
+            "modifiers",
+        ]
+        .iter()
+        .any(|field| data.get(*field).is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/variantSelection"),
+            "variant_model_has_concrete_mechanics",
+            "Le statistiche concrete e i modificatori sono definiti sulle varianti del modello.",
+        )];
+    }
     if let Some(raw) = data.get("timedItemEffect")
         && (data.get("charges").is_some()
             || !serde_json::from_value::<crate::rules::timed_items::Definition>(raw.clone())

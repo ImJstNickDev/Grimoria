@@ -4,6 +4,8 @@ mod manuals;
 mod operational;
 #[path = "catalog_browse/physical_lookup.rs"]
 mod physical_lookup;
+#[path = "catalog_browse/variants.rs"]
+mod variants;
 
 use axum::{
     Router,

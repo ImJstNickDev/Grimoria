@@ -54,6 +54,20 @@ SELECT v.release_id, l.summary, l.description, v.entry,
         FROM (SELECT DISTINCT target_entry_id,target_release_id,revision FROM edges) edge
         CROSS JOIN LATERAL grimoria.catalog_localized_entry(edge.target_release_id,edge.target_entry_id,$7) target
         ORDER BY edge.target_entry_id,edge.target_release_id
-    )) ELSE '[]'::jsonb END AS links
+    )) ELSE '[]'::jsonb END AS links,
+    CASE WHEN $10::bool AND c.is_current AND v.kind='magic-item'
+    THEN to_jsonb(ARRAY(
+        SELECT jsonb_build_object('target',e.entry_id,'releaseId',e.release_id,
+                                  'revision',e.revision,'name',target.summary->'name',
+                                  'packId',target.summary->'packId','packVersion',target.summary->'version')
+        FROM grimoria.catalog_relations rel
+        JOIN visible a ON (a.release_id,a.entry_id)=(rel.release_id,rel.entry_id)
+        JOIN grimoria.catalog_entries e ON (e.release_id,e.entry_id)=(a.release_id,a.entry_id)
+        CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,$7) target
+        WHERE (rel.target_release_id,rel.target_entry_id)=(c.release_id,c.entry_id)
+          AND rel.kind='variantOf' AND e.kind='magic-item' AND NOT e.operational
+          AND e.entry #> '{data,variantSelection,version}' IS DISTINCT FROM '1'::jsonb
+        ORDER BY target.summary->>'name',e.entry_id,e.release_id
+    )) ELSE '[]'::jsonb END AS variants
 FROM chosen c JOIN grimoria.catalog_entries v USING(release_id,entry_id)
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(c.release_id,c.entry_id,$7) l

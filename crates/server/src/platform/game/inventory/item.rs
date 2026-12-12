@@ -8,8 +8,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{GameActor, Problem, Result, Tx, equipment, quantity};
-use crate::platform::catalog::transcribed_item::{
-    PossessionDefinition, Publication, publish_possession,
+use crate::platform::{
+    catalog::transcribed_item::{PossessionDefinition, Publication, publish_possession},
+    equipment_errata::EquipmentRule,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -202,7 +203,7 @@ pub(super) async fn catalog_definition(
     reference: &EntryRef,
 ) -> Result<CatalogDefinition> {
     let revision = i32::try_from(reference.revision).map_err(|_| Problem::missing())?;
-    sqlx::query_as(
+    let catalog: CatalogDefinition = sqlx::query_as(
         "SELECT e.release_id, e.kind, COALESCE(e.entry->'data', '{}'::jsonb) AS data,
                  tr.summary->>'name' AS name, tr.description,
                  e.visibility = 'public' AS public
@@ -229,7 +230,21 @@ pub(super) async fn catalog_definition(
     .bind(actor.is_dm)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(Problem::missing)
+    .ok_or_else(Problem::missing)?;
+    if grimoria_compendium::semantic::requires_concrete_variant(&catalog.data)
+        || EquipmentRule::for_entry(
+            &reference.pack_id,
+            &reference.pack_version,
+            &reference.entry_id,
+            revision,
+        )
+        .is_some_and(EquipmentRule::requires_concrete_variant)
+    {
+        return Err(Problem::conflict(
+            "Scegli una variante concreta di questo oggetto.",
+        ));
+    }
+    Ok(catalog)
 }
 
 pub(super) struct PreparedItem {

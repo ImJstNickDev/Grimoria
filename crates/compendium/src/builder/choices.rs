@@ -792,6 +792,17 @@ impl<'a> Evaluation<'a> {
         repeatable: bool,
         projected_as_spell_choice: bool,
     ) {
+        if crate::semantic::requires_concrete_variant(&target.data) {
+            self.unavailable_grant(
+                source,
+                scope,
+                "entry",
+                &target.reference.entry_id,
+                None,
+                quantity,
+            );
+            return;
+        }
         self.pending.push(Pending {
             entry: target,
             source,
