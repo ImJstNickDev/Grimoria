@@ -63,7 +63,9 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         SRC,
         "reserved-note",
         "Reserved Note",
-        json!({"level":1,"school":"abjuration"}),
+        json!({"level":1,"school":"abjuration","castingTime":{"amount":1,"unit":"action"},
+            "range":{"kind":"self"},"components":{"verbal":true},
+            "duration":{"kind":"instantaneous"},"concentration":false}),
     );
     for row in [&mut relic, &mut shared, &mut repeated, &mut spell] {
         row["visibility"] = json!("dm");

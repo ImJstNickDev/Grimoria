@@ -462,7 +462,7 @@ pub(super) async fn complete(
 fn preserve_historical_grant_paths(previous: &Value, report: &mut Value, level: u8) {
     let mut legacy = BTreeSet::new();
     for grant in previous["grants"].as_array().into_iter().flatten() {
-        if grant["benefit"]["kind"] != "entry" {
+        if grant["benefit"]["entry"].is_null() {
             continue;
         }
         for origin in
@@ -472,6 +472,7 @@ fn preserve_historical_grant_paths(previous: &Value, report: &mut Value, level: 
                 legacy.insert((
                     origin["source"].to_string(),
                     grant["benefit"]["entry"].to_string(),
+                    grant["benefit"]["kind"].as_str().unwrap_or_default(),
                     origin["level"].as_u64(),
                 ));
             }
@@ -480,11 +481,16 @@ fn preserve_historical_grant_paths(previous: &Value, report: &mut Value, level: 
     if let Some(grants) = report.get_mut("grants").and_then(Value::as_array_mut) {
         for grant in grants {
             let target = grant["benefit"]["entry"].to_string();
+            let kind = grant["benefit"]["kind"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             let retain = |origin: &mut Value| {
                 if origin["grantPath"].is_string()
                     && legacy.contains(&(
                         origin["source"].to_string(),
                         target.clone(),
+                        kind.as_str(),
                         origin["level"].as_u64(),
                     ))
                     && let Some(origin) = origin.as_object_mut()
@@ -513,6 +519,7 @@ fn preserve_historical_grant_paths(previous: &Value, report: &mut Value, level: 
                     && legacy.contains(&(
                         spell["source"].to_string(),
                         spell["entry"].to_string(),
+                        "entry",
                         spell["grantLevel"].as_u64(),
                     ))
                     && let Some(spell) = spell.as_object_mut()

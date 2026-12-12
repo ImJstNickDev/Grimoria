@@ -242,11 +242,25 @@ async fn operational_references_follow_acquired_grants_without_becoming_catalog_
     .await;
     assert_eq!(status, StatusCode::CREATED, "{sheet}");
     let sheet_url = format!("{base}/characters/{}/sheet", sheet["id"].as_str().unwrap());
+    let active = get(&app, &player, &sheet_url).await;
     assert!(
-        get(&app, &player, &sheet_url)
-            .await
-            .to_string()
-            .contains(leaf_id)
+        active["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["entryId"] == leaf_id),
+        "{active}"
+    );
+    assert!(
+        active["evaluation"]["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant["benefit"]["kind"] == "proficiency"
+                && grant["benefit"]["entry"]["entryId"] == leaf_id
+                && grant["source"]["entryId"] == grant_id
+                && grant["grantPath"] == "/grants/0/entry/target"),
+        "{active}"
     );
     for url in [
         format!("{entries}/{grant_id}?releaseId={relay_release}&revision=1"),

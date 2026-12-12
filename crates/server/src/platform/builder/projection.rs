@@ -87,7 +87,10 @@ impl OperationalAccess {
                 continue;
             };
             grants.retain_mut(|grant| {
-                if grant["benefit"]["kind"] != "entry" {
+                if !matches!(
+                    grant["benefit"]["kind"].as_str(),
+                    Some("entry" | "proficiency")
+                ) {
                     return true;
                 }
                 let Some(target) = object_reference(&grant["benefit"]["entry"]) else {
@@ -122,6 +125,29 @@ impl OperationalAccess {
                     object_reference(&spell["entry"])
                         .is_none_or(|target| self.allows(spell, &target))
                 });
+            }
+        }
+        if let Some(training) = report
+            .pointer_mut("/stats/proficiencies")
+            .and_then(Value::as_array_mut)
+        {
+            for rank in training {
+                let Some(target) = object_reference(&rank["entry"])
+                    .filter(|target| self.providers.contains(target))
+                else {
+                    continue;
+                };
+                for field in ["sources", "expertiseSources"] {
+                    if let Some(sources) = rank.get_mut(field).and_then(Value::as_array_mut) {
+                        sources.retain(|source| {
+                            object_reference(source).is_some_and(|source| {
+                                self.paths
+                                    .iter()
+                                    .any(|(owner, entry, _)| owner == &source && entry == &target)
+                            })
+                        });
+                    }
+                }
             }
         }
     }
@@ -423,18 +449,27 @@ mod tests {
         let ambiguous = json!({"entryId":"class.example.guide","packId":"example.pack","packVersion":"1.0.0","revision":1});
         let authorized = json!({"entryId":"class.example.other","packId":"example.pack","packVersion":"1.0.0","revision":1});
         let target = json!({"entryId":"spell.example.reserved","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let language = json!({"entryId":"language.example.reserved","packId":"example.pack","packVersion":"1.0.0","revision":1});
         let access = OperationalAccess {
-            providers: BTreeSet::from([object_reference(&target).unwrap()]),
-            paths: BTreeSet::from([(
-                object_reference(&authorized).unwrap(),
-                object_reference(&target).unwrap(),
-                None,
-            )]),
+            providers: [&target, &language]
+                .into_iter()
+                .map(|reference| object_reference(reference).unwrap())
+                .collect(),
+            paths: [&target, &language]
+                .into_iter()
+                .map(|reference| {
+                    (
+                        object_reference(&authorized).unwrap(),
+                        object_reference(reference).unwrap(),
+                        None,
+                    )
+                })
+                .collect(),
         };
         let mut report = json!({"grants":[
             {"source":ambiguous,"level":1,"benefit":{"kind":"entry","entry":target},
              "alsoGrantedBy":[{"source":authorized,"level":2}]}
-        ],"alwaysPreparedSpells":[
+        ],"stats":{"proficiencies":[{"entry":language,"sources":[ambiguous,authorized]}]},"alwaysPreparedSpells":[
             {"source":ambiguous,"entry":target,"class":ambiguous},
             {"source":authorized,"entry":target,"class":authorized}
         ]});
@@ -445,5 +480,9 @@ mod tests {
         assert_eq!(report["grants"][0]["alsoGrantedBy"], json!([]));
         assert_eq!(report["alwaysPreparedSpells"].as_array().unwrap().len(), 1);
         assert_eq!(report["alwaysPreparedSpells"][0]["class"], authorized);
+        assert_eq!(
+            report["stats"]["proficiencies"][0]["sources"],
+            json!([authorized])
+        );
     }
 }

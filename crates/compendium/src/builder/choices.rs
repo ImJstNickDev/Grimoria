@@ -709,14 +709,26 @@ impl<'a> Evaluation<'a> {
             .overrides_earlier_rank(entry, rank, earlier, self.level)
     }
 
-    fn add_proficiency_grant(&mut self, source: &CatalogEntry, benefit: Benefit, scope: &str) {
+    fn add_proficiency_grant(
+        &mut self,
+        source: &CatalogEntry,
+        benefit: Benefit,
+        scope: &str,
+        grant_path: Option<&str>,
+    ) {
         let selection = self.proficiency_owners.get(scope);
         self.proficiency_rules
             .record(self.catalog, self.level, source, selection, &benefit);
-        self.add_grant(source, benefit);
+        self.add_grant_at(source, benefit, grant_path);
     }
 
-    fn train(&mut self, source: &CatalogEntry, row: &CatalogEntry, scope: &str) {
+    fn train(
+        &mut self,
+        source: &CatalogEntry,
+        row: &CatalogEntry,
+        scope: &str,
+        grant_path: Option<&str>,
+    ) {
         self.references.insert(row.reference.clone());
         if proficiencies::direct(&row.kind) {
             self.acquired.insert(row.reference.clone());
@@ -727,6 +739,7 @@ impl<'a> Evaluation<'a> {
                 entry: row.reference.clone(),
             },
             scope,
+            grant_path,
         );
     }
 
@@ -741,7 +754,7 @@ impl<'a> Evaluation<'a> {
             }
             _ => unreachable!("specialization grant"),
         }
-        self.add_proficiency_grant(source, benefit, scope);
+        self.add_proficiency_grant(source, benefit, scope, None);
     }
 
     fn conditional_skill(&self, source: &CatalogEntry, entry: &Target) -> Option<&'a CatalogEntry> {
@@ -766,7 +779,7 @@ impl<'a> Evaluation<'a> {
             .proficiency_rules
             .conditional_kind(row, self.level, scope)
         {
-            Ok(proficiencies::Kind::Proficiency) => self.train(source, row, scope),
+            Ok(proficiencies::Kind::Proficiency) => self.train(source, row, scope, None),
             Ok(proficiencies::Kind::Expertise) => self.apply_specialization(
                 source,
                 Benefit::Expertise {
@@ -886,7 +899,7 @@ impl<'a> Evaluation<'a> {
                 });
         }
         if proficiencies::direct(&row.kind) {
-            self.train(pending.source, row, &pending.scope);
+            self.train(pending.source, row, &pending.scope, pending.grant_path);
             return;
         }
         if pending.source.reference != row.reference {
@@ -1087,9 +1100,12 @@ impl<'a> Evaluation<'a> {
                 }
             }
             Grant::Proficiency { entry } => {
-                match self.catalog.target(&source.reference, &entry.target) {
-                    Some(row) if proficiencies::valid_target(&row.kind) => {
-                        self.train(source, row, scope)
+                match self
+                    .catalog
+                    .grant_target(&source.reference, &entry.target, path)
+                {
+                    Some((row, grant_path)) if proficiencies::valid_target(&row.kind) => {
+                        self.train(source, row, scope, grant_path)
                     }
                     _ => {
                         self.unavailable_grant(source, scope, "proficiency", &entry.target, None, 1)
@@ -1719,7 +1735,7 @@ impl<'a> Evaluation<'a> {
         if let Some(selection) = option.specialization {
             if let Some(row) = target {
                 match selection.benefit(self.catalog, row) {
-                    Some(Benefit::Proficiency { .. }) => self.train(source, row, scope),
+                    Some(Benefit::Proficiency { .. }) => self.train(source, row, scope, None),
                     Some(benefit) => self.apply_specialization(source, benefit, scope),
                     None => {}
                 }
