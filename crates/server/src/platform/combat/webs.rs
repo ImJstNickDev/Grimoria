@@ -129,6 +129,7 @@ pub(super) async fn attack(
         roll.target_participant_id,
         roll.natural,
         None,
+        false,
         roll.mode_evidence.as_ref(),
     )
     .await?;

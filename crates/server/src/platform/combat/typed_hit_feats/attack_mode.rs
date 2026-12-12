@@ -40,6 +40,8 @@ pub(in crate::platform::combat) struct Evidence {
 struct Preview {
     participant_id: Uuid,
     target_id: Uuid,
+    #[serde(default)]
+    independent_attack: bool,
     circumstances: TableCircumstances,
 }
 
@@ -78,6 +80,7 @@ async fn mode(
     target_is_object: bool,
     table: &TableCircumstances,
     recorded_within: Option<bool>,
+    help_advantage: bool,
 ) -> Result<Mode> {
     if recorded_within
         .zip(table.within_five_feet)
@@ -105,7 +108,7 @@ async fn mode(
         .modes(&target_conditions, &circumstance);
     Ok(
         match (
-            advantage || own_advantage || table.advantage,
+            advantage || own_advantage || table.advantage || help_advantage,
             disadvantage || own_disadvantage || table.disadvantage,
         ) {
             (true, false) => Mode::Advantage,
@@ -124,6 +127,12 @@ pub(in crate::platform::combat) async fn preview(
     let value: Preview = serde_json::from_value(payload)
         .map_err(|_| Problem::bad("Attestazioni del tiro non valide."))?;
     let (attacker, target) = participants(stored, value.participant_id, value.target_id)?;
+    let help_id = value
+        .independent_attack
+        .then(|| {
+            super::super::help::for_creature_attack(stored, value.participant_id, value.target_id)
+        })
+        .and_then(|received| received.first().copied());
     let mode = mode(
         tx,
         context,
@@ -132,9 +141,13 @@ pub(in crate::platform::combat) async fn preview(
         stored.is_object(value.target_id),
         &value.circumstances,
         None,
+        help_id.is_some(),
     )
     .await?;
-    Ok(json!({"mode":mode,"dice":if mode == Mode::Normal {1} else {2},"revision":stored.revision}))
+    Ok(
+        json!({"mode":mode,"dice":if mode == Mode::Normal {1} else {2},"revision":stored.revision,
+        "helpId":help_id}),
+    )
 }
 
 pub(in crate::platform::combat) async fn validate(
@@ -145,6 +158,7 @@ pub(in crate::platform::combat) async fn validate(
     target_id: Uuid,
     natural: u8,
     recorded_within: Option<bool>,
+    help_advantage: bool,
     evidence: Option<&Evidence>,
 ) -> Result<Option<Value>> {
     let attacker = stored.enc.participant(attacker_id)?;
@@ -153,7 +167,9 @@ pub(in crate::platform::combat) async fn validate(
     let attacker_conditions = Conditions::read(attacker.get("ruleEffects"))?;
     let target_requires_evidence = !target_is_object
         && Conditions::read(target.get("ruleEffects"))?.typed_attacks_against_advantage();
-    let required = attacker_conditions.typed_attack_disadvantage() || target_requires_evidence;
+    let required = help_advantage
+        || attacker_conditions.typed_attack_disadvantage()
+        || target_requires_evidence;
     let Some(evidence) = evidence else {
         return if required {
             Err(Problem::bad(
@@ -172,6 +188,7 @@ pub(in crate::platform::combat) async fn validate(
         target_is_object,
         &evidence.circumstances,
         recorded_within,
+        help_advantage,
     )
     .await?;
     if mode != evidence.expected_mode {

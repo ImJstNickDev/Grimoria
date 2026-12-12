@@ -54,7 +54,7 @@ Il Dungeon Master può registrare **Aiutare** per una creatura o un famiglio dur
 
 Il Dungeon Master sceglie la fonte esatta. Il PHB 2014 richiede di attestare che la creatura può svolgere il compito e contribuire alla prova. Il PHB 2024 offre le abilità in cui il profilo attivo indica competenza. Gli strumenti delle creature richiedono un profilo di competenza dedicato. Per la distrazione Il Dungeon Master attesta il rapporto di avversario, la distanza entro 5 piedi dall’aiutante e la possibilità di distrarre il bersaglio. Il beneficio segue il primo tiro pertinente dell’alleato scelto nel 2014 o di un alleato indicato nel 2024.
 
-Quando la creatura è registrata come cavalcatura, Il Dungeon Master conferma che agisce in modo indipendente per quell’Aiutare. Una cavalcatura controllata può scattare, disimpegnarsi o schivare. Il vantaggio di Aiutare si consuma sul tiro fisico compatibile del personaggio prima dell’inizio del prossimo turno dell’aiutante. I tiri fisici delle creature richiedono una qualifica dedicata.
+Quando la creatura è registrata come cavalcatura, Il Dungeon Master conferma che agisce in modo indipendente per quell’Aiutare. Una cavalcatura controllata può scattare, disimpegnarsi o schivare. Il vantaggio di Aiutare si consuma sul tiro fisico compatibile prima dell’inizio del prossimo turno dell’aiutante. Se il beneficiario è una creatura con un attacco fisico ordinario, Il Dungeon Master registra i d20 nel turno di quell’esemplare. Il vantaggio entra nel calcolo della modalità contro l’avversario indicato e si consuma anche quando l’attacco manca. Nel 2014 si indica un singolo alleato. Nel 2024 il primo attacco compatibile di uno degli alleati indicati esaurisce l’aiuto.
 
 ## Condurre l’incontro
 

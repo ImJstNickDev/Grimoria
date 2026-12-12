@@ -177,7 +177,7 @@ export type TypedHitChoice = {source: EntryRef; hit?:
   extraCriticalDie?: {part: number; sides: number; face: number; subtotalBeforeFloor?: number};
 };
 export type CreatureAttackCircumstances = {withinFiveFeet?: boolean; advantage: boolean; disadvantage: boolean};
-export type CreatureAttackMode = {mode: 'normal' | 'advantage' | 'disadvantage'; dice: 1 | 2; revision: number};
+export type CreatureAttackMode = {mode: 'normal' | 'advantage' | 'disadvantage'; dice: 1 | 2; revision: number; helpId?: string | null};
 export type CreatureActionView = {
   damageReaction?: { id: string; name: string; opportunity?: { id: string; canUse: boolean;
     radiusFeet: number; eligibleTargets: string[]; physicalSave: CreaturePhysicalSave;

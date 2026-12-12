@@ -56,8 +56,11 @@
     && (choice.kind === 'damageReaction' ? choice.eligibleTargets.includes(p.id)
       : (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
         && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId)))));
+  const independentAttack = $derived(choice.kind === 'attack' && choice.rangeFeet !== undefined && !choice.windowId);
+  const hasHelp = $derived(independentAttack && session.view?.active?.help?.some(help =>
+    help.allies.includes(participantId) && help.scope.kind === 'attack' && help.scope.target === targetId));
   const modeRequired = $derived((choice.kind === 'attack' || choice.kind === 'web') && !!targetId
-    && (session.view?.active?.participants.find(row => row.id === participantId)?.typedHitAttackDisadvantage
+    && (hasHelp || session.view?.active?.participants.find(row => row.id === participantId)?.typedHitAttackDisadvantage
       || participants.find(row => row.id === targetId)?.typedHitAttacksAgainstAdvantage));
   const circumstances = $derived({
     withinFiveFeet: distanceFeet === undefined ? withinFiveFeet : distanceFeet <= 5,
@@ -94,7 +97,7 @@
     attackModeError = '';
     if (!modeRequired || !target || !current || current.revision === undefined || revision !== current.revision) return;
     const request = new AbortController();
-    void session.previewAttackMode(current.id, participantId, target, table, current.revision, request.signal).then(result => {
+    void session.previewAttackMode(current.id, participantId, target, table, independentAttack, current.revision, request.signal).then(result => {
       if (!request.signal.aborted) attackMode = result;
     }).catch(cause => {
       if (!request.signal.aborted) attackModeError = combatError(cause, 'Impossibile verificare la modalità del tiro.');
@@ -175,6 +178,7 @@
       physicalAttack: attack, grapplePlacement,
     } : choice.rangeFeet !== undefined ? {
       operation: 'usePhysicalAttack', actionId: choice.id, visit: choice.visit, distanceFeet, physicalAttack: attack,
+      expectedHelpId: attackMode?.helpId ?? undefined,
     } : {
       operation: 'useGrappleAttack', visit: choice.visit, physicalAttack: attack, grapplePlacement,
     } : choice.kind === 'disruption' ? {
@@ -223,6 +227,7 @@
       {/if}
       {#if choice.kind !== 'disruption'}
         {#if modeRequired}
+          {#if attackMode?.helpId}<p>Vantaggio da Aiutare.</p>{/if}
           {#if choice.kind === 'web' || (choice.kind === 'attack' && choice.rangeFeet === undefined && !choice.grapple)}
             <FiveFeetAttestation bind:value={withinFiveFeet} />
           {/if}

@@ -1282,7 +1282,11 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
             horse,
             "creature",
             "codex",
-            json!({"statBlock":{"type":"beast","size":"large","hitPoints":13,"armorClass":10}}),
+            json!({"statBlock":{"type":"beast","size":"large","hitPoints":13,"armorClass":10,
+                "actions":[{"name":"Zoccoli","damage":[{"type":{"target":"damage-type.codex.damagetype-bludgeoning"},
+                    "dice":{"count":1,"sides":6}}]}],
+                "actionEconomy":{"version":1,"physicalAttacks":[{"id":"hooves","rangeFeet":5,
+                    "attack":{"actionIndex":0,"modifier":4,"mode":"melee","source":"meleeWeapon"}}]}}}),
         ),
     ] {
         sqlx::query(
@@ -1474,12 +1478,13 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     mounted_help["mountControl"] = json!("controlled");
     deny(&f.dm, mounted_help.clone(), StatusCode::CONFLICT).await;
     mounted_help["mountControl"] = json!("independent");
-    let independent = apply(&f, &f.dm, "grantHelp", mounted_help).await;
+    apply(&f, &f.dm, "grantHelp", mounted_help).await;
+    let independent = snapshot(&f, &f.dm).await;
     apply(
         &f,
         &f.dm,
         "withdrawHelp",
-        json!({"participantId":mount_id,"helpId":independent["helpId"]}),
+        json!({"participantId":mount_id,"helpId":independent["active"]["help"][0]["id"]}),
     )
     .await;
     apply(
@@ -1540,12 +1545,12 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
         .await
         .unwrap();
 
-    let attack_help = apply(&f, &f.dm, "grantHelp", attack(true, true, true)).await;
+    apply(&f, &f.dm, "grantHelp", attack(true, true, true)).await;
+    let attack_help = snapshot(&f, &f.dm).await["active"]["help"][0]["id"].clone();
     let strike = help_attack_roll(&f, ally_character, &fresh["active"]["id"], &target).await;
     let pending = help_roll_detail(&f, ally, &strike).await;
-    assert_eq!(pending["recipients"][0]["helpId"], attack_help["helpId"]);
-    let response =
-        help_roll_change(&f, ally, &pending, Some(&attack_help["helpId"]), "answer").await;
+    assert_eq!(pending["recipients"][0]["helpId"], attack_help);
+    let response = help_roll_change(&f, ally, &pending, Some(&attack_help), "answer").await;
     let result = f
         .api(
             ally,
@@ -1564,13 +1569,14 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
             .unwrap()
             .is_empty()
     );
-    let task_help = apply(
+    apply(
         &f,
         &f.dm,
         "grantHelp",
         grant(classic, json!({"kind":"task","task":"Cercare il varco"})),
     )
     .await;
+    let task_help = snapshot(&f, &f.dm).await["active"]["help"][0]["id"].clone();
     let task = new_help_roll(
         &f,
         "skill",
@@ -1581,12 +1587,208 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     )
     .await;
     let pending = help_roll_detail(&f, ally, &task).await;
-    assert_eq!(pending["recipients"][0]["helpId"], task_help["helpId"]);
+    assert_eq!(pending["recipients"][0]["helpId"], task_help);
     for _ in 0..4 {
         apply(&f, &f.dm, "nextTurn", json!({})).await;
     }
     let expired = help_roll_detail(&f, ally, &task).await;
     assert!(expired["recipients"][0].get("helpId").is_none());
+
+    let mut group = attack(true, true, true);
+    group["allies"] = json!([mount_id, ally_id]);
+    apply(&f, &f.dm, "grantHelp", group).await;
+    let awarded = snapshot(&f, &f.dm).await;
+    let help_id = &awarded["active"]["help"][0]["id"];
+    assert!(help_id.is_string());
+    let pg_attack = help_attack_roll(&f, ally_character, &fresh["active"]["id"], &target).await;
+    assert_eq!(
+        help_roll_detail(&f, ally, &pg_attack).await["recipients"][0]["helpId"],
+        *help_id
+    );
+    let strike = |view: &Value, opponent: &Value, help: Value, mode: Value| {
+        json!({"participantId":mount_id,"operation":"usePhysicalAttack","actionId":"hooves",
+            "visit":participant(view,mount)["creatureActions"]["visit"],"distanceFeet":5,
+            "expectedHelpId":help,"physicalAttack":{"targetParticipantId":opponent,"natural":9,
+                "hit":false,"modeEvidence":mode}})
+    };
+    let before_turn = snapshot(&f, &f.dm).await;
+    let mut early = strike(&before_turn, &target, help_id.clone(), Value::Null);
+    early["visit"] = json!(0);
+    let rejected = send(&f, &f.dm, &command(&before_turn, "creatureAction", early)).await;
+    assert_eq!(
+        rejected.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(rejected).await
+    );
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    let visit = snapshot(&f, &f.dm).await;
+    let preview =
+        async |actor: &Member, opponent: &Value, disadvantage: bool, independent: bool| {
+            let c = command(
+                &visit,
+                "creatureAttackMode",
+                json!({
+                    "participantId":mount_id,"targetId":opponent,"independentAttack":independent,
+                    "circumstances":{"withinFiveFeet":true,"disadvantage":disadvantage}
+                }),
+            );
+            let mut c = c;
+            c.as_object_mut().unwrap().remove("commandId");
+            call(
+                &f.app,
+                actor,
+                Method::POST,
+                &format!("{}/combat/preview", f.base),
+                Some(c),
+            )
+            .await
+        };
+    for (opponent, disadvantage, independent, mode, help_visible) in [
+        (&target, false, true, "advantage", true),
+        (&target, true, true, "normal", true),
+        (&target, false, false, "normal", false),
+        (&ally_id, false, true, "normal", false),
+    ] {
+        let response = preview(&f.dm, opponent, disadvantage, independent).await;
+        let status = response.status();
+        let facts = body(response).await;
+        assert_eq!(status, StatusCode::OK, "{facts}");
+        assert_eq!(facts["mode"], mode, "{facts}");
+        assert_eq!(
+            facts["helpId"],
+            if help_visible {
+                help_id.clone()
+            } else {
+                Value::Null
+            }
+        );
+    }
+    assert_eq!(
+        preview(ally, &target, false, true).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let dice = json!({"expectedMode":"normal","dice":[9],
+        "circumstances":{"withinFiveFeet":true,"disadvantage":true}});
+    for (opponent, help, evidence, status) in [
+        (
+            &ally_id,
+            help_id.clone(),
+            dice.clone(),
+            StatusCode::CONFLICT,
+        ),
+        (&target, Value::Null, dice.clone(), StatusCode::CONFLICT),
+        (
+            &target,
+            help_id.clone(),
+            Value::Null,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            &target,
+            help_id.clone(),
+            json!({"expectedMode":"advantage","dice":[9,11],"circumstances":{"withinFiveFeet":true}}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let rejected = send(
+            &f,
+            &f.dm,
+            &command(
+                &visit,
+                "creatureAction",
+                strike(&visit, opponent, help, evidence),
+            ),
+        )
+        .await;
+        assert_eq!(rejected.status(), status, "{}", body(rejected).await);
+    }
+    let player = snapshot(&f, ally).await;
+    let mut unauthorized = command(
+        &visit,
+        "creatureAction",
+        strike(&visit, &target, help_id.clone(), dice.clone()),
+    );
+    unauthorized["expectedMembershipEpoch"] = player["membershipEpoch"].clone();
+    assert_eq!(
+        send(&f, ally, &unauthorized).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let unchanged = snapshot(&f, &f.dm).await;
+    assert_eq!(unchanged["active"]["help"], visit["active"]["help"]);
+    assert_eq!(unchanged["active"]["revision"], visit["active"]["revision"]);
+    let accepted = command(
+        &visit,
+        "creatureAction",
+        strike(&visit, &target, help_id.clone(), dice.clone()),
+    );
+    let response = send(&f, &f.dm, &accepted).await;
+    let status = response.status();
+    let receipt = body(response).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    let retry = send(&f, &f.dm, &accepted).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, receipt);
+    let history = call(
+        &f.app,
+        &f.dm,
+        Method::GET,
+        &format!("{}/combat/{encounter}/history", f.base),
+        None,
+    )
+    .await;
+    assert_eq!(history.status(), StatusCode::OK);
+    let history = body(history).await;
+    let items = history["items"].as_array().unwrap();
+    let attack = items
+        .iter()
+        .find(|row| {
+            row["detail"]["operation"] == "creatureAction"
+                && row["detail"]["action"] == "usePhysicalAttack"
+        })
+        .unwrap();
+    assert_eq!(attack["detail"]["physicalAttack"]["outcome"], "miss");
+    assert_eq!(
+        attack["detail"]["physicalAttack"]["physicalMode"]["mode"],
+        "normal"
+    );
+    assert_eq!(attack["detail"]["helpId"], *help_id);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|row| row["kind"] == "combat.help.used"
+                && row["detail"]["helps"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(help_id)))
+            .count(),
+        1,
+    );
+    let after = snapshot(&f, &f.dm).await;
+    assert!(after["active"]["help"].as_array().unwrap().is_empty());
+    assert_eq!(
+        participant(&after, mount)["economy"]["pools"][0]["remaining"],
+        0
+    );
+    assert_eq!(
+        participant(&after, enemy)["hp"],
+        participant(&visit, enemy)["hp"]
+    );
+    let duplicate = send(
+        &f,
+        &f.dm,
+        &command(
+            &after,
+            "creatureAction",
+            strike(&after, &target, help_id.clone(), dice),
+        ),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    assert!(
+        help_roll_detail(&f, ally, &pg_attack).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
 }
 
 async fn new_help_roll(

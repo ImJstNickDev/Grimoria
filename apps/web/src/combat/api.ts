@@ -116,12 +116,13 @@ export function previewCreatureHp(campaignId: string, encounterId: string, parti
 }
 
 export function previewCreatureAttackMode(campaignId: string, encounterId: string, participantId: string,
-    targetId: string, circumstances: CreatureAttackCircumstances, context: HitPointContext, signal: AbortSignal) {
+    targetId: string, circumstances: CreatureAttackCircumstances, independentAttack: boolean,
+    context: HitPointContext, signal: AbortSignal) {
   return api<CreatureAttackMode>(`${combatPath(campaignId)}/preview`, {
     method: 'POST', signal, body: {
       protocolVersion: 1, expectedMembershipEpoch: context.membershipEpoch, expectedSessionId: context.sessionId,
       expectedRevision: context.revision, encounterId, kind: 'creatureAttackMode',
-      payload: {participantId, targetId, circumstances},
+      payload: {participantId, targetId, circumstances, independentAttack},
     },
   });
 }

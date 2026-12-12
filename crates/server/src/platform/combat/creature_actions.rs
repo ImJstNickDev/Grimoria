@@ -588,6 +588,11 @@ pub(super) fn hit_reactions(member: &Value) -> Result<Vec<hit_reactions::Recipe>
         .unwrap_or_default())
 }
 
+pub(super) fn has_independent_attack(member: &Value) -> bool {
+    Profile::read(member)
+        .is_ok_and(|profile| profile.is_some_and(|profile| !profile.physical_attacks.is_empty()))
+}
+
 pub(super) fn can_act(member: &Value) -> Result<bool> {
     let tags = Effects::read(member.get("ruleEffects"))?.tags();
     Ok(!dead(member)
@@ -799,6 +804,7 @@ enum Input {
         action_id: String,
         visit: i32,
         distance_feet: u16,
+        expected_help_id: Option<Uuid>,
         physical_attack: physical::PhysicalAttack,
     },
     UseRecharge {
@@ -906,6 +912,7 @@ pub(super) async fn apply(
             action_id,
             visit,
             distance_feet,
+            expected_help_id,
             mut physical_attack,
         } => {
             let rule = profile
@@ -915,7 +922,7 @@ pub(super) async fn apply(
                 .ok_or_else(Problem::missing)?;
             if !scope.actor.is_dm
                 || !stored.enc.active_visit()
-                || !stored.enc.is_acting(participant_id)
+                || !stored.is_acting(participant_id)
                 || stored.enc.legendary_window.is_some()
                 || stored.enc.frontier != visit
                 || !can_act(member)?
@@ -927,6 +934,12 @@ pub(super) async fn apply(
                     "Il bersaglio è oltre la portata dell’attacco.",
                 ));
             }
+            let target = physical_attack.target_participant_id;
+            let received = help::for_creature_attack(stored, participant_id, target);
+            if received.first().copied() != expected_help_id {
+                return Err(help::stale());
+            }
+            physical_attack.help_advantage = expected_help_id.is_some();
             physical_attack.within_five_feet = Some(distance_feet <= 5);
             rules::payment(
                 tx,
@@ -948,9 +961,21 @@ pub(super) async fn apply(
                 physical_attack,
             )
             .await?;
+            help::consume_creature_roll(
+                tx,
+                scope,
+                stored,
+                &received,
+                json!({"participantId":participant_id,"targetId":target,"resultId":result["resultId"]}),
+            )
+            .await?;
             state.recharge_closed_visit = Some(visit);
-            json!({"operation":"usePhysicalAttack","actionId":action_id,
-                "visit":visit,"distanceFeet":distance_feet,"physicalAttack":result,"_dmDetails":true})
+            let mut detail = json!({"operation":"usePhysicalAttack","actionId":action_id,
+                "visit":visit,"distanceFeet":distance_feet,"physicalAttack":result,"_dmDetails":true});
+            if let Some(id) = expected_help_id {
+                detail["helpId"] = json!(id);
+            }
+            detail
         }
         Input::AttestLairConcentration { attestation } => {
             let grant = profile

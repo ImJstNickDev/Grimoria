@@ -60,6 +60,8 @@ pub(super) struct PhysicalAttack {
     pub(super) mode_evidence: Option<super::typed_hit_feats::attack_mode::Evidence>,
     #[serde(skip)]
     pub(super) mode_validated_by_reaction: bool,
+    #[serde(skip)]
+    pub(super) help_advantage: bool,
 }
 
 #[derive(Deserialize)]
@@ -389,6 +391,7 @@ pub(super) async fn attack(
             roll.target_participant_id,
             roll.natural,
             roll.within_five_feet,
+            roll.help_advantage,
             roll.mode_evidence.as_ref(),
         )
         .await?

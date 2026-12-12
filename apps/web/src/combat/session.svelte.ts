@@ -103,9 +103,9 @@ export function createCombatSession(campaign: () => string) {
 
   return {
     previewAttackMode(encounterId: string, participantId: string, targetId: string, circumstances: CreatureAttackCircumstances,
-        revision: number, signal: AbortSignal) {
+        independentAttack: boolean, revision: number, signal: AbortSignal) {
       if (!view) return Promise.reject(new Error('Incontro non disponibile.'));
-      return previewCreatureAttackMode(campaign(), encounterId, participantId, targetId, circumstances,
+      return previewCreatureAttackMode(campaign(), encounterId, participantId, targetId, circumstances, independentAttack,
         {revision, membershipEpoch: view.membershipEpoch, sessionId: view.sessionId}, signal);
     },
     previewSaves(encounterId: string, participantId: string, source: SavePreviewSource, targetIds: string[],

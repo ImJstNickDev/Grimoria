@@ -30,17 +30,19 @@
   const sources = $derived(encounter.helpSources ?? []);
   const source = $derived(sources[sourceIndex]);
   const targets = $derived(encounter.participants.filter(p => p.id !== participant.id && !p.dead && !p.transformedObject));
-  const characters = $derived(targets.filter(p => p.characterId));
+  const attackAllies = $derived(targets.filter(p => p.characterId || p.creatureActions?.physicalAttacks?.length));
+  const recipients = $derived(kind === 'attack' ? attackAllies : targets.filter(p => p.characterId));
   const skills = $derived(participant.characterId ? skillLabels
     : skillLabels.filter(([key]) => participant.economy?.helpSkills?.includes(key)));
   const mountedHelper = $derived(encounter.mounted?.some(position => position.mountId === participant.id) ?? false);
   const multiple = $derived(kind === 'attack' && source?.rule.attack === 'firstAlly');
-  const canGrant = $derived(encounter.phase === 'running' && !encounter.legendaryWindow && sources.length && characters.length
+  const canGrant = $derived(encounter.phase === 'running' && !encounter.legendaryWindow && sources.length && attackAllies.length
     && participant.economy?.pools?.some(pool => pool.id === 'action' && (pool.canHelp ?? pool.available)));
   const existing = $derived(encounter.help?.filter(h => h.helper === participant.id || h.allies.includes(participant.id)) ?? []);
   const confirmed = $derived(kind === 'attack' ? enemy && withinFiveFeet && canDistract : confirm);
   const ready = $derived(confirmed && (!mountedHelper || mountControl === 'independent')
-    && (multiple ? allies.some(id => id !== target) : ally && (kind !== 'attack' || ally !== target))
+    && (multiple ? recipients.some(row => row.id !== target && allies.includes(row.id))
+      : ally !== target && recipients.some(row => row.id === ally))
     && (kind === 'attack' ? target : kind === 'task' ? task.trim()
       : kind === 'tool' ? selectedTool || tool.trim() : skills.some(([key]) => key === skill)));
 
@@ -53,7 +55,8 @@
 
   function select(index: number) {
     sourceIndex = index;
-    kind = sources[index]?.rule.check === 'task' ? 'task' : skills.length ? 'skill' : 'attack';
+    kind = !targets.some(row => row.characterId) ? 'attack'
+      : sources[index]?.rule.check === 'task' ? 'task' : skills.length ? 'skill' : 'attack';
     skill = skills.some(([key]) => key === 'perception') ? 'perception' : skills[0]?.[0] ?? '';
     resetConfirmation();
   }
@@ -78,7 +81,8 @@
     const sent = await session.command('grantHelp', {
       participantId: participant.id,
       source: { entryId: source.entryId, releaseId: source.releaseId, revision: source.revision },
-      allies: multiple ? allies.filter(id => id !== target) : [ally], scope, secret, confirm: confirmed,
+      allies: multiple ? recipients.filter(row => row.id !== target && allies.includes(row.id)).map(row => row.id) : [ally],
+      scope, secret, confirm: confirmed,
       ...(mountedHelper ? { mountControl } : {}),
       ...(kind === 'attack' ? { attackAttestation: { enemy, withinFiveFeet, canDistract } } : {}),
     }, revision);
@@ -130,14 +134,14 @@
       {/if}
       {#if multiple}
         <fieldset><legend>Alleati che possono approfittare della distrazione</legend>
-          {#each characters.filter(p => p.id !== target) as candidate (candidate.id)}
+          {#each recipients.filter(p => p.id !== target) as candidate (candidate.id)}
             <label><input type="checkbox" bind:group={allies} value={candidate.id} /> {candidate.name}</label>
           {/each}
         </fieldset>
       {:else}
         <label class="shell-field">Alleato<select bind:value={ally} required>
           <option value="">Seleziona un alleato</option>
-          {#each characters.filter(p => kind !== 'attack' || p.id !== target) as candidate (candidate.id)}<option value={candidate.id}>{candidate.name}</option>{/each}
+          {#each recipients.filter(p => kind !== 'attack' || p.id !== target) as candidate (candidate.id)}<option value={candidate.id}>{candidate.name}</option>{/each}
         </select></label>
       {/if}
       {#if kind === 'task'}

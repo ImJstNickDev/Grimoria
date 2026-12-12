@@ -539,6 +539,7 @@ pub(super) async fn resolve(
             damage: input.damage,
             mode_evidence: None,
             mode_validated_by_reaction: true,
+            help_advantage: false,
         },
     )
     .await?;

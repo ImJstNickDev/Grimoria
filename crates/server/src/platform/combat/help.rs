@@ -326,11 +326,13 @@ pub(super) async fn grant(
             != input.allies.len()
         || input.allies.iter().any(|id| {
             *id == input.participant_id
-                || !stored
-                    .enc
-                    .participants
-                    .iter()
-                    .any(|p| uid(p, "id") == Some(*id) && uid(p, "characterId").is_some())
+                || !stored.enc.participants.iter().any(|p| {
+                    uid(p, "id") == Some(*id)
+                        && (uid(p, "characterId").is_some()
+                            || matches!(&input.scope, Match::Attack { .. })
+                                && creature_helper(p)
+                                && creature_actions::has_independent_attack(p))
+                })
                 || !present_creature(stored, *id)
         })
     {
@@ -575,6 +577,34 @@ pub(super) fn for_participant(
             json!({"id":help.id,"role":role,"helperName":name})
         })
         .collect()
+}
+
+pub(super) fn for_creature_attack(stored: &Stored, ally: Uuid, target: Uuid) -> Vec<Uuid> {
+    if !present_creature(stored, ally) || !present_creature(stored, target) {
+        return Vec::new();
+    }
+    stored
+        .enc
+        .help
+        .iter()
+        .filter(|help| help.allies.contains(&ally) && help.scope == Match::Attack { target })
+        .map(|help| help.id)
+        .collect()
+}
+
+pub(super) async fn consume_creature_roll(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    stored: &mut Stored,
+    received: &[Uuid],
+    mut detail: Value,
+) -> Result<()> {
+    if received.is_empty() {
+        return Ok(());
+    }
+    stored.enc.help.retain(|help| !received.contains(&help.id));
+    detail["helps"] = json!(received);
+    scope.log(tx, stored, "combat.help.used", detail).await
 }
 
 /// The private roll metadata is shared by the read and locked-write pathways.
