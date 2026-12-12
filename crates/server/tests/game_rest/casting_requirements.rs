@@ -186,15 +186,185 @@ async fn alternative_time(db: PgPool, edition: &str) {
     assert_eq!(caster.remaining(&db).await, 1);
 }
 
-async fn combat(table: &Table, kind: &str, payload: Value) {
+async fn combat(table: &Table, kind: &str, payload: Value) -> Uuid {
     let (_, view) = table.request(&table.dm, Method::GET, "/combat", None).await;
-    let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":view["sessionId"],
+    let command = Uuid::new_v4();
+    let input = json!({"protocolVersion":1,"commandId":command,"expectedSessionId":view["sessionId"],
         "expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),"encounterId":view["active"]["id"],
         "expectedMembershipEpoch":view["membershipEpoch"],"kind":kind,"payload":payload});
     let (status, result) = table
         .request(&table.dm, Method::POST, "/combat/commands", Some(&input))
         .await;
     assert_eq!(status, 200, "{kind}: {result}");
+    command
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn long_cast_uses_the_previewed_surge_and_an_associated_finish_action(db: PgPool) {
+    let (table, catalog) = setup(&db).await;
+    let caster = Caster::new(
+        &db,
+        &table,
+        &catalog,
+        "2014",
+        json!({
+            "level":3, "castingTime":{"amount":2,"unit":"action"}, "range":{"kind":"self"},
+            "components":{"verbal":true,"somatic":true},"duration":{"kind":"instantaneous"}
+        }),
+    )
+    .await;
+    let other = table.character(&db, &table.other, 18).await;
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET evaluation=evaluation||$2 WHERE character_id=$1",
+    )
+    .bind(caster.character)
+    .bind(json!({"grants":[{"benefit":{"kind":"entry","entry":{
+        "packId":"official.phb-2014", "packVersion":"1.3.0", "revision":3,
+        "entryId":"feature.phb-2014.classfeature-fighter-phb-2-action-surge"
+    }}}]}))
+    .execute(&db)
+    .await
+    .unwrap();
+    combat(
+        &table,
+        "startEncounter",
+        json!({"title":"Lancio prolungato","characters":[caster.character,other]}),
+    )
+    .await;
+    let encounter = async || {
+        table
+            .request(&table.dm, Method::GET, "/combat", None)
+            .await
+            .1
+    };
+    let caster_row = |view: &Value| {
+        view["active"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == json!(caster.character))
+            .unwrap()
+            .clone()
+    };
+    let view = encounter().await;
+    let participant = caster_row(&view)["id"].clone();
+    for row in view["active"]["rows"].as_array().unwrap() {
+        let total = if row["id"] == participant { 20 } else { 10 };
+        combat(
+            &table,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    combat(&table, "startTurns", json!({})).await;
+    let spend = async || {
+        combat(&table, "economy", json!({
+        "participantId":participant,"poolId":"action","operation":"spend","amount":1,"confirm":true
+    })).await
+    };
+    spend().await;
+
+    let options = async || {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("options"),
+                Some(&json!({"spell":caster.spell})),
+            )
+            .await
+            .1
+    };
+    let preview = async |selection| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("preview"),
+                Some(&json!({"selection":selection})),
+            )
+            .await
+    };
+    let mut choice = caster.choice();
+    let (status, ordinary) = preview(choice.clone()).await;
+    assert_eq!(status, 200, "{ordinary}");
+    assert_eq!(ordinary["longCasting"]["canBegin"], false, "{ordinary}");
+    choice["turnPool"] = json!("haste");
+    assert_eq!(preview(choice.clone()).await.0, 400);
+    choice["turnPool"] = json!("actionSurge");
+    let (status, surge) = preview(choice.clone()).await;
+    assert_eq!(status, 200, "{surge}");
+    assert_eq!(surge["payment"]["available"], true, "{surge}");
+    assert_eq!(surge["longCasting"]["canBegin"], true, "{surge}");
+    assert_eq!(surge["ready"], false, "{surge}");
+
+    let send = async |input: &Value| {
+        table
+            .request(
+                &table.player,
+                Method::POST,
+                &caster.route("commands"),
+                Some(input),
+            )
+            .await
+    };
+    let initial = options().await;
+    let (status, draft) = send(&envelope(
+        &initial,
+        &initial["revision"],
+        json!({
+            "kind":"prepare", "selection":choice,"expectedTurn":surge["expectedTurn"],
+            "expectedConcentrationId":surge["concentrationId"]
+        }),
+    ))
+    .await;
+    assert_eq!(status, 200, "{draft}");
+    let start = envelope(
+        &initial,
+        &initial["revision"],
+        json!({
+            "kind":"beginLongCast","intentId":draft["intentId"],"intentRevision":draft["intentRevision"]
+        }),
+    );
+    let (status, started) = send(&start).await;
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(started["status"], "casting");
+    assert_eq!(send(&start).await.1, started);
+    assert_eq!(caster.remaining(&db).await, 2);
+    let pool_used = |view: &Value, id: &str| {
+        caster_row(view)["economy"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["id"] == id)
+            .unwrap()["used"]
+            .clone()
+    };
+    let view = encounter().await;
+    assert_eq!(pool_used(&view, "action"), 1);
+    assert_eq!(pool_used(&view, "actionSurge"), 1);
+
+    for _ in 0..2 {
+        combat(&table, "nextTurn", json!({})).await;
+    }
+    let recorded = spend().await;
+    let current = options().await;
+    let finish = envelope(
+        &current,
+        &current["revision"],
+        json!({
+            "kind":"finishLongCast","intentId":started["intentId"],"intentRevision":started["intentRevision"],
+            "elapsedAttested":true,"abandon":false,"recordedAction":recorded
+        }),
+    );
+    let (status, done) = send(&finish).await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["status"], "confirmed");
+    assert_eq!(send(&finish).await.1, done);
+    assert_eq!(pool_used(&encounter().await, "action"), 1);
+    assert_eq!(caster.remaining(&db).await, 1);
 }
 
 #[sqlx::test(migrations = false)]

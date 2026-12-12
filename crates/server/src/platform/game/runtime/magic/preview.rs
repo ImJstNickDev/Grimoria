@@ -467,44 +467,11 @@ pub(super) async fn evaluate(
         &option,
         concentration,
     );
-    let requires_continuous_casting = option.mode == Mode::Ritual
-        || matches!(
-            option.casting_time["unit"].as_str(),
-            Some("round" | "minute" | "hour" | "day")
-        )
-        || option.casting_time["unit"] == "action"
-            && option.casting_time["amount"].as_u64().unwrap_or(1) > 1;
-    let long_casting = if requires_continuous_casting {
-        let can_pay_first_action = if let Some(window) = combat.as_deref_mut() {
-            if window.own_cast_round().is_some() {
-                let action = window
-                    .spell_payment(
-                        tx,
-                        campaign,
-                        actor,
-                        "action",
-                        selection.recorded_action,
-                        false,
-                    )
-                    .await?;
-                selection
-                    .recorded_action
-                    .map_or(action["available"] == true, |id| {
-                        action["recorded"] == id.to_string()
-                    })
-            } else {
-                false
-            }
-        } else {
-            true
-        };
-        Some(
-            json!({"canBegin":missing.is_empty() && can_pay_first_action,
-                    "replacesConcentration":concentration.is_some()}),
-        )
-    } else {
-        None
-    };
+    let requires_continuous_casting = option.requires_continuous_casting();
+    let long_casting = requires_continuous_casting.then(|| {
+        json!({"canBegin":missing.is_empty() && combat.as_deref().is_none_or(|window| window.own_cast_round().is_some()),
+                "replacesConcentration":concentration.is_some()})
+    });
     if option.mode == Mode::Ritual && !attest.ritual_time {
         missing.push("Attesta il tempo aggiuntivo del rituale.");
     } else if option.mode != Mode::Ritual
@@ -544,9 +511,17 @@ pub(super) fn selected_pool<'a>(
     option: &OptionView,
     selection: &'a Selection,
 ) -> Result<Option<&'a str>> {
-    match (option.turn_pool(), selection.turn_pool.as_deref()) {
+    let required = if option.requires_continuous_casting() {
+        Some("action")
+    } else {
+        option.turn_pool()
+    };
+    match (required, selection.turn_pool.as_deref()) {
         (Some("action"), Some("actionSurge")) => Ok(Some("actionSurge")),
         (Some(required), Some(actual)) if actual == required => Ok(Some(actual)),
+        (None, None) if selection.recorded_action.is_some() => Err(Problem::bad(
+            "Questo tempo di lancio non usa una disponibilità del turno.",
+        )),
         (required, None) => Ok(required),
         _ => Err(Problem::bad(
             "Questa disponibilità non corrisponde al tempo di lancio.",

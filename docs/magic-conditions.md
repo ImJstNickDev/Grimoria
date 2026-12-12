@@ -42,7 +42,9 @@ Un privilegio che fa scegliere sia gli incantesimi sia la caratteristica conserv
 
 ## Registrare un lancio prolungato
 
-Puoi attestare che il tempo previsto è trascorso al tavolo oppure scegliere **Registra il lancio dall’inizio**. Nel secondo percorso il personaggio inizia a concentrarsi. In combattimento registra la prima azione. Il registro conserva l’intenzione anche se chiudi la scheda. Ritrovi il lancio in **Lanci della sessione**. Se il personaggio perde la concentrazione prima di completarlo, il lancio si interrompe e lo slot resta disponibile. Quando confermi il completamento, il server verifica di nuovo costi e disponibilità. Un incantesimo che richiede concentrazione mantiene lo stesso legame dopo il completamento.
+Puoi attestare che il tempo previsto è trascorso al tavolo oppure scegliere **Registra il lancio dall’inizio**. Nel secondo percorso il personaggio inizia a concentrarsi. In combattimento l’inizio usa l’azione scelta in anteprima. Azione Impetuosa 2014 può fornire quell’azione. Velocità e Azione Impetuosa 2024 escludono il lancio. Quando completi un lancio iniziato nel registro, puoi associare l’azione ordinaria già registrata nel turno in corso. L’attestazione del tempo copre le azioni dei turni intermedi. Se registri a posteriori il lancio già completato durante l’incontro, l’anteprima verifica anche l’azione del turno in cui lo registri.
+
+Il registro conserva l’intenzione anche se chiudi la scheda. Ritrovi il lancio in **Lanci della sessione**. Se il personaggio perde la concentrazione prima di completarlo, il lancio si interrompe e lo slot resta disponibile. Quando confermi il completamento, il server verifica di nuovo costi e disponibilità. Un incantesimo che richiede concentrazione mantiene lo stesso legame dopo il completamento.
 
 Per le classi con preparazione variabile il pack specifica il livello della classe da usare, la caratteristica e il minimo. Il Builder tiene conto degli aumenti già acquisiti. Al riposo ritrovi il numero di magie consentito dal livello e dal modificatore. Per il Mago la selezione resta limitata agli incantesimi del suo libro.
 

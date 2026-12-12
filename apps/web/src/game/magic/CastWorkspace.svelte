@@ -117,6 +117,8 @@
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
   const movement = $derived(activeOption?.castingTime.unit);
+  const actionPayment = $derived(movement === 'action' || chosen?.mode === 'ritual'
+    || movement === 'round' || movement === 'minute' || movement === 'hour' || movement === 'day');
   const castingTimeLabel = $derived([castTime(activeOption?.castingTime), activeOption?.additionalCastingMinutes
     ? `${activeOption.additionalCastingMinutes} min` : ''].filter(Boolean).join(' + '));
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
@@ -1086,7 +1088,7 @@
             onchange={event => { recordedAction = event.currentTarget.checked ? preview?.payment?.recorded ?? undefined : undefined; }} />
             Associa l’azione già registrata a questo lancio.</label>
         {/if}
-        {#if options.expectedTurn && movement === 'action' && runtime}
+        {#if options.expectedTurn && actionPayment && runtime}
           <details bind:open={advanced}>
             <summary>Disponibilità del turno</summary>
             <label>Disponibilità da usare
