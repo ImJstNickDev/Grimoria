@@ -1,5 +1,5 @@
 import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, ReductionProfile, ReductionTarget, RuntimeEffect } from '../effects-api';
-import { abilityLabels } from '../../builder/labels';
+import { abilityLabels } from '../../builder/labels.ts';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
