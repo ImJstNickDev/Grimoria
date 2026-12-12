@@ -11,10 +11,15 @@ export const effectId = '10000000-0000-4000-8000-000000000010';
 export const attemptId = '10000000-0000-4000-8000-000000000011';
 export const itemLabel = 'Anello del vetraio';
 export const privateCreature = 'Custode di quarzo riservato';
-export const sources = {
-  grapple: { releaseId: '10000000-0000-4000-8000-000000000012', revision: 7 },
-  escape: { releaseId: '10000000-0000-4000-8000-000000000012', revision: 3 },
-};
+const makeProfile = (name, releaseId, book) => ({
+  name,
+  grapple: { releaseId, entryId: 'rule.synthetic-' + book + '.grapple', revision: 7 },
+  escape: { releaseId, entryId: 'action.synthetic-' + book + '.escape', revision: 3 },
+});
+export const sources = [
+  makeProfile('Manuale dell’Atelier', '10000000-0000-4000-8000-000000000012', 'atelier'),
+  makeProfile('Compendio del Porto', '10000000-0000-4000-8000-000000000015', 'porto'),
+];
 
 const name = 'Lina Cartografa';
 const holderName = 'Custode di terracotta';
@@ -32,11 +37,13 @@ export async function mockCombat(context, origin, role, scenario) {
   let revision = 40;
   let actionRevision = 12;
   let available = true;
-  let callState = role === 'dm' ? 'scheduled' : 'ready';
+  let callState = scenario === 'dismiss' ? 'arrived' : role === 'dm' ? 'scheduled' : 'ready';
+  let elapsedMinutes = 15;
   let candidateBound = false;
   let grappling = false;
   let resolved = false;
   let attempt;
+  let escapeSource;
   let nextReply;
   let placements = 0;
   const rollId = '10000000-0000-4000-8000-000000000014';
@@ -62,16 +69,20 @@ export async function mockCombat(context, origin, role, scenario) {
       (role === 'other' ? holder : bearer).own = true;
       delete active.revision;
     }
-    if (scenario === 'recall' && role !== 'other') {
-      const row = { itemId, itemRevision: 5, itemName: itemLabel, participantId: bearerId, state: callState };
+    if (['recall', 'dismiss'].includes(scenario) && role !== 'other') {
+      const state = role === 'player' && callState === 'dismissed' ? 'unavailable' : callState;
+      const row = { itemId, itemRevision: 5, itemName: itemLabel, participantId: bearerId, state };
       if (['scheduled', 'arrived'].includes(callState)) row.callId = callId;
       active.boundCreatureCalls = { calls: [row], candidates: [] };
       if (role === 'dm') {
         Object.assign(row, { creatureId, creatureName: privateCreature, rangeFeet: 60, arrivalVisit: 11 });
+        if (['arrived', 'expired'].includes(callState)) {
+          row.presence = { id: callId, state: callState, elapsedMinutes, durationMinutes: 60 };
+        }
         if (!candidateBound) {
           active.boundCreatureCalls.candidates.push({
             itemId: candidateId, itemName: 'Fibbia del ceramista', itemRevision: 2, participantId: bearerId,
-            bearerName: name, creatures: [{ id: holderId, name: holderName }],
+            bearerName: name, creatures: [{ id: holderId, name: holderName }], requiresControlConfirmation: true,
           });
         } else {
           active.boundCreatureCalls.calls.push({
@@ -81,13 +92,15 @@ export async function mockCombat(context, origin, role, scenario) {
         }
       } else {
         row.canSchedule = callState === 'ready';
+        if (callState === 'arrived') row.canDismiss = true;
       }
     }
     if (scenario === 'grapple' && role === 'dm') {
       active.classicGrappleSources = sources;
-      bearer.classicGrapple = { eligibleEffects: !grappling && !resolved ? [effectId] : [], attempt: attempt ?? null };
+      const eligible = !grappling && !resolved ? sources.map(profile => ({ effectId, escape: profile.escape })) : [];
+      bearer.classicGrapple = { eligible, attempt: attempt ?? null };
       if (grappling) {
-        bearer.grapples = [{ id: effectId, holderId, holderName, contest: true, canEscape: true }];
+        bearer.grapples = [{ id: effectId, holderId, holderName, contest: true, canEscape: true, escapeSource }];
       }
     }
     return { membershipEpoch: epoch, sessionId: session, active };
@@ -107,8 +120,18 @@ export async function mockCombat(context, origin, role, scenario) {
         placements++;
         callState = 'arrived';
         break;
+      case 'attestBoundCreatureElapsedTime':
+        elapsedMinutes = command.payload.elapsedMinutes;
+        if (elapsedMinutes >= 60) callState = 'expired';
+        break;
+      case 'dismissBoundCreatureCall':
+        callState = 'dismissed';
+        available = false;
+        actionRevision++;
+        break;
       case 'bindClassicGrapple':
         grappling = true;
+        escapeSource = command.payload.escapeSource;
         break;
       case 'beginClassicGrappleEscape':
         attempt = {
@@ -152,7 +175,11 @@ export async function mockCombat(context, origin, role, scenario) {
         return route.fulfill({ json: { resources: [] } });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/hp') {
-        return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } });
+        return route.fulfill({ json: {
+          revision: 1, sessionId: session, membershipEpoch: epoch, mode: 'automatic',
+          hitPoints: { current: 18, maximum: 21, temporary: 0 },
+          life: { state: 'healthy', successes: 0, failures: 0 }, capabilities: {},
+        } });
       }
     }
     if (request.method() === 'POST' && url.pathname === path + '/combat/commands') {

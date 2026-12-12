@@ -119,7 +119,7 @@ test('Richiamo del giocatore compatto, tastiera, revisione e singolo invio', asy
   await press(page, open);
   api.moveActionRevision();
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:combat-changed')));
-  await modal.getByRole('status').getByText(/stato del combattimento è cambiato/u).waitFor();
+  await modal.getByText(/stato del combattimento è cambiato/u).waitFor();
   assert.equal(await confirm(modal).isDisabled(), true);
   await page.keyboard.press('Escape');
   await modal.waitFor({state: 'hidden'});
@@ -149,17 +149,20 @@ test('Richiamo riservato del Dungeon Master e attestazioni di associazione e col
   assert.equal(await section.getByRole('button', {name: 'Richiama', exact: true}).count(), 0);
   const modal = dialog(page);
   await section.getByRole('button', {name: 'Associa creatura'}).click();
-  await modal.getByLabel('Creatura', {exact: true}).selectOption(holderId);
+  await modal.getByRole('combobox', {name: /^Creatura/u}).selectOption(holderId);
   await modal.getByRole('checkbox', {name: /indossa l’esemplare/u}).check();
   await confirm(modal).click();
   assert.equal(api.commands.length, 0);
   await modal.getByRole('checkbox', {name: /già legata/u}).check();
   await confirm(modal).click();
+  assert.equal(api.commands.length, 0);
+  await modal.getByRole('checkbox', {name: /Affido la creatura al portatore/u}).check();
+  await confirm(modal).click();
   await section.getByText(/Fibbia del ceramista.*Creatura presente/u).waitFor();
   await modal.waitFor({state: 'hidden'});
   checkEnvelope(api.commands[0], api, 40, 'bindCreatureCall', {
     itemId: candidateId, itemRevision: 2, participantId: bearerId, creatureId: holderId,
-    wearerConfirmed: true, associationConfirmed: true,
+    wearerConfirmed: true, associationConfirmed: true, controlConfirmed: true,
   });
 
   await section.getByRole('button', {name: 'Conferma collocazione'}).click();
@@ -179,6 +182,42 @@ test('Richiamo riservato del Dungeon Master e attestazioni di associazione e col
   assert.equal(api.reads[0].view.active.boundCreatureCalls.calls[0].creatureId, creatureId);
   checkEnvelope(api.commands[1], api, 41, 'placeBoundCreatureCall', {
     itemId, callId, placement: { position: 'Ai piedi del ponte', distanceFeet: 45, unoccupied: true },
+  });
+
+  await section.getByRole('button', {name: 'Registra il tempo trascorso'}).click();
+  await modal.getByText('Minuti registrati 15 di 60.').waitFor();
+  const minutes = modal.getByRole('spinbutton', {name: /Minuti complessivi di gioco/u});
+  await minutes.fill('15');
+  await confirm(modal).click();
+  assert.equal(await minutes.evaluate(control => control.validity.rangeUnderflow), true);
+  assert.equal(api.commands.length, 2);
+  await minutes.fill('60');
+  await record(page, 'servizio-dm-1280');
+  await confirm(modal).click();
+  await section.getByText(/Servizio scaduto/u).waitFor();
+  await modal.waitFor({state: 'hidden'});
+  checkEnvelope(api.commands[2], api, 42, 'attestBoundCreatureElapsedTime', {
+    itemId, callId, elapsedMinutes: 60,
+  });
+});
+
+test('Congedo del portatore compatto, disponibilità e dati riservati', async t => {
+  const { page, api } = await setup(t, 'player', 'dismiss', compact);
+  const section = recall(page);
+  await section.getByText(/Richiamo risolto/u).waitFor();
+  assert.equal(api.reads[0].view.active.boundCreatureCalls.calls[0].presence, undefined);
+  assert.equal(await section.getByRole('button', {name: 'Registra il tempo trascorso'}).count(), 0);
+  await press(page, section.getByRole('button', {name: 'Congeda'}));
+  const modal = dialog(page);
+  await modal.getByText('Spendi un’azione e congeda la creatura.').waitFor();
+  await assertFits(page, modal);
+  await record(page, 'congedo-player-390');
+  await press(page, confirm(modal));
+  await modal.waitFor({state: 'hidden'});
+  await section.getByText(/Richiamo indisponibile/u).waitFor();
+  assert.equal(await section.getByRole('button', {name: 'Congeda'}).count(), 0);
+  checkEnvelope(api.commands[0], api, 12, 'dismissBoundCreatureCall', {
+    itemId, callId, itemRevision: 5, participantId: bearerId,
   });
 });
 
@@ -219,14 +258,17 @@ test('Prese 2014 compatte, dettaglio, prova fisica e risposta aggiornata', async
   await awaitFocus(page, '.cb-participant[aria-label="Partecipante selezionato"]');
   const bind = section.getByRole('button', {name: 'Associa presa'});
   assert.equal(await bind.isDisabled(), true);
-  await section.getByLabel('Effetto Afferrato').selectOption(effectId);
-  await section.getByLabel('Afferratore', {exact: true}).selectOption(holderId);
+  const binding = section.getByRole('combobox', {name: /^Effetto Afferrato/u});
+  await binding.getByRole('option', {name: /Manuale dell’Atelier/u}).waitFor({state: 'attached'});
+  await binding.selectOption({label: 'Afferrato · Compendio del Porto'});
+  await section.getByRole('combobox', {name: /^Afferratore/u}).selectOption(holderId);
   assert.equal(await bind.isDisabled(), true);
   await section.getByRole('checkbox', {name: /Confermo la presa/u}).check();
   await press(page, bind);
   await section.getByText('Afferrato da Custode di terracotta').waitFor();
   checkEnvelope(api.commands[0], api, 40, 'bindClassicGrapple', {
-    participantId: bearerId, effectId, holderId, source: sources.grapple, confirm: true,
+    participantId: bearerId, effectId, holderId, source: sources[1].grapple,
+    escapeSource: sources[1].escape, confirm: true,
   });
 
   await page.getByRole('button', {name: 'Iniziativa', exact: true}).click();
@@ -240,7 +282,7 @@ test('Prese 2014 compatte, dettaglio, prova fisica e risposta aggiornata', async
   await press(page, section.getByRole('button', {name: 'Tenta la fuga'}));
   await section.getByText(/In attesa di una risposta valida/u).waitFor();
   checkEnvelope(api.commands[1], api, 41, 'beginClassicGrappleEscape', {
-    participantId: bearerId, effectId, source: sources.escape, check: 'acrobatics',
+    participantId: bearerId, effectId, source: sources[1].escape, check: 'acrobatics',
   });
 
   const finish = section.getByRole('button', {name: 'Risolvi la prova contrapposta'});
