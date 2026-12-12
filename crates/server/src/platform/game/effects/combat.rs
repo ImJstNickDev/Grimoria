@@ -1028,6 +1028,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn revised_haste_effects_share_one_bonus_and_restored_speed() {
+        let current = Uuid::new_v4();
+        let legacy = Uuid::new_v4();
+        let source = |id, version, revision| {
+            json!({"id":id,"operational":true,"reference":{
+                "packId":"official.phb-2024","packVersion":version,
+                "entryId":"spell.phb-2024.n-3-haste","revision":revision
+            }})
+        };
+        let older = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
+        let newer = source(current, "1.6.0-alpha.11.consolidated.1", 15);
+        for (pair, first, second) in [
+            (json!([older, newer]), legacy, current),
+            (json!([newer, older]), current, legacy),
+        ] {
+            let mut effects = Effects::read(Some(&pair)).unwrap();
+            for id in [first, second] {
+                let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+                assert_eq!(statistics.values["armor.class"].value, 18.0);
+                assert_eq!(statistics.values["movement.walk"].value, 60.0);
+                assert!(effects.tags().haste);
+                assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
+                effects.edit(Edit::End(id)).unwrap();
+            }
+            let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+            assert_eq!(statistics.values["armor.class"].value, 16.0);
+            assert_eq!(statistics.values["movement.walk"].value, 30.0);
+            assert!(!effects.tags().haste);
+            assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
+        }
+    }
+
+    #[test]
+    fn revised_haste_keeps_its_end_consequence_until_the_next_target_turn_ends() {
+        let id = Uuid::new_v4();
+        let participant = Uuid::new_v4();
+        let encounter = Uuid::new_v4();
+        let duration = Duration::new(encounter, participant, None, timing::Anchor::TurnEnd, 1)
+            .after_current_end();
+        let mut effects = Effects::read(Some(&json!([{
+            "id":id,"operational":true,"reference":{
+                "packId":"official.phb-2024","packVersion":"1.6.0-alpha.11.consolidated.1",
+                "entryId":"spell.phb-2024.n-3-haste","revision":15
+            },"lifecycle":{"version":1,"onEnd":{
+                "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"
+            }}
+        }])))
+        .unwrap();
+        let ended = effects.edit(Edit::End(id)).unwrap();
+        effects.on_ended_creature(&[ended], &duration);
+        let stats = effects.statistics(Some(16), Some(30)).unwrap();
+        assert_eq!(stats.values["armor.class"].value, 16.0);
+        assert_eq!(stats.values["movement.walk"].value, 0.0);
+        assert!(!effects.tags().haste);
+        assert!(effects.tags().no_actions);
+        assert!(effects.breaks_concentration());
+        assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
+
+        let mut effects = Effects::read(Some(&effects.value())).unwrap();
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::End);
+        effects.boundary(encounter, &BTreeSet::from([Uuid::new_v4()]), Boundary::End);
+        assert!(effects.tags().no_actions);
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::Start);
+        assert!(effects.tags().no_actions);
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::End);
+        assert!(!effects.tags().no_actions);
+        let stats = effects.statistics(Some(16), Some(30)).unwrap();
+        assert_eq!(stats.values["movement.walk"].value, 30.0);
+    }
+
+    #[test]
     fn condition_editions_preserve_the_distinct_stunned_movement_rule() {
         for (edition, speed) in [("2014", 0.0), ("2024", 30.0)] {
             let effects = Effects::read(Some(&json!([{

@@ -241,7 +241,6 @@ impl QualifiedRule {
     }
 
     fn for_reference(reference: &EntryRef) -> Option<Self> {
-        let revision = reference.legacy_revision()?;
         let edition = match reference.pack_id.as_str() {
             "official.phb-2014" => "phb-2014",
             "official.phb-2024" => "phb-2024",
@@ -252,7 +251,27 @@ impl QualifiedRule {
         if namespace != edition {
             return None;
         }
-        match (kind, slug, revision) {
+        // The Wave 11 Haste closure changes only starting money on two class
+        // references. Applying an existing spell effect uses neither class.
+        if matches!(
+            (
+                kind,
+                slug,
+                edition,
+                reference.pack_version.as_str(),
+                reference.revision
+            ),
+            (
+                "spell",
+                "n-3-haste",
+                "phb-2024",
+                "1.6.0-alpha.11.consolidated.1",
+                15
+            )
+        ) {
+            return Some(Self::Haste);
+        }
+        match (kind, slug, reference.legacy_revision()?) {
             ("spell", "n-1-shield", 3) => Some(Self::Shield),
             ("spell", "n-1-longstrider", 3) => Some(Self::Longstrider),
             ("spell", "n-3-haste", 3) => Some(Self::Haste),
@@ -824,7 +843,11 @@ fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
         }}]})
     };
     let haste = "spell.phb-2024.n-3-haste";
-    for (version, revision) in [("1.6.0-alpha.7", 11), ("1.6.0-alpha.10.consolidated.1", 14)] {
+    for (version, revision) in [
+        ("1.6.0-alpha.7", 11),
+        ("1.6.0-alpha.10.consolidated.1", 14),
+        ("1.6.0-alpha.11.consolidated.1", 15),
+    ] {
         let exact = active(version, revision, haste);
         assert_eq!(
             roll_condition_modes(&exact, "saving-throw.dex").unwrap(),
