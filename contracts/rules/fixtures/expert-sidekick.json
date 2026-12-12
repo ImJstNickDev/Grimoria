@@ -4,7 +4,10 @@
     "id": "official.tasha",
     "name": "Private Sidekick Test",
     "version": "1.0.0",
-    "sources": [{"id": "sidekick-test", "name": "Sidekick Test", "family": "demo", "edition": "2014"}],
+    "sources": [
+      {"id": "sidekick-test", "name": "Sidekick Test", "family": "demo", "edition": "2014"},
+      {"id": "tasha", "name": "Synthetic Expert Class", "family": "demo", "edition": "2014"}
+    ],
     "languages": ["en"],
     "dependencies": []
   },
@@ -24,7 +27,7 @@
       "data": {}, "relations": []
     },
     {
-      "id": "class.tasha.expert-sidekick", "kind": "class", "source": "sidekick-test", "revision": 1,
+      "id": "class.tasha.expert-sidekick", "kind": "class", "source": "tasha", "revision": 1,
       "visibility": "public", "translations": {"en": {"name": "Expert Sidekick", "description": "A synthetic progression for a creature."}},
       "data": {"levels": [
         {"level": 1, "features": [{"target": "feature.sidekick-test.instruction"}]},
