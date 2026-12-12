@@ -143,6 +143,9 @@ pub(super) enum Grant {
     Resource {
         entry: Target,
         amount: u64,
+        #[serde(rename = "minLevel")]
+        min_level: Option<u8>,
+        class: Option<Target>,
     },
     Rule {
         description: String,

@@ -144,6 +144,14 @@ struct PendingSkillTraining<'a> {
     scope: String,
 }
 
+struct PendingResource<'a> {
+    source: &'a CatalogEntry,
+    resource: &'a CatalogEntry,
+    amount: u64,
+    min_level: u8,
+    class: Option<&'a CatalogEntry>,
+}
+
 struct Evaluation<'a> {
     catalog: &'a Catalog<'a>,
     input: &'a BuilderInput,
@@ -176,6 +184,7 @@ struct Evaluation<'a> {
     proficiency_owners: BTreeMap<String, ProficiencyScope<'a>>,
     pending_specializations: Vec<PendingSpecialization<'a>>,
     pending_skill_training: Vec<PendingSkillTraining<'a>>,
+    pending_resources: Vec<PendingResource<'a>>,
     base_languages: Option<&'a CatalogEntry>,
     references: BTreeSet<EntryRef>,
     grants: Vec<AppliedGrant>,
@@ -332,6 +341,7 @@ impl<'a> Evaluation<'a> {
             proficiency_owners: BTreeMap::new(),
             pending_specializations: Vec::new(),
             pending_skill_training: Vec::new(),
+            pending_resources: Vec::new(),
             base_languages: if input.origin_rules == OriginRules::Compatibility2024 {
                 proficiencies::base_languages(catalog, replay, input)
             } else {
@@ -1059,18 +1069,30 @@ impl<'a> Evaluation<'a> {
                 }
             }
             Grant::Modifier { modifier } => self.add_declared_modifier(source, modifier),
-            Grant::Resource { entry, amount } => {
-                match self.catalog.target(&source.reference, &entry.target) {
-                    Some(row) if row.kind == "resource" => {
-                        self.references.insert(row.reference.clone());
-                        self.acquired.insert(row.reference.clone());
-                        self.add_grant(
+            Grant::Resource {
+                entry,
+                amount,
+                min_level,
+                class,
+            } => {
+                let resource = self
+                    .catalog
+                    .target(&source.reference, &entry.target)
+                    .filter(|row| row.kind == "resource");
+                match (resource, self.resource_requirement(source, min_level, class.as_ref())) {
+                    (Some(resource), Some((min_level, class))) => {
+                        let grant = PendingResource {
                             source,
-                            Benefit::Resource {
-                                entry: row.reference.clone(),
-                                amount,
-                            },
-                        );
+                            resource,
+                            amount,
+                            min_level,
+                            class,
+                        };
+                        if self.resource_level_reached(min_level, class) {
+                            self.grant_resource(grant);
+                        } else {
+                            self.pending_resources.push(grant);
+                        }
                     }
                     _ => self.unavailable_grant(
                         source,
@@ -1090,6 +1112,46 @@ impl<'a> Evaluation<'a> {
                 }
             }
         }
+    }
+
+    fn resource_requirement(
+        &self,
+        source: &CatalogEntry,
+        min_level: Option<u8>,
+        class: Option<&Target>,
+    ) -> Option<(u8, Option<&'a CatalogEntry>)> {
+        match (min_level, class) {
+            (None, None) => Some((1, None)),
+            (Some(level @ 1..=20), None) => Some((level, None)),
+            (Some(level @ 1..=20), Some(class)) => self
+                .catalog
+                .target(&source.reference, &class.target)
+                .filter(|row| row.kind == "class")
+                .map(|class| (level, Some(class))),
+            _ => None,
+        }
+    }
+
+    fn resource_level_reached(&self, minimum: u8, class: Option<&CatalogEntry>) -> bool {
+        class.map_or(self.level, |class| {
+            self.class_levels
+                .get(&class.reference)
+                .copied()
+                .unwrap_or_default()
+        }) >= minimum
+    }
+
+    fn grant_resource(&mut self, grant: PendingResource<'a>) {
+        let entry = grant.resource.reference.clone();
+        self.references.insert(entry.clone());
+        self.acquired.insert(entry.clone());
+        self.add_grant(
+            grant.source,
+            Benefit::Resource {
+                entry,
+                amount: grant.amount,
+            },
+        );
     }
 
     fn decode_grants(
@@ -2417,6 +2479,13 @@ impl<'a> Evaluation<'a> {
 
         self.class_levels
             .insert(step.class.clone(), step.class_level);
+        for grant in std::mem::take(&mut self.pending_resources) {
+            if self.resource_level_reached(grant.min_level, grant.class) {
+                self.grant_resource(grant);
+            } else {
+                self.pending_resources.push(grant);
+            }
+        }
         self.acquired.insert(step.class.clone());
         self.references.insert(step.class.clone());
         let scope = format!("levels/{}/{}", class.reference.key(), step.class_level);

@@ -324,7 +324,16 @@ impl<'a> Evaluation<'a> {
                 };
                 return self.specialization_benefit(selection, target(grant.target()?)?);
             }
-            Grant::Resource { entry, amount } => {
+            Grant::Resource {
+                entry,
+                amount,
+                min_level,
+                class,
+            } => {
+                let (min_level, class) = self.resource_requirement(source, min_level, class.as_ref())?;
+                if !self.resource_level_reached(min_level, class) {
+                    return None;
+                }
                 let row = target(&entry.target).filter(|row| row.kind == "resource")?;
                 (
                     Benefit::Resource {
