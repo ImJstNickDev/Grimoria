@@ -22,6 +22,8 @@ def attestation(location, root):
 
 
 def refs(row):
+    if any(type(r["revision"]) is not int or r["revision"] < 1 for r in row["references"]):
+        raise ValueError("An evidence reference requires a positive integer revision")
     return {(r["pack"], r["version"], r["entry"], r["revision"]) for r in row["references"]}
 
 
@@ -42,14 +44,15 @@ def field(value, pointer):
 def exact_entry(entries, ref):
     pack, version, entry, revision = ref
     row = entries[(pack, version)][entry]
-    if row["revision"] != revision:
+    if type(revision) is not int or row["revision"] != revision:
         raise ValueError("The evidence refers to a different revision")
     return row
 
 
 def test_run_matches(run, scope):
     expected = set(scope.get("tests", []))
-    if not expected or run.get("exitCode") != 0 or run.get("runner") != "cargo-test":
+    if (not expected or type(run.get("exitCode")) is not int or run["exitCode"] != 0
+            or run.get("runner") != "cargo-test"):
         return False
     command = run["command"]
     if command[:2] != ["cargo", "test"]:
@@ -373,7 +376,8 @@ def qualification(proof, obligation, entries, fingerprints, archives, root, sele
     if not artifact:
         return None
     try:
-        if artifact["schemaVersion"] != 1 or artifact["obligation"] != obligation["id"] or refs(artifact) != refs(obligation):
+        if (type(artifact["schemaVersion"]) is not int or artifact["schemaVersion"] != 1
+                or artifact["obligation"] != obligation["id"] or refs(artifact) != refs(obligation)):
             return None
         if set(artifact["interactions"]) != set(obligation["interactions"]) or artifact["archives"] != archives:
             return None

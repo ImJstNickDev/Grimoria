@@ -137,6 +137,23 @@ class RulesCoverageTests(unittest.TestCase):
         report = self.audit()
         self.assertEqual(report["obligations"][0]["level"], "L3")
 
+    def test_receipt_requires_numeric_version_revision_and_process_status(self):
+        proof = self.proofs[2]
+        name = proof["artifact"]["path"]
+        content = (self.artifacts / name).read_bytes()
+        for field in ("version", "revision", "exitCode"):
+            with self.subTest(field=field):
+                artifact = json.loads(content)
+                if field == "version":
+                    artifact["schemaVersion"] = True
+                elif field == "revision":
+                    artifact["references"][0]["revision"] = True
+                else:
+                    artifact["run"]["exitCode"] = False
+                proof["artifact"] = self.artifact(name, artifact)
+                result = self.audit()["obligations"][0]
+                self.assertEqual((result["level"], result["missingProofs"]), ("L3", [proof["id"]]))
+
     def test_historical_crosswalk_keeps_the_v0510_source_roster(self):
         registry = json.loads(FIXTURE.with_name("coverage.v1.json").read_bytes())
         identifiers = sorted(row["id"] for row in registry["mechanics"])
