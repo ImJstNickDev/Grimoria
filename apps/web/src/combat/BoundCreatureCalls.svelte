@@ -1,7 +1,7 @@
 <script lang="ts">
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { BoundCallCandidate, BoundCallState, BoundCreatureCall, CombatParticipant, Encounter } from './model';
+  import type { BoundCallCandidate, BoundCallState, BoundCallTransfer, BoundCreatureCall, CombatParticipant, Encounter } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { encounter, session, participant }: {
@@ -18,9 +18,11 @@
   const calls = $derived(encounter.boundCreatureCalls?.calls.filter(call =>
     !participant || participant.id === call.participantId) ?? []);
   const candidates = $derived(participant ? [] : encounter.boundCreatureCalls?.candidates ?? []);
+  const transfers = $derived(participant ? [] : encounter.boundCreatureCalls?.transfers ?? []);
   const busy = $derived(session.busy || session.uncertain);
 
   let form = $state<{ mode: 'bind' | 'reattest'; source: BoundCallCandidate }
+    | { mode: 'transfer'; source: BoundCallTransfer }
     | { mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed'; source: BoundCreatureCall }>();
   let revision = $state<number>();
   let creatureId = $state('');
@@ -31,6 +33,9 @@
   let distanceFeet = $state<number>();
   let unoccupied = $state(false);
   let elapsedMinutes = $state<number>();
+  let nextBearerTurn = $state<'' | 'waiting' | 'attestedElapsed'>('');
+  const transferNeedsPlacement = $derived(form?.mode === 'transfer' && form.source.state === 'arrived'
+    && (!form.source.service || (elapsedMinutes !== undefined && elapsedMinutes < form.source.service.durationMinutes)));
 
   const stale = $derived(revision !== (participant ? participant.economy?.revision : encounter.revision));
   function openBind(source: BoundCallCandidate, reattest = false) {
@@ -57,6 +62,18 @@
     unoccupied = false;
     elapsedMinutes = undefined;
     form = { mode, source };
+  }
+  function openTransfer(source: BoundCallTransfer) {
+    revision = encounter.revision;
+    wearer = false;
+    association = false;
+    controlConfirmed = false;
+    nextBearerTurn = '';
+    elapsedMinutes = source.service?.elapsedMinutes;
+    position = '';
+    distanceFeet = undefined;
+    unoccupied = false;
+    form = { mode: 'transfer', source };
   }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -88,15 +105,31 @@
       done = await session.command('attestBoundCreatureElapsedTime', {
         itemId: source.itemId, callId: source.presence.id, elapsedMinutes,
       }, revision);
+    } else if (mode === 'transfer' && wearer && association
+      && (!source.requiresControlConfirmation || controlConfirmed)) {
+      done = await session.command('transferBoundCreatureCall', {
+        sourceEncounterId: source.sourceEncounterId, itemId: source.itemId,
+        itemRevision: source.itemRevision, participantId: source.participantId,
+        wearerConfirmed: wearer, associationConfirmed: association, controlConfirmed,
+        nextBearerTurn: source.state === 'scheduled' ? nextBearerTurn : undefined,
+        elapsedMinutes: source.service ? elapsedMinutes : undefined,
+        placement: transferNeedsPlacement ? { position: position.trim(), distanceFeet, unoccupied } : undefined,
+      }, revision);
     }
     if (done) form = undefined;
   }
 </script>
 
-{#if calls.length || candidates.length}
+{#if calls.length || candidates.length || transfers.length}
   <section class="cb-stat-section" aria-label="Richiamo di creature legate">
     <h4>Richiamo di creature legate</h4>
     <ul class="cb-list">
+      {#each transfers as source (source.sourceEncounterId + source.itemId)}
+        <li class="cb-actions">
+          <span>{source.creatureName} · {source.sourceTitle}</span>
+          <button type="button" class="shell-button" disabled={busy} onclick={() => openTransfer(source)}>Trasferisci il legame</button>
+        </li>
+      {/each}
       {#each candidates as source (source.itemId)}
         <li class="cb-actions">
           <span>{source.itemName} · {source.bearerName}</span>
@@ -154,6 +187,37 @@
         <label><input type="checkbox" bind:checked={association} required /> Attesto che la creatura è già legata a questo esemplare.</label>
         {#if form.source.requiresControlConfirmation}
           <label><input type="checkbox" bind:checked={controlConfirmed} required /> Affido la creatura al portatore durante il servizio.</label>
+        {/if}
+      {:else if form.mode === 'transfer'}
+        <p>{form.source.creatureName} · {form.source.sourceTitle}</p>
+        <label><input type="checkbox" bind:checked={wearer} required /> Il portatore indossa ancora l’esemplare e ne soddisfa i requisiti.</label>
+        <label><input type="checkbox" bind:checked={association} required /> Attesto che il legame con la stessa creatura è ancora valido.</label>
+        {#if form.source.requiresControlConfirmation}
+          <label><input type="checkbox" bind:checked={controlConfirmed} required /> Affido la creatura al portatore durante il servizio.</label>
+        {/if}
+        {#if form.source.state === 'scheduled'}
+          <label>Turno successivo del portatore
+            <select bind:value={nextBearerTurn} required>
+              <option value="" disabled>Scegli lo stato del turno</option>
+              <option value="waiting">È ancora da iniziare</option>
+              <option value="attestedElapsed">Attesto che è già trascorso</option>
+            </select>
+          </label>
+        {/if}
+        {#if form.source.service}
+          <label>Minuti complessivi di gioco dalla comparsa originaria
+            <input type="number" min={form.source.service.elapsedMinutes} max="4294967295" step="1" bind:value={elapsedMinutes} required />
+          </label>
+          {#if elapsedMinutes !== undefined && elapsedMinutes >= form.source.service.durationMinutes}
+            <p>Il servizio è scaduto. Il legame sarà trasferito con la creatura assente.</p>
+          {/if}
+        {/if}
+        {#if transferNeedsPlacement}
+          <label>Posizione <input type="text" bind:value={position} required maxlength="200" /></label>
+          <label>Distanza dal portatore (ft)
+            <input type="number" min="0" max={form.source.rangeFeet} step="1" bind:value={distanceFeet} required />
+          </label>
+          <label><input type="checkbox" bind:checked={unoccupied} required /> Lo spazio è libero.</label>
         {/if}
       {:else if form.mode === 'place'}
         <label>Posizione <input type="text" bind:value={position} required maxlength="200" /></label>

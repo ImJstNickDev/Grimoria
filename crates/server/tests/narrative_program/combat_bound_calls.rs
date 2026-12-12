@@ -606,6 +606,13 @@ async fn bound_creature_absence_preserves_the_native_historical_return(db: PgPoo
     let c = setup(&db, false).await;
     let f = &c.f;
     let source = snapshot(f, &f.dm).await["active"]["id"].clone();
+    apply(
+        f,
+        &f.dm,
+        "detachBoundCreatureCall",
+        json!({"itemId":c.item}),
+    )
+    .await;
     apply(f, &f.dm, "conclude", json!({})).await;
     apply(
         f,

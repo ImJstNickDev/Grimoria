@@ -542,6 +542,7 @@ async fn command(
                 | "scheduleBoundCreatureCall"
                 | "placeBoundCreatureCall"
                 | "attestBoundCreatureElapsedTime"
+                | "transferBoundCreatureCall"
                 | "dismissBoundCreatureCall"
         )
     {

@@ -192,6 +192,7 @@ pub(super) async fn apply(
         | "placeBoundCreatureCall"
         | "dismissBoundCreatureCall"
         | "attestBoundCreatureElapsedTime"
+        | "transferBoundCreatureCall"
         | "detachBoundCreatureCall" => {
             detail = bound_creature_calls::command(tx, scope, s, kind, p).await?;
         }
@@ -481,7 +482,6 @@ pub(super) async fn remove_participant(
 }
 
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
-    bound_creature_calls::conclude(tx, s).await?;
     super::creature_cones::end_encounter(tx, scope, s).await?;
     item_attack_replacement::retire(tx, scope.campaign, s.enc.id, None).await?;
     close_character_entries(tx, s.enc.id, None).await?;

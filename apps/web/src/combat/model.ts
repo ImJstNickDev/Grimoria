@@ -303,6 +303,13 @@ export type BoundCallCandidate = {
   itemId: string; itemRevision: number; itemName: string; participantId: string;
   bearerName: string; creatures: { id: string; name: string }[]; requiresControlConfirmation?: boolean;
 };
+export type BoundCallTransfer = {
+  sourceEncounterId: string; sourceTitle: string; creatureName: string;
+  itemId: string; itemName: string; itemRevision: number; participantId: string;
+  state: 'absent' | 'scheduled' | 'awaitingPlacement' | 'arrived'; rangeFeet: number;
+  requiresControlConfirmation: boolean;
+  service: { elapsedMinutes: number; durationMinutes: number } | null;
+};
 export type Encounter = {
   id: string;
   title: string;
@@ -331,7 +338,7 @@ export type Encounter = {
   retaliationAttackRolls?: RetaliationAttackRoll[];
   itemAttackReplacements?: { available: ItemReplacementSource[]; pending: ItemReplacementPending[] } | null;
   itemConditionCleansing?: ItemConditionCleansing[];
-  boundCreatureCalls?: { calls: BoundCreatureCall[]; candidates: BoundCallCandidate[] };
+  boundCreatureCalls?: { calls: BoundCreatureCall[]; candidates: BoundCallCandidate[]; transfers?: BoundCallTransfer[] };
 };
 export type EncounterSummary = { id: string; title: string; round: number; endedAt: string };
 export type CombatView = {
