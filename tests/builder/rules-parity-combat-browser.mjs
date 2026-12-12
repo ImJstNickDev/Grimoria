@@ -572,7 +572,7 @@ test('Prese 2014 assenti dalla proiezione del giocatore', async t => {
 
 test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento congelato', async t => {
   const { page, api } = await setup(t, 'dm', 'survivor', compact);
-  await page.getByRole('button', {name: new RegExp(survivorName, 'u')}).click();
+  await page.getByRole('button', {name: new RegExp('^' + survivorName, 'u'), pressed: false}).click();
   const region = page.getByRole('region', {name:'Avanzamento del sopravvissuto'});
   const open = region.getByRole('button', {name:'Avanza al livello 2'});
   const modal = page.getByRole('dialog', {name:'Avanza il sopravvissuto'});
@@ -632,7 +632,7 @@ test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento cong
 
 test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili', async t => {
   const { page, api } = await setup(t, 'dm', 'survivor', desktop);
-  await page.getByRole('button', {name: new RegExp(survivorName, 'u')}).click();
+  await page.getByRole('button', {name: new RegExp('^' + survivorName, 'u'), pressed: false}).click();
   const action = page.getByRole('button', {name:'Avanza al livello 2'});
   await action.waitFor();
   for (const status of ['no-source', 'undeclared', 'dead', 'summoned', 'object']) {
