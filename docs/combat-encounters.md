@@ -59,6 +59,8 @@ Negli incontri avviati con il regolamento 2024, ogni **Scatto** aumenta soltanto
 - Con cammino di 30 piedi e volo di 60 piedi, dopo uno Scatto in volo e 35 piedi volati rimangono 85 piedi in volo e zero a piedi.
 - Con volo di 60 piedi e nuoto di 20 piedi, dopo uno Scatto in volo, uno Scatto in nuoto e 25 piedi volati rimangono 95 piedi in volo e 15 in nuoto.
 
+Un effetto attivo può concedere un’azione aggiuntiva con una lista chiusa di usi. Chi controlla il partecipante apre **Azione aggiuntiva**, sceglie l’uso e conferma quanto svolto al tavolo. Scatto usa la stessa scelta di velocità del contatore ordinario. La disponibilità è personale e si rinnova all’inizio del turno del destinatario. La proiezione mostra gli usi ammessi senza esporre il riferimento della fonte. Gli attacchi, i tiri e l’uso degli oggetti seguono i rispettivi percorsi fisici.
+
 Un privilegio può dichiarare `data.bonusActionOptions` con `version` pari a `1` e una o più alternative tra `dash`, `disengage` e `hide`. Usa questo campo per azioni indipendenti che spendono soltanto l’azione bonus. Combat verifica che il personaggio abbia acquisito la revisione fissata nella scheda prima di abilitare lo Scatto automatico. Se la fonte è riservata, il partecipante può usare l’opzione e vede una dicitura generica. Le capacità che richiedono risorse, condizioni o una finestra di attivazione seguono la propria procedura.
 
 ### Compagno Expert

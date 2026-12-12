@@ -987,3 +987,26 @@ test('Scatto segue la disponibilità e invia soltanto la modalità scelta', asyn
     participantId: bearerId, poolId: 'action', operation: 'spend', amount: 1, choice: 'dash', dashMode: 'fly',
   });
 });
+
+
+test('L’azione aggiuntiva registra soltanto un uso dichiarato e lascia disponibile l’azione ordinaria', async t => {
+  const { page, api } = await setup(t, 'player', 'additional-action', compact);
+  const extra = page.getByRole('button', {name: /^Azione aggiuntiva di /u});
+  await extra.click();
+  const dialog = page.getByRole('dialog', {name: 'Registra azione aggiuntiva'});
+  const choice = dialog.getByLabel('Uso dell’azione aggiuntiva');
+  assert.deepEqual(await choice.locator('option').allTextContents(), ['Scegli un uso', 'Schivata', 'Scatto']);
+  const submit = dialog.getByRole('button', {name: 'Registra utilizzo'});
+  assert.equal(await submit.isDisabled(), true);
+  await choice.selectOption('dodge');
+  assert.equal(await submit.isDisabled(), true);
+  await dialog.getByRole('checkbox', {name: 'Confermo che l’utilizzo rispetta la regola al tavolo'}).check();
+  await submit.click();
+  await dialog.waitFor({state: 'hidden'});
+  checkEnvelope(api.commands[0], api, 12, 'economy', {
+    participantId: bearerId, poolId: 'effect-action:synthetic', operation: 'spend', amount: 1,
+    choice: 'dodge', confirm: true,
+  });
+  assert.equal(await extra.isDisabled(), true);
+  assert.equal(await page.getByRole('button', {name: /^Azione di /u}).isEnabled(), true);
+});

@@ -176,6 +176,46 @@ fn spell_area_placement_and_termination_have_independent_contracts() {
 }
 
 #[test]
+fn original_turn_effect_declaration_rejects_unscoped_factors_and_extra_magic() {
+    let mut spell = json!({
+        "level":1,"range":{"kind":"touch"},"castingTime":{"amount":1,"unit":"action"},
+        "duration":{"kind":"timed","amount":1,"unit":"minute","endsOn":["elapsed"]},"components":{},
+        "concentration":false,
+        "rules":{"version":1,"trigger":"effectApplied","contributions":[{
+            "stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":150}
+        }]},"effectLifecycle":{"version":1,"additionalAction":{"choices":["dodge","dash"]}}
+    });
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut source: Value = serde_json::from_str(FIXTURE).unwrap();
+    let original = source["entries"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|entry| entry["id"] == "spell.lantern.fan")
+        .unwrap();
+    original["data"] = spell.clone();
+    let pack = parse_pack(&source).expect("the original supplement can publish the declaration");
+    assert_eq!(find(&pack, "spell.lantern.fan").data, spell);
+    let definition = |data: &Value| {
+        serde_json::from_value::<crate::rules::Definition>(data["rules"].clone()).unwrap()
+    };
+    assert!(definition(&spell).validate().is_ok());
+    let mut wrong = spell.clone();
+    wrong["rules"]["trigger"] = json!("activate");
+    invalid("spell", &wrong);
+    assert!(definition(&wrong).validate().is_err());
+    wrong = spell.clone();
+    wrong["rules"]["contributions"][0]["value"]["value"] = json!(301);
+    invalid("spell", &wrong);
+    assert!(definition(&wrong).validate().is_err());
+    spell["effectLifecycle"]["additionalAction"]["choices"] = json!(["dash", "dash"]);
+    invalid("spell", &spell);
+    spell["effectLifecycle"]["additionalAction"]["choices"] = json!(["cast"]);
+    invalid("spell", &spell);
+}
+
+#[test]
 fn inventory_instances_share_a_revision_and_cannot_store_instance_state_in_the_catalog() {
     let pack = atlas();
     let item = find(&pack, "magic-item.lantern.reel");

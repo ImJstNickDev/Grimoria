@@ -172,6 +172,95 @@ mod tests {
     }
 
     #[test]
+    fn declared_action_tracks_an_allowed_use_per_participant_and_keeps_spend_on_removal() {
+        use crate::platform::game::effects::combat::AdditionalActionGrant;
+
+        let first = "effect-action:first";
+        let second = "effect-action:second";
+        let spend_key = format!("{EFFECT_ACTION_SPEND_PREFIX}fixture");
+        let tags = |pool: &str| Tags {
+            additional_actions: vec![AdditionalActionGrant {
+                pool: pool.into(),
+                spend_key: spend_key.clone(),
+                choices: vec![AdditionalActionChoice::Dodge, AdditionalActionChoice::Dash],
+            }],
+            ..Tags::default()
+        };
+        let first_tags = tags(first);
+        let second_tags = tags(second);
+        let window = action_window(&first_tags, None);
+        let mut actor = Economy::default();
+        let other_actor = Economy::default();
+        let pool = |pools: Vec<Pool>, id: &str| pools.into_iter().find(|row| row.id == id).unwrap();
+        assert_eq!(spend_action(first, Some("dodge")).recordable_pool(), None);
+        assert!(
+            actor
+                .payment(
+                    Uuid::nil(),
+                    first,
+                    None,
+                    1,
+                    &window,
+                    false,
+                    PaymentPurpose::Cast
+                )
+                .is_err()
+        );
+        assert!(
+            actor
+                .apply(spend_action(first, None), &window, false)
+                .is_err()
+        );
+        assert!(
+            actor
+                .apply(spend_action(first, Some("attackOnce")), &window, false)
+                .is_err()
+        );
+        let mut off_turn = action_window(&first_tags, None);
+        off_turn.own_turn = false;
+        assert!(
+            actor
+                .apply(spend_action(first, Some("dodge")), &off_turn, true)
+                .is_err()
+        );
+        let (detail, _) = actor
+            .apply(spend_action(first, Some("dodge")), &window, false)
+            .unwrap();
+        assert_eq!(detail["choice"], "dodge");
+        assert_eq!(detail["after"], 1);
+        assert!(!detail.to_string().contains(&spend_key));
+        assert!(
+            actor
+                .apply(spend_action(first, Some("dash")), &window, false)
+                .is_err()
+        );
+        assert!(other_actor.can_spend(
+            &pool(other_actor.resolve(30, &first_tags, None, false), first),
+            &window
+        ));
+
+        let mut slow = Tags::default();
+        slow.slow = true;
+        let after_end = actor.resolve(30, &slow, None, false);
+        assert!(after_end.iter().all(|row| row.id != first));
+        assert_eq!(pool(after_end, "bonusAction").maximum, 0);
+        let replacement = action_window(&second_tags, None);
+        assert!(
+            actor
+                .apply(spend_action(second, Some("dodge")), &replacement, false)
+                .is_err()
+        );
+        actor.reset_start();
+        actor
+            .apply(spend_action(second, Some("dash")), &replacement, false)
+            .unwrap();
+        assert_eq!(
+            pool(actor.resolve(30, &second_tags, None, false), "movement").maximum,
+            60
+        );
+    }
+
+    #[test]
     fn slow_respects_the_action_category_across_extra_pools() {
         let slow = Tags {
             slow: true,
@@ -744,7 +833,10 @@ use uuid::Uuid;
 
 use crate::platform::{
     Problem, Result,
-    game::{BonusActionCapability, BonusActionOption, effects::combat::Tags},
+    game::{
+        BonusActionCapability, BonusActionOption,
+        effects::combat::{AdditionalActionChoice, EFFECT_ACTION_SPEND_PREFIX, Tags},
+    },
 };
 
 use super::super::creature_movement::{Mode as MovementMode, Speed};
@@ -921,6 +1013,14 @@ pub(super) struct Window<'a> {
     pub bonus_options: &'a [BonusActionOption],
 }
 
+impl Window<'_> {
+    fn spend_key<'a>(&'a self, pool: &'a str) -> &'a str {
+        self.tags
+            .additional_action(pool)
+            .map_or(pool, |action| action.spend_key.as_str())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum PaymentPurpose {
     Ability,
@@ -960,10 +1060,11 @@ impl Economy {
             self.used.remove(id);
         }
         self.used.retain(|id, _| {
-            !self
-                .pools
-                .iter()
-                .any(|pool| pool.id == *id && pool.reset == Reset::StartTurn)
+            !id.starts_with(EFFECT_ACTION_SPEND_PREFIX)
+                && !self
+                    .pools
+                    .iter()
+                    .any(|pool| pool.id == *id && pool.reset == Reset::StartTurn)
         });
         self.persistent_spends_this_turn.clear();
         self.dash.clear();
@@ -1006,6 +1107,15 @@ impl Economy {
                 .push("Un attacco, Scatto, Disimpegno, Nascondersi o Utilizzo".into());
             pools.push(haste);
         }
+        if active {
+            pools.extend(tags.additional_actions.iter().map(|action| {
+                let mut pool =
+                    Pool::core(&action.pool, Kind::Action, "Azione aggiuntiva", available);
+                pool.restrictions
+                    .push("Solo gli usi previsti dall’effetto".into());
+                pool
+            }));
+        }
         if active && let Some(surge) = surge {
             let spent_this_turn = self.used.get("actionSurge").copied().unwrap_or_default();
             let remaining = surge.maximum.saturating_sub(surge.used);
@@ -1044,7 +1154,11 @@ impl Economy {
     fn restrict_slow_actions(&self, pools: &mut [Pool]) {
         let used = |id: &str| self.used.get(id).copied().unwrap_or_default() > 0;
         // A spent extra action still counts if its source expired in mid-turn.
-        let used_core_action = ["action", "haste", "actionSurge"].into_iter().any(used);
+        let used_core_action = ["action", "haste", "actionSurge"].into_iter().any(used)
+            || self
+                .used
+                .iter()
+                .any(|(id, amount)| id.starts_with(EFFECT_ACTION_SPEND_PREFIX) && *amount > 0);
         let used = |kind, core| {
             core || self.pools.iter().any(|pool| {
                 let spends = if pool.reset == Reset::StartTurn {
@@ -1178,7 +1292,11 @@ impl Economy {
 
     fn can_spend(&self, pool: &Pool, window: &Window<'_>) -> bool {
         let requires_turn = matches!(pool.kind, Kind::Action | Kind::BonusAction | Kind::Movement);
-        let used = self.used.get(&pool.id).copied().unwrap_or_default();
+        let used = self
+            .used
+            .get(window.spend_key(&pool.id))
+            .copied()
+            .unwrap_or_default();
         window.running
             && window.playable
             && (!requires_turn || window.own_turn)
@@ -1378,11 +1496,14 @@ impl Economy {
             .iter()
             .map(|pool| {
                 let mut row = pool.view(
-                    self.used.get(&pool.id).copied().unwrap_or_default(),
+                    self.used.get(window.spend_key(&pool.id)).copied().unwrap_or_default(),
                     self.can_spend(pool, window),
                     self.pools.iter().any(|custom| custom.id == pool.id),
                 );
-                if matches!(pool.kind, Kind::Action | Kind::BonusAction) {
+                if let Some(action) = window.tags.additional_action(&pool.id) {
+                    row["actionChoices"] = json!(action.choices);
+                    row["canDash"] = json!(action.choices.contains(&AdditionalActionChoice::Dash));
+                } else if matches!(pool.kind, Kind::Action | Kind::BonusAction) {
                     row["canDash"] = json!(self.can_record_dash(pool.kind, window));
                 }
                 if pool.id == "bonusAction" && !window.bonus_options.is_empty() {
@@ -1544,6 +1665,19 @@ impl Economy {
             .into_iter()
             .find(|pool| pool.id == pool_id)
             .ok_or_else(Problem::missing)?;
+        let additional_action = window.tags.additional_action(&pool_id);
+        if matches!(operation, Operation::Spend)
+            && let Some(action) = additional_action
+            && !action
+                .choices
+                .iter()
+                .any(|allowed| Some(allowed.key()) == choice.as_deref())
+        {
+            return Err(Problem::bad(
+                "Scegli un uso ammesso per quest’azione aggiuntiva.",
+            ));
+        }
+        let spend_key = window.spend_key(&pool_id);
         if let Some(mode) = movement_mode {
             pool.maximum = self
                 .mode_capacity(window, mode, pool.maximum)
@@ -1565,7 +1699,7 @@ impl Economy {
                 pool.restrictions.push(restriction.into());
             }
         }
-        let used = self.used.get(&pool_id).copied().unwrap_or_default();
+        let used = self.used.get(spend_key).copied().unwrap_or_default();
         let reason = if matches!(operation, Operation::Spend) {
             None
         } else {
@@ -1614,33 +1748,35 @@ impl Economy {
         } else {
             None
         };
-        if let Some(choice) = choice {
-            if choice != "dash"
-                || !matches!(operation, Operation::Spend)
+        if let Some(choice) = &choice {
+            if !matches!(operation, Operation::Spend)
                 || !matches!(pool.kind, Kind::Action | Kind::BonusAction)
+                || (choice != "dash" && additional_action.is_none())
             {
                 return Err(Problem::bad("Scelta di tracciamento non valida."));
             }
-            if !self.can_record_dash(pool.kind, window) {
-                return Err(Problem::conflict(
-                    "Conferma al tavolo una fonte per Scatto come azione bonus.",
-                ));
-            }
-            let count = self.dash.entry(pool_id.clone()).or_default();
-            *count += amount;
-            if let Some(mode) = dash_mode {
-                self.dash_modes
-                    .entry(pool_id.clone())
-                    .or_default()
-                    .insert(*count, mode);
+            if choice == "dash" {
+                if !self.can_record_dash(pool.kind, window) {
+                    return Err(Problem::conflict(
+                        "Conferma al tavolo una fonte per Scatto come azione bonus.",
+                    ));
+                }
+                let count = self.dash.entry(spend_key.to_owned()).or_default();
+                *count += amount;
+                if let Some(mode) = dash_mode {
+                    self.dash_modes
+                        .entry(spend_key.to_owned())
+                        .or_default()
+                        .insert(*count, mode);
+                }
             }
         }
-        if let Some(dash) = self.dash.get_mut(&pool_id) {
+        if let Some(dash) = self.dash.get_mut(spend_key) {
             *dash = (*dash).min(new);
-            if let Some(modes) = self.dash_modes.get_mut(&pool_id) {
+            if let Some(modes) = self.dash_modes.get_mut(spend_key) {
                 modes.retain(|&position, _| position <= *dash);
                 if modes.is_empty() {
-                    self.dash_modes.remove(&pool_id);
+                    self.dash_modes.remove(spend_key);
                 }
             }
         }
@@ -1657,9 +1793,14 @@ impl Economy {
                 }
             }
         }
-        self.used.insert(pool_id.clone(), new);
+        self.used.insert(spend_key.to_owned(), new);
         self.changed();
         let mut detail = json!({"poolId":pool_id,"before":used,"after":new,"reason":reason});
+        if additional_action.is_some()
+            && let Some(choice) = choice
+        {
+            detail["choice"] = json!(choice);
+        }
         if let Some(mode) = movement_mode {
             detail["movementMode"] = json!(mode);
         }

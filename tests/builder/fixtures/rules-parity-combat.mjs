@@ -55,6 +55,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   let sceneAuthorized = true;
   let sceneChosen = false;
   let mounted = false;
+  let extraActionUsed = false;
   let revision = 40;
   let actionRevision = 12;
   let available = true;
@@ -88,6 +89,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       pools: [{ id: 'action', kind: 'action', label: 'Azione', maximum: 1,
         used: available ? 0 : 1, remaining: available ? 1 : 0, available }],
     };
+    if (scenario === 'additional-action') {
+      bearer.economy.pools.push({
+        id: 'effect-action:synthetic', kind: 'action', label: 'Azione aggiuntiva', maximum: 1,
+        used: extraActionUsed ? 1 : 0, remaining: extraActionUsed ? 0 : 1, available: !extraActionUsed,
+        actionChoices: ['dodge', 'dash'], canDash: true, restrictions: ['Solo gli usi previsti dall’effetto'],
+      });
+    }
     if (scenario === 'dash') {
       bearer.economy.pools[0].canDash = true;
       bearer.economy.dashModes = [{mode: 'walk', feet: 30}, {mode: 'fly', feet: 60}];
@@ -194,9 +202,14 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         mounted = command.payload.mountId === holderId;
         break;
       case 'economy':
-        assert.equal(scenario, 'dash');
         assert.equal(role, 'player');
-        available = false;
+        if (scenario === 'additional-action') {
+          assert.equal(extraActionUsed, false);
+          extraActionUsed = true;
+        } else {
+          assert.equal(scenario, 'dash');
+          available = false;
+        }
         actionRevision++;
         break;
       case 'scheduleBoundCreatureCall':

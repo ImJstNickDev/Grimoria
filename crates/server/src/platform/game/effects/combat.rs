@@ -2,8 +2,17 @@
 
 use grimoria_compendium::builder::DerivedValue;
 
+pub(crate) use super::lifecycle::AdditionalActionChoice;
 use super::*;
 use crate::platform::game::effects::timing::{Boundary, Duration};
+
+pub(crate) const EFFECT_ACTION_SPEND_PREFIX: &str = "effect-action-source:";
+
+pub(crate) struct AdditionalActionGrant {
+    pub(crate) pool: String,
+    pub(crate) spend_key: String,
+    pub(crate) choices: Vec<AdditionalActionChoice>,
+}
 
 #[derive(Default)]
 pub(crate) struct Tags {
@@ -13,6 +22,15 @@ pub(crate) struct Tags {
     pub(crate) slow: bool,
     pub(crate) prone: bool,
     pub(crate) revised_incapacitated: bool,
+    pub(crate) additional_actions: Vec<AdditionalActionGrant>,
+}
+
+impl Tags {
+    pub(crate) fn additional_action(&self, pool: &str) -> Option<&AdditionalActionGrant> {
+        self.additional_actions
+            .iter()
+            .find(|action| action.pool == pool)
+    }
 }
 
 pub(crate) struct Effects(Vec<Effect>);
@@ -342,6 +360,27 @@ impl Effects {
         {
             tags.no_actions = true;
             tags.no_movement = true;
+        }
+        let mut sources = BTreeSet::new();
+        for effect in self
+            .0
+            .iter()
+            .filter(|effect| effect.operational && !effect.suppressed())
+        {
+            if let Some(action) = effect
+                .lifecycle
+                .as_ref()
+                .and_then(|rule| rule.additional_action.as_ref())
+                && let Some(reference) = &effect.reference
+                && effect.rule() != Some(QualifiedRule::Haste)
+                && sources.insert(reference)
+            {
+                tags.additional_actions.push(AdditionalActionGrant {
+                    pool: format!("effect-action:{}", effect.id),
+                    spend_key: format!("{EFFECT_ACTION_SPEND_PREFIX}{}", reference.key()),
+                    choices: action.choices.clone(),
+                });
+            }
         }
         tags
     }
@@ -1058,6 +1097,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn declared_homebrew_turn_effect_shares_one_budget_and_one_speed_factor() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let source = |id| {
+            json!({
+                "id":id,"operational":true,"sourceReleaseId":Uuid::nil(),"reference":{
+                    "packId":"homebrew.windstone","packVersion":"1.0.0",
+                    "entryId":"spell.windstone.courier-step","revision":1
+                },"definition":{
+                    "version":1,"trigger":"effectApplied","contributions":[{
+                        "stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":150}
+                    }]
+                },"lifecycle":{"version":1,"additionalAction":{"choices":["dodge","dash"]}}
+            })
+        };
+        let effect_rows = json!([source(first), source(second)]);
+        let mut effects = Effects::read(Some(&effect_rows)).unwrap();
+        let statistic = |effects: &Effects| {
+            let result = effects
+                .statistics(None, [("movement.walk", 30.0), ("movement.fly", 40.0)])
+                .unwrap();
+            assert!(!result.values.contains_key("movement.swim"));
+            (
+                result.values["movement.walk"].value,
+                result.values["movement.fly"].value,
+            )
+        };
+        assert_eq!(statistic(&effects), (45.0, 60.0));
+        let before = effects.tags();
+        assert_eq!(before.additional_actions.len(), 1);
+        assert!(!before.haste);
+        assert_eq!(
+            before.additional_actions[0].pool,
+            format!("effect-action:{first}")
+        );
+        effects.edit(Edit::End(first)).unwrap();
+        let surviving = effects.tags();
+        assert_eq!(surviving.additional_actions.len(), 1);
+        assert_eq!(
+            surviving.additional_actions[0].pool,
+            format!("effect-action:{second}")
+        );
+        assert_eq!(
+            surviving.additional_actions[0].spend_key,
+            before.additional_actions[0].spend_key
+        );
+        assert_eq!(statistic(&effects), (45.0, 60.0));
+        effects.edit(Edit::End(second)).unwrap();
+        assert_eq!(statistic(&effects), (30.0, 40.0));
+        assert!(effects.tags().additional_actions.is_empty());
+
+        let mut suppressed = source(second);
+        suppressed["suppressedBy"] = json!([Uuid::new_v4()]);
+        let suppressed = Effects::read(Some(&json!([suppressed]))).unwrap();
+        assert_eq!(statistic(&suppressed), (30.0, 40.0));
+        assert!(suppressed.tags().additional_actions.is_empty());
+    }
+
+    #[test]
     fn revised_haste_effects_share_one_bonus_and_restored_speed() {
         let current = Uuid::new_v4();
         let legacy = Uuid::new_v4();
@@ -1070,7 +1168,12 @@ mod tests {
         let old = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
         let prior = source(current, "1.6.0-alpha.11.consolidated.1", 15);
         let alpha12 = source(current, "1.6.0-alpha.12.consolidated.1", 16);
-        let alpha13 = source(legacy, "1.6.0-alpha.13.consolidated.1", 17);
+        let mut alpha13 = source(legacy, "1.6.0-alpha.13.consolidated.1", 17);
+        alpha13["lifecycle"] = json!({"version":1,"additionalAction":{"choices":["dash"]}});
+        alpha13["definition"] = json!({"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":200}},
+            {"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}
+        ]});
         for (pair, first, second) in [
             (json!([old, prior]), legacy, current),
             (json!([prior, old]), current, legacy),
@@ -1086,7 +1189,9 @@ mod tests {
                     .unwrap();
                 assert_eq!(statistics.values["armor.class"].value, 18.0);
                 assert_eq!(statistics.values["movement.walk"].value, 60.0);
-                assert!(effects.tags().haste);
+                let tags = effects.tags();
+                assert!(tags.haste);
+                assert!(tags.additional_actions.is_empty());
                 assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
                 effects.edit(Edit::End(id)).unwrap();
             }

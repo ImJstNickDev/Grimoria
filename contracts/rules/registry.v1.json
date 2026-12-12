@@ -38,7 +38,8 @@
         "add"
       ],
       "movement.all": [
-        "add"
+        "add",
+        "multiplyPercent"
       ],
       "save.concentration": [
         "add"
@@ -403,7 +404,8 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
       "owner": "Effects",
-      "documentation": "../../docs/magic-conditions.md"
+      "documentation": "../../docs/magic-conditions.md",
+      "combatActionChoices": ["attackOnce", "dash", "disengage", "dodge", "hide", "utilize"]
     },
     "exhaustionCauseImmunity": {
       "version": 1,

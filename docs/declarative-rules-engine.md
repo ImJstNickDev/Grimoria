@@ -32,6 +32,12 @@ Una capacità acquisita può dichiarare `concentrationCheck` versione 1. Il trig
 
 La valutazione usa le caratteristiche correnti e applica i contributi temporanei alla statistica derivata. I bonus precedono i fattori e i limiti di velocità. Le correzioni finali del Dungeon Master hanno precedenza. Due istanze della stessa fonte versionata forniscono una sola volta il contributo automatico. I contributi migrati che risultavano già equivalenti nelle due edizioni conservano il gruppo di cumulo storico. Il possesso di più oggetti della stessa categoria conserva le loro identità distinte. [Tag e profili](semantic-tags.md)
 
+### Movimento e azione aggiuntiva da un effetto
+
+`effectApplied` può aggiungere a `movement.all` un contributo `multiplyPercent` con una costante intera da 1 a 300. Per esempio, `150` moltiplica per 1,5 le velocità già disponibili. Il contributo segue la durata e la soppressione dell’istanza attiva.
+
+Un effetto può dichiarare `effectLifecycle.additionalAction.choices` con una o più alternative tra `attackOnce`, `dash`, `disengage`, `dodge`, `hide` e `utilize`. Combat offre un uso nel turno di ciascun destinatario, col suo contatore. Le occorrenze della stessa fonte versionata condividono l’uso anche se un’istanza termina e un’altra rimane attiva. Le revisioni riconosciute dall’adattatore storico di Velocità mantengono il proprio contatore e fattore. [Combattimento](combat-encounters.md)
+
 ### Contributi passivi degli oggetti
 
 `itemPassive` aggiunge valori a `armor.class`, `weapon.attack`, `weapon.damage` e `defense.armorClass` con `add`. `weapon.proficiency` usa `grant` per concedere competenza nell’attacco proiettato. I predicati risolvono fatti distinti sull’istanza della fonte e sul contesto dell’attacco.
