@@ -2300,6 +2300,9 @@
         "fixedCantrips": {
           "$ref": "#/$defs/spellcasting/properties/list/properties/entries"
         },
+        "cantripReplacement": {
+          "const": true
+        },
         "prepared": {
           "$ref": "#/$defs/spellcastingProgression"
         },
@@ -2485,6 +2488,7 @@
         ],
         "knownRepertoire": ["known", "slots", "list"],
         "fixedCantrips": ["cantrips"],
+        "cantripReplacement": ["cantrips", "list"],
         "preparedFormula": [
           "ability",
           "slots",

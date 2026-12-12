@@ -13,6 +13,11 @@ pub(super) const CANTRIP_SELECTION: &str = "spell-cantrips";
 pub(super) const PREPARED_SELECTION: &str = "spells-prepared";
 pub(super) const PREPARATION_REFILL: &str = "spells-preparation-refill";
 
+pub(super) fn cantrip_replacement_track(owner: &CatalogEntry, track: Option<&str>) -> bool {
+    owner.data["spellcasting"]["cantripReplacement"] == true
+        && track == Some(format!("{}/{}", owner.reference.key(), CANTRIP_SELECTION).as_str())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct KnownRepertoire {
@@ -498,33 +503,49 @@ pub(crate) fn spell_replacements(
     owner: &CatalogEntry,
     class_level: u8,
 ) -> Vec<Value> {
-    let declaration = &owner.data["spellcasting"];
-    let (progression, selection) = if declaration["knownReplacement"] == true {
-        ("known", KNOWN_SELECTION)
-    } else if declaration["preparedReplacement"] == true {
-        ("prepared", PREPARED_SELECTION)
-    } else {
+    let Some(previous_level) = class_level.checked_sub(1).filter(|level| *level > 0) else {
         return Vec::new();
     };
-    if class_level < 2
-        || track_maximum(catalog, owner, &declaration[progression], class_level - 1) == 0
-    {
+    let declaration = &owner.data["spellcasting"];
+    let levelled = if declaration["knownReplacement"] == true {
+        Some(("known", KNOWN_SELECTION))
+    } else if declaration["preparedReplacement"] == true {
+        Some(("prepared", PREPARED_SELECTION))
+    } else {
+        None
+    };
+    let levelled = levelled.filter(|(progression, _)| {
+        track_maximum(catalog, owner, &declaration[*progression], previous_level) > 0
+    });
+    let cantrips = declaration["cantripReplacement"] == true
+        && track_maximum(catalog, owner, &declaration["cantrips"], previous_level)
+            > rows(declaration, "fixedCantrips").count() as u64;
+    if levelled.is_none() && !cantrips {
         return Vec::new();
     }
-    let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
     let spells = spell_list(catalog, owner, &declaration["list"]);
     let scope = owner.reference.key();
-    let track = format!("{scope}/{selection}");
-    let book = declaration
-        .get("spellbook")
-        .map(|_| format!("{scope}/spellbook"));
-    let options = spell_options(&spells, 1..=ceiling, &track, book.as_deref(), true);
-    vec![json!({
-        "id": selection,
-        "kind": "spell",
-        "selectionTrack": track,
-        "options": options,
-    })]
+    let replacement = |selection, ranks, required_track, exclude_always_prepared| {
+        let track = format!("{scope}/{selection}");
+        json!({
+            "id": selection,
+            "kind": "spell",
+            "selectionTrack": track,
+            "options": spell_options(&spells, ranks, &track, required_track, exclude_always_prepared),
+        })
+    };
+    let mut choices = Vec::new();
+    if let Some((_, selection)) = levelled {
+        let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
+        let book = declaration
+            .get("spellbook")
+            .map(|_| format!("{scope}/spellbook"));
+        choices.push(replacement(selection, 1..=ceiling, book.as_deref(), true));
+    }
+    if cantrips {
+        choices.push(replacement(CANTRIP_SELECTION, 0..=0, None, false));
+    }
+    choices
 }
 
 pub(super) fn restore_preparation(

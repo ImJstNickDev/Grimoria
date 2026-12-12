@@ -1839,7 +1839,11 @@ impl<'a> Evaluation<'a> {
                         } else if let Some(entry) = self.option_target(source, &option) {
                             // Keep the spell in its repertoire until the level that replaces it.
                             // Its effects are suppressed for the resulting sheet.
-                            if school_choice.is_some()
+                            if (school_choice.is_some()
+                                || dynamic_choices::cantrip_replacement_track(
+                                    source,
+                                    track.as_deref(),
+                                ))
                                 && let Some(track) = &track
                             {
                                 self.tracks
@@ -2237,6 +2241,8 @@ impl<'a> Evaluation<'a> {
                 declaration.source.reference.key(),
                 dynamic_choices::KNOWN_SELECTION
             );
+            let replaces_cantrip =
+                dynamic_choices::cantrip_replacement_track(declaration.source, track);
             let repertoire = (track == Some(known_track.as_str()))
                 .then(|| dynamic_choices::KnownRepertoire::for_source(declaration.source))
                 .flatten();
@@ -2370,7 +2376,7 @@ impl<'a> Evaluation<'a> {
                 )
             };
             if let Some(acquired) = acquired {
-                if repertoire.is_some()
+                if (repertoire.is_some() || replaces_cantrip)
                     && let Some(track) = track
                 {
                     let members = self.tracks.entry(track.to_owned()).or_default();

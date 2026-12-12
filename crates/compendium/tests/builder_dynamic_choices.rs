@@ -329,6 +329,204 @@ fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_repla
 }
 
 #[test]
+fn cantrip_replacement_preserves_fixed_spells_and_other_tracks_during_advancement() {
+    let primary = entry(
+        "class.demo.keeper",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [{"level": 3, "subclasses": [{"target": "subclass.demo.indexer"}]}]}),
+    );
+    let scholar = entry(
+        "class.demo.scholar",
+        "demo.core",
+        json!({"hitDie": "d6", "spellcasting": {"cantrips": {"target": "progression.demo.scholar-cantrips"}}}),
+    );
+    let indexer = entry(
+        "subclass.demo.indexer",
+        "demo.core",
+        json!({
+            "parent": {"target": primary.reference.entry_id},
+            "levels": [{"level": 3}],
+            "spellcasting": {
+                "ability": "int",
+                "cantrips": {"target": "progression.demo.cantrips"},
+                "cantripReplacement": true,
+                "fixedCantrips": [{"target": "spell.demo.lantern"}],
+                "prepared": {"target": "progression.demo.prepared"},
+                "preparedReplacement": true,
+                "list": {"class": {"target": scholar.reference.entry_id}},
+                "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+            }
+        }),
+    );
+    let mut lantern = spell("spell.demo.lantern", 0, &scholar);
+    lantern.reference.pack_id = "demo.core".into();
+    let old = spell("spell.demo.candle", 0, &scholar);
+    let new = spell("spell.demo.torch", 0, &scholar);
+    let ward = spell("spell.demo.ward", 1, &scholar);
+    let veil = spell("spell.demo.veil", 1, &scholar);
+    let mut retired_print = new.clone();
+    retired_print.reference.pack_version = "0.9.0".into();
+    retired_print.selectable = false;
+    let mut catalog = vec![
+        primary.clone(),
+        scholar.clone(),
+        indexer.clone(),
+        lantern.clone(),
+        old.clone(),
+        new.clone(),
+        ward.clone(),
+        veil.clone(),
+        retired_print.clone(),
+        track("progression.demo.cantrips", &[0, 0, 2, 2, 2]),
+        track("progression.demo.prepared", &[0, 0, 1, 1, 1]),
+        track("progression.demo.scholar-cantrips", &[1]),
+    ];
+    catalog.extend(casting_track("slots", &[0, 0, 2, 3, 3]));
+    let mut build = BuilderInput {
+        classes: [&primary, &primary, &primary, &scholar, &primary, &primary]
+            .into_iter()
+            .map(|class| class.reference.clone())
+            .collect(),
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &build);
+    let subclass = initial.choices.iter().find(|row| row.subclass).unwrap();
+    build
+        .choices
+        .insert(subclass.id.clone(), vec![indexer.reference.key()]);
+
+    let offered = evaluate(&catalog, &build);
+    let cantrips = offered
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.label == "Trucchetti")
+        .unwrap();
+    let prepared = offered
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.label == "Incantesimi preparati")
+        .unwrap();
+    let other = offered
+        .choices
+        .iter()
+        .find(|row| row.source == scholar.reference && row.label == "Trucchetti")
+        .unwrap();
+    assert_eq!(cantrips.min, 1);
+    for (choice, selection) in [(cantrips, &old), (prepared, &ward), (other, &old)] {
+        build
+            .choices
+            .insert(choice.id.clone(), vec![selection.reference.key()]);
+    }
+    let evaluated = evaluate(&catalog, &build);
+    let cantrip_track = cantrips.selection_track.as_ref();
+    let swap = evaluated
+        .replacements
+        .iter()
+        .find(|row| row.level == 5 && row.selection_track.as_ref() == cantrip_track)
+        .unwrap();
+    let swap_spells = evaluated
+        .replacements
+        .iter()
+        .find(|row| row.level == 5 && row.selection_track == prepared.selection_track)
+        .unwrap();
+    assert_eq!(
+        evaluated
+            .replacements
+            .iter()
+            .filter(|row| row.selection_track.as_ref() == cantrip_track)
+            .map(|row| row.level)
+            .collect::<Vec<_>>(),
+        [5, 6]
+    );
+    assert_eq!(swap.candidates.len(), 1);
+    assert_eq!(swap.candidates[0].id, cantrips.id);
+    assert_eq!(swap.candidates[0].options[0].id, old.reference.key());
+    assert!(
+        swap.options
+            .iter()
+            .any(|row| row.id == lantern.reference.key() && !row.available)
+    );
+    assert!(
+        swap.options
+            .iter()
+            .all(|row| row.spell_level == Some(0) && row.id != retired_print.reference.key())
+    );
+
+    let replace = |choice: &str, previous: &CatalogEntry, next: &CatalogEntry| ReplacementInput {
+        choice_id: choice.to_owned(),
+        old_option: previous.reference.key(),
+        new_option: next.reference.key(),
+    };
+    for denied in [
+        replace(&cantrips.id, &lantern, &new),
+        replace(&cantrips.id, &old, &lantern),
+        replace(&other.id, &old, &new),
+        replace(&cantrips.id, &old, &veil),
+        replace(&cantrips.id, &old, &retired_print),
+    ] {
+        let mut attempt = build.clone();
+        attempt.replacements.insert(swap.id.clone(), denied);
+        assert!(
+            !evaluate_advancement(&catalog, &attempt, 4)
+                .retained_replacements
+                .contains_key(&swap.id)
+        );
+    }
+
+    build
+        .replacements
+        .insert(swap.id.clone(), replace(&cantrips.id, &old, &new));
+    build
+        .replacements
+        .insert(swap_spells.id.clone(), replace(&prepared.id, &ward, &veil));
+    let changed = evaluate_advancement(&catalog, &build, 4);
+    let chosen = &changed.spell_selection_tracks[cantrip_track.unwrap()];
+    assert_eq!(
+        chosen,
+        &std::collections::BTreeSet::from([lantern.reference.clone(), new.reference.clone()])
+    );
+    assert!(
+        changed.spell_selection_tracks[other.selection_track.as_ref().unwrap()]
+            .contains(&old.reference)
+    );
+    for spell in [&old, &new, &ward, &veil, &lantern] {
+        assert!(changed.references.contains(&spell.reference));
+    }
+    assert_eq!(changed.applied_replacements.len(), 2);
+    let later = changed
+        .replacements
+        .iter()
+        .find(|row| row.level == 6 && row.selection_track.as_ref() == cantrip_track)
+        .unwrap();
+    build
+        .replacements
+        .insert(later.id.clone(), replace(&swap.id, &new, &old));
+    let replayed = evaluate_advancement(&catalog, &build, 5);
+    let chosen = &replayed.spell_selection_tracks[cantrip_track.unwrap()];
+    assert!(chosen.contains(&old.reference) && chosen.contains(&lantern.reference));
+    assert!(!chosen.contains(&new.reference));
+    assert_eq!(replayed.applied_replacements.len(), 3);
+
+    let old_definition = catalog
+        .iter_mut()
+        .find(|row| row.reference == indexer.reference)
+        .unwrap();
+    old_definition.data["spellcasting"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cantripReplacement");
+    let classic = evaluate(&catalog, &build);
+    assert!(
+        classic
+            .replacements
+            .iter()
+            .all(|row| row.selection_track.as_ref() != cantrip_track)
+    );
+    assert!(!classic.retained_replacements.contains_key(&swap.id));
+    assert!(classic.retained_replacements.contains_key(&swap_spells.id));
+}
+
+#[test]
 fn spellbook_choices_obey_class_slots_and_preparation_uses_the_book() {
     let class = entry(
         "class.demo.scholar",

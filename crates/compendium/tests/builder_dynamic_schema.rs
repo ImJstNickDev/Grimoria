@@ -66,6 +66,42 @@ fn subclass_pact_uses_distinct_tracks_and_spell_slots_have_unique_levels() {
 }
 
 #[test]
+fn cantrip_replacement_requires_a_typed_progression_and_list() {
+    let legacy = json!({
+        "cantrips": {"target": "progression.demo.cantrips"},
+        "list": {"class": {"target": "class.demo.scholar"}}
+    });
+    assert!(validate_data("class", &json!({"spellcasting": legacy}), "/data").is_empty());
+
+    let mut definition = json!({
+        "parent": {"target": "class.demo.keeper"},
+        "spellcasting": legacy
+    });
+    definition["spellcasting"]["cantripReplacement"] = json!(true);
+    assert!(validate_data("subclass", &definition, "/data").is_empty());
+    for required in ["cantrips", "list"] {
+        let mut invalid = definition.clone();
+        invalid["spellcasting"]
+            .as_object_mut()
+            .unwrap()
+            .remove(required);
+        assert!(
+            validate_data("subclass", &invalid, "/data")
+                .iter()
+                .any(|error| {
+                    error.path.starts_with("/data/spellcasting") && error.message.contains(required)
+                })
+        );
+    }
+    definition["spellcasting"]["cantripReplacement"] = json!(false);
+    assert!(
+        validate_data("subclass", &definition, "/data")
+            .iter()
+            .any(|error| { error.path == "/data/spellcasting/cantripReplacement" })
+    );
+}
+
+#[test]
 fn always_prepared_grants_require_spell_targets_and_class_owners() {
     let mut class = json!({"levels": [{"level": 1, "grants": [{
         "kind": "entry", "entry": {"target": "spell.demo.light"},

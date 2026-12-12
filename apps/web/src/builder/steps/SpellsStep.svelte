@@ -31,7 +31,6 @@
   const regularSlots = $derived(slots.filter(slot => slot.key.startsWith('spell-slots.')));
   const pactSlots = $derived(slots.filter(slot => slot.key === 'pact-magic.slots'));
   const locked = $derived(disabled || pending || !evaluation);
-  const replaceLabel = 'Sostituzione di un incantesimo';
   const overall = $derived(activeQuota(spellChoices));
 
   type SpellLink = {name: string; entry: EntryRef; spellLevel?: number | null};
@@ -60,7 +59,7 @@
   const pickerRanks = $derived([...new Set(eligible.map(option => option.spellLevel ?? null))].sort(compareSpellRanks));
   const chosenReplacement = $derived(activeReplacement ? input.replacements?.[activeReplacement.id]?.newOption : undefined);
   const pickerQuota = $derived(activePool ? activeQuota(activePool.choices) : undefined);
-  const pickerLabel = $derived(activePool?.label ?? replaceLabel);
+  const pickerLabel = $derived(activePool?.label ?? replacementLabel(activeReplacement));
   const replacementChanges = $derived(new Map(
     (evaluation?.appliedReplacements ?? []).flatMap(change => {
       const replacement = input.replacements?.[change.id];
@@ -112,6 +111,11 @@
 
   function sourceName(source: {source: EntryRef; sourceName?: string}) {
     return source.sourceName ?? catalogName(source.source, options);
+  }
+
+  function replacementLabel(rule?: ReplacementView) {
+    return rule?.selectionTrack?.endsWith('/spell-cantrips')
+      ? 'Sostituzione di un trucchetto' : 'Sostituzione di un incantesimo';
   }
 
   function isReleasedPreparation(source: EntryRef, purpose: SpellPurpose | undefined, entry: EntryRef) {
@@ -348,7 +352,7 @@
   {@const value = input.replacements?.[rule.id]}
   {@const replacement = original && eligibleSpellOptions(replacementOptions(rule, original.choice.id, original.option)).find(option => option.id === value?.newOption)}
   <fieldset class="spell-group">
-    <legend>{replaceLabel}</legend>
+    <legend>{replacementLabel(rule)}</legend>
     <div class="spell-group-heading">
       <span>{sourceName(rule)} · {acquisition(rule)}</span>
       <span class="campaign-muted">{replacement ? 'Sostituzione selezionata' : 'Facoltativa'}</span>
