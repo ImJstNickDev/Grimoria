@@ -607,3 +607,6 @@ async fn bound_creature_absence_preserves_the_native_historical_return(db: PgPoo
     assert!(creature["controller"].is_null());
     assert_eq!(after["active"]["boundCreatureCalls"]["calls"], json!([]));
 }
+
+#[path = "combat_bound_calls/concurrency.rs"]
+mod concurrency;

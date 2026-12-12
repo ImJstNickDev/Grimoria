@@ -255,7 +255,7 @@
     "boundCreatureCall": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/boundCreatureCall",
-      "trigger": "nextBearersTurn",
+      "trigger": "startOfNextBearerTurn",
       "owner": "Combat and Inventory",
       "documentation": "../../docs/combat-encounters.md"
     },
