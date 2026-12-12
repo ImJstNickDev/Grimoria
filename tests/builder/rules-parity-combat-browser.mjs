@@ -111,18 +111,22 @@ test('Richiamo del giocatore compatto, tastiera, revisione e singolo invio', asy
   await awaitFocus(page, 'dialog[open] button[type="submit"]');
   await assertFits(page, modal);
   await record(page, 'richiamo-player-390');
-  await page.keyboard.press('Escape');
-  await modal.waitFor({state: 'hidden'});
-  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Richiama');
-  assert.equal(api.commands.length, 0);
-
-  await press(page, open);
   api.moveActionRevision();
+  const reread = page.waitForResponse(response => new URL(response.url()).searchParams.get('scope') === 'active');
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:combat-changed')));
-  await modal.getByText(/stato del combattimento è cambiato/u).waitFor();
+  const outcome = await (await reread).json();
+  assert.equal(outcome.active.participants[0].economy.revision, 13);
+  try {
+    await modal.getByText(/stato del combattimento è cambiato/u).waitFor();
+  } catch (error) {
+    t.diagnostic('Stato del dialogo dopo la rilettura: ' + await page.locator('dialog').allTextContents());
+    throw error;
+  }
   assert.equal(await confirm(modal).isDisabled(), true);
   await page.keyboard.press('Escape');
-  await modal.waitFor({state: 'hidden'});
+  await page.locator('dialog').waitFor({state: 'detached'});
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Richiama');
+  assert.equal(api.commands.length, 0);
 
   await press(page, open);
   const pending = api.holdNextWrite();

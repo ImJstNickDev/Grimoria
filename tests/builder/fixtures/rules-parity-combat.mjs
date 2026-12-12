@@ -181,6 +181,9 @@ export async function mockCombat(context, origin, role, scenario) {
           life: { state: 'healthy', successes: 0, failures: 0 }, capabilities: {},
         } });
       }
+      if (url.pathname === path + '/characters/' + actors[0].characterId + '/hp/reactions') {
+        return route.fulfill({ json: { pending: null } });
+      }
     }
     if (request.method() === 'POST' && url.pathname === path + '/combat/commands') {
       const command = request.postDataJSON();
