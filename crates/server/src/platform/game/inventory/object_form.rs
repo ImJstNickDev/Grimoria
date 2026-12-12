@@ -26,9 +26,7 @@ pub(in crate::platform) async fn targets(
     let mut result = Vec::with_capacity(rows.len());
     for id in rows {
         let item = item::load(tx, campaign, id).await?;
-        let visible = secret::view_item(tx, campaign, actor, &item).await?;
-        result.push(json!({"kind":"object","id":id,"revision":item.revision,
-            "name":visible["apparentName"].as_str().or(visible["name"].as_str()).unwrap_or("Oggetto")}));
+        result.push(secret::target_projection(tx, campaign, actor, &item).await?);
     }
     Ok(result)
 }

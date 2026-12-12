@@ -1073,6 +1073,23 @@ async fn character_casts(
                 }
             }
         }
+        let identified_objects: BTreeMap<_, _> = if records
+            .iter()
+            .any(|cast| cast["preview"]["spellIdentification"] == true)
+        {
+            inventory::identification::targets(&mut tx, campaign, &actor, character)
+                .await?
+                .into_iter()
+                .filter_map(|row| {
+                    Some((
+                        row["id"].as_str()?.to_owned(),
+                        row["name"].as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         let visible_items: BTreeSet<_> = additional.iter().filter_map(|a| a.item_id()).collect();
         let visible_refs: BTreeSet<_> = pins.iter().map(resources::entry_reference).collect();
         let owned_items: BTreeSet<_> = inventory.owned().iter().map(|item| item.id).collect();
@@ -1122,6 +1139,7 @@ async fn character_casts(
                 }
             }
             // An archived selection can outlive a reveal, transfer or encounter.
+            let identifies = cast["preview"]["spellIdentification"] == true;
             for field in ["/selection/targets", "/preview/targets"] {
                 for target in cast
                     .pointer_mut(field)
@@ -1131,7 +1149,12 @@ async fn character_casts(
                 {
                     if let (Some(kind), Some(id)) = (target["kind"].as_str(), target["id"].as_str())
                     {
-                        if let Some(name) = allowed.get(&(kind.to_owned(), id.to_owned())) {
+                        let visible_name = if identifies && kind == "object" {
+                            identified_objects.get(id)
+                        } else {
+                            allowed.get(&(kind.to_owned(), id.to_owned()))
+                        };
+                        if let Some(name) = visible_name {
                             if target.get("name").is_some() {
                                 target["name"] = json!(name);
                             }

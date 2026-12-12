@@ -302,6 +302,20 @@ pub(in crate::platform) async fn view_item(
     Ok(view)
 }
 
+pub(super) async fn target_projection(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    item: &Item,
+) -> Result<Value> {
+    let visible = view_item(tx, campaign, actor, item).await?;
+    let name = visible["apparentName"]
+        .as_str()
+        .or(visible["name"].as_str())
+        .unwrap_or("Oggetto");
+    Ok(json!({"kind":"object","id":item.id,"revision":item.revision,"name":name}))
+}
+
 pub(super) async fn identified(
     tx: &mut Tx<'_>,
     campaign: Uuid,

@@ -536,6 +536,27 @@ async fn identify_spell_requires_contact_and_returns_only_private_item_facts(db:
     let other_inventory = format!("/characters/{inaccessible_owner}/inventory");
     let own = effect_command(&table, &own_inventory, item_input.clone()).await;
     let hidden = effect_command(&table, &other_inventory, item_input).await;
+    let catalog_name = "magic-item.phb-2024.fixture-sealed-compass";
+    catalog
+        .entry(
+            &db,
+            catalog_name,
+            "magic-item",
+            1,
+            json!({"attunement":true}),
+            true,
+        )
+        .await;
+    let cataloged = effect_command(
+        &table,
+        &own_inventory,
+        json!({
+            "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+            "item":{"reference":reference(catalog_name,1)}}
+        }),
+    )
+    .await["itemId"]
+        .clone();
     let options = async || {
         let (status, response) = table
             .request(
@@ -589,6 +610,57 @@ async fn identify_spell_requires_contact_and_returns_only_private_item_facts(db:
     assert_eq!(preview(&choice).await.0, 404);
     choice["targets"] = json!([{"kind":"object","id":own["itemId"]},{"kind":"self"}]);
     assert_eq!(preview(&choice).await.0, 400);
+
+    choice["targets"] = json!([{"kind":"object","id":cataloged}]);
+    let (status, before) = preview(&choice).await;
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(before["targets"][0]["name"], catalog_name);
+    let known = options().await;
+    let (status, known_draft) = command(&envelope(
+        &known,
+        &known["revision"],
+        json!({
+            "kind":"prepare","selection":choice,"expectedTurn":known["expectedTurn"],
+            "expectedConcentrationId":known["concentrationId"]
+        }),
+    ))
+    .await;
+    assert_eq!(status, 200, "{known_draft}");
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(catalog.release)
+    .bind(catalog_name)
+    .execute(&db)
+    .await
+    .unwrap();
+    let projected_options = options().await;
+    let target = projected_options["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["id"] == cataloged)
+        .expect("the physical target remains accessible");
+    assert_eq!(target["name"], "Oggetto non identificato");
+    assert!(!projected_options.to_string().contains(catalog_name));
+    let (status, after) = preview(&choice).await;
+    assert_eq!(status, 200, "{after}");
+    assert_eq!(after["targets"][0]["name"], "Oggetto non identificato");
+    assert!(!after.to_string().contains(catalog_name));
+    let read = format!("/characters/{}/magic", caster.character);
+    let (status, history) = table.request(&table.player, Method::GET, &read, None).await;
+    assert_eq!(status, 200, "{history}");
+    let draft = history["casts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == known_draft["intentId"])
+        .expect("the earlier draft remains visible");
+    assert_eq!(
+        draft["preview"]["targets"][0]["name"],
+        "Oggetto non identificato"
+    );
+    assert!(!draft.to_string().contains(catalog_name));
 
     for (mode, remaining) in [("slot", 1), ("ritual", 1)] {
         let balance_before = caster.remaining(&db).await;
@@ -650,5 +722,12 @@ async fn identify_spell_requires_contact_and_returns_only_private_item_facts(db:
         assert!(!dm.to_string().contains("identifiedItem"));
         let (_, other) = table.request(&table.other, Method::GET, &read, None).await;
         assert!(!other.to_string().contains("identifiedItem"));
+        let (status, session_log) = table.request(&table.dm, Method::GET, "/magic", None).await;
+        assert_eq!(status, 200, "{session_log}");
+        assert!(!session_log.to_string().contains("identifiedItem"));
+        let (_, player_history) = table
+            .request(&table.other, Method::GET, "/history", None)
+            .await;
+        assert!(!player_history.to_string().contains("identifiedItem"));
     }
 }

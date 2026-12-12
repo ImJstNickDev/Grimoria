@@ -8,9 +8,9 @@ pub(in crate::platform::game) async fn targets(
 ) -> Result<Vec<Value>> {
     let owned = items(tx, campaign, character).await?;
     let mut visible = object_form::targets(tx, campaign, actor, character).await?;
-    visible.extend(owned.iter().filter(|item| item.quantity == 1).map(|item| {
-        json!({"kind":"object","id":item.id,"revision":item.revision,"name":item.public_name()})
-    }));
+    for item in owned.iter().filter(|item| item.quantity == 1) {
+        visible.push(secret::target_projection(tx, campaign, actor, item).await?);
+    }
     Ok(visible)
 }
 
