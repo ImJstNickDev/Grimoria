@@ -1,5 +1,6 @@
 use super::*;
-use grimoria_compendium::hit_points::DamageType;
+use super::defenses::DamageReference;
+use grimoria_compendium::hit_points::{DamageType, DefenseKind};
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +72,7 @@ fn damage_immunities() -> Vec<DamageReference> {
         .into_iter()
         .map(|(_, slug)| DamageReference {
             target: format!("damage-type.core.damagetype-{slug}"),
+            qualifier: None,
         })
         .collect()
 }
@@ -163,10 +165,7 @@ fn begin(
         passive_perception: None,
         saves: Vec::new(),
         skills: Vec::new(),
-        defenses: Defenses {
-            immunities,
-            ..Defenses::default()
-        },
+        defenses: Defenses::with_immunities(immunities),
     };
     state["hitPoints"] = json!(HitPoints {
         current: object.hit_points,

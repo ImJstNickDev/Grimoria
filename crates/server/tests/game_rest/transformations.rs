@@ -161,6 +161,12 @@ async fn creature_to_object_checks_requested_save_before_import(db: PgPool) {
     exercise(db, "formWithOverflow", "objectExternalSave").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn transformed_character_resolves_conditional_defenses_and_recovers_legacy_pins(db: PgPool) {
+    exercise(db, "retainedTemporary", "conditionalDefenses").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -177,6 +183,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let encounter = Uuid::new_v4();
     let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
     let completion = ending.starts_with("complete");
+    let conditional_defenses = ending == "conditionalDefenses";
     let object_target = matches!(
         ending,
         "objectDestroyed" | "objectCharacter" | "objectSaved" | "objectExternalSave"
@@ -233,6 +240,30 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     });
     if has_mythic {
         mythic_profile(&mut form_block, "Fase della forma", 6);
+    }
+    if conditional_defenses {
+        form_block["defenses"] = json!({"resistances":[{
+            "target":"damage-type.phb-2024.damagetype-slashing","qualifier":"nonmagicalAttackWithoutSilver"
+        }, {"target":"damage-type.phb-2024.damagetype-cold"}]});
+        let origin = "feature.phb-2024.fixture-body-resistance";
+        catalog
+            .entry(&db, origin, "feature", 1, json!({}), true)
+            .await;
+        catalog.pin(&db, &table, recipient, origin, 1).await;
+        sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+            .bind(recipient)
+            .bind(json!({"grants":[{"source":reference(origin,1),"level":1,
+                "benefit":{"kind":"modifier","modifier":{"stat":"defense.resistance.fire","operation":"set","value":1}}}]}))
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO grimoria.character_hp_rules(campaign_id,character_id,configuration) VALUES($1,$2,$3)")
+            .bind(table.campaign)
+            .bind(recipient)
+            .bind(json!({"mode":"automatic","defenses":[{"type":"acid","kind":"resistance","applicability":"always"}]}))
+            .execute(&db)
+            .await
+            .unwrap();
     }
     catalog
         .entry(
@@ -446,6 +477,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(remaining, 0);
     let target_effects = format!("/characters/{recipient}/effects");
     let target_hp = format!("/characters/{recipient}/hp");
+    if conditional_defenses {
+        let (status, before) = damage_preview(&table, &target_hp, original_damage("fire", None)).await;
+        assert_eq!(status, 200, "{before}");
+        assert_eq!(before["resolution"]["totalDamage"], 2);
+    }
     let before_object_save = if matches!(ending, "objectSaved" | "objectExternalSave") {
         let history = read_dm(&table, "/magic").await;
         let record = visible_cast(&history, &cast["intentId"]);
@@ -970,6 +1006,18 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             json!({"current":12,"maximum":24,"temporary":8})
         }
     );
+    if conditional_defenses {
+        conditional_form_damage(
+            &db,
+            &table,
+            catalog.release,
+            recipient,
+            form,
+            &applied["effectId"],
+        )
+        .await;
+        return;
+    }
     let hp_command = |operation| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
         "expectedRevision":active_hp["revision"],"expectedSessionId":table.session,
@@ -1033,6 +1081,136 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     assert_eq!(finished["effects"][0]["id"], original_effect.to_string());
     let (_, status) = table.request(&table.other, Method::GET, &hp, None).await;
     assert_eq!(status["hitPoints"], expected);
+}
+
+fn original_damage(kind: &str, provenance: Option<Value>) -> Value {
+    let mut operation =
+        json!({"kind":"damage","basis":"original","parts":[{"type":kind,"amount":4}]});
+    if let Some(provenance) = provenance {
+        operation["provenance"] = provenance;
+    }
+    operation
+}
+
+async fn damage_preview(table: &Table, path: &str, operation: Value) -> (StatusCode, Value) {
+    let state = read_dm(table, path).await;
+    let input = json!({"expectedRevision":state["revision"],"expectedSessionId":table.session,
+        "expectedMembershipEpoch":state["membershipEpoch"],"operation":operation});
+    table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{path}/preview"),
+            Some(&input),
+        )
+        .await
+}
+
+async fn conditional_form_damage(
+    db: &PgPool,
+    table: &Table,
+    release: Uuid,
+    recipient: Uuid,
+    entry: &str,
+    effect_id: &Value,
+) {
+    let hp = &format!("/characters/{recipient}/hp");
+    let effects = &format!("/characters/{recipient}/effects");
+    let sheet = &format!("/characters/{recipient}/sheet");
+    let slashing = |magical, silvered| {
+        original_damage(
+            "slashing",
+            Some(json!({"attackSource":"meleeWeapon","magical":magical,"silvered":silvered})),
+        )
+    };
+    let full = read_dm(table, hp).await["hitPoints"].clone();
+    let (status, incomplete) = damage_preview(table, hp, original_damage("slashing", None)).await;
+    assert_eq!(status, 409);
+    assert_eq!(incomplete["error"]["code"], "manual_damage_required");
+    for (operation, expected) in [
+        (slashing(false, false), 2),
+        (slashing(true, false), 4),
+        (slashing(false, true), 4),
+        (original_damage("fire", None), 4),
+        (original_damage("cold", None), 2),
+        (original_damage("acid", None), 2),
+    ] {
+        let (status, result) = damage_preview(table, hp, operation).await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["resolution"]["totalDamage"], expected);
+    }
+    assert_eq!(read_dm(table, hp).await["hitPoints"], full);
+    let applied = effect_command(table, hp, slashing(false, false)).await;
+    assert_eq!(applied["resolution"]["after"]["temporary"], 6);
+    assert_eq!(applied["resolution"]["after"]["current"], 12);
+
+    // Reproduce the saved shape from before damage qualifiers were retained.
+    sqlx::query(
+        "UPDATE grimoria.character_sheets SET state=state
+        #- '{transformation,profile,defenses,snapshotComplete}'
+        #- '{transformation,profile,defenses,resistances,0,qualifier}' WHERE character_id=$1",
+    )
+    .bind(recipient)
+    .execute(db)
+    .await
+    .unwrap();
+    for (operation, expected) in [(slashing(false, false), 2), (slashing(true, false), 4)] {
+        let (status, result) = damage_preview(table, hp, operation).await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["resolution"]["totalDamage"], expected);
+    }
+    let (status, issue) = damage_preview(table, hp, original_damage("slashing", None)).await;
+    assert_eq!(status, 409);
+    assert_eq!(issue["error"]["code"], "manual_damage_required");
+    let projected = read_dm(table, sheet).await;
+    let defenses = projected["runtimeStatistics"]["defenses"].as_array().unwrap();
+    assert!(defenses.iter().any(|entry| {
+        entry["damageType"] == "slashing" && entry["applicability"] == "unknown"
+    }));
+    assert!(defenses.iter().any(|entry| {
+        entry["damageType"] == "cold" && entry["applicability"] == "applies"
+    }));
+    assert!(projected["state"]["transformation"].get("profile").is_none());
+
+    let bind = sqlx::query(
+        "DELETE FROM grimoria.catalog_references WHERE campaign_id=$1 AND character_id=$2
+        AND release_id=$3 AND entry_id=$4 AND revision=1",
+    )
+    .bind(table.campaign)
+    .bind(recipient)
+    .bind(release)
+    .bind(entry)
+    .execute(db)
+    .await
+    .unwrap();
+    assert_eq!(bind.rows_affected(), 1);
+    let (status, missing) = damage_preview(table, hp, slashing(false, false)).await;
+    assert_eq!(status, 409);
+    assert_eq!(missing["error"]["code"], "manual_damage_required");
+    let (status, unrelated) = damage_preview(table, hp, original_damage("acid", None)).await;
+    assert_eq!(status, 200, "{unrelated}");
+    assert_eq!(unrelated["resolution"]["totalDamage"], 2);
+    let (status, final_damage) = damage_preview(
+        table,
+        hp,
+        json!({"kind":"damage","basis":"final","parts":[{"type":"slashing","amount":4}]}),
+    )
+    .await;
+    assert_eq!(status, 200, "{final_damage}");
+    assert_eq!(final_damage["resolution"]["totalDamage"], 4);
+
+    effect_command(table, effects, json!({"kind":"end","effectId":effect_id})).await;
+    assert!(read_dm(table, effects).await["transformation"].is_null());
+    assert_eq!(
+        read_dm(table, hp).await["hitPoints"],
+        json!({"current":12,"maximum":24,"temporary":0})
+    );
+    let (status, unformed) = damage_preview(table, hp, slashing(false, false)).await;
+    assert_eq!(status, 200, "{unformed}");
+    assert_eq!(unformed["resolution"]["totalDamage"], 4);
+    let (status, regained) = damage_preview(table, hp, original_damage("fire", None)).await;
+    assert_eq!(status, 200, "{regained}");
+    assert_eq!(regained["resolution"]["totalDamage"], 2);
 }
 
 pub(super) async fn start_suppressor(

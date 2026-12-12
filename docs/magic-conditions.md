@@ -242,7 +242,9 @@ La ricerca e la conferma rispettano la posizione corrente del lanciatore e dei d
 
 Una conferma valida spende un’unica azione del lanciatore per tutte le forme proposte. I limiti dei destinatari sono verificati insieme. Una scelta divenuta indisponibile lascia intatti i destinatari e l’azione. Gli effetti, le loro scadenze e l’eventuale concentrazione continuano sulla stessa istanza.
 
-Il profilo stabilisce se la nuova forma assume i propri PF, conserva i PF del corpo o limita il saldo rimasto al nuovo massimo. Le forme che assegnano PF temporanei alla prima scelta conservano il saldo rimasto nei cambi successivi. La cessazione continua a ripristinare separatamente il corpo di ciascun destinatario. [Trasformazioni #464](https://github.com/ImJstNickDev/Grimoria/issues/464)
+Il profilo stabilisce se la nuova forma assume i propri PF, conserva i PF del corpo o limita il saldo rimasto al nuovo massimo. Le forme che assegnano PF temporanei alla prima scelta conservano il saldo rimasto nei cambi successivi. La cessazione continua a ripristinare separatamente il corpo di ciascun destinatario.
+
+Le difese contro i danni provengono dal blocco della forma effettiva. Se una difesa è condizionale, il calcolo usa la provenienza del danno attestata. Il Dungeon Master può registrare il danno finale quando la condizione resta indeterminata. Alla cessazione tornano le difese del corpo. [Trasformazioni #464](https://github.com/ImJstNickDev/Grimoria/issues/464)
 
 Se la fonte consente di terminare la forma con un’azione bonus, il destinatario può usare il comando nei propri Effetti o dal dettaglio della creatura che controlla. In Combattimento il comando spende l’azione bonus del destinatario nel suo turno. Sulla scheda, quando il turno non è tracciato, il giocatore conferma l’azione risolta al tavolo. La cessazione riguarda quella sola forma.
 

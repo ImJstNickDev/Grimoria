@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use grimoria_compendium::{
     builder::EntryRef,
-    hit_points::{Defense, DefenseKind, HitPoints, Resolution, life::Life},
+    hit_points::{HitPoints, Resolution, life::Life},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +15,9 @@ use crate::platform::{
 };
 
 pub(in crate::platform) mod creature;
+mod defenses;
+use defenses::Defenses;
+pub(in crate::platform) use defenses::hydrate_defenses_for_projection;
 pub(in crate::platform::game) mod feature;
 pub(in crate::platform) mod object;
 pub(in crate::platform) mod reselection;
@@ -247,21 +250,6 @@ struct Bonus {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-struct DamageReference {
-    target: String,
-}
-
-#[derive(Clone, Default, Deserialize, Serialize)]
-struct Defenses {
-    #[serde(default)]
-    immunities: Vec<DamageReference>,
-    #[serde(default)]
-    resistances: Vec<DamageReference>,
-    #[serde(default)]
-    vulnerabilities: Vec<DamageReference>,
-}
-
-#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Profile {
     #[serde(rename = "type")]
@@ -384,34 +372,6 @@ impl Active {
             temporary: points.temporary.unwrap_or(0),
         })
     }
-
-    pub(super) fn defenses(&self) -> Vec<Defense> {
-        [
-            (DefenseKind::Immunity, &self.profile.defenses.immunities),
-            (DefenseKind::Resistance, &self.profile.defenses.resistances),
-            (
-                DefenseKind::Vulnerability,
-                &self.profile.defenses.vulnerabilities,
-            ),
-        ]
-        .into_iter()
-        .flat_map(|(kind, references)| {
-            references.iter().filter_map(move |reference| {
-                let key = reference.target.rsplit('.').next()?;
-                let damage_type = key.strip_prefix("damagetype-").unwrap_or(key);
-                if !reference.target.starts_with("damage-type.") {
-                    return None;
-                }
-                Some(Defense {
-                    kind,
-                    damage_type: serde_json::from_value(json!(damage_type)).ok(),
-                    applicability: grimoria_compendium::hit_points::Applicability::Applies,
-                })
-                .filter(|defense| defense.damage_type.is_some())
-            })
-        })
-        .collect()
-    }
 }
 
 pub(in crate::platform) fn bonus_exit(state: &Value) -> Result<Option<Uuid>> {
@@ -509,9 +469,10 @@ async fn load_form(
         .ok_or_else(Problem::missing)?;
     let mut data = row.block.0;
     definition.project_ordinary_form(&mut data)?;
-    let profile = serde_json::from_value(data.clone()).map_err(|_| {
+    let mut profile: Profile = serde_json::from_value(data.clone()).map_err(|_| {
         Problem::conflict("Il blocco della forma non contiene le statistiche richieste.")
     })?;
+    profile.defenses.snapshot_complete = true;
     Ok((row.release_id, profile, data))
 }
 

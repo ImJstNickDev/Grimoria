@@ -83,7 +83,7 @@ pub(in crate::platform) fn apply_statistics(
             statistic(statistics, reference, key, value, unit);
         }
         statistics.defenses = active
-            .defenses()
+            .projected_defenses()
             .into_iter()
             .map(|defense| QualifiedDefense {
                 source: reference.clone(),
@@ -257,7 +257,7 @@ pub(in crate::platform) fn apply_statistics(
         }
     }
     statistics.defenses = active
-        .defenses()
+        .projected_defenses()
         .into_iter()
         .map(|defense| QualifiedDefense {
             source: reference.clone(),

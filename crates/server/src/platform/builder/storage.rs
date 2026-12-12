@@ -264,6 +264,10 @@ pub(super) async fn sheet(
     .await?;
     let mut runtime_statistics = RuntimeStatistics::default();
     if !mechanics_suspended {
+        crate::platform::game::transformation::hydrate_defenses_for_projection(
+            tx, campaign, character, &mut state,
+        )
+        .await?;
         runtime_statistics = statistics_with_gear(
             &mode,
             &build,

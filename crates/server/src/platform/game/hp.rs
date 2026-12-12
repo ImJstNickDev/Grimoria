@@ -601,30 +601,33 @@ impl<'a> HpContext<'a> {
                     }
                 ) && self.rules.mode != Mode::Manual
                 {
-                    let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
-                        "SELECT build->'species', evaluation->'grants'
-                         FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
-                    )
-                    .bind(self.campaign)
-                    .bind(self.character.id)
-                    .fetch_one(&mut *self.tx)
-                    .await?;
-                    let mut qualified = self
-                        .transformation
-                        .as_ref()
-                        .filter(|form| !form.suspended())
-                        .map_or_else(
-                            || {
-                                crate::platform::builder::runtime_statistics::damage_defenses(
-                                    species, grants,
-                                )
-                            },
-                            Active::defenses,
-                        );
-                    qualified.extend(super::effects::damage_defenses_for_sheet(&self.state)?);
                     let Operation::Damage { provenance, .. } = operation else {
                         unreachable!()
                     };
+                    let mut qualified = if let Some(form) = self
+                        .transformation
+                        .as_ref()
+                        .filter(|form| !form.suspended())
+                    {
+                        form.damage_defenses(
+                            &mut self.tx,
+                            self.campaign,
+                            self.character.id,
+                            provenance.as_ref(),
+                        )
+                        .await?
+                    } else {
+                        let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
+                            "SELECT build->'species', evaluation->'grants'
+                             FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
+                        )
+                        .bind(self.campaign)
+                        .bind(self.character.id)
+                        .fetch_one(&mut *self.tx)
+                        .await?;
+                        crate::platform::builder::runtime_statistics::damage_defenses(species, grants)
+                    };
+                    qualified.extend(super::effects::damage_defenses_for_sheet(&self.state)?);
                     qualified.extend(
                         super::equipment::damage_defense::defenses(
                             &mut self.tx,
