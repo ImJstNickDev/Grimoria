@@ -211,7 +211,8 @@ async fn casts(
            AND v.preview#>>'{option,mode}' <> 'dmException'
            AND v.suppression_contacts->'origin' IS NOT NULL
            AND c.status='active' AND m.revoked_at IS NULL AND NOT a.suspended
-         ORDER BY v.created_at DESC LIMIT 100",
+         ORDER BY v.created_at DESC,v.id DESC
+         LIMIT CASE WHEN $3::uuid IS NULL THEN NULL ELSE 100 END",
     )
     .bind(scope.campaign)
     .bind(session)

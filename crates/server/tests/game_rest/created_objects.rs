@@ -868,3 +868,110 @@ async fn a_long_revised_attempt_with_created_material_preserves_time_and_concent
 ) {
     created_material_trial(db, true).await;
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn campaign_creation_lists_all_current_casts_and_revalidates_the_caster_after_read(
+    db: PgPool,
+) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 20).await;
+    let (slot, uses) = (Uuid::new_v4(), Uuid::new_v4());
+    install(&db, &table, character, slot, uses).await;
+    let cast = cast(&table, character, slot, "slot", 2).await;
+    let cast_id: Uuid = serde_json::from_value(cast["intentId"].clone()).unwrap();
+    // Synthetic earlier/later receipts exercise the listing boundary. The first
+    // cast used below was actually authorized and paid through Magia.
+    sqlx::query("INSERT INTO grimoria.magic_casts(id,campaign_id,character_id,session_id,membership_epoch,status,revision,
+                selection,preview,spell_release_id,suppression_contacts,created_at)
+        SELECT gen_random_uuid(),campaign_id,character_id,session_id,membership_epoch,status,revision,
+               selection,preview,spell_release_id,suppression_contacts,
+               created_at + (n * interval '1 second')
+        FROM grimoria.magic_casts CROSS JOIN generate_series(1,101) n WHERE id=$1")
+        .bind(cast_id).execute(&db).await.unwrap();
+    let list = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    let candidates = list["casts"].as_array().unwrap();
+    assert_eq!(candidates.len(), 102);
+    assert_eq!(candidates.last().unwrap()["castId"], cast["intentId"]);
+    let object = |id: &Value, rev: &Value| {
+        json!({"kind":"materialize","castId":id,"castRevision":rev,
+        "name":"Sfera","position":"Tavolo","extentFeet":3,"distanceFeet":10,
+        "seenShapeAndMaterials":true,"outsideAntimagic":true,"materials":["gem"],"elapsedMinutes":1})
+    };
+    let accepted = campaign_edit(
+        &table,
+        &table.dm,
+        None,
+        object(&cast["intentId"], &cast["intentRevision"]),
+        200,
+    )
+    .await;
+    assert_eq!(accepted["remainingMinutes"], 6);
+    let before_revocation = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    let offered = &before_revocation["casts"][0];
+    let stale = campaign_input(
+        &before_revocation,
+        None,
+        object(&offered["castId"], &offered["castRevision"]),
+    );
+    assert_eq!(
+        table
+            .request(
+                &table.dm,
+                Method::DELETE,
+                &format!("/members/{}", table.player.id),
+                None
+            )
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, CAMPAIGN_OBJECTS, Some(&stale))
+            .await
+            .0,
+        409
+    );
+    let after_revocation = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    assert_eq!(after_revocation["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(after_revocation["casts"], json!([]));
+    assert_eq!(
+        table
+            .request(&table.other, Method::GET, CAMPAIGN_OBJECTS, None)
+            .await
+            .0,
+        403
+    );
+
+    let end = format!("/sessions/{}/end", table.session);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, &end, Some(&json!({})))
+            .await
+            .0,
+        204
+    );
+    let closed = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    assert!(closed["sessionId"].is_null());
+    assert_eq!(closed["objects"][0], after_revocation["objects"][0]);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "/sessions", Some(&json!({})))
+            .await
+            .0,
+        200
+    );
+    let opened = get(&table, &table.dm, CAMPAIGN_OBJECTS).await;
+    assert_ne!(opened["sessionId"], before_revocation["sessionId"]);
+    assert_eq!(opened["objects"][0]["id"], accepted["id"]);
+    let resumed = campaign_edit(
+        &table,
+        &table.dm,
+        Some(1),
+        json!({"kind":"elapse","objectId":accepted["id"],"elapsedMinutes":2}),
+        200,
+    )
+    .await;
+    assert_eq!(resumed["remainingMinutes"], 5);
+}
