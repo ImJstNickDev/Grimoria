@@ -8841,7 +8841,7 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": {"enum": ["attackOnce", "dash", "disengage", "dodge", "hide", "utilize"]}
+              "items": {"enum": ["attackOnce", "dash", "disengage", "dodge", "hide", "utilize", "weaponAttackOnce", "useObject"]}
             }
           },
           "required": ["choices"],

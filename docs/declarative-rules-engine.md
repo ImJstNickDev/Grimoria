@@ -36,7 +36,7 @@ La valutazione usa le caratteristiche correnti e applica i contributi temporanei
 
 `effectApplied` può aggiungere a `movement.all` un contributo `multiplyPercent` con una costante intera da 1 a 300. Per esempio, `150` moltiplica per 1,5 le velocità già disponibili. Il contributo segue la durata e la soppressione dell’istanza attiva.
 
-Un effetto può dichiarare `effectLifecycle.additionalAction.choices` con una o più alternative tra `attackOnce`, `dash`, `disengage`, `dodge`, `hide` e `utilize`. Combat offre un uso nel turno di ciascun destinatario, col suo contatore. Le occorrenze della stessa fonte versionata condividono l’uso anche se un’istanza termina e un’altra rimane attiva. Le revisioni riconosciute dall’adattatore storico di Velocità mantengono il proprio contatore e fattore. [Combattimento](combat-encounters.md)
+Un effetto può dichiarare `effectLifecycle.additionalAction.choices` con una o più alternative tra `attackOnce`, `dash`, `disengage`, `dodge`, `hide`, `utilize`, `weaponAttackOnce` e `useObject`. Le scelte distinguono un attacco con arma da un attacco singolo e l’azione Usare un Oggetto da Utilizzo, secondo il testo della revisione. Combat offre un uso nel turno di ciascun destinatario, col suo contatore. Le occorrenze della stessa fonte versionata condividono l’uso anche se un’istanza termina e un’altra rimane attiva. Le revisioni riconosciute dall’adattatore storico di Velocità mantengono il proprio contatore e fattore. [Combattimento](combat-encounters.md)
 
 ### Contributi passivi degli oggetti
 

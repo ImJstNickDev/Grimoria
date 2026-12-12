@@ -55,6 +55,8 @@ pub(crate) enum AdditionalActionChoice {
     Dodge,
     Hide,
     Utilize,
+    WeaponAttackOnce,
+    UseObject,
 }
 
 impl AdditionalActionChoice {
@@ -66,6 +68,8 @@ impl AdditionalActionChoice {
             Self::Dodge => "dodge",
             Self::Hide => "hide",
             Self::Utilize => "utilize",
+            Self::WeaponAttackOnce => "weaponAttackOnce",
+            Self::UseObject => "useObject",
         }
     }
 }

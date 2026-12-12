@@ -89,11 +89,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       pools: [{ id: 'action', kind: 'action', label: 'Azione', maximum: 1,
         used: available ? 0 : 1, remaining: available ? 1 : 0, available }],
     };
-    if (scenario === 'additional-action') {
+    if (scenario.startsWith('additional-action')) {
+      const choices = scenario === 'additional-action-classic' ? ['weaponAttackOnce', 'useObject']
+        : scenario === 'additional-action-revised' ? ['attackOnce', 'utilize'] : ['dodge', 'dash'];
       bearer.economy.pools.push({
         id: 'effect-action:synthetic', kind: 'action', label: 'Azione aggiuntiva', maximum: 1,
         used: extraActionUsed ? 1 : 0, remaining: extraActionUsed ? 0 : 1, available: !extraActionUsed,
-        actionChoices: ['dodge', 'dash'], canDash: true, restrictions: ['Solo gli usi previsti dall’effetto'],
+        actionChoices: choices, canDash: choices.includes('dash'), restrictions: ['Solo gli usi previsti dall’effetto'],
       });
     }
     if (scenario === 'dash') {
@@ -203,7 +205,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
         break;
       case 'economy':
         assert.equal(role, 'player');
-        if (scenario === 'additional-action') {
+        if (scenario.startsWith('additional-action')) {
           assert.equal(extraActionUsed, false);
           extraActionUsed = true;
         } else {

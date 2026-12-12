@@ -78,7 +78,7 @@ export type CreatureMovement = {
   notes: string[];
   unresolvedModes: MovementMode[];
 };
-export type AdditionalActionChoice = 'attackOnce' | 'dash' | 'disengage' | 'dodge' | 'hide' | 'utilize';
+export type AdditionalActionChoice = 'attackOnce' | 'dash' | 'disengage' | 'dodge' | 'hide' | 'utilize' | 'weaponAttackOnce' | 'useObject';
 export type EconomyPool = {
   id: string;
   kind: 'action' | 'bonusAction' | 'reaction' | 'movement' | 'capacity';

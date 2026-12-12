@@ -405,7 +405,7 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
       "owner": "Effects",
       "documentation": "../../docs/magic-conditions.md",
-      "combatActionChoices": ["attackOnce", "dash", "disengage", "dodge", "hide", "utilize"]
+      "combatActionChoices": ["attackOnce", "dash", "disengage", "dodge", "hide", "utilize", "weaponAttackOnce", "useObject"]
     },
     "exhaustionCauseImmunity": {
       "version": 1,
