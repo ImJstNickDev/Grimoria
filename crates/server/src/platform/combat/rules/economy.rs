@@ -235,6 +235,41 @@ mod tests {
     }
 
     #[test]
+    fn historical_and_current_haste_share_the_action_already_spent_this_turn() {
+        let legacy = Tags {
+            haste: Some(Edition::Classic),
+            ..Tags::default()
+        };
+        let declared = Tags {
+            additional_actions: vec![
+                crate::platform::game::effects::combat::AdditionalActionGrant {
+                    pool: "effect-action:composed".into(),
+                    spend_key: "haste".into(),
+                    choices: vec![AdditionalActionChoice::Utilize],
+                },
+            ],
+            ..Tags::default()
+        };
+        let old = (&legacy, "haste", "useObject");
+        let new = (&declared, "effect-action:composed", "utilize");
+        for (first, survivor) in [(old, new), (new, old)] {
+            let mut economy = Economy::default();
+            economy
+                .apply(
+                    spend_action(first.1, Some(first.2)),
+                    &action_window(first.0, None),
+                    false,
+                )
+                .unwrap();
+            let window = action_window(survivor.0, None);
+            let use_surviving = || spend_action(survivor.1, Some(survivor.2));
+            assert!(economy.apply(use_surviving(), &window, false).is_err());
+            economy.reset_start();
+            assert!(economy.apply(use_surviving(), &window, false).is_ok());
+        }
+    }
+
+    #[test]
     fn declared_action_tracks_an_allowed_use_per_participant_and_keeps_spend_on_removal() {
         use crate::platform::game::effects::combat::AdditionalActionGrant;
 
