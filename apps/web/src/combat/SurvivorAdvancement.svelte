@@ -18,7 +18,7 @@
 
   let opened = $state.raw<Offer>();
   let face = $state<number>();
-  let heading: HTMLHeadingElement;
+  let heading = $state<HTMLHeadingElement>();
   const headingId = $props.id();
   const advancement = $derived(participant.survivorAdvancement);
   const encounter = $derived(session.view?.active);

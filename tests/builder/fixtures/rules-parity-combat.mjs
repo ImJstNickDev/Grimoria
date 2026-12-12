@@ -103,8 +103,9 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         active.log = [...survivorLog];
       } else {
         bearer.own = false;
+        bearer.turnActive = false;
         holder.own = role === 'player';
-        holder.turnActive = role === 'player';
+        holder.turnActive = true;
         active.currentRow = holder.rowId;
         delete holder.hp;
         delete holder.maxHp;

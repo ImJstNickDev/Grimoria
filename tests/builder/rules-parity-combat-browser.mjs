@@ -575,9 +575,12 @@ test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento cong
   await page.getByRole('button', {name: new RegExp('^' + survivorName, 'u'), pressed: false}).click();
   const region = page.getByRole('region', {name:'Avanzamento del sopravvissuto'});
   const open = region.getByRole('button', {name:'Avanza al livello 2'});
-  const modal = page.getByRole('dialog', {name:'Avanza il sopravvissuto'});
+  const title = 'Avanza il sopravvissuto';
+  const modal = page.getByRole('dialog', {name:title, exact:true});
+  const dialogNode = page.locator('dialog').filter({hasText:title});
   const submit = modal.getByRole('button', {name:'Registra avanzamento'});
-  const face = modal.getByRole('spinbutton', {name:'Risultato del d6 fisico'});
+  const ready = modal.getByRole('button', {name:'Registra avanzamento', disabled:false});
+  const face = modal.getByRole('spinbutton', {name:'Risultato del d6 fisico', exact:true});
   await region.getByText('Livello 1 · Dadi Vita 2d6').waitFor();
   await press(page, open);
   await awaitFocus(page, 'dialog[open] [aria-label="Chiudi"]');
@@ -595,12 +598,14 @@ test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento cong
   await modal.getByText(/Riapri l’avanzamento/u).waitFor();
   assert.equal(await submit.isDisabled(), true);
   await page.keyboard.press('Escape');
-  await modal.waitFor({state:'hidden'});
+  // The native dialog restores focus before Svelte unmounts it in the close event.
+  await dialogNode.waitFor({state:'detached'});
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Avanza al livello 2');
   assert.equal(api.commands.length, 0);
 
   await press(page, open);
   await face.fill('1');
+  await ready.waitFor();
   const pending = api.holdNextWrite();
   await face.press('Enter');
   const request = await pending.requested;
@@ -612,13 +617,14 @@ test('Avanzamento del sopravvissuto con dado fisico, tastiera e riferimento cong
   } finally {
     pending.reply();
   }
-  await modal.waitFor({state:'hidden'});
+  await dialogNode.waitFor({state:'detached'});
   await region.getByText('Livello 2 · Dadi Vita 3d6').waitFor();
   const next = region.getByRole('button', {name:'Avanza al livello 3'});
   await press(page, next);
   await face.fill('6');
+  await ready.waitFor();
   await face.press('Enter');
-  await modal.waitFor({state:'hidden'});
+  await dialogNode.waitFor({state:'detached'});
   await region.getByText('Livello 3 · Dadi Vita 4d6').waitFor();
   assert.equal(await region.getByRole('button').count(), 0);
   await awaitFocus(page, 'h4[tabindex="-1"]:focus');
@@ -646,10 +652,17 @@ test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili'
   assert.equal(api.commands.length, 0);
 
   const player = await setup(t, 'player', 'survivor', compact);
-  await player.page.getByText('È il tuo turno', {exact:true}).waitFor();
-  const controlled = player.api.reads[0].view.active.participants.find(member => member.id === holderId);
+  const active = player.api.reads[0].view.active;
+  const controlled = active.participants.find(member => member.id === holderId);
   assert.equal(controlled.own, true);
+  assert.equal(controlled.turnActive, true);
+  assert.equal(active.currentRow, controlled.rowId);
   assert.equal(controlled.survivorAdvancement, undefined);
+  const combat = player.page.getByRole('region', {name:'Combattimento'});
+  const notice = `È il turno di ${survivorName}`;
+  const status = combat.getByRole('status').filter({hasText:notice});
+  await status.waitFor();
+  assert.equal(await status.textContent(), notice);
   assert.equal(await player.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
   const observer = await setup(t, 'other', 'survivor', desktop);
   assert.equal(observer.api.reads[0].view.active.participants.some(member => member.own), false);
