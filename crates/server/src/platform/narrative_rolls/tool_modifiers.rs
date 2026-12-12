@@ -26,7 +26,7 @@ pub(super) async fn revised_rule(
     report: &Value,
 ) -> Result<bool> {
     match report["originRules"].as_str() {
-        Some("2014") => Ok(false),
+        Some("2014" | "historical") => Ok(false),
         Some("2024") => Ok(true),
         _ => Ok(sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM grimoria.catalog_visible_entries($1,$2,false)

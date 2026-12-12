@@ -1232,9 +1232,63 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
             .bind(release).bind(id).execute(&db).await.unwrap();
     }
 
+    let revised_pack = Uuid::new_v4();
+    let revised_release = Uuid::new_v4();
+    let revised_rule = "rule.phb-2024.booksection-section-63c-65c-65d";
+    sqlx::query("INSERT INTO grimoria.catalog_packs (id,pack_id) VALUES ($1,'official.phb-2024')")
+        .bind(revised_pack)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
+        VALUES ($1,$2,'official.phb-2024','1.0.0','Synthetic revised rules','{}',repeat('1',64))",
+    )
+    .bind(revised_release)
+    .bind(revised_pack)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+        VALUES ($1,'phb-2024','Synthetic revised source','2024','phb')",
+    )
+    .bind(revised_release)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+        VALUES ($1,$2,1,'synthetic')",
+    )
+    .bind(revised_pack)
+    .bind(revised_rule)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries
+        (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        VALUES ($1,$2,$3,'phb-2024','rule',1,'synthetic','public','{}')",
+    )
+    .bind(revised_release)
+    .bind(revised_pack)
+    .bind(revised_rule)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_packs (campaign_id,pack_id,release_id)
+        VALUES ($1,'official.phb-2024',$2)",
+    )
+    .bind(f.campaign)
+    .bind(revised_release)
+    .execute(&db)
+    .await
+    .unwrap();
     let [helper, revised, classic] = &f.players;
     let mut helper_swap = Value::Null;
-    for (member, era) in [(helper, "2024"), (revised, "2024"), (classic, "2014")] {
+    for (member, era) in [(helper, "2024"), (revised, "2024"), (classic, "historical")] {
         let character = member.character.unwrap();
         let initial = reference(skill);
         let proficiency = |entry: &str| json!({"key":entry,"entry":reference(entry),"sources":[reference(acquired)],"expertiseSources":[]});
