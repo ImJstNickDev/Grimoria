@@ -1,6 +1,6 @@
 use super::*;
 
-const SHARED: &str = "resource.lantern.marks";
+const SHARED: &str = "resource.lantern.shared-ink";
 const DELAYED: &str = "resource.lantern.delayed";
 const LINEAGE: &str = "lineage.lantern.reed";
 const BACKGROUND: &str = "background.lantern.lamplighter";
@@ -40,12 +40,12 @@ async fn earned_reserve_levels_preserve_independent_and_spent_balances(db: PgPoo
     let fixture = Fixture::with_pack(&db, |pack| {
         let entries = pack["entries"].as_array_mut().unwrap();
         let index = |id: &str| entries.iter().position(|row| row["id"] == id).unwrap();
-        let (keeper, species, background, lineage, shared) = (
+        let (keeper, species, background, lineage, template) = (
             index(KEEPER),
             index("species.lantern.vellum"),
             index(BACKGROUND),
             index(LINEAGE),
-            index(SHARED),
+            index("resource.lantern.marks"),
         );
         entries[keeper]["data"]["levels"][0]
             .as_object_mut()
@@ -67,10 +67,12 @@ async fn earned_reserve_levels_preserve_independent_and_spent_balances(db: PgPoo
             {"kind":"resource", "entry":{"target":SHARED}, "amount":1, "minLevel":2,
                 "class":{"target":SCRIBE}},
         ]);
-        let mut delayed = entries[shared].clone();
-        delayed["id"] = json!(DELAYED);
-        delayed["translations"]["en"]["name"] = json!("Late ink");
-        entries.push(delayed);
+        for (resource, name) in [(SHARED, "Shared ink"), (DELAYED, "Late ink")] {
+            let mut entry = entries[template].clone();
+            entry["id"] = json!(resource);
+            entry["translations"]["en"]["name"] = json!(name);
+            entries.push(entry);
+        }
     })
     .await;
     let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
