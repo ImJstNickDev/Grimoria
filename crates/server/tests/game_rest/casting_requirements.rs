@@ -529,9 +529,9 @@ async fn identify_spell_requires_contact_and_returns_only_private_item_facts(db:
     let inaccessible_owner = table.character(&db, &table.other, 14).await;
     let item_input = json!({"kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
         "item":{"name":"Scatola incisa","initialCharges":2,
-        "mechanics":{"kind":"magic-item","data":{"attunement":true,"charges":{"maximum":4}}},
+        "mechanics":{"kind":"magic-item","data":{"attunement":true,"charges":{"maximum":4,"recharge":"none"}}},
         "secrets":[{"field":"text","label":"Maleficio","value":"Mai divulgare questo dettaglio"},
-                   {"field":"charges","label":"Cariche riservate","value":null}]}}});
+                   {"field":"charges","label":"Cariche riservate"}]}}});
     let own_inventory = format!("/characters/{}/inventory", caster.character);
     let other_inventory = format!("/characters/{inaccessible_owner}/inventory");
     let own = effect_command(&table, &own_inventory, item_input.clone()).await;
