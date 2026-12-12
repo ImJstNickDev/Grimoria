@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Catalog, CatalogEntry, EntryRef, SpellPurpose, SpellSchoolChoice, progression};
+use super::{
+    Catalog, CatalogEntry, EntryRef, SpellPurpose, SpellSchoolChoice, Target, progression,
+};
 
 pub(super) const KNOWN_SELECTION: &str = "spells-known";
 pub(super) const CANTRIP_SELECTION: &str = "spell-cantrips";
@@ -551,42 +553,102 @@ pub(super) fn restore_preparation(
     choice
 }
 
-fn feat_choices(catalog: &Catalog<'_>, owner: &CatalogEntry, level: &Value) -> Vec<Value> {
-    rows(level, "featChoices")
-        .filter_map(|declaration| {
-            let id = format!("feat-{}", declaration["id"].as_str()?);
-            let any_eligible = declaration["anyEligible"] == true;
-            let categories: BTreeSet<_> = rows(declaration, "categories")
-                .filter_map(Value::as_str)
-                .collect();
-            let explicit: BTreeSet<_> = rows(declaration, "entries")
-                .filter_map(|reference| target(catalog, owner, reference))
-                .map(|entry| &entry.reference)
-                .collect();
-            let options = catalog
-                .entries()
-                .filter(|entry| {
-                    entry.kind == "feat"
-                        && (explicit.contains(&entry.reference)
-                            || any_eligible
-                            || entry.data["category"]
-                                .as_str()
-                                .is_some_and(|category| categories.contains(category)))
-                })
-                .map(|entry| {
-                    let mut choice = option(entry);
-                    choice["excludeOwned"] = json!(entry.data["repeatable"] != true);
-                    choice
-                })
-                .collect();
-            Some(group(
-                &id,
-                "Talento",
-                declaration["count"].as_u64().unwrap_or(1),
-                options,
-            ))
-        })
-        .collect()
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum ChoicePolicy {
+    LegacyAsiFeats,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FeatChoice {
+    id: String,
+    count: Option<u64>,
+    #[serde(default)]
+    any_eligible: bool,
+    #[serde(default)]
+    categories: BTreeSet<String>,
+    #[serde(default)]
+    entries: Vec<Target>,
+    alternative_to: Option<String>,
+    requires_policy: Option<ChoicePolicy>,
+}
+
+impl FeatChoice {
+    fn in_level(level: &Value) -> impl Iterator<Item = Self> {
+        rows(level, "featChoices").filter_map(|rule| serde_json::from_value(rule.clone()).ok())
+    }
+
+    fn options(
+        &self,
+        catalog: &Catalog<'_>,
+        owner: &CatalogEntry,
+        available: impl Fn(&CatalogEntry) -> bool,
+    ) -> Vec<Value> {
+        let explicit: BTreeSet<_> = self
+            .entries
+            .iter()
+            .filter_map(|reference| catalog.target(&owner.reference, &reference.target))
+            .map(|entry| &entry.reference)
+            .collect();
+        catalog
+            .entries()
+            .filter(|entry| {
+                entry.kind == "feat"
+                    && (explicit.contains(&entry.reference)
+                        || self.any_eligible
+                        || entry.data["category"]
+                            .as_str()
+                            .is_some_and(|category| self.categories.contains(category)))
+                    && available(entry)
+            })
+            .map(|entry| {
+                let mut choice = option(entry);
+                choice["excludeOwned"] = json!(entry.data["repeatable"] != true);
+                choice
+            })
+            .collect()
+    }
+}
+
+pub(super) fn with_legacy_feat_alternatives(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    level: &Value,
+    group: &Value,
+    allow_fresh: bool,
+    confirmed: &[String],
+) -> Option<Value> {
+    if owner.edition != "2014"
+        || (!allow_fresh && confirmed.is_empty())
+        || group["min"] != 1
+        || group["max"] != 1
+    {
+        return None;
+    }
+    let group_id = group["id"].as_str()?;
+    let mut matching = FeatChoice::in_level(level).filter(|rule| {
+        rule.alternative_to.as_deref() == Some(group_id)
+            && rule.requires_policy == Some(ChoicePolicy::LegacyAsiFeats)
+            && rule.count.unwrap_or(1) == 1
+    });
+    let rule = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let candidates = rule.options(catalog, owner, |entry| {
+        // The legacy option covers the source edition, including its Homebrew publications.
+        // Any mixed-edition extension belongs here, independently of native feat groups.
+        entry.edition == "2014"
+            && ((allow_fresh && entry.selectable) || confirmed.contains(&entry.reference.key()))
+    });
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut expanded = group.clone();
+    expanded["options"].as_array_mut()?.extend(candidates);
+    expanded["label"] = json!("Aumento di caratteristica o talento");
+    Some(expanded)
 }
 
 pub(crate) fn class_choices(
@@ -596,7 +658,18 @@ pub(crate) fn class_choices(
 ) -> Vec<Value> {
     let mut choices = spell_choices(catalog, owner, class_level);
     if let Some(level) = progression::level_records(owner, class_level) {
-        choices.extend(feat_choices(catalog, owner, level));
+        choices.extend(
+            FeatChoice::in_level(level)
+                .filter(|rule| rule.alternative_to.is_none() && rule.requires_policy.is_none())
+                .map(|rule| {
+                    group(
+                        &format!("feat-{}", rule.id),
+                        "Talento",
+                        rule.count.unwrap_or(1),
+                        rule.options(catalog, owner, |_| true),
+                    )
+                }),
+        );
     }
     choices
 }

@@ -68,6 +68,8 @@ Inventario ed Elementi offensivi applicano il profilo magico all’istanza equip
 
 Ogni livello di classe o sottoclasse può dichiarare `featChoices`. Un gruppo contiene un `id`, un eventuale `count` e un insieme di candidati. Può usare le `categories` dei talenti, le `entries` tipizzate oppure `anyEligible: true`. I candidati rispettano il catalogo autorizzato, i prerequisiti e la ripetibilità del talento.
 
+Un record di livello della stampa 2014 può aggiungere talenti a un suo gruppo esplicito, per esempio `ability-package`. La dichiarazione `featChoices` indica `alternativeTo: "ability-package"` e `requiresPolicy: "legacyAsiFeats"`. Il gruppo indicato deve essere univoco nello stesso record, avere opzioni esplicite e fissare `min` e `max` a 1. La dichiarazione ammette `count: 1` oppure il valore predefinito. Il Builder conserva lo stesso gruppo e aggiunge i candidati autorizzati di fonte 2014 quando Il Dungeon Master abilita la regola. ASI e talento occupano la stessa scelta.
+
 Per un talento non ripetibile, le correzioni della stessa identità e le altre stampe collegate da `equivalentTo` o `revisionOf` condividono il limite di acquisizione. Il Builder valuta i prerequisiti e applica i benefici della stampa effettivamente scelta. Le stampe conservano riferimenti distinti anche sullo storico della scheda. Una variante `variantOf` conserva la propria identità di acquisizione.
 
 Il prerequisito `classFeatureChoice` richiede la scelta del gruppo `choice` al livello di classe `level`. `class` e `feature` sono riferimenti tipizzati alla classe e al privilegio già acquisito. Il Builder verifica entrambi nel catalogo autorizzato e applica il requisito anche in multiclasse, usando il livello della singola classe.

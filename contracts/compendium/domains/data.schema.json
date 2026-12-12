@@ -2483,6 +2483,13 @@
           "minimum": 1,
           "maximum": 20
         },
+        "alternativeTo": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "requiresPolicy": {
+          "const": "legacyAsiFeats"
+        },
         "anyEligible": {
           "const": true
         },
@@ -2519,6 +2526,16 @@
       },
       "required": [
         "id"
+      ],
+      "dependentRequired": {
+        "alternativeTo": ["requiresPolicy"],
+        "requiresPolicy": ["alternativeTo"]
+      },
+      "allOf": [
+        {
+          "if": {"required": ["alternativeTo"]},
+          "then": {"properties": {"count": {"const": 1}}}
+        }
       ],
       "anyOf": [
         {
