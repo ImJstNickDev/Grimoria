@@ -33,6 +33,8 @@ enum Controller {
 pub(super) struct Presence {
     pub elapsed_minutes: u32,
     pub appearance_visit: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance_encounter_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]

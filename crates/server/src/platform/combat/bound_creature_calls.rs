@@ -1,4 +1,5 @@
 //! An acquired item calls one already recorded participant. An absence is not a despawn.
+mod continuity;
 mod service;
 
 use super::{model::*, *};
@@ -42,7 +43,15 @@ struct Call {
     state: State,
     item_revision: i32,
     requested_visit: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_encounter_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger_after_visit: Option<i32>,
     arrival_visit: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    arrival_encounter_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boundary_attestation: Option<Uuid>,
     placement: Option<Placement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     presence: Option<service::Presence>,
@@ -219,15 +228,18 @@ fn matches_attestation(item: &Item, pins: &Pins) -> bool {
         && (!equipment::attunement_required(&item.definition) || item.runtime["attuned"] == true)
 }
 
-fn available_creature(member: &Value, pins: &Pins) -> bool {
+fn living_creature(member: &Value, pins: &Pins) -> bool {
     matches!(member["kind"].as_str(), Some("ally" | "neutral" | "enemy"))
         && member["reference"] == json!(pins.creature)
         && uid(member, "summonId").is_none()
         && member["dead"] != true
         && member["life"] != "dead"
-        && member["hp"].as_i64().is_some_and(|hp| hp > 0)
         && member["transformation"].is_null()
         && suppression::present(member)
+}
+
+fn available_creature(member: &Value, pins: &Pins) -> bool {
+    living_creature(member, pins) && member["hp"].as_i64().is_some_and(|hp| hp > 0)
 }
 
 async fn holder(
@@ -478,7 +490,11 @@ async fn request(
         state: State::Scheduled,
         item_revision: input.item_revision,
         requested_visit: s.enc.frontier,
+        requested_encounter_id: Some(s.enc.id),
+        trigger_after_visit: None,
         arrival_visit: None,
+        arrival_encounter_id: None,
+        boundary_attestation: None,
         placement: None,
         presence: None,
     };
@@ -557,6 +573,7 @@ async fn arrival(
     call.presence = binding.pins.service.as_ref().map(|_| service::Presence {
         elapsed_minutes: 0,
         appearance_visit: s.enc.frontier,
+        appearance_encounter_id: Some(s.enc.id),
     });
     if call.presence.is_some()
         && let Some((_, character)) = bearer(s, binding.bearer_id)
@@ -595,6 +612,9 @@ async fn locate(
     let active_join = update.state == State::AwaitingPlacement
         && arrival(tx, scope, s, &binding, &mut update).await?
         && update.arrival_visit == Some(s.enc.frontier)
+        && update
+            .arrival_encounter_id
+            .is_none_or(|encounter| encounter == s.enc.id)
         && s.enc.active_visit();
     persist_call(tx, s, binding.item_id, &update).await?;
     if active_join {
@@ -617,7 +637,7 @@ async fn detach(
         return Err(unavailable());
     }
     sqlx::query(
-        "UPDATE grimoria.combat_bound_creature_calls SET attached=false,
+        "UPDATE grimoria.combat_bound_creature_calls SET attached=false, in_custody=false,
           call_state=CASE WHEN call_state->>'state' IN ('scheduled','awaitingPlacement','arrived')
                     THEN jsonb_set(call_state,'{state}','\"detached\"') ELSE call_state END
          WHERE encounter_id=$1 AND item_id=$2",
@@ -672,6 +692,9 @@ pub(super) async fn command(
         "attestBoundCreatureElapsedTime" => {
             service::elapse(tx, scope, s, decode(input.clone())?).await
         }
+        "transferBoundCreatureCall" => {
+            continuity::transfer(tx, scope, s, decode(input.clone())?).await
+        }
         "bindCreatureCall" | "reattestCreatureCall" => {
             bind(
                 tx,
@@ -700,6 +723,7 @@ pub(super) async fn record_absence(
         "UPDATE grimoria.combat_bound_creature_calls SET
               absence=CASE WHEN creature_id=$2 THEN $3 ELSE absence END,
               attached=attached AND NOT ($4 AND creature_id=$2),
+              in_custody=in_custody AND NOT ($4 AND creature_id=$2),
               call_state=CASE WHEN (bearer_id=$2 AND call_state->>'state' IN ('scheduled','awaitingPlacement'))
                         OR (creature_id=$2 AND call_state->>'state'='arrived' AND call_state->'presence' IS NOT NULL)
                         THEN jsonb_set(call_state,'{state}','\"unavailable\"') ELSE call_state END
@@ -773,16 +797,8 @@ pub(super) async fn regrouping_with_bearer(
     Ok(followers)
 }
 
-pub(super) async fn conclude(tx: &mut Tx<'_>, s: &Stored) -> Result<()> {
-    sqlx::query(
-        "UPDATE grimoria.combat_bound_creature_calls
-         SET call_state=jsonb_set(call_state,'{state}','\"unavailable\"')
-         WHERE encounter_id=$1 AND call_state->>'state' IN ('scheduled','awaitingPlacement')",
-    )
-    .bind(s.enc.id)
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
+pub(super) async fn has_custody(tx: &mut Tx<'_>, source: Uuid, creature: Uuid) -> Result<bool> {
+    continuity::has_custody(tx, source, creature).await
 }
 
 pub(super) async fn on_start(
@@ -797,7 +813,8 @@ pub(super) async fn on_start(
         .filter(|binding| {
             binding.attached
                 && binding.call.as_ref().is_some_and(|call| {
-                    call.state == State::Scheduled && call.requested_visit < s.enc.frontier
+                    call.state == State::Scheduled
+                        && call.trigger_after_visit.unwrap_or(call.requested_visit) < s.enc.frontier
                 })
         })
         .collect();
@@ -817,6 +834,7 @@ pub(super) async fn on_start(
     {
         let mut call = binding.call.take().ok_or_else(Problem::internal)?.0;
         call.arrival_visit = Some(s.enc.frontier);
+        call.arrival_encounter_id = Some(s.enc.id);
         arrival(tx, scope, s, &binding, &mut call).await?;
         persist_call(tx, s, binding.item_id, &call).await?;
         scope.log(tx, s, "combat.boundCreature.boundary", json!({
@@ -890,6 +908,24 @@ pub(super) async fn projection(
         });
         if viewer.is_none() {
             view["arrivalVisit"] = json!(binding.call.as_ref().and_then(|call| call.arrival_visit));
+            view["requestedEncounterId"] = json!(
+                binding
+                    .call
+                    .as_ref()
+                    .and_then(|call| call.requested_encounter_id)
+            );
+            view["arrivalEncounterId"] = json!(
+                binding
+                    .call
+                    .as_ref()
+                    .and_then(|call| call.arrival_encounter_id)
+            );
+            view["boundaryAttestation"] = json!(
+                binding
+                    .call
+                    .as_ref()
+                    .and_then(|call| call.boundary_attestation)
+            );
             view["creatureId"] = json!(binding.creature_id);
             view["rangeFeet"] = json!(binding.pins.range_feet);
             view["creatureName"] = s
@@ -912,6 +948,7 @@ pub(super) async fn projection(
                 view["presence"] = json!({
                     "id":call.id,"state":call.state,"elapsedMinutes":presence.elapsed_minutes,
                     "durationMinutes":profile.duration_minutes,"appearanceVisit":presence.appearance_visit,
+                    "appearanceEncounterId":presence.appearance_encounter_id,
                 });
             }
             view["canReattest"] = json!(
@@ -966,9 +1003,12 @@ pub(super) async fn projection(
     let mut candidates = Vec::new();
     if viewer.is_none() {
         let inventory: Vec<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT character_id,id FROM grimoria.inventory_items
+            "SELECT character_id,id FROM grimoria.inventory_items i
              WHERE campaign_id=$1 AND character_id=ANY($2) AND quantity=1
                AND definition#>'{mechanics,data,boundCreatureCall}' IS NOT NULL
+               AND NOT EXISTS (SELECT FROM grimoria.combat_bound_creature_calls b
+                                WHERE b.campaign_id=i.campaign_id AND b.item_id=i.id
+                                  AND b.in_custody AND b.live_item_id IS NOT NULL)
              ORDER BY acquired_at,id",
         )
         .bind(scope.campaign)
@@ -1028,5 +1068,9 @@ pub(super) async fn projection(
             }
         }
     }
-    Ok(json!({"calls":calls,"candidates":candidates}))
+    let mut result = json!({"calls":calls,"candidates":candidates});
+    if viewer.is_none() {
+        result["transfers"] = json!(continuity::candidates(tx, scope, s).await?);
+    }
+    Ok(result)
 }

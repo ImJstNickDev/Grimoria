@@ -132,13 +132,15 @@ Un oggetto magico può dichiarare `boundCreatureCall` con il riferimento a un bl
 
 Il giocatore autorizzato conferma il richiamo durante il proprio turno e spende un’azione. All’inizio del suo prossimo turno effettivo, Combat registra la visita che attiva il richiamo. Il Dungeon Master attesta uno spazio libero entro la portata. Se la collocazione è già nota, la creatura entra insieme al portatore. Se arriva dopo la chiusura del turno, la creatura compare sulla sua riga e potrà agire da un nuovo inizio. PF, identità, riferimenti e controllo già assegnato seguono il partecipante originario. La visibilità resta quella dell’incontro.
 
-Il Dungeon Master può terminare l’associazione e annullare una richiesta in sospeso. I richiami descritti qui operano nello stesso incontro con un portatore giocante. Richiamo da parte di un PNG e ricostituzione dopo la morte richiedono i rispettivi contratti di gioco.
+Il Dungeon Master può terminare l’associazione e annullare una richiesta in sospeso. Questo percorso usa un portatore giocante. Richiamo da parte di un PNG e ricostituzione dopo la morte richiedono i rispettivi contratti di gioco.
 
-Se l’esemplare cambia revisione, Il Dungeon Master può rinnovare le attestazioni sullo stesso portatore, esemplare e individuo. Il registro conserva le due revisioni e l’esito originale delle richieste precedenti. Il giocatore vede la possibilità di richiamo e le proprie richieste finché ha accesso alla proprietà. L’assenza resta registrata anche dopo la chiusura dell’incontro e consente di riprendere la stessa creatura con il normale richiamo dalla Libreria.
+Se l’esemplare cambia revisione, Il Dungeon Master può rinnovare le attestazioni sullo stesso portatore, esemplare e individuo. Il registro conserva le due revisioni e l’esito originale delle richieste precedenti. Il giocatore vede la possibilità di richiamo e le proprie richieste finché ha accesso alla proprietà.
+
+Nel nuovo incontro, Il Dungeon Master può trasferire un legame ancora valido dallo storico. Attesta di nuovo il portatore e la relazione con lo stesso individuo. Un richiamo in attesa conserva l’azione spesa. Il Dungeon Master indica se il prossimo turno del portatore è ancora da iniziare oppure è già trascorso. Nel secondo caso può attestare la collocazione, e la creatura agisce da un nuovo inizio effettivo. Dopo la cessazione del legame, la creatura assente resta disponibile nella Libreria con il ritorno ordinario.
 
 La dichiarazione facoltativa `service` apre una presenza distinta per ciascuna comparsa. Il Dungeon Master può affidare esplicitamente la creatura al portatore per quella presenza. La delega segue la proprietà, la sintonia e l’iscrizione autorizzata.
 
-Il tempo del servizio parte dalla collocazione. Il Dungeon Master registra i minuti complessivi di gioco trascorsi dalla comparsa e il server li associa a quella presenza. Alla scadenza, alla morte confermata del portatore o della creatura oppure al congedo, la stessa creatura esce dall’iniziativa. **Congeda** richiede un’azione del portatore. Quando Il Dungeon Master termina l’associazione, revoca la delega e la creatura resta dov’è.
+Il tempo del servizio parte dalla collocazione. Il Dungeon Master registra i minuti complessivi di gioco trascorsi dalla comparsa e il server li associa a quella presenza. Al trasferimento, conferma il tempo complessivo dalla comparsa originaria e attesta la nuova collocazione se il servizio è ancora in corso. Alla scadenza, alla morte confermata del portatore o della creatura oppure al congedo, la stessa creatura esce dall’iniziativa. **Congeda** richiede un’azione del portatore. Quando Il Dungeon Master termina l’associazione, revoca la delega e la creatura resta dov’è.
 
 ## Contratti di integrazione
 

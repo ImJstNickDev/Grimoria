@@ -315,6 +315,11 @@ pub(super) async fn return_creature(
         .await?
         .filter(|s| s.enc.phase == Phase::Concluded)
         .ok_or_else(Problem::missing)?;
+    if super::bound_creature_calls::has_custody(tx, source, participant).await? {
+        return Err(Problem::conflict(
+            "Riprendi l’individuo dal pannello dei richiami legati.",
+        ));
+    }
     let mut creature = if let Ok(row) = previous.enc.participant(participant) {
         row.clone()
     } else {
@@ -330,14 +335,7 @@ pub(super) async fn return_creature(
         ));
     }
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
-    let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
-        VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(source).bind(participant)
-        .bind(current.enc.id).execute(&mut **tx).await?.rows_affected();
-    if claimed != 1 {
-        return Err(Problem::conflict(
-            "Questa partecipazione è già stata ripresa. Seleziona l’ultimo incontro della creatura.",
-        ));
-    }
+    claim_creature_return(tx, source, participant, current.enc.id).await?;
     let row = Uuid::new_v4();
     let name = creature["name"]
         .as_str()
@@ -354,6 +352,23 @@ pub(super) async fn return_creature(
         .await?;
     current.enc.participants.push(creature);
     super::spell_effects::reconcile(tx, scope.campaign, current).await?;
+    Ok(())
+}
+
+pub(super) async fn claim_creature_return(
+    tx: &mut Tx<'_>,
+    source: Uuid,
+    participant: Uuid,
+    encounter: Uuid,
+) -> Result<()> {
+    let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
+        VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(source).bind(participant)
+        .bind(encounter).execute(&mut **tx).await?.rows_affected();
+    if claimed != 1 {
+        return Err(Problem::conflict(
+            "Questa partecipazione è già stata ripresa. Seleziona l’ultimo incontro della creatura.",
+        ));
+    }
     Ok(())
 }
 
