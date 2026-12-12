@@ -6,7 +6,7 @@ pub(super) async fn list(tx: &mut Tx<'_>, campaign: Uuid) -> Result<Vec<Value>> 
         .bind(campaign).fetch_all(&mut **tx).await?)
 }
 
-async fn stat_block(
+pub(super) async fn stat_block(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &game::GameActor,

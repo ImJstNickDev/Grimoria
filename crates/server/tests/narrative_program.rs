@@ -38,6 +38,8 @@ mod physical_attack;
 mod playback;
 #[path = "narrative_program/rest_choice.rs"]
 mod rest_choice;
+#[path = "narrative_program/survivor_advancement.rs"]
+mod survivor_advancement;
 
 use axum::{
     Router,

@@ -1,0 +1,56 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.waystation",
+    "name": "Waystation",
+    "version": "1.0.0",
+    "sources": [
+      {"id": "waystation", "name": "Waystation", "family": "demo", "edition": "system"}
+    ],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "creature.waystation.lantern-keeper",
+      "kind": "creature",
+      "source": "waystation",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Lantern Keeper", "description": "Original synthetic mechanics fixture."}
+      },
+      "data": {
+        "statBlock": {
+          "type": "humanoid",
+          "abilities": {"str": 10, "dex": 12, "con": 9, "int": 10, "wis": 12, "cha": 10},
+          "armorClass": 11,
+          "hitPoints": 6,
+          "hitDice": {"count": 2, "sides": 6, "bonus": -2},
+          "survivorAdvancement": {"version": 1}
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "creature.waystation.porter",
+      "kind": "creature",
+      "source": "waystation",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {"name": "Porter", "description": "Original synthetic comparison fixture."}
+      },
+      "data": {
+        "statBlock": {
+          "type": "humanoid",
+          "abilities": {"str": 10, "dex": 12, "con": 9, "int": 10, "wis": 12, "cha": 10},
+          "armorClass": 11,
+          "hitPoints": 6,
+          "hitDice": {"count": 2, "sides": 6, "bonus": -2}
+        }
+      },
+      "relations": []
+    }
+  ]
+}

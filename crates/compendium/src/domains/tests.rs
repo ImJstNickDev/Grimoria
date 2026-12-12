@@ -573,3 +573,24 @@ fn creature_action_profiles_validate_recovery_states_and_mythic_references() {
         .remove("phase");
     invalid("creature", &data);
 }
+
+#[test]
+fn survivor_advancement_requires_the_printed_base_statistics() {
+    let source = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/survivor-advancement.fixture.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&source).expect("installable survivor advancement fixture");
+    let printed = &find(&pack, "creature.waystation.lantern-keeper").data;
+    for field in ["hitPoints", "hitDice", "abilities"] {
+        let mut incomplete = printed.clone();
+        incomplete["statBlock"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        invalid("creature", &incomplete);
+    }
+    let mut invalid_declaration = printed.clone();
+    invalid_declaration["statBlock"]["survivorAdvancement"]["version"] = json!(2);
+    invalid("creature", &invalid_declaration);
+}

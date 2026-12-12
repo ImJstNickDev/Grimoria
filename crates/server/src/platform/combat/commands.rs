@@ -70,6 +70,9 @@ pub(super) async fn apply(
         "closeLegendaryWindow" => {
             detail = turns::close_legendary_window(s, required(p, "windowId")?)?;
         }
+        "advanceSurvivor" => {
+            detail = survivor_advancement::command(tx, scope, s, p.clone()).await?;
+        }
         "grantHelp" => {
             detail = help::grant(tx, scope, s, p.clone()).await?;
         }

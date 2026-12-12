@@ -6135,9 +6135,22 @@
       "type": "object",
       "allOf": [
         {"not": {"required": ["armorClass", "armorClassFormula"]}},
-        {"not": {"required": ["hitPoints", "castHitPointsFormula"]}}
+        {"not": {"required": ["hitPoints", "castHitPointsFormula"]}},
+        {
+          "if": {"required": ["survivorAdvancement"]},
+          "then": {
+            "required": ["abilities", "hitDice", "hitPoints"],
+            "properties": {"hitPoints": {"maximum": 1000000}}
+          }
+        }
       ],
       "properties": {
+        "survivorAdvancement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version"],
+          "properties": {"version": {"const": 1}}
+        },
         "magicSuppressionCone": {"$ref": "#/$defs/magicSuppressionCone"},
         "armorClassFormula": {"$ref": "#/$defs/creatureArmorClassFormula"},
         "castHitPointsFormula": {"$ref": "#/$defs/castCreatureHitPointsFormula"},

@@ -29,6 +29,7 @@ mod spell_effects;
 mod summons;
 pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};
 pub(in crate::platform) mod suppression;
+mod survivor_advancement;
 mod turns;
 mod webs;
 
