@@ -15,6 +15,8 @@
   const sideLabels = { enemy: 'Nemico', ally: 'Alleato', neutral: 'Neutrale' } as const;
   const stageLabels = { empty: 'Scarica', loaded: 'Carica', aimed: 'In mira' } as const;
   const actionLabels = { damage: 'Registra danno', load: 'Carica', aim: 'Mira', fire: 'Fai fuoco' } as const;
+  const fieldPrefix = $props.id();
+  const targetId = fieldPrefix + '-target';
   let selected = $state<string>();
   let action = $state.raw<Action>();
   let expectedRevision = $state<number>();
@@ -163,11 +165,12 @@
             {#if component}<p class="cb-dialog-context">{component.name}</p>{/if}
             {#each damageParts as part, index (part.id)}
               <div class="cb-fields damage-row">
-                <label class="shell-field">Tipo di danno {index + 1}
-                  <select bind:value={part.type}>
+                <div class="shell-field">
+                  <label for={fieldPrefix + '-damage-type-' + part.id}>Tipo di danno {index + 1}</label>
+                  <select id={fieldPrefix + '-damage-type-' + part.id} bind:value={part.type}>
                     {#each damageTypeKeys as key (key)}<option value={key}>{damageTypes[key]}</option>{/each}
                   </select>
-                </label>
+                </div>
                 <label class="shell-field">Danno finale {index + 1}
                   <input type="number" min="0" max="4294967295" step="1" inputmode="numeric" bind:value={part.amount} required />
                 </label>
@@ -186,12 +189,13 @@
             </label>
             <label class="vehicle-check"><input type="checkbox" bind:checked={actionAttested} required /> È stata spesa un’azione ordinaria</label>
             {#if action.kind === 'aim'}
-              <label class="shell-field">Bersaglio
-                <select bind:value={targetKey} required>
+              <div class="shell-field">
+                <label for={targetId}>Bersaglio</label>
+                <select id={targetId} bind:value={targetKey} required>
                   <option value="">Scegli un componente</option>
                   {#each targets as row (row.key)}<option value={row.key}>{row.label}</option>{/each}
                 </select>
-              </label>
+              </div>
             {:else if action.kind === 'fire'}
               {#if aimed}<p class="cb-dialog-context">{aimed.name} · CA {aimed.armorClass}</p>{/if}
               <label class="shell-field">Distanza in piedi
