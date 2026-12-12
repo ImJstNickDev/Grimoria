@@ -6,7 +6,9 @@ SELECT opened.after_state->>'rollId', CASE
             WHERE (m.campaign_id,m.account_id,m.joined_at)=(t.campaign_id,t.account_id,t.joined_at)
               AND m.revoked_at IS NULL AND m.role='player' AND NOT a.suspended AND c.status='active'),
         'success',resolved.after_state->'success')
-  ELSE jsonb_build_object('spellName', localized.summary->>'name','spell',resolved.after_state->'spell')
+  WHEN spell.entry_id IS NOT NULL THEN
+    jsonb_build_object('spellName', localized.summary->>'name','spell',resolved.after_state->'spell')
+  ELSE NULL
 END
 FROM grimoria.game_events opened
 JOIN grimoria.narrative_roll_targets t ON (t.campaign_id,t.character_id,t.roll_id::text)=
@@ -32,4 +34,4 @@ LEFT JOIN LATERAL grimoria.catalog_localized_entry(spell.release_id,spell.entry_
     COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$3),'it')) localized
   ON spell.release_id IS NOT NULL
 WHERE opened.campaign_id=$1 AND opened.kind=$6 AND opened.after_state->>'rollId'=ANY($5)
-  AND ($2 OR (t.account_id=$3 AND t.joined_at=$4 AND spell.entry_id IS NOT NULL))
+  AND ($2 OR (t.account_id=$3 AND t.joined_at=$4))

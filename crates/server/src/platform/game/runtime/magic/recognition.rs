@@ -106,11 +106,19 @@ struct Open {
 struct Evidence {
     spell: EntryRef,
     level: u8,
-    casting_class: Option<String>,
+    casting_class: Option<CastingClass>,
+    caster: Option<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct CastingClass {
+    release_id: Uuid,
+    reference: DbJson<EntryRef>,
 }
 
 #[derive(sqlx::FromRow)]
 struct TrackedCast {
+    character_id: Uuid,
     status: String,
     selection: DbJson<Selection>,
     preview: Value,
@@ -175,18 +183,42 @@ fn has_casting_component(components: &Value) -> bool {
     components["verbal"] == true || components["somatic"] == true || !components["material"].is_null()
 }
 
-async fn tracked_class(tx: &mut Tx<'_>, choice: &Selection) -> Result<Option<String>> {
+async fn tracked_class(tx: &mut Tx<'_>, campaign: Uuid, choice: &Selection) -> Result<Option<CastingClass>> {
     if !matches!(choice.mode, Mode::Cantrip | Mode::Ritual | Mode::Slot | Mode::Pact) {
         return Ok(None);
     }
     let source = &choice.source;
-    let class: Option<String> = sqlx::query_scalar::<_, Option<String>>(
-        "SELECT CASE kind WHEN 'class' THEN entry_id WHEN 'subclass' THEN entry #>> '{data,parent,target}' END
-         FROM grimoria.catalog_entry_details WHERE (pack_id,version,entry_id,revision)=($1,$2,$3,$4)
-         AND entry #> '{data,spellcasting,castPolicy}' IS NOT NULL",
-    ).bind(&source.pack_id).bind(&source.pack_version).bind(&source.entry_id).bind(source.revision)
-        .fetch_optional(&mut **tx).await?.flatten();
-    Ok(class)
+    let rows = sqlx::query_as::<_, CastingClass>(include_str!("recognition_casting_class.sql"))
+        .bind(campaign).bind(&source.pack_id).bind(&source.pack_version).bind(&source.entry_id).bind(source.revision)
+        .fetch_all(&mut **tx).await?;
+    if rows.len() == 1 {
+        Ok(rows.into_iter().next())
+    } else {
+        Ok(None)
+    }
+}
+
+async fn table_class(tx: &mut Tx<'_>, campaign: Uuid, class: &EntryRef) -> Result<CastingClass> {
+    let release_id = sqlx::query_scalar(
+        "SELECT release_id FROM grimoria.campaign_catalog_entries
+         WHERE campaign_id=$1 AND kind='class' AND (pack_id,version,entry_id,revision)=($2,$3,$4,$5)",
+    ).bind(campaign).bind(&class.pack_id).bind(&class.pack_version).bind(&class.entry_id).bind(class.revision)
+        .fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
+    Ok(CastingClass { release_id, reference: DbJson(class.clone()) })
+}
+
+async fn same_casting_class(tx: &mut Tx<'_>, campaign: Uuid, observer: &LockedSheet, facts: &Evidence) -> Result<bool> {
+    let Some(class) = &facts.casting_class else {
+        return Ok(false);
+    };
+    let held_classes: Vec<_> = resources::rows(&observer.build["classes"]).filter_map(resources::read_reference).collect();
+    if held_classes.is_empty() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(include_str!("recognition_class_membership.sql"))
+        .bind(campaign).bind(observer.character_id).bind(facts.caster).bind(class.release_id)
+        .bind(&class.reference.0.entry_id).bind(DbJson(held_classes))
+        .fetch_one(&mut **tx).await?)
 }
 
 async fn evidence(
@@ -199,7 +231,7 @@ async fn evidence(
     match &input.origin {
         Origin::Tracked { cast_id, revision } => {
             let cast: TrackedCast = sqlx::query_as(
-                "SELECT status,selection,preview,encounter_id,turn_number FROM grimoria.magic_casts
+                "SELECT character_id,status,selection,preview,encounter_id,turn_number FROM grimoria.magic_casts
                  WHERE (campaign_id,session_id,id,revision)=($1,$2,$3,$4) AND character_id<>$5 FOR SHARE",
             ).bind(campaign).bind(input.expected_session_id).bind(cast_id).bind(revision)
                 .bind(observer).fetch_optional(&mut **tx).await?.ok_or_else(stale)?;
@@ -221,8 +253,8 @@ async fn evidence(
             let level = cast.preview["option"]["effectiveLevel"].as_u64()
                 .and_then(|level| u8::try_from(level).ok()).filter(|level| *level <= 9)
                 .ok_or_else(|| Problem::conflict("Il livello effettivo del lancio non è disponibile."))?;
-            let casting_class = tracked_class(tx, &cast.selection.0).await?;
-            Ok(Evidence { spell: cast.selection.0.spell, level, casting_class })
+            let casting_class = tracked_class(tx, campaign, &cast.selection.0).await?;
+            Ok(Evidence { spell: cast.selection.0.spell, level, casting_class, caster: Some(cast.character_id) })
         }
         Origin::Table { spell, level, casting_class, other_caster, perceived_component } => {
             let definition = current_entry(tx, campaign, spell, "spell").await?;
@@ -233,12 +265,11 @@ async fn evidence(
                 return Err(Problem::bad("Controlla il lancio al tavolo, le componenti percepite e il livello effettivo."));
             }
             let casting_class = if let Some(class) = casting_class {
-                current_entry(tx, campaign, class, "class").await?;
-                Some(class.entry_id.clone())
+                Some(table_class(tx, campaign, class).await?)
             } else {
                 None
             };
-            Ok(Evidence { spell: spell.clone(), level: *level, casting_class })
+            Ok(Evidence { spell: spell.clone(), level: *level, casting_class, caster: None })
         }
     }
 }
@@ -284,10 +315,7 @@ async fn open(
     let facts = evidence(&mut tx, campaign, character, &input, combat.as_ref()).await?;
     let dc = profile.dc(facts.level)?;
     let same_class = match profile.advantage {
-        ClassAdvantage::SameCastingClass => facts.casting_class.as_ref().is_some_and(|class| {
-            resources::rows(&sheet.build["classes"])
-                .filter_map(resources::read_reference).any(|entry| &entry.entry_id == class)
-        }),
+        ClassAdvantage::SameCastingClass => same_casting_class(&mut tx, campaign, &sheet, &facts).await?,
     };
     let running = running_encounter(&mut tx, campaign, Some(session)).await?;
     let payment = if running {
@@ -305,7 +333,7 @@ async fn open(
         before: Value::Null,
         after: json!({"_dmDetails":true,"rollId":roll,"action":input.action,"origin":input.origin,
             "phase":input.phase,"observedCasting":input.observed_casting,"observedEffect":input.observed_effect,
-            "spell":facts.spell,"effectiveLevel":facts.level,"castingClass":facts.casting_class,
+            "spell":facts.spell,"effectiveLevel":facts.level,"castingClass":facts.casting_class.map(|class| class.reference.0),
             "sameCastingClass":same_class,"dc":dc,"payment":payment}),
         disclosure: None,
     }).await?;
@@ -392,18 +420,22 @@ pub(in crate::platform) async fn project(
 ) -> Result<()> {
     let ids: Vec<_> = rolls.iter().filter(|roll| roll["stat"] == "skill.arcana")
         .filter_map(|roll| roll["id"].as_str()).collect();
-    if ids.is_empty() || !actor.is_dm
-        && !crate::platform::options::module_available_tx(tx, campaign, "compendium").await?
-    {
+    if ids.is_empty() {
         return Ok(());
     }
-    let fields: BTreeMap<String, Value> = sqlx::query_as::<_, (String, Value)>(include_str!("recognition_projection.sql"))
+    let catalogue = actor.is_dm || crate::platform::options::module_available_tx(tx, campaign, "compendium").await?;
+    let fields: BTreeMap<String, Option<Value>> = sqlx::query_as::<_, (String, Option<Value>)>(include_str!("recognition_projection.sql"))
         .bind(campaign).bind(actor.is_dm).bind(actor.account_id).bind(actor.joined_at)
         .bind(ids).bind(REQUESTED).bind(RESOLVED).bind(live_session(tx, campaign).await?)
         .fetch_all(&mut **tx).await?.into_iter().collect();
     for roll in rolls {
         if let Some(projected) = roll["id"].as_str().and_then(|id| fields.get(id)) {
-            roll["spellRecognition"] = projected.clone();
+            if !actor.is_dm && roll["recipients"][0]["mode"].is_string() {
+                roll["mode"] = roll["recipients"][0]["mode"].clone();
+            }
+            if let Some(details) = projected.as_ref().filter(|_| catalogue) {
+                roll["spellRecognition"] = details.clone();
+            }
         }
     }
     Ok(())
