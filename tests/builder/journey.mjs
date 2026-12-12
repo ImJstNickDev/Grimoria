@@ -575,17 +575,17 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
     const projection = endpoint.endsWith('/advancement/legacy-feat-printings')
       ? endpoint.replace('/advancement/legacy-feat-printings', '/sheet')
       : endpoint.replace('/legacy-feat-printings', '');
-    const refreshed = dmPage.waitForResponse(async response => {
-      if (response.status() !== 200 || response.request().method() !== 'GET'
-        || new URL(response.url()).pathname !== `/api/v1${projection}`) return false;
-      return (await response.json()).revision > page.revision;
-    });
+    const refreshed = dmPage.waitForResponse(response => response.status() === 200
+      && response.request().method() === 'GET'
+      && new URL(response.url()).pathname === `/api/v1${projection}`);
     const [updated] = await Promise.all([
       action(dmPage, 'POST', endpoint, 200, () => trigger.click()),
       refreshed,
     ]);
     assert.deepEqual((await sent).postDataJSON(), { revision: page.revision, expectedMembershipEpoch: page.membershipEpoch,
       advancementId: page.advancementId, operation });
+    const { value: current } = await dm.request(projection);
+    assert.equal(current.revision, updated.revision);
     return updated;
   }
   async function observeDecision(panel, expected) {
@@ -646,6 +646,7 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
     await inspectDraft(false);
     const draftDecision = await authorize(draftEndpoint, await openDraft(), 'Stampa dichiarata per questa bozza');
     await readBack(await openDraft(), draftDecision);
+    await player.request(draftEndpoint, { status: 403 });
     await inspectDraft(true);
 
     const ready = await seededDraft(3, 'Vedetta delle due stampe');
@@ -677,6 +678,7 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
     const advancementDecision = await authorize(advancementEndpoint, advancement, 'Stampa dichiarata per questo avanzamento');
     assert.notEqual(advancementDecision.decisions[0].id, draftDecision.decisions[0].id);
     const reopenedAdvancement = await readBack(await openAdvancement(), advancementDecision);
+    await player.request(advancementEndpoint, { status: 403 });
     await inspectAdvancement(true);
     const advancementRevoked = await revoke(advancementEndpoint, reopenedAdvancement.panel, reopenedAdvancement.page);
     await readBack(await openAdvancement(), advancementRevoked);
