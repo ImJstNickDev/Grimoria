@@ -608,7 +608,18 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             );
         }
     }
-    if let Some(remedies) = data["restReduction"]["restorableByMagic"].as_array() {
+    let reduction = &data["restReduction"];
+    if let Some(minimum) = reduction["minimumAmount"].as_u64()
+        && reduction["maximumAmount"]
+            .as_u64()
+            .is_some_and(|maximum| minimum > maximum)
+    {
+        report(
+            format!("{root}/restReduction/minimumAmount"),
+            "L’importo fisico minimo della riduzione deve rientrare nel massimo dichiarato.",
+        );
+    }
+    if let Some(remedies) = reduction["restorableByMagic"].as_array() {
         let mut targets = HashSet::new();
         for (index, remedy) in remedies.iter().enumerate() {
             if let Some(target) = remedy["spell"]["target"].as_str()

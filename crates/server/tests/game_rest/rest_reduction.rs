@@ -78,6 +78,75 @@ async fn declare(
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn physical_reduction_bounds_reject_untouched_commands_and_allow_clamping(db: PgPool) {
+    const BOUNDED: &str = "effect.phb-2024.fixture-rest-physical-range";
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 24).await;
+    add_hit_dice(&db, character).await;
+    let catalog = Catalog::install(&db, &table).await;
+    catalog
+        .entry(
+            &db,
+            BOUNDED,
+            "effect",
+            1,
+            json!({"restReduction":{
+                "version":1,"stat":"hpMaximum","restoration":"long",
+                "minimum":22,"minimumAmount":4,"maximumAmount":24,
+            }}),
+            true,
+        )
+        .await;
+    let path = format!("/characters/{character}/effects");
+    let read = async || {
+        let (status, view) = table.request(&table.dm, Method::GET, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{view}");
+        view
+    };
+    let initial = read().await;
+    for amount in [1, 3, 25] {
+        let (status, reply) = post_effect(
+            &table,
+            &path,
+            json!({"kind":"apply","effect":reduction(BOUNDED,amount,None)}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert_eq!(read().await, initial);
+    }
+    let id = add(&table, &path, reduction(BOUNDED, 4, None)).await;
+    sheet(&table, character, 10, 22).await;
+    let applied = read().await;
+    for amount in [3, 25] {
+        let (status, reply) = post_effect(
+            &table,
+            &path,
+            json!({"kind":"correct","effectId":id,"effect":reduction(BOUNDED,amount,None)}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+        assert_eq!(read().await, applied);
+    }
+    let (status, reply) = post_effect(
+        &table,
+        &path,
+        json!({"kind":"correct","effectId":id,"effect":reduction(BOUNDED,24,None)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    sheet(&table, character, 10, 22).await;
+    let (command, receipt) = declare(&table, character, "long", None).await;
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "/rests", Some(&command))
+            .await,
+        (StatusCode::OK, receipt)
+    );
+    sheet(&table, character, 10, 24).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn rest_recovers_only_source_bound_health_and_ability_reductions(db: PgPool) {
     let table = Table::new(&db).await;
     let character = table.character(&db, &table.player, 24).await;

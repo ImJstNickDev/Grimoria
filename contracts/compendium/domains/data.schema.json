@@ -30,6 +30,11 @@
           "minimum": 0,
           "maximum": 4294967295
         },
+        "minimumAmount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
         "maximumAmount": {
           "type": "integer",
           "minimum": 1,

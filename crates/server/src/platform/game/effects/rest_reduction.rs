@@ -66,6 +66,8 @@ pub(super) struct Profile {
     #[serde(default, skip_serializing_if = "is_zero")]
     minimum: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    minimum_amount: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     maximum_amount: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocking_condition: Option<Condition>,
@@ -81,6 +83,9 @@ impl Profile {
     fn valid(self, amount: u32) -> bool {
         self.version == 1
             && amount > 0
+            && self
+                .minimum_amount
+                .is_none_or(|minimum| (1..=amount).contains(&minimum))
             && self.maximum_amount.is_none_or(|max| amount <= max)
             && (self.target == Target::HpMaximum || (self.minimum <= 30 && amount <= 30))
             && self.restoration.has_cause() == self.blocking_condition.is_some()

@@ -145,7 +145,7 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | Proprietà della definizione | Evento e dominio responsabile |
 |---|---|
 | `slotRecovery`, `restSong` | Rest propone la scelta dopo aver verificato acquisizione, livello di classe e condizioni del riposo. |
-| `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. |
+| `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. `minimumAmount` e `maximumAmount` delimitano l’importo fisico attestato. `minimum` fissa il pavimento della statistica dopo la riduzione. |
 | `resourceRecovery` | Resources risolve il riferimento alla riserva acquisita. La conversione confermata di uno slot aggiorna i due saldi nella stessa transazione. |
 | `knownRepertoire`, `spellbookStudy` | Builder verifica le scelte per livello di classe. Inventory e Rest registrano lo studio e la sostituzione a carico del grimorio effettivamente utilizzato. |
 | `d20Substitution` | Rest conserva il naturale per fonte. Prima del tiro, Il Dungeon Master può confermare la sostituzione nel turno di Combat o nel turno attestato al tavolo. RTDungeon risolve anche i tiri salvezza di concentrazione e fine effetto con il modificatore della richiesta. Vantaggio, svantaggio e dadi aggiuntivi richiedono ancora una risoluzione al tavolo. |

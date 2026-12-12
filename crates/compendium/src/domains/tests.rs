@@ -328,6 +328,32 @@ fn study_and_recovery_profiles_require_their_authoritative_sources() {
 }
 
 #[test]
+fn rest_reduction_accepts_independent_physical_amount_bounds() {
+    let mut profile = json!({"restReduction":{
+        "version":1,"stat":"hpMaximum","restoration":"long","minimum":10,"maximumAmount":24
+    }});
+    assert!(validate_data("effect", &profile, "/data").is_empty());
+    for minimum in [4, 24] {
+        profile["restReduction"]["minimumAmount"] = json!(minimum);
+        assert!(validate_data("effect", &profile, "/data").is_empty());
+    }
+    profile["restReduction"]["minimumAmount"] = json!(0);
+    invalid("effect", &profile);
+    profile["restReduction"]["minimumAmount"] = json!(25);
+    assert!(
+        invalid("effect", &profile)
+            .iter()
+            .any(|error| error.code == "domain_value"
+                && error.path == "/data/restReduction/minimumAmount")
+    );
+    profile["restReduction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("maximumAmount");
+    assert!(validate_data("effect", &profile, "/data").is_empty());
+}
+
+#[test]
 fn magic_reduction_remedies_require_a_unique_spell_and_an_independent_reduction() {
     let reduction = json!({"restReduction":{
         "version":1,"stat":"str","restoration":"manual",
