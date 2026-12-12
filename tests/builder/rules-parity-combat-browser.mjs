@@ -655,3 +655,26 @@ test('Avanzamento riservato al Dungeon Master per profili e istanze ammissibili'
   assert.equal(observer.api.reads[0].view.active.participants.some(member => member.own), false);
   assert.equal(await observer.page.getByRole('button', {name:/Avanza al livello/u}).count(), 0);
 });
+
+test('Scatto segue la disponibilità e invia soltanto la modalità scelta', async t => {
+  const { page, api } = await setup(t, 'player', 'dash', compact);
+  await page.getByRole('button', {name: /^Azione bonus di /u}).click();
+  const bonus = page.getByRole('dialog', {name: 'Registra azione bonus'});
+  await bonus.getByText('Lama dello Scatto').waitFor();
+  assert.equal(await bonus.getByRole('checkbox', {name: 'Registra uno Scatto'}).count(), 0);
+  await page.keyboard.press('Escape');
+  await bonus.waitFor({state: 'hidden'});
+
+  await page.getByRole('button', {name: /^Azione di /u}).click();
+  const action = page.getByRole('dialog', {name: 'Registra azione'});
+  await action.getByRole('checkbox', {name: 'Registra uno Scatto'}).check();
+  await action.getByLabel('Velocità per questo Scatto').selectOption('fly');
+  await assertFits(page, action);
+  assert.equal(api.commands.length, 0);
+  await action.getByRole('button', {name: 'Registra utilizzo'}).click();
+  await action.waitFor({state: 'hidden'});
+  assert.equal(api.commands.length, 1);
+  checkEnvelope(api.commands[0], api, 12, 'economy', {
+    participantId: bearerId, poolId: 'action', operation: 'spend', amount: 1, choice: 'dash', dashMode: 'fly',
+  });
+});

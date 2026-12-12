@@ -69,6 +69,14 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
       pools: [{ id: 'action', kind: 'action', label: 'Azione', maximum: 1,
         used: available ? 0 : 1, remaining: available ? 1 : 0, available }],
     };
+    if (scenario === 'dash') {
+      bearer.economy.pools[0].canDash = true;
+      bearer.economy.dashModes = [{mode: 'walk', feet: 30}, {mode: 'fly', feet: 60}];
+      bearer.economy.pools.push({
+        id: 'bonusAction', kind: 'bonusAction', label: 'Azione bonus', maximum: 1,
+        used: 0, remaining: 1, available: true, canDash: false, options: ['Lama dello Scatto'],
+      });
+    }
     const active = {
       id, title: 'Il ponte dei vetrai', revision, phase: 'running', mode: 'hidden', round: 2,
       currentRow: bearer.rowId,
@@ -141,6 +149,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
 
   function apply(command) {
     switch (command.kind) {
+      case 'economy':
+        assert.equal(scenario, 'dash');
+        assert.equal(role, 'player');
+        available = false;
+        actionRevision++;
+        break;
       case 'scheduleBoundCreatureCall':
         callState = 'scheduled';
         available = false;
