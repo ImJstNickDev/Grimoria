@@ -106,7 +106,21 @@ async fn setup(db: &PgPool, dead: bool) -> CallFixture {
     setup_with_service(db, dead, false).await
 }
 
+pub(super) async fn setup_with_reformation(db: &PgPool, parked: bool) -> CallFixture {
+    setup_catalog_fixture(db, false, true, true, parked).await
+}
+
 pub(super) async fn setup_with_service(db: &PgPool, dead: bool, service: bool) -> CallFixture {
+    setup_catalog_fixture(db, dead, service, false, true).await
+}
+
+async fn setup_catalog_fixture(
+    db: &PgPool,
+    dead: bool,
+    service: bool,
+    reformation: bool,
+    parked: bool,
+) -> CallFixture {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(f.dm.id)
@@ -133,6 +147,11 @@ pub(super) async fn setup_with_service(db: &PgPool, dead: bool, service: bool) -
         source["data"]["boundCreatureCall"]["service"] = json!({
             "durationMinutes":1440,"dismissal":"action","endsOn":"bearerOrCreatureDeath",
             "control":"attestedBearer"
+        });
+    }
+    if reformation {
+        source["data"]["boundCreatureCall"]["service"]["reformation"] = json!({
+            "withinMinutes":1440,"destinationLabel":"Piano della Forgia",
         });
     }
     let installed = checked(
@@ -271,12 +290,14 @@ pub(super) async fn setup_with_service(db: &PgPool, dead: bool, service: bool) -
         )
         .await;
     }
-    apply(&f, &f.dm, "remove", json!({"participantId":individual})).await;
+    if parked {
+        apply(&f, &f.dm, "remove", json!({"participantId":individual})).await;
+    }
     for (index, row) in dm["active"]["rows"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|row| !row["members"].as_array().unwrap().contains(&individual))
+        .filter(|row| !parked || !row["members"].as_array().unwrap().contains(&individual))
         .enumerate()
     {
         let total = if row["id"] == bearer_row {

@@ -298,6 +298,10 @@ export type BoundCreatureCall = {
   creatureId?: string; creatureName?: string; rangeFeet?: number;
   placement?: { position: string; distanceFeet: number; unoccupied: boolean } | null;
   presence?: { id: string; state: BoundCallState; elapsedMinutes: number; durationMinutes: number };
+  reformation?: {
+    episodeId: string; pending: boolean; canAttest: boolean; destinationLabel: string; withinMinutes: number;
+    maximumHitPoints: number | null;
+  };
 };
 export type BoundCallCandidate = {
   itemId: string; itemRevision: number; itemName: string; participantId: string;

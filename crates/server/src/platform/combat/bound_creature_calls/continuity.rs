@@ -231,6 +231,10 @@ pub(super) async fn transfer(
         attached: true,
         absence: (!present).then(|| creature.clone()),
         call: call.map(DbJson),
+        life_state: previous
+            .life_state
+            .as_ref()
+            .map(|episode| DbJson(episode.0.clone())),
     };
     if visible_item(tx, scope, target, &active).await?.is_none() {
         return Err(unavailable());
@@ -247,14 +251,15 @@ pub(super) async fn transfer(
     let inserted = sqlx::query(
         "INSERT INTO grimoria.combat_bound_creature_calls
           (encounter_id,campaign_id,item_id,live_item_id,creature_id,bearer_id,pins,absence,call_state,binding_id,
-           previous_encounter_id)
-         VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING",
+           previous_encounter_id,life_state)
+         VALUES($1,$2,$3,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING",
     )
     .bind(target.enc.id).bind(scope.campaign).bind(item.id).bind(active.creature_id).bind(active.bearer_id)
     .bind(DbJson(&active.pins.0))
     .bind(&active.absence)
     .bind(active.call.as_ref().map(|call| DbJson(&call.0)))
     .bind(binding_id).bind(source.enc.id)
+    .bind(active.life_state.as_ref().map(|episode| DbJson(&episode.0)))
     .execute(&mut **tx).await?.rows_affected();
     if inserted != 1 {
         return Err(Problem::conflict(

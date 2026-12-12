@@ -23,7 +23,7 @@
 
   let form = $state<{ mode: 'bind' | 'reattest'; source: BoundCallCandidate }
     | { mode: 'transfer'; source: BoundCallTransfer }
-    | { mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed'; source: BoundCreatureCall }>();
+    | { mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed' | 'reform'; source: BoundCreatureCall }>();
   let revision = $state<number>();
   let creatureId = $state('');
   let wearer = $state(false);
@@ -34,6 +34,10 @@
   let unoccupied = $state(false);
   let elapsedMinutes = $state<number>();
   let nextBearerTurn = $state<'' | 'waiting' | 'attestedElapsed'>('');
+  let destinationConfirmed = $state(false);
+  let reformedAtMinutes = $state<number>();
+  let observedAtMinutes = $state<number>();
+  let restoredHitPoints = $state<number>();
   const transferNeedsPlacement = $derived(form?.mode === 'transfer' && form.source.state === 'arrived'
     && (!form.source.service || (elapsedMinutes !== undefined && elapsedMinutes < form.source.service.durationMinutes)));
 
@@ -55,12 +59,16 @@
       requiresControlConfirmation: source.requiresControlConfirmation,
     }, true);
   }
-  function openCall(mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed', source: BoundCreatureCall) {
+  function openCall(mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed' | 'reform', source: BoundCreatureCall) {
     revision = participant ? participant.economy?.revision : encounter.revision;
     position = source.placement?.position ?? '';
     distanceFeet = source.placement?.distanceFeet;
     unoccupied = false;
     elapsedMinutes = undefined;
+    destinationConfirmed = false;
+    reformedAtMinutes = undefined;
+    observedAtMinutes = undefined;
+    restoredHitPoints = undefined;
     form = { mode, source };
   }
   function openTransfer(source: BoundCallTransfer) {
@@ -104,6 +112,13 @@
     } else if (mode === 'elapsed' && source.presence && elapsedMinutes !== undefined) {
       done = await session.command('attestBoundCreatureElapsedTime', {
         itemId: source.itemId, callId: source.presence.id, elapsedMinutes,
+      }, revision);
+    } else if (mode === 'reform' && source.reformation && destinationConfirmed
+      && reformedAtMinutes !== undefined && observedAtMinutes !== undefined && restoredHitPoints !== undefined) {
+      done = await session.command('attestBoundCreatureReformation', {
+        itemId: source.itemId, episodeId: source.reformation.episodeId,
+        destinationConfirmed, destinationLabel: source.reformation.destinationLabel,
+        reformedAtMinutes, observedAtMinutes, hitPoints: restoredHitPoints,
       }, revision);
     } else if (mode === 'transfer' && wearer && association
       && (!source.requiresControlConfirmation || controlConfirmed)) {
@@ -156,6 +171,9 @@
           {/if}
           {#if !participant && source.presence?.state === 'arrived'}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('elapsed', source)}>Registra il tempo trascorso</button>
+          {/if}
+          {#if !participant && source.reformation?.canAttest}
+            <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('reform', source)}>Attesta riformazione</button>
           {/if}
           {#if !participant && source.state !== 'detached'}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('detach', source)}>Termina associazione</button>
@@ -233,6 +251,19 @@
         <p>Minuti registrati {form.source.presence.elapsedMinutes} di {form.source.presence.durationMinutes}.</p>
         <label>Minuti complessivi di gioco dalla comparsa
           <input type="number" min={form.source.presence.elapsedMinutes + 1} max="4294967295" step="1" bind:value={elapsedMinutes} required />
+        </label>
+      {:else if form.mode === 'reform' && form.source.reformation}
+        <label><input type="checkbox" bind:checked={destinationConfirmed} required />
+          Attesto che la creatura si è riformata in {form.source.reformation.destinationLabel}.
+        </label>
+        <label>Minuti di gioco dalla morte alla riformazione
+          <input type="number" min="0" max={form.source.reformation.withinMinutes} step="1" bind:value={reformedAtMinutes} required />
+        </label>
+        <label>Minuti di gioco dalla morte all’osservazione
+          <input type="number" min={reformedAtMinutes ?? 0} max="4294967295" step="1" bind:value={observedAtMinutes} required />
+        </label>
+        <label>PF attuali scelti al tavolo
+          <input type="number" min="1" max={form.source.reformation.maximumHitPoints ?? undefined} step="1" bind:value={restoredHitPoints} required />
         </label>
       {:else}
         <p>Confermi la rimozione del legame con questo esemplare?</p>
