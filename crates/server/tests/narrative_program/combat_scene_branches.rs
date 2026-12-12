@@ -308,9 +308,9 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
     let revised_release = install(&f, revised).await;
     select_lock(&f, json!([revised_release])).await;
     let same_custodian = json!({"releaseId":revised_release,"entryId":SOURCE,"revision":2});
-    let active_path = |release: &Value, revision: u8| {
+    let active_path = |release: &Value, entry: &str, revision: u8| {
         format!(
-            "/combat/scene-branches?releaseId={}&entryId={SOURCE}&revision={revision}",
+            "/combat/scene-branches?releaseId={}&entryId={entry}&revision={revision}",
             release.as_str().unwrap(),
         )
     };
@@ -319,7 +319,7 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
             &f,
             &f.dm,
             Method::GET,
-            &active_path(&revised_release, 2),
+            &active_path(&revised_release, SOURCE, 2),
             None,
         )
         .await,
@@ -348,15 +348,55 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
 
     let mut distinct = pack;
     distinct["manifest"]["id"] = json!("synthetic.other-paper-scenes");
+    let conflict = checked(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(distinct.clone()),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(
+        conflict["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "identity_conflict")
+    );
+
+    // Distinct packs cannot register the same catalog entry ID. Their scene
+    // and branch keys can coincide, including with the same displayed names.
+    let alternate_source = "lore.vellum-scenes.field-notes";
+    let alternate_hidden = "creature.vellum-scenes.folded-guardian";
+    let alternate_available = "creature.vellum-scenes.paper-companion";
+    distinct["manifest"]["sources"][0]["id"] = json!("vellum-scenes");
+    for (row, id) in distinct["entries"].as_array_mut().unwrap().iter_mut().zip([
+        alternate_source,
+        alternate_hidden,
+        alternate_available,
+    ]) {
+        row["id"] = json!(id);
+        row["source"] = json!("vellum-scenes");
+    }
+    let scenes = &mut distinct["entries"][0]["data"]["encounterScenes"];
+    scenes["at-the-door"]["branches"]["watch"]["statBlock"]["target"] = json!(alternate_hidden);
+    scenes["at-the-door"]["branches"]["listen"]["statBlock"]["target"] = json!(alternate_available);
+    scenes["in-the-yard"]["branches"]["arrivals"]["statBlock"]["target"] =
+        json!(alternate_available);
     let different_release = install(&f, distinct).await;
     select_lock(&f, json!([different_release])).await;
-    let different_custodian = json!({"releaseId":different_release,"entryId":SOURCE,"revision":1});
+    let different_custodian =
+        json!({"releaseId":different_release,"entryId":alternate_source,"revision":1});
     let result = checked(
         campaign(
             &f,
             &f.dm,
             Method::GET,
-            &active_path(&different_release, 1),
+            &active_path(&different_release, alternate_source, 1),
             None,
         )
         .await,
