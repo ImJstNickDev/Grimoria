@@ -42,6 +42,7 @@ pub(super) struct ResolvedEntry {
     pub thumbnail: bool,
     pub engine: CatalogEntry,
     sheet_pin: bool,
+    current_grant_context: bool,
 }
 
 #[derive(Default)]
@@ -55,6 +56,16 @@ pub(super) struct ResolvedCatalog {
 impl ResolvedCatalog {
     pub(super) fn find_active(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
         self.active.get(reference)
+    }
+
+    // Only use references emitted by an evaluated build. A qualified grant is
+    // pinnable on activation without making its target a manual choice.
+    pub(super) fn find_new_pin(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
+        self.active.get(reference).or_else(|| {
+            self.pinned
+                .get(reference)
+                .filter(|row| row.current_grant_context)
+        })
     }
 
     pub(super) fn find(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
@@ -125,6 +136,9 @@ struct Row {
     relations: SqlJson<Vec<Relation>>,
     dependencies: SqlJson<BTreeMap<String, String>>,
     selectable: bool,
+    operational_provider: bool,
+    operational_grants: SqlJson<BTreeMap<String, EntryRef>>,
+    current_grant_context: bool,
     fingerprint: Option<Vec<u8>>,
 }
 
@@ -146,6 +160,10 @@ impl From<Row> for ResolvedEntry {
             relations: row.relations.0,
             dependencies: row.dependencies.0,
             selectable: row.selectable,
+            operational: grimoria_compendium::builder::OperationalBindings {
+                provider: row.operational_provider,
+                grants: row.operational_grants.0,
+            },
         };
         Self {
             metadata: Metadata {
@@ -160,6 +178,7 @@ impl From<Row> for ResolvedEntry {
             release_id: row.release_id,
             thumbnail: row.thumbnail,
             sheet_pin: row.sheet_pin,
+            current_grant_context: row.current_grant_context,
             engine,
         }
     }
@@ -308,7 +327,10 @@ pub(in crate::platform) async fn proficiency_catalog(
         .active
         .into_values()
         .chain(catalogue.pinned.into_values())
-        .filter(|row| matches!(row.engine.kind.as_str(), "skill" | "equipment"))
+        .filter(|row| {
+            !row.engine.operational.provider
+                && matches!(row.engine.kind.as_str(), "skill" | "equipment")
+        })
         .map(|row| (row.release_id, row.engine))
         .collect())
 }
@@ -330,7 +352,8 @@ pub(in crate::platform) async fn visible_tool(
     )
     .await?;
     Ok(catalogue.find(reference).is_some_and(|row| {
-        row.engine.kind == "equipment"
+        !row.engine.operational.provider
+            && row.engine.kind == "equipment"
             && is_skill_or_tool_proficiency(&row.engine.kind, &row.engine.data)
     }))
 }

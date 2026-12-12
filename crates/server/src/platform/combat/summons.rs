@@ -378,7 +378,8 @@ async fn variant_providers(
          JOIN closure c ON c.id=r.id
          JOIN grimoria.catalog_entries e ON e.release_id=r.id AND e.entry_id=choice."statBlock"->>'entryId'
            AND e.revision=(choice."statBlock"->>'revision')::int
-         WHERE e.kind IN ('creature','npc') AND e.entry#>'{data,statBlock}' IS NOT NULL"#,
+         WHERE e.kind IN ('creature','npc') AND e.entry#>'{data,statBlock}' IS NOT NULL
+           AND NOT e.operational"#,
     ).bind(campaign).bind(source_release).bind(choices).fetch_all(&mut **tx).await?)
 }
 

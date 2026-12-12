@@ -531,6 +531,7 @@ impl<'a> Evaluation<'a> {
         };
         let row = self.catalog.get(reference).filter(|row| {
             row.kind == kind
+                && !row.operational.provider
                 && (row.selectable
                     || self.baseline > 0
                     || self.input.historical_references.contains(reference))
@@ -943,7 +944,7 @@ impl<'a> Evaluation<'a> {
     }
 
     fn target_grant(&mut self, source: &'a CatalogEntry, id: &str, scope: &str, quantity: u64) {
-        if let Some(row) = self.catalog.target(&source.reference, id) {
+        if let Some(row) = self.catalog.grant_target(&source.reference, id) {
             self.add_target(source, row, scope, quantity, false, false);
         } else if id
             .split_once('.')
@@ -1005,7 +1006,7 @@ impl<'a> Evaluation<'a> {
                 prepared_for: Some(class),
             } => {
                 match (
-                    self.catalog.target(&source.reference, &entry.target),
+                    self.catalog.grant_target(&source.reference, &entry.target),
                     self.catalog.target(&source.reference, &class.target),
                 ) {
                     (Some(spell), Some(class))
@@ -1313,20 +1314,25 @@ impl<'a> Evaluation<'a> {
                     rule.options = selection
                         .rows(self.catalog)
                         .filter(|row| {
-                            row.selectable
-                                || if selection == proficiencies::Selection::SkillOrToolProficiency
-                                {
-                                    // Guided sheets replay their stored build with a zero baseline.
-                                    self.replay
-                                        && (self.baseline == 0 || self.level <= self.baseline)
-                                        && self.input.historical_references.contains(&row.reference)
-                                        && self.input.choices.get(&id).is_some_and(|saved| {
-                                            saved.contains(&row.reference.key())
-                                        })
-                                } else {
-                                    self.input.historical_references.contains(&row.reference)
-                                        || self.replay && self.level <= self.baseline
-                                }
+                            !row.operational.provider
+                                && (row.selectable
+                                    || if selection
+                                        == proficiencies::Selection::SkillOrToolProficiency
+                                    {
+                                        // Guided sheets replay their stored build with a zero baseline.
+                                        self.replay
+                                            && (self.baseline == 0 || self.level <= self.baseline)
+                                            && self
+                                                .input
+                                                .historical_references
+                                                .contains(&row.reference)
+                                            && self.input.choices.get(&id).is_some_and(|saved| {
+                                                saved.contains(&row.reference.key())
+                                            })
+                                    } else {
+                                        self.input.historical_references.contains(&row.reference)
+                                            || self.replay && self.level <= self.baseline
+                                    })
                         })
                         .map(|row| OptionRule {
                             id: row.reference.key(),
@@ -1386,7 +1392,9 @@ impl<'a> Evaluation<'a> {
         option: &OptionRule,
     ) -> Option<&'a CatalogEntry> {
         if let Some(reference) = &option.resolved_entry {
-            self.catalog.get(reference)
+            self.catalog
+                .get(reference)
+                .filter(|row| !row.operational.provider)
         } else {
             option
                 .entry
@@ -2463,7 +2471,7 @@ impl<'a> Evaluation<'a> {
         let Some(class) = self
             .catalog
             .get(&step.class)
-            .filter(|row| row.kind == "class")
+            .filter(|row| row.kind == "class" && !row.operational.provider)
         else {
             self.issues.push(unavailable(&path));
             return false;
@@ -2676,7 +2684,7 @@ impl<'a> Evaluation<'a> {
             // change a price without repricing a completed purchase.
             for (index, purchase) in self.input.purchases.iter().enumerate() {
                 match self.catalog.get(&purchase.entry) {
-                    Some(row) if is_equipment(&row.kind) => {
+                    Some(row) if is_equipment(&row.kind) && !row.operational.provider => {
                         self.acquired.insert(purchase.entry.clone());
                         self.references.insert(purchase.entry.clone());
                     }
@@ -2709,7 +2717,8 @@ impl<'a> Evaluation<'a> {
             match self.catalog.get(reference) {
                 Some(row)
                     if is_equipment(&row.kind)
-                        && (self.baseline > 0 || self.acquired.contains(reference)) =>
+                        && (self.baseline > 0 && !row.operational.provider
+                            || self.acquired.contains(reference)) =>
                 {
                     if equipped.insert(reference.clone()) {
                         self.references.insert(reference.clone());

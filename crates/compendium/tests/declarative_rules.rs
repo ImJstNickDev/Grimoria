@@ -370,6 +370,7 @@ fn acquired_pack_class_grants_the_ability_and_its_recoverable_pool() {
             dependencies: BTreeMap::new(),
             homebrew: true,
             selectable: true,
+            operational: Default::default(),
         })
         .collect();
     let class = catalog

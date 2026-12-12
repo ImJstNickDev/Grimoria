@@ -55,6 +55,8 @@ pub struct Entry {
     pub source: String,
     pub revision: i32,
     pub visibility: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Availability>,
     pub translations: BTreeMap<String, Translation>,
     pub data: Value,
     pub relations: Vec<Relation>,
@@ -68,6 +70,12 @@ pub struct Entry {
     pub thumbnail_source: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub illustrations: Vec<Illustration>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Availability {
+    Operational,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]

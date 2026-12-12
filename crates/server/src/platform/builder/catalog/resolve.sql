@@ -2,7 +2,8 @@ WITH RECURSIVE visible AS MATERIALIZED (
     SELECT release_id, entry_id, pack_id, version, revision, kind
     FROM grimoria.catalog_visible_entries($1,$2,$3)
 ), sheet_pins AS MATERIALIZED (
-    SELECT f.release_id, f.entry_id, f.revision, e.visibility, r.pack_id, r.version
+    SELECT f.release_id, f.entry_id, f.revision, e.visibility, r.pack_id, r.version,
+           e.operational AS operational
     FROM grimoria.catalog_references f
     JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
     JOIN grimoria.catalog_releases r ON r.id=f.release_id
@@ -31,7 +32,8 @@ WITH RECURSIVE visible AS MATERIALIZED (
     UNION
     SELECT f.release_id, f.entry_id, v.release_id IS NOT NULL
     FROM sheet_pins f LEFT JOIN available v USING(release_id,entry_id)
-    WHERE grimoria.catalog_entry_visible($1,$2,$3,f.release_id,f.entry_id,f.visibility)
+    WHERE NOT f.operational
+      AND grimoria.catalog_entry_visible($1,$2,$3,f.release_id,f.entry_id,f.visibility)
       -- A public historical version cannot bypass an active restriction.
       AND NOT EXISTS (
           SELECT FROM grimoria.campaign_catalog_entries current
@@ -76,6 +78,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
     WHERE (rel.kind IN ('grants','prerequisite')
            OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|multiclassGrants|multiclassPrerequisites|multiclassChoices|replacements|features|subclasses|resources|resource|spellcasting|armorTraining)/')
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND NOT target.operational
       AND grimoria.catalog_entry_visible($1,$2,$3,target.release_id,target.entry_id,target.visibility)
       AND NOT EXISTS (
           SELECT FROM grimoria.campaign_catalog_entries current
@@ -95,6 +98,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
     JOIN grimoria.catalog_releases r ON r.id=e.release_id
     WHERE e.kind='feat' AND (e.edition IN ('2014','2024') OR r.homebrew)
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND NOT e.operational
       AND grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
       AND NOT EXISTS (SELECT FROM campaign_conflict WHERE entry_id=e.entry_id)
       AND NOT EXISTS (SELECT FROM sheet_pins f
@@ -111,6 +115,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
     WHERE (rel.kind IN ('grants','prerequisite','equivalentTo')
            OR rel.kind ~ '/(grants|prerequisites|modifiers|choices|spellcasting)/')
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND NOT target.operational
       AND grimoria.catalog_entry_visible($1,$2,false,target.release_id,target.entry_id,target.visibility)
       AND NOT EXISTS (SELECT FROM campaign_conflict WHERE entry_id=target.entry_id)
       AND NOT EXISTS (SELECT FROM sheet_pins f
@@ -118,7 +123,7 @@ WITH RECURSIVE visible AS MATERIALIZED (
             AND f.release_id<>target.release_id)
 ), restricted_mechanics AS (
     SELECT * FROM historical UNION SELECT * FROM printing_dependencies
-), resolved AS (
+), ordinary_resolved AS (
     SELECT * FROM selected
     UNION ALL
     SELECT h.release_id, h.entry_id, false
@@ -126,6 +131,49 @@ WITH RECURSIVE visible AS MATERIALIZED (
     WHERE NOT EXISTS (
         SELECT FROM selected s WHERE (s.release_id,s.entry_id)=(h.release_id,h.entry_id)
     )
+), operational_providers AS MATERIALIZED (
+    SELECT e.release_id,e.entry_id FROM grimoria.catalog_entries e
+    JOIN grimoria.catalog_releases r ON r.id=e.release_id
+    WHERE e.operational
+      AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+), grant_edges AS MATERIALIZED (
+    SELECT r.release_id,r.entry_id,r.target_release_id,r.target_entry_id
+    FROM operational_providers provider JOIN grimoria.catalog_relations r
+      ON (provider.release_id,provider.entry_id)=(r.target_release_id,r.target_entry_id)
+    WHERE r.kind='grants' OR r.kind ~ '/grants/[0-9]+/entry/target$'
+    UNION
+    SELECT r.release_id,r.entry_id,r.target_release_id,r.target_entry_id
+    FROM operational_providers provider JOIN grimoria.catalog_relations r USING(release_id,entry_id)
+    WHERE r.kind='grants' OR r.kind ~ '/grants/[0-9]+/entry/target$'
+), approved_edges AS MATERIALIZED (
+    SELECT edge.*, e.visibility, e.revision, r.pack_id, r.version
+    FROM grant_edges edge JOIN grimoria.catalog_entries e
+      ON (e.release_id,e.entry_id)=(edge.target_release_id,edge.target_entry_id)
+    JOIN grimoria.catalog_releases r ON r.id=e.release_id
+    WHERE NOT EXISTS (SELECT FROM sheet_pins f
+        WHERE (f.pack_id,f.version,f.entry_id,f.revision)=(r.pack_id,r.version,e.entry_id,e.revision)
+          AND f.release_id<>e.release_id)
+), operation_context(release_id,entry_id,historical) AS (
+    SELECT b.release_id,b.entry_id,NOT b.selectable AND EXISTS (SELECT FROM historical h
+        WHERE (h.release_id,h.entry_id)=(b.release_id,b.entry_id))
+    FROM ordinary_resolved b
+    WHERE EXISTS (SELECT FROM approved_edges a WHERE (a.release_id,a.entry_id)=(b.release_id,b.entry_id))
+    UNION
+    SELECT a.target_release_id,a.target_entry_id,o.historical
+    FROM operation_context o JOIN approved_edges a USING(release_id,entry_id)
+    WHERE grimoria.catalog_dependency_visible($1,$2,$3,a.target_release_id,a.target_entry_id,a.visibility,o.historical)
+), operational_bindings AS (
+    SELECT a.release_id,a.entry_id,jsonb_object_agg(a.target_entry_id,jsonb_build_object(
+        'entryId',a.target_entry_id,'packId',a.pack_id,'packVersion',a.version,'revision',a.revision)) AS grants
+    FROM (SELECT DISTINCT release_id,entry_id,historical FROM operation_context) o
+    JOIN approved_edges a USING(release_id,entry_id)
+    WHERE grimoria.catalog_dependency_visible($1,$2,$3,a.target_release_id,a.target_entry_id,a.visibility,o.historical)
+    GROUP BY a.release_id,a.entry_id
+), resolved AS (
+    SELECT * FROM ordinary_resolved
+    UNION ALL
+    SELECT DISTINCT o.release_id,o.entry_id,false FROM operation_context o
+    WHERE NOT EXISTS (SELECT FROM ordinary_resolved s WHERE (s.release_id,s.entry_id)=(o.release_id,o.entry_id))
 ), dependency_tree(root, dependency) AS (
     SELECT s.release_id, d.dependency_release_id
     FROM (SELECT DISTINCT release_id FROM resolved) s
@@ -156,6 +204,10 @@ SELECT e.release_id, e.pack_id, e.version, e.entry_id, e.revision, e.kind, l.nam
                THEN jsonb_set(mechanical.data,'{exchange,amount}',to_jsonb(mechanical.data#>>'{exchange,amount}'))
            ELSE mechanical.data
        END AS data, s.selectable,
+       e.operational AS operational_provider,
+       coalesce(binding.grants,'{}'::jsonb) AS operational_grants,
+       EXISTS (SELECT FROM operation_context o WHERE (o.release_id,o.entry_id)=(s.release_id,s.entry_id)
+               AND NOT o.historical) AS current_grant_context,
        CASE WHEN e.kind='lineage' THEN e.entry ? 'thumbnail' AND (
            NOT (e.entry ? 'thumbnailSource') OR EXISTS (
                SELECT FROM visible original
@@ -177,6 +229,7 @@ FROM resolved s
 JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
 JOIN grimoria.catalog_releases r ON r.id=s.release_id
 LEFT JOIN dependencies d ON d.root=s.release_id
+LEFT JOIN operational_bindings binding USING(release_id,entry_id)
 -- Preserve the subquery so the mechanical projection reads the full
 -- stored entry only once before normalizing numeric costs and exchange rates.
 CROSS JOIN LATERAL (SELECT e.entry->'data' AS data OFFSET 0) mechanical

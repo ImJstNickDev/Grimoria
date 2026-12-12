@@ -76,6 +76,13 @@ pub struct CatalogEntry {
     pub relations: Vec<Relation>,
     pub dependencies: BTreeMap<String, String>,
     pub selectable: bool,
+    pub operational: OperationalBindings,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OperationalBindings {
+    pub provider: bool,
+    pub grants: BTreeMap<String, EntryRef>,
 }
 
 /// Classify a candidate from the already authorized catalog. Callers must also
@@ -131,7 +138,8 @@ impl<'a> Catalog<'a> {
     }
 
     pub(crate) fn is_selectable(&self, reference: &EntryRef) -> bool {
-        self.get(reference).is_some_and(|entry| entry.selectable)
+        self.get(reference)
+            .is_some_and(|entry| entry.selectable && !entry.operational.provider)
     }
 
     fn with_history(mut self, references: &BTreeSet<EntryRef>) -> Self {
@@ -142,8 +150,20 @@ impl<'a> Catalog<'a> {
     pub(crate) fn target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
         let source = self.get(source)?;
         self.target_matching(source, id, |row| {
-            row.selectable || !source.selectable || self.historical.contains(&row.reference)
+            !row.operational.provider
+                && (row.selectable
+                    || !source.selectable && !source.operational.provider
+                    || self.historical.contains(&row.reference))
         })
+    }
+
+    pub(crate) fn grant_target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
+        let owner = self.get(source)?;
+        match owner.operational.grants.get(id) {
+            Some(reference) => self.get(reference),
+            None if owner.operational.provider => None,
+            None => self.target(source, id),
+        }
     }
 
     fn target_matching(

@@ -14,6 +14,8 @@ La release di un pacchetto è la coppia `id`, `version`. La versione segue SemVe
 
 L’identità di una voce segue il formato `kind.source.slug`. Il nome tradotto può cambiare senza modificare la chiave. Due edizioni omonime usano chiavi di fonte distinte. Una correzione della stessa voce conserva la chiave, incrementa `revision` e arriva in una successiva release del pacchetto. In ciascuna release compare una sola revisione per identità. Conservare il riferimento completo a pacchetto, release, identità e revisione permette di riaprire i dati già usati da una scheda.
 
+L’envelope può dichiarare `availability: "operational"` per una voce necessaria a una meccanica autorizzata. Le voci senza il campo seguono la disponibilità ordinaria. La distinta proprietà `visibility` continua a regolare l’accesso del destinatario. Una voce operativa si risolve attraverso la revisione e l’arco tipizzato della meccanica che la usa. Il ramo facoltativo viene attivato dal Dungeon Master nella sua superficie di dominio. Una concessione esplicita applicata dal Builder può usare l’arco esatto e conservarne la provenienza sulla scheda. Un rimando descrittivo `references` rimane consultivo.
+
 Le traduzioni di una revisione occupano `translations`. Ogni lingua presente deve figurare nel manifest. Nome e descrizione inglesi sono obbligatori con la chiave `en`, utilizzata anche per il fallback. Ogni traduzione può dichiarare alias. Gli esempi sintetici usano il [pacchetto multifonte](fixtures/multisource.json) e il suo [supplemento](fixtures/supplement.json). Le 35 voci del [Lantern Atlas](domains/lantern-atlas.fixture.json) illustrano insieme tutte le 33 categorie della v1.
 
 ## Illustrazioni di una voce

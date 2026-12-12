@@ -212,6 +212,7 @@ mod tests {
             edition: "2024".to_owned(),
             homebrew: true,
             selectable: true,
+            operational: Default::default(),
             data,
             relations: Vec::new(),
             dependencies: BTreeMap::new(),

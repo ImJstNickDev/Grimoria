@@ -801,7 +801,10 @@ pub(super) fn base_languages<'a>(
     catalog
         .entries()
         .filter(|row| {
-            row.kind == "rule" && row.edition == "2024" && row.data["characterLanguages"] == "2024"
+            !row.operational.provider
+                && row.kind == "rule"
+                && row.edition == "2024"
+                && row.data["characterLanguages"] == "2024"
         })
         .filter_map(|row| {
             if !replay {

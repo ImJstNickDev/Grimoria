@@ -861,7 +861,7 @@ async fn activate(
         .bind(&finalization.state).bind(finalization.evaluation).execute(&mut *tx).await?;
     for reference in finalization.references {
         let entry = catalog
-            .find_active(&reference)
+            .find_new_pin(&reference)
             .ok_or_else(Problem::internal)?;
         storage::pin(&mut tx, campaign, viewer.account, character, entry).await?;
     }

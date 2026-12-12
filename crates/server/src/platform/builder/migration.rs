@@ -974,6 +974,7 @@ mod tests {
             relations: Vec::new(),
             dependencies: BTreeMap::new(),
             selectable: true,
+            operational: Default::default(),
         };
         let mut source = row(
             "trait.fixture.training",

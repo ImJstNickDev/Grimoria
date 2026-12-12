@@ -24,6 +24,7 @@ fn entry(id: &str, edition: &str, data: Value) -> CatalogEntry {
         dependencies: Default::default(),
         homebrew: false,
         selectable: true,
+        operational: Default::default(),
     }
 }
 

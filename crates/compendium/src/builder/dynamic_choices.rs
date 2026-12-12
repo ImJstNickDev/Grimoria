@@ -221,6 +221,7 @@ fn spell_list<'a>(
         .entries()
         .filter(|spell| {
             spell.kind == "spell"
+                && !spell.operational.provider
                 && (explicit.contains(&spell.reference)
                     || related_class.is_some_and(|class| {
                         spell.relations.iter().any(|edge| {

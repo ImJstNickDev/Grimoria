@@ -72,6 +72,9 @@
               "dm"
             ]
           },
+          "availability": {
+            "const": "operational"
+          },
           "translations": {
             "type": "object",
             "required": [

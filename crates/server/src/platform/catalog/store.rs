@@ -107,9 +107,9 @@ impl Prepared<'_> {
         .bind(&entries)
         .execute(&mut **tx)
         .await?;
-        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry,operational)
                      SELECT $1,$2,entry->>'id',entry->>'source',entry->>'kind',(entry->>'revision')::int,
-                            fingerprint,entry->>'visibility',entry
+                            fingerprint,entry->>'visibility',entry,grimoria.catalog_entry_operational(entry)
                      FROM jsonb_to_recordset($3) AS e(entry jsonb,fingerprint text)")
             .bind(c.id).bind(pack_key).bind(entries).execute(&mut **tx).await?;
         sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)

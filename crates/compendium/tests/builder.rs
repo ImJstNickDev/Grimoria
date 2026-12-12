@@ -117,6 +117,7 @@ fn authorized_pack() -> Vec<CatalogEntry> {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         })
         .collect()
 }

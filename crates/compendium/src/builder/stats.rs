@@ -1638,6 +1638,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         }
     }
 

@@ -250,6 +250,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         };
         let row = level_records(&entry, 1);
         let original = first_level(&entry, row, true);
@@ -279,6 +280,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         }
     }
 

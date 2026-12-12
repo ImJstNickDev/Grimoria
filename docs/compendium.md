@@ -71,6 +71,8 @@ Quando il Dungeon Master duplica una voce illustrata, la bozza conserva la prove
 
 La disponibilità per il Builder dipende dalle impostazioni di campagna e dall'autorizzazione del destinatario. La stessa autorizzazione vale per ricerca, dettagli, riferimenti RTDungeon, creature collegate a token VTT, risposte API, eventi e cache client. Il Platform Core risolve l’identità selettiva. La stessa autorizzazione può coprire classe, specie, background, illustrazione, identità dei PNG e proprietà segrete di oggetti. Una revoca interrompe gli accessi successivi.
 
+Un manuale può includere una voce come dipendenza operativa. La voce è disponibile nella superficie che ne ha verificato l’uso e il destinatario. Il Dungeon Master può attivare un ramo facoltativo tramite l’operazione prevista da quella regola. Gli elenchi, la ricerca e la scelta manuale del Builder seguono la disponibilità ordinaria. Una concessione acquisita sulla scheda conserva la revisione esatta e la sua fonte. La revoca della fonte interrompe la proiezione delle dipendenze raggiungibili soltanto attraverso quella fonte.
+
 ### Tabelle con esito da un totale fisico
 
 Il Compendium mostra le intestazioni complete e le note della fonte. Il Dungeon Master può inserire il totale ottenuto al tavolo nelle tabelle con profilo `physicalLookup` v1 e consultare la riga corrispondente nella revisione visualizzata. Se il totale cade in un intervallo privo di esito, la consultazione segnala l’assenza di una riga. Le celle con contenuto riservato seguono la proiezione autorizzata della voce. Il tavolo decide quale colonna, dado o variante usare quando la fonte richiede una scelta. L’esito consultato resta disponibile per l’applicazione delle conseguenze al tavolo.

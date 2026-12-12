@@ -5,8 +5,9 @@
     JOIN grimoria.catalog_entries t ON (t.release_id,t.entry_id)=(a.release_id,a.entry_id)
     -- Historical pins resolve only when reading a historical entry. They cannot
     -- restore an excluded book to an active option or to a builder list.
-    WHERE NOT c.is_current OR EXISTS (SELECT FROM visible v
-        WHERE (v.release_id,v.entry_id)=(t.release_id,t.entry_id))
+    WHERE rel.kind NOT LIKE '/encounterScenes/%'
+      AND (NOT c.is_current OR EXISTS (SELECT FROM visible v
+        WHERE (v.release_id,v.entry_id)=(t.release_id,t.entry_id)))
 )
 , price_currencies AS (
     SELECT a.release_id,a.entry_id,e.entry
@@ -31,6 +32,7 @@ SELECT v.release_id, l.summary, l.description, v.entry,
         WHERE v.kind='table' AND (rel.release_id,rel.entry_id)=(v.release_id,v.entry_id)
           AND rel.kind LIKE '/rows/%'
           AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+          AND NOT t.operational
           AND grimoria.catalog_entry_visible($1,$2,$3,t.release_id,t.entry_id,t.visibility)
           AND NOT EXISTS (
               SELECT FROM grimoria.campaign_catalog_entries current

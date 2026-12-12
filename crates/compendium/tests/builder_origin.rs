@@ -27,6 +27,7 @@ fn row(kind: &str, name: &str, data: Value) -> CatalogEntry {
         dependencies: BTreeMap::new(),
         homebrew: false,
         selectable: true,
+        operational: Default::default(),
     }
 }
 

@@ -214,6 +214,8 @@ pub(super) async fn get(
         // The root describes the authorized entry. Its independent fields,
         // such as charges and a link to a base item, are projected separately.
         let fields = entry.data.as_object_mut().ok_or_else(Problem::internal)?;
+        // The separately authorized encounter action owns this declaration.
+        fields.remove("encounterScenes");
         if entry.kind == "table" {
             let readable = detail.readable_table_targets.into_iter().collect();
             if project_table(fields, &allowed, &readable, &lang) {
