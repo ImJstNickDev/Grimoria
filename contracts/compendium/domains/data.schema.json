@@ -4899,6 +4899,7 @@
       "additionalProperties": false,
       "properties": {
         "version": {"const": 1},
+        "materialUse": {"const": "failsSpell"},
         "cubeFeet": {
           "type": "object",
           "additionalProperties": false,

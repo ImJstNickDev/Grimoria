@@ -80,6 +80,15 @@ pub(super) struct MaterialPartSelection {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CreatedMaterialSelection {
+    pub object_id: Uuid,
+    pub object_revision: i32,
+    pub part_index: Option<usize>,
+    pub attested: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Selection {
     pub spell: EntryRef,
     pub source: EntryRef,
@@ -100,6 +109,8 @@ pub(super) struct Selection {
     pub allocations: Vec<u16>,
     pub focus_id: Option<Uuid>,
     pub material_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_material: Option<CreatedMaterialSelection>,
     #[serde(default)]
     pub material_parts: Vec<MaterialPartSelection>,
     #[serde(default)]

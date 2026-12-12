@@ -3,7 +3,7 @@ use super::{model::*, *};
 use crate::platform::game::effects::suppression::{self as magic, Origin};
 use grimoria_compendium::{
     builder::EntryRef,
-    magic::creation::{Material, Profile},
+    magic::creation::{Material, MaterialUse, Profile},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +32,8 @@ pub(super) struct Object {
     position: String,
     extent_feet: u16,
     materials: Vec<Material>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    material_use: Option<MaterialUse>,
     duration_minutes: u32,
     elapsed_minutes: u32,
     ended: Option<End>,
@@ -84,13 +86,17 @@ impl Object {
     }
 
     fn view(&self) -> Value {
-        json!({
+        let mut view = json!({
             "id":self.id,"source":self.source,"name":self.name,"position":self.position,
             "extentFeet":self.extent_feet,"materials":self.materials,"state":self.state(),
             "durationMinutes":self.duration_minutes,"elapsedMinutes":self.elapsed_minutes,
             "remainingMinutes":self.duration_minutes.saturating_sub(self.elapsed_minutes),
             "suppressionSources":self.contacts,
-        })
+        });
+        if let Some(material_use) = self.material_use {
+            view["materialUse"] = json!(material_use);
+        }
+        view
     }
 }
 
@@ -282,6 +288,7 @@ async fn materialize(
         position: text(input.position, 240)?,
         extent_feet: input.extent_feet,
         materials: input.materials,
+        material_use: profile.declaration.material_use,
         duration_minutes: duration,
         elapsed_minutes: input.elapsed_minutes,
         ended: None,
@@ -318,6 +325,28 @@ async fn lookup(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(Problem::missing)
+}
+
+pub(in crate::platform) async fn validate_created_spell_material(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    id: Uuid,
+    revision: i32,
+) -> Result<()> {
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let row = lookup(tx, campaign, id, None).await?;
+    check_revision(row.revision, revision)?;
+    if row.record.0.state() != "available"
+        || row.record.0.material_use != Some(MaterialUse::FailsSpell)
+    {
+        return Err(Problem::conflict(
+            "L’oggetto non è disponibile come materiale creato da questa fonte.",
+        ));
+    }
+    Ok(())
 }
 
 async fn contact(

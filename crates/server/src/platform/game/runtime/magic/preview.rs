@@ -13,6 +13,7 @@ pub(super) struct Preview {
     pub turn: Option<(Uuid, i32, TurnCast)>,
     pub concentration: Option<Uuid>,
     pub ready: bool,
+    pub fails_with_created_material: bool,
 }
 
 pub(super) async fn evaluate(
@@ -324,6 +325,8 @@ pub(super) async fn evaluate(
         missing.push("Conferma l’uso delle mani per le componenti richieste.");
     }
     let material = &option.components["material"];
+    materials::validate_created(tx, campaign, actor, material, selection).await?;
+    let created = selection.created_material.as_ref();
     let mut material_cost = None;
     if selection.consume_optional_material && material["optionalConsumption"] != true {
         return Err(Problem::bad(
@@ -345,7 +348,7 @@ pub(super) async fn evaluate(
     let pay_at_cast =
         consume && !deferred && (timing != Some("sequenceCompletion") || attest.sequence_complete);
     let quantity = material["quantity"].as_i64().unwrap_or(1);
-    let deferred_material = deferred.then(|| {
+    let deferred_material = (deferred && created.is_none()).then(|| {
         json!({"status":"pending","timing":timing,"quantity":quantity,
         "fromInventory":selection.material_id.is_some()})
     });
@@ -354,6 +357,7 @@ pub(super) async fn evaluate(
         selection,
         sheet.character_id,
         &opts.material_part_items,
+        created.and_then(|m| m.part_index),
         &mut missing,
     )?;
     if selection.material_id.is_some() && material.is_null() {
@@ -410,6 +414,7 @@ pub(super) async fn evaluate(
             material_cost = Some((id, quantity));
         }
     } else if !material.is_null()
+        && created.is_none()
         && material.get("parts").is_none()
         && !substitutes
         && (opts.materials_required || !attest.material)
@@ -508,6 +513,9 @@ pub(super) async fn evaluate(
     if identification {
         view["spellIdentification"] = Value::Bool(true);
     }
+    if let Some(created) = created {
+        view["createdMaterial"] = json!(created);
+    }
     if let Some(variant) = summon_variant {
         view["summonVariant"] = variant.clone();
     }
@@ -523,6 +531,7 @@ pub(super) async fn evaluate(
         turn,
         concentration,
         ready,
+        fails_with_created_material: created.is_some(),
     })
 }
 

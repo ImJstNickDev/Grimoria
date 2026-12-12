@@ -13,9 +13,26 @@ const SWELL: &str = "table.antimagic-fixture.object-swell";
 const STILL: &str = "rule.antimagic-fixture.object-still";
 const ZONES: &str = "/magic-suppression/zones";
 const CAMPAIGN_OBJECTS: &str = "/created-objects";
+const WARD: &str = "spell.antimagic-fixture.test-ward";
+const SHORT: &str = "spell.antimagic-fixture.test-short-attempt";
+const LONG: &str = "spell.antimagic-fixture.test-long-attempt";
+const POWDER: &str = "item.antimagic-fixture.test-powder";
 
 async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: Uuid) -> Uuid {
-    let entries = vec![
+    let grants: Vec<_> = [
+        (SPELL, "2024"),
+        (WARD, "2024"),
+        (SHORT, "2014"),
+        (LONG, "2024"),
+    ]
+    .into_iter()
+    .map(|(target, edition)| {
+        json!({"version":1,"target":target,"minLevel":1,"edition":edition,
+            "ability":"wis","castWithSlots":true,"resource":{"target":RESOURCE,"amount":1},
+            "freeComponents":"normal","freeConcentration":"normal"})
+    })
+    .collect();
+    let mut entries = vec![
         entry(
             SPELL,
             "spell",
@@ -24,19 +41,11 @@ async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: 
                 "castingTime":{"amount":1,"unit":"action"},"concentration":false,
                 "duration":{"kind":"special","description":"The material determines the duration."},
                 "components":{"verbal":true},
-                "createdObject":{"version":1,"cubeFeet":{"base":5,"perHigherSlot":5},"materials":[
+                "createdObject":{"version":1,"materialUse":"failsSpell","cubeFeet":{"base":5,"perHigherSlot":5},"materials":[
                     {"id":"vegetable","durationMinutes":18},{"id":"gem","durationMinutes":7}]}
             }),
         ),
-        entry(
-            GRANT,
-            "option",
-            json!({"spellGrants":[
-                {"version":1,"target":SPELL,"minLevel":1,"edition":"2024","ability":"wis",
-                 "castWithSlots":true,"resource":{"target":RESOURCE,"amount":1},
-                 "freeComponents":"normal","freeConcentration":"normal"}
-            ]}),
-        ),
+        entry(GRANT, "option", json!({"spellGrants":grants})),
         entry(
             RESOURCE,
             "resource",
@@ -44,6 +53,16 @@ async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: 
         ),
         entry(CLASSIC, "spell", field("spellAndOtherMagic", false)),
         entry(REVISED, "spell", field("spell", true)),
+        entry(
+            WARD,
+            "spell",
+            json!({
+                "level":1,"school":"abjuration","range":{"kind":"self"},"castingTime":{"amount":1,"unit":"action"},
+                "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+                "concentration":true,"components":{"verbal":true}
+            }),
+        ),
+        entry(POWDER, "item", json!({"weightLb":1})),
         entry(
             STILL,
             "rule",
@@ -61,8 +80,17 @@ async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: 
             }),
         ),
     ];
+    for (id, unit) in [(SHORT, "action"), (LONG, "minute")] {
+        entries.push(entry(id, "spell", json!({
+            "level":1,"school":"abjuration","range":{"kind":"self"},"castingTime":{"amount":1,"unit":unit},
+            "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+            "concentration":true,"components":{"material":{"description":"A two-part material","parts":[
+                {"description":"A small gem"},{"description":"Powder","item":{"target":POWDER}}]
+            }}
+        })));
+    }
     let release = install_entries(db, table, entries).await;
-    for source in [GRANT, SPELL, RESOURCE] {
+    for source in [GRANT, SPELL, RESOURCE, WARD, SHORT, LONG, POWDER] {
         sqlx::query("INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
           VALUES ($1,$2,$3,$4,'character-test',$5,$6,1)")
             .bind(Uuid::new_v4()).bind(table.campaign).bind(table.player.id).bind(character)
@@ -111,13 +139,24 @@ async fn object_command(table: &Table, actor: &Actor, payload: Value, expected: 
 }
 
 async fn cast(table: &Table, character: Uuid, resource: Uuid, mode: &str, rank: u8) -> Value {
+    cast_spell(table, character, resource, mode, rank, SPELL).await
+}
+
+async fn cast_spell(
+    table: &Table,
+    character: Uuid,
+    resource: Uuid,
+    mode: &str,
+    rank: u8,
+    spell: &str,
+) -> Value {
     let path = format!("/characters/{character}/magic");
     let (status, options) = table
         .request(
             &table.player,
             Method::POST,
             &format!("{path}/options"),
-            Some(&json!({"spell":reference(SPELL)})),
+            Some(&json!({"spell":reference(spell)})),
         )
         .await;
     assert_eq!(status, 200, "{options}");
@@ -609,4 +648,223 @@ async fn a_created_object_keeps_its_identity_through_intersecting_anti_magic_unt
         409,
     )
     .await;
+}
+
+async fn created_material_trial(db: PgPool, long: bool) {
+    let table = Table::new(&db).await;
+    let character = table.character(&db, &table.player, 20).await;
+    let (slot, uses, powder) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let release = install(&db, &table, character, slot, uses).await;
+    sqlx::query(
+        "INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition)
+        VALUES ($1,$2,$3,3,$4)",
+    )
+    .bind(powder)
+    .bind(table.campaign)
+    .bind(character)
+    .bind(
+        json!({"name":"Polvere di prova","reference":reference(POWDER),
+            "mechanics":{"kind":"item","releaseId":release,"data":{"weightLb":1}}}),
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let created = cast(&table, character, slot, "slot", 2).await;
+    let manifest = campaign_edit(&table, &table.dm, None, json!({
+        "kind":"materialize","castId":created["intentId"],"castRevision":created["intentRevision"],
+        "name":"Gemma da Creazione","position":"Banco","extentFeet":1,"distanceFeet":5,
+        "seenShapeAndMaterials":true,"outsideAntimagic":true,"materials":["gem"],"elapsedMinutes":0
+    }), 200).await;
+    assert_eq!(manifest["materialUse"], "failsSpell");
+    let object_id = manifest["id"].as_str().unwrap();
+    let prior = cast_spell(&table, character, uses, "resource", 1, WARD).await;
+    let path = format!("/characters/{character}/magic");
+    let spell = if long { LONG } else { SHORT };
+    let (status, options) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &format!("{path}/options"),
+            Some(&json!({"spell":reference(spell)})),
+        )
+        .await;
+    assert_eq!(status, 200, "{options}");
+    let option = options["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["mode"] == "resource")
+        .unwrap();
+    assert_eq!(option["edition"], if long { "2024" } else { "2014" });
+    let typed = |revision| json!({"objectId":object_id,"objectRevision":revision,"partIndex":0,"attested":true});
+    let mut selection = json!({"spell":option["spell"],"source":option["source"],"mode":"resource","level":option["level"],
+        "resourceId":uses,"grantChoiceId":option["grantChoiceId"],"attestations":{"hands":true},
+        "materialParts":[{"index":1,"itemId":powder}]});
+    let req_preview = async |actor: &Actor, selection: &Value| {
+        table
+            .request(
+                actor,
+                Method::POST,
+                &format!("{path}/preview"),
+                Some(&json!({"selection":selection})),
+            )
+            .await
+    };
+
+    selection["createdMaterial"] = typed(1);
+    assert_eq!(req_preview(&table.player, &selection).await.0, 403);
+    let mut wrong_inventory = selection.clone();
+    wrong_inventory
+        .as_object_mut()
+        .unwrap()
+        .remove("createdMaterial");
+    wrong_inventory["materialParts"][0]["itemId"] = json!(object_id);
+    assert_eq!(req_preview(&table.player, &wrong_inventory).await.0, 404);
+    let (status, valid) = req_preview(&table.dm, &selection).await;
+    assert_eq!(status, 200, "{valid}");
+    assert_eq!(valid["createdMaterial"]["objectId"], object_id);
+    let mut missing_other_part = selection.clone();
+    missing_other_part["materialParts"] = json!([]);
+    let (_, incomplete) = req_preview(&table.dm, &missing_other_part).await;
+    assert_eq!(incomplete["ready"], false);
+    if !long {
+        selection.as_object_mut().unwrap().remove("createdMaterial");
+    }
+
+    let prepared = |selection| {
+        json!({"kind":"prepare","selection":selection,
+        "expectedTurn":options["expectedTurn"],"expectedConcentrationId":options["concentrationId"]})
+    };
+    let cmd = |revision: &Value, operation: Value| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedRevision":revision,"expectedSessionId":table.session,"expectedMembershipEpoch":options["membershipEpoch"],"operation":operation})
+    };
+    let send = async |operation: &Value, expected: u16| {
+        let (status, out) = table
+            .request(
+                &table.dm,
+                Method::POST,
+                &format!("{path}/commands"),
+                Some(operation),
+            )
+            .await;
+        assert_eq!(status, expected, "{out}");
+        out
+    };
+    let balance = async || {
+        let runtime = get(
+            &table,
+            &table.player,
+            &format!("/characters/{character}/runtime"),
+        )
+        .await;
+        let current = runtime["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(uses))
+            .unwrap()["current"]
+            .as_i64()
+            .unwrap();
+        let quantity: i64 =
+            sqlx::query_scalar("SELECT quantity FROM grimoria.inventory_items WHERE id=$1")
+                .bind(powder)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        (current, quantity)
+    };
+    let concentration = async || {
+        get(
+            &table,
+            &table.dm,
+            &format!("/characters/{character}/effects"),
+        )
+        .await["concentration"]
+            .clone()
+    };
+    let draft = send(&cmd(&options["revision"], prepared(selection)), 200).await;
+    assert_eq!(balance().await, (1, 3));
+    assert_eq!(concentration().await["id"], prior["commandId"]);
+    let attempted = if long {
+        let start = send(
+            &cmd(
+                &draft["revision"],
+                json!({"kind":"beginLongCast","intentId":draft["intentId"],
+            "intentRevision":draft["intentRevision"],"replaceConcentration":true}),
+            ),
+            200,
+        )
+        .await;
+        assert_eq!(start["status"], "casting");
+        assert_ne!(concentration().await["id"], prior["commandId"]);
+        assert_eq!(balance().await, (1, 3));
+        let finish = |elapsed, revision| {
+            cmd(
+                &start["revision"],
+                json!({"kind":"finishLongCast","intentId":start["intentId"],
+            "intentRevision":start["intentRevision"],"elapsedAttested":elapsed,"abandon":false,"createdMaterial":typed(revision)}),
+            )
+        };
+        send(&finish(false, 1), 409).await;
+        assert_eq!(balance().await, (1, 3));
+        campaign_edit(
+            &table,
+            &table.dm,
+            Some(1),
+            json!({"kind":"elapse","objectId":object_id,"elapsedMinutes":1}),
+            200,
+        )
+        .await;
+        send(&finish(true, 1), 409).await;
+        assert_eq!(balance().await, (1, 3));
+        finish(true, 2)
+    } else {
+        let confirm = |revision| {
+            cmd(
+                &draft["revision"],
+                json!({"kind":"confirm","intentId":draft["intentId"],
+            "intentRevision":draft["intentRevision"],"replaceConcentration":true,"createdMaterial":typed(revision)}),
+            )
+        };
+        send(&confirm(99), 409).await;
+        assert_eq!(balance().await, (1, 3));
+        assert_eq!(concentration().await["id"], prior["commandId"]);
+        confirm(1)
+    };
+    let resolved = send(&attempted, 200).await;
+    assert_eq!(resolved["status"], "interrupted");
+    assert_eq!(send(&attempted, 200).await, resolved);
+    assert_eq!(balance().await, (0, 2));
+    assert!(concentration().await.is_null());
+    let own = get(&table, &table.player, &path).await;
+    assert!(!own.to_string().contains(object_id));
+    let dm = get(&table, &table.dm, &path).await;
+    let record = dm["casts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == resolved["intentId"])
+        .unwrap();
+    assert_eq!(record["preview"]["interruptionReason"], "createdMaterial");
+    assert_eq!(record["preview"]["createdMaterial"]["objectId"], object_id);
+    assert_eq!(
+        get(&table, &table.dm, CAMPAIGN_OBJECTS).await["objects"][0]["state"],
+        "available"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_short_classic_attempt_with_created_material_spends_only_at_confirmation(db: PgPool) {
+    created_material_trial(db, false).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn a_long_revised_attempt_with_created_material_preserves_time_and_concentration_boundaries(
+    db: PgPool,
+) {
+    created_material_trial(db, true).await;
 }

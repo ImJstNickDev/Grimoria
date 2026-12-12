@@ -12,6 +12,12 @@ pub enum Material {
     AdamantineOrMithral,
 }
 
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MaterialUse {
+    FailsSpell,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MaterialDuration {
@@ -32,6 +38,8 @@ pub struct Declaration {
     version: u8,
     cube_feet: Cube,
     materials: Vec<MaterialDuration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_use: Option<MaterialUse>,
 }
 
 pub struct Profile {

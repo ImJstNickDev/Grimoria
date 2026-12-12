@@ -184,6 +184,8 @@ enum CastCommand {
         casting_die: Option<u8>,
         #[serde(default, skip_serializing_if = "identification::unattested")]
         contact_throughout: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_material: Option<CreatedMaterialSelection>,
     },
     BeginLongCast {
         intent_id: Uuid,
@@ -199,6 +201,8 @@ enum CastCommand {
         recorded_action: Option<Uuid>,
         #[serde(default, skip_serializing_if = "identification::unattested")]
         contact_throughout: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        created_material: Option<CreatedMaterialSelection>,
     },
     FinishDelayed {
         intent_id: Uuid,
@@ -469,6 +473,7 @@ async fn command(
                     elapsed_attested,
                     abandon,
                     recorded_action,
+                    created_material,
                     ..
                 } if row.status == "casting" => {
                     if sheet.revision != input.expected_revision {
@@ -490,6 +495,7 @@ async fn command(
                         *elapsed_attested,
                         *abandon,
                         *recorded_action,
+                        created_material.as_ref(),
                         &mut updated,
                     )
                     .await?;
@@ -497,7 +503,14 @@ async fn command(
                     status
                 }
                 CastCommand::Cancel { .. } if row.status == "prepared" => "cancelled",
-                CastCommand::Confirm { .. } if row.status == "announced" => {
+                CastCommand::Confirm {
+                    created_material, ..
+                } if row.status == "announced" => {
+                    if created_material.is_some() {
+                        return Err(Problem::conflict(
+                            "Il lancio annunciato ha già registrato l’origine delle componenti.",
+                        ));
+                    }
                     // Automatic projectiles are already released by Announce.
                     if updated.pointer("/option/metaProfile/automaticProjectiles")
                         != Some(&Value::Bool(true))
@@ -528,28 +541,58 @@ async fn command(
                         return Err(stale());
                     }
                     let announcing = matches!(input.operation, CastCommand::Announce { .. });
-                    let choice = &row.selection.0;
-                    if announcing && (session.is_none() || choice.reaction_id.is_some()) {
+                    let selection = &row.selection.0;
+                    if announcing && (session.is_none() || selection.reaction_id.is_some()) {
                         return Err(Problem::bad(
                             "Il lancio richiede una sessione e una finestra di intervento distinta.",
                         ));
                     }
-                    let plan = preview::evaluate(
+                    let prepared = preview::evaluate(
                         &mut tx,
                         campaign,
                         &actor,
                         &sheet,
                         combat.as_mut(),
-                        choice,
+                        selection,
                     )
                     .await?;
+                    if prepared.view != updated {
+                        return Err(stale());
+                    }
+                    let alternative = match &input.operation {
+                        CastCommand::Confirm {
+                            created_material: Some(material),
+                            ..
+                        } => {
+                            let mut choice = selection.clone();
+                            choice.created_material = Some(material.clone());
+                            Some(choice)
+                        }
+                        _ => None,
+                    };
+                    let choice = alternative.as_ref().unwrap_or(selection);
+                    let plan = if alternative.is_some() {
+                        preview::evaluate(
+                            &mut tx,
+                            campaign,
+                            &actor,
+                            &sheet,
+                            combat.as_mut(),
+                            choice,
+                        )
+                        .await?
+                    } else {
+                        prepared
+                    };
                     if !plan.ready {
                         return Err(Problem::conflict(
                             "Completa i requisiti dell’anteprima prima del lancio.",
                         ));
                     }
-                    if plan.view != updated {
-                        return Err(stale());
+                    if announcing && plan.fails_with_created_material {
+                        return Err(Problem::conflict(
+                            "Conferma il tentativo al tavolo per registrare il fallimento della componente creata.",
+                        ));
                     }
                     let outcome = checks::resolve(&plan.view["castingCheck"], *casting_die)?;
                     let delayed = outcome == checks::Outcome::Delayed;
@@ -579,7 +622,10 @@ async fn command(
                         &plan,
                     )
                     .await?;
-                    target_usage::record(&mut tx, *intent_id, plan.target_check.as_ref()).await?;
+                    if !plan.fails_with_created_material {
+                        target_usage::record(&mut tx, *intent_id, plan.target_check.as_ref())
+                            .await?;
+                    }
                     sheet.revision = save(
                         &mut tx,
                         campaign,
@@ -617,6 +663,7 @@ async fn command(
                         false
                     };
                     let interrupted = outcome == checks::Outcome::Failed
+                        || plan.fails_with_created_material
                         || starts_concentration && !focus_started;
                     if interrupted {
                         if focus_started {
@@ -699,6 +746,9 @@ async fn command(
                     }
                     if starts_concentration && !focus_started {
                         updated["interruptionReason"] = json!("incapacitatedOnReplacement");
+                    }
+                    if plan.fails_with_created_material {
+                        updated["interruptionReason"] = json!("createdMaterial");
                     }
                     if delayed && !interrupted {
                         updated["delayedAt"] = json!(

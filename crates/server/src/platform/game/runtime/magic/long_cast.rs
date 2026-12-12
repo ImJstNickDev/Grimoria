@@ -76,6 +76,7 @@ pub(super) async fn finish(
     elapsed: bool,
     abandon: bool,
     recorded: Option<Uuid>,
+    created_material: Option<&CreatedMaterialSelection>,
     snapshot: &mut Value,
 ) -> Result<(&'static str, Option<(Uuid, i32, TurnCast)>)> {
     let character = sheet.character_id;
@@ -88,6 +89,11 @@ pub(super) async fn finish(
         return Ok(("interrupted", None));
     }
     if abandon {
+        if created_material.is_some() {
+            return Err(Problem::bad(
+                "Il lancio abbandonato non usa una componente al completamento.",
+            ));
+        }
         concentration::finish(
             tx,
             actor,
@@ -120,6 +126,9 @@ pub(super) async fn finish(
         return Err(stale());
     }
     let mut choice = selection.clone();
+    if let Some(material) = created_material {
+        choice.created_material = Some(material.clone());
+    }
     choice.attestations.casting_time = true;
     choice.attestations.ritual_time = true;
     choice.recorded_action = recorded;
@@ -132,7 +141,9 @@ pub(super) async fn finish(
     let final_boundary = combat.as_ref().and_then(|w| w.casting_boundary());
     let (mut ledger, private) =
         payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
-    target_usage::record(tx, intent, plan.target_check.as_ref()).await?;
+    if !plan.fails_with_created_material {
+        target_usage::record(tx, intent, plan.target_check.as_ref()).await?;
+    }
     if let Some(window) = combat.as_deref_mut() {
         let turn = window.own_cast_round().ok_or_else(stale)?;
         if snapshot["longCastStartTurn"] == json!(turn) {
@@ -157,7 +168,8 @@ pub(super) async fn finish(
         private.as_ref(),
     )
     .await?;
-    if plan.option.concentration {
+    let keeps_focus = plan.option.concentration && !plan.fails_with_created_material;
+    if keeps_focus {
         let duration = concentration::rounds(&plan.option.duration).map(|rounds| {
             combat.as_ref().map_or_else(
                 || Duration::unanchored(character, rounds),
@@ -183,7 +195,11 @@ pub(super) async fn finish(
                 id: held,
                 command,
                 session,
-                reason: "castingCompleted",
+                reason: if plan.fails_with_created_material {
+                    "castingFailed"
+                } else {
+                    "castingCompleted"
+                },
                 bump_caster: false,
             },
         )
@@ -194,7 +210,11 @@ pub(super) async fn finish(
     snapshot["completionBoundary"] = json!(
         final_boundary.map(|(encounter, turn)| json!({"encounterId":encounter,"turnNumber":turn}))
     );
-    snapshot["concentrationAfter"] = json!(plan.option.concentration.then_some(held));
+    snapshot["concentrationAfter"] = json!(keeps_focus.then_some(held));
+    if plan.fails_with_created_material {
+        snapshot["interruptionReason"] = json!("createdMaterial");
+        return Ok(("interrupted", plan.turn));
+    }
     Ok(("confirmed", plan.turn))
 }
 

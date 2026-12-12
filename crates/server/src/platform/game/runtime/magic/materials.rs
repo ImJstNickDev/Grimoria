@@ -77,6 +77,7 @@ pub(super) fn bundle(
     selection: &Selection,
     character: Uuid,
     inventory: &[Vec<Value>],
+    created_part: Option<usize>,
     missing: &mut Vec<&'static str>,
 ) -> Result<(BTreeMap<Uuid, i64>, Vec<Value>)> {
     let parts = material["parts"]
@@ -99,6 +100,13 @@ pub(super) fn bundle(
     if selection.material_id.is_some() {
         return Err(Problem::bad(
             "Seleziona separatamente le componenti richieste.",
+        ));
+    }
+    if let Some(index) = created_part
+        && (index >= parts.len() || answers.contains_key(&index))
+    {
+        return Err(Problem::bad(
+            "Scegli una sola origine per la componente creata.",
         ));
     }
     let mut recipients = 1;
@@ -143,10 +151,12 @@ pub(super) fn bundle(
                     _ => {}
                 }
             }
-        } else if part.get("item").is_some() {
-            missing.push("Seleziona l’esemplare richiesto per ciascuna parte.");
-        } else if !attested {
-            missing.push("Attesta ogni parte per tutti i destinatari.");
+        } else if created_part != Some(index) {
+            if part.get("item").is_some() {
+                missing.push("Seleziona l’esemplare richiesto per ciascuna parte.");
+            } else if !attested {
+                missing.push("Attesta ogni parte per tutti i destinatari.");
+            }
         }
         breakdown.push(
             json!({"index":index,"description":part["description"],"quantity":quantity,
@@ -154,4 +164,38 @@ pub(super) fn bundle(
         );
     }
     Ok((costs, breakdown))
+}
+
+pub(super) async fn validate_created(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    material: &Value,
+    selection: &Selection,
+) -> Result<()> {
+    let Some(created) = &selection.created_material else {
+        return Ok(());
+    };
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    let composite = material["parts"].is_array();
+    if material.is_null()
+        || composite != created.part_index.is_some()
+        || selection.material_id.is_some()
+        || selection.focus_id.is_some()
+        || !created.attested
+    {
+        return Err(Problem::bad(
+            "Attesta l’oggetto creato come origine della componente materiale effettivamente usata.",
+        ));
+    }
+    crate::platform::combat::validate_created_spell_material(
+        tx,
+        campaign,
+        actor,
+        created.object_id,
+        created.object_revision,
+    )
+    .await
 }
