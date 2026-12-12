@@ -249,8 +249,9 @@ export async function rulesRuntimeJourney(browser, owner, t) {
     await t.test('Il TS automatico di RTDungeon espone la conferma solo al Dungeon Master', async () => {
       await interactions();
       const form = await compose('save', automaticTitle);
-      await form.getByLabel('Caratteristica').selectOption('dex');
-      const { request } = await createRoll(form, automaticTitle);
+      await form.getByLabel(/^Caratteristica/u).selectOption('dex');
+      const { posted, request } = await createRoll(form, automaticTitle);
+      assert.deepEqual([posted.kind, posted.stat, posted.helpContext], ['save', 'saving-throw.dex', undefined]);
       const dmRoll = roll(dmPage, automaticTitle), playerRoll = roll(playerPage, automaticTitle);
       await dmRoll.getByText('Fallimento automatico', { exact: true }).waitFor();
       await heading(playerRoll, automaticTitle).waitFor();
@@ -258,17 +259,24 @@ export async function rulesRuntimeJourney(browser, owner, t) {
       assert.equal(await button(playerRoll, 'Conferma fallimento automatico').count(), 0);
       assert.equal(await button(dmRoll, 'Correggi totale').count(), 0);
       const playerContext = (await player.request(`${path}/narrative/program`)).value;
-      await player.request(`${path}/narrative/rolls/${request.id}/${beneficiary.id}`, { method: 'PUT', status: [400, 403, 404], body: {
+      const rollPath = `${path}/narrative/rolls/${request.id}`;
+      const responsePath = `${rollPath}/${beneficiary.id}`;
+      const pending = request.recipients[0];
+      assert.deepEqual([pending.status, pending.total, pending.automaticFailure], ['pending', null, true]);
+      const denied = await player.request(responsePath, { method: 'PUT', status: 403, body: {
         protocolVersion: 1, commandId: randomUUID(), expectedMembershipEpoch: playerContext.membershipEpoch,
-        expectedRevision: request.recipients[0].revision, action: 'confirmFailure',
+        expectedRevision: pending.revision, action: 'confirmFailure',
       } });
-      const confirm = network(dmPage, `${path}/narrative/rolls/${request.id}/${beneficiary.id}`, 'PUT', 'confirmFailure');
+      assert.equal(denied.value.error.code, 'forbidden');
+      const unchanged = (await dm.request(rollPath)).value.recipients[0];
+      assert.deepEqual([unchanged.status, unchanged.total, unchanged.revision], ['pending', null, pending.revision]);
+      const confirm = network(dmPage, responsePath, 'PUT', 'confirmFailure');
       await button(dmRoll, 'Conferma fallimento automatico').click();
       const payload = await submitted(confirm);
       assert.ok(!('total' in payload));
       await dmRoll.getByText('Risposta registrata', { exact: true }).waitFor();
       assert.equal(await button(dmRoll, 'Correggi totale').count(), 0);
-      const answer = (await dm.request(`${path}/narrative/rolls/${request.id}`)).value.recipients[0];
+      const answer = (await dm.request(rollPath)).value.recipients[0];
       assert.deepEqual([answer.status, answer.total, answer.automaticFailure], ['answered', null, true]);
     });
     assert.deepEqual(pageErrors, []);
