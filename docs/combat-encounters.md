@@ -14,6 +14,16 @@ La scena fornisce la quantità e lega la creatura alla revisione esatta che cont
 
 Il Dungeon Master può riprendere dallo storico un individuo già introdotto quando custode, ramo e creatura sono ancora autorizzati nella selezione attuale. Le proiezioni dei giocatori seguono le normali divulgazioni del combattimento. [Contratto delle fonti](../contracts/compendium/README.md#rami-operativi-delle-scene)
 
+### Veicoli in un ramo
+
+Il Dungeon Master può attivare un ramo `introduceVehicle` con lo stesso comando di scena. La scelta registra un esemplare separato dall’iniziativa delle creature, con il riferimento esatto al custode e al provider. Solo Il Dungeon Master riceve `active.vehicles` e i relativi esiti. Operazioni successive verificano di nuovo l’autorizzazione del custode e della release del veicolo.
+
+`applyVehicleDamage` riceve `target: {vehicleId, component}` e le componenti di danno finale attestate per un singolo attacco o effetto. `component` ha `kind: "hull"` oppure `kind: "siegeWeapon"` con `weaponId`. Le parti seguono il formato dei PF, con `type` e `amount`. Lo scafo perde tutti i PF previsti dall’evento quando il totale raggiunge la soglia. Gli eventi inferiori sono superficiali e ciascuna arma conserva i propri PF.
+
+`operateSiegeWeapon` riceve `vehicleId`, `weaponId`, `availableCrew`, `actionAttested` e `operation`. Il Dungeon Master dichiara l’equipaggio disponibile e un’azione ordinaria spesa al tavolo per ciascun passo. Può usare equipaggio collettivo o senza nome. `load` prepara l’arma, `aim` fissa il bersaglio e `fire` richiede `distanceFeet`, `attackDice` e, su un colpo, `damageTotal` ottenuto con i dadi fisici. Le attestazioni opzionali `otherAdvantage` e `otherDisadvantage` concorrono con lo svantaggio della gittata lunga. L’attacco usa la CA del componente mirato e l’arma torna scarica dopo il tiro. Un’arma a zero PF è fuori uso.
+
+Il primo percorso copre attacchi contro componenti di veicoli già introdotti. L’incontro registra la meccanica fisica dichiarata dal Dungeon Master. Distanza, equipaggio e spesa delle azioni vengono dal tavolo. Navigazione, attivazione del timone, trasporto, collisioni, riparazioni e consumo di munizioni restano fuori dal profilo operativo.
+
 Per un’imboscata, aggiungi un capitano e tre sentinelle. Assegna alle sentinelle lo stesso gruppo di iniziativa. Il capitano ha una riga propria. Seleziona **Discover** e scegli quali identità e informazioni sulla salute i giocatori potranno vedere. Salva. La duplicazione crea una nuova definizione. All’avvio di ciascuna istanza il server registra la revisione scelta e assegna nuovi identificatori alle creature. Puoi quindi preparare una variante in Libreria mentre conduci l’originale.
 
 ## Tirare iniziativa

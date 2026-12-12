@@ -125,6 +125,10 @@ Le proprietà opzionali dei domini permettono di definire categorie locali, comp
 
 Combattimento rende disponibili i rami con punti ferita e CA di base definiti. L’operazione applica la scelta a una singola occorrenza per chiave di scena e custode nell’incontro. Ogni esemplare conserva i riferimenti esatti a custode, ramo e profilo. Le qualità contestuali della creatura continuano a seguire i propri contratti.
 
+Il ramo `kind: "introduceVehicle"` dichiara `vehicle.target` e può fissare `disposition`. Introduce un esemplare. L’arco tipizzato `/encounterScenes/<scena>/branches/<ramo>/vehicle/target` risolve una voce `vehicle` nella release selezionata. Il profilo dichiara CA, PF e soglia dello scafo, equipaggio di riferimento e le eventuali armi d’assedio con equipaggio, CA e PF propri. Il ciclo fisico `loadAimFire` richiede un attacco a gittata normale e lunga con danno fisico tipizzato.
+
+Il profilo dichiarato con `availability: "operational"` entra nell’incontro solo per scelta del Dungeon Master dal custode competente. [Esempio sintetico](domains/vehicle-scene.fixture.json) · [Operazioni in incontro](../../docs/combat-encounters.md#veicoli-in-un-ramo)
+
 ## Estensioni per il lancio e gli effetti
 
 I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)
