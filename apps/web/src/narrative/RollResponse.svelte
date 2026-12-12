@@ -7,6 +7,7 @@
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
   import D20Substitution from './D20Substitution.svelte';
   import { resolveSpellRecognition } from '../game/magic/api';
+  import { newCommandId } from '../game/command';
   import { readEntry, type CatalogDetail } from '../catalog/api';
   import EntryFacts from '../catalog/EntryFacts.svelte';
   import { api } from '../ui/api';
@@ -115,7 +116,7 @@
     error = '';
     try {
       await resolveSpellRecognition(campaignId, person.characterId, roll.id, epoch,
-        roll.sessionId, person.revision, crypto.randomUUID());
+        roll.sessionId, person.revision, newCommandId());
       status = 'Esito della prova confermato.';
     } catch (cause) {
       error = message(cause);
