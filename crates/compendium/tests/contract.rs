@@ -476,3 +476,56 @@ fn spell_form_reselection_requires_matching_bodies_and_cast_scope() {
     definition["transformation"]["targetSave"] = json!("willing");
     assert!(valid_spell(&definition));
 }
+
+#[test]
+fn creature_to_object_requires_supported_source_and_explicit_eligibility() {
+    use grimoria_compendium::domain_schema::validate_data;
+
+    let profile = |excludes| {
+        json!({"version":1,"excludesZeroHp":excludes,"excludesShapechangers":excludes,
+            "targetSave":"willingOrFailedSave","hitPoints":"objectNoOverflow"})
+    };
+    let mut spell = json!({
+        "level":1,"castingTime":{"amount":1,"unit":"action"},"components":{},
+        "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+        "concentration":true,"range":{"kind":"distance","feet":30},
+        "save":{"ability":"wis","success":"custom"},
+        "transformation":{"version":1,"hitPoints":"formWithOverflow","retain":[],
+            "equipment":"melded","concentrationCompletion":"untilDispelled"},
+        "creatureToObject":profile(true)
+    });
+    let accepted = |data: &serde_json::Value| validate_data("spell", data, "/data").is_empty();
+    assert!(accepted(&spell));
+    spell["creatureToObject"] = profile(false);
+    assert!(accepted(&spell));
+    for field in [
+        "version",
+        "hitPoints",
+        "targetSave",
+        "excludesZeroHp",
+        "excludesShapechangers",
+    ] {
+        let mut incomplete = spell.clone();
+        incomplete["creatureToObject"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(!accepted(&incomplete), "{field}");
+    }
+    for (field, invalid) in [
+        ("version", json!(2)),
+        ("hitPoints", json!("formWithOverflow")),
+        ("targetSave", json!("none")),
+    ] {
+        let mut incompatible = spell.clone();
+        incompatible["creatureToObject"][field] = invalid;
+        assert!(!accepted(&incompatible), "{field}");
+    }
+    spell["duration"]["unit"] = json!("minute");
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "/data/creatureToObject")
+    );
+}
