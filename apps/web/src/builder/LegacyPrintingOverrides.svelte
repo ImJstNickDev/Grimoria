@@ -97,7 +97,7 @@
 <details class="builder-card builder-details" bind:open data-pwa-update-blocked={writing || reason ? '' : undefined}>
   <summary>Deroghe di stampa dei talenti 2014</summary>
   {#if open}
-    {#if visible?.enabled}
+    {#if visible?.enabled && visible.printings.length}
       <form class="campaign-form dm-editor" onsubmit={authorize}>
         <label for={uid + '-printing'}>Revisione del talento</label>
         <select id={uid + '-printing'} bind:value={choice} disabled={disabled || reading || writing} required>
@@ -110,6 +110,10 @@
         <textarea id={uid + '-reason'} bind:value={reason} disabled={disabled || reading || writing} required></textarea>
         <button type="submit" class="campaign-primary" disabled={disabled || reading || writing || !valid}>Autorizza revisione</button>
       </form>
+    {:else if visible?.enabled}
+      <p class="campaign-muted">{visible.classPlanRequired
+        ? 'Scegli e salva le classi della bozza per vedere le stampe alternative.'
+        : 'Nessuna stampa alternativa da autorizzare per le scelte di classe disponibili.'}</p>
     {:else if visible}
       <p class="campaign-muted">Attiva l’alternativa dei talenti per i livelli di classe della stampa 2014 nelle impostazioni della campagna.</p>
     {:else if reading}
@@ -121,7 +125,7 @@
       <ul class="dm-review-list" aria-label="Deroghe di stampa registrate">
         {#each visible.decisions as decision (decision.id)}
           <li>
-            <strong>{visible.printings.find(option => referenceKey(option.reference) === referenceKey(decision.reference))?.name ?? decision.reference.entryId} · r{decision.reference.revision}</strong>
+            <strong>{decision.name ?? decision.reference.entryId} · r{decision.reference.revision}</strong>
             <small>{decision.reason}</small>
             {#if decision.revoked}
               <span class="campaign-muted">Revocata</span>

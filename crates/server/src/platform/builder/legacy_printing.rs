@@ -1,16 +1,18 @@
+use std::collections::BTreeSet;
+
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
     http::HeaderMap,
     routing::get,
 };
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::builder::{BuilderInput, EntryRef, legacy_asi_printing_options};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as DbJson};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::storage;
+use super::{catalog, storage};
 use crate::platform::{
     Problem, Result,
     events::{audit, changed_for, changed_for_dms},
@@ -56,6 +58,8 @@ struct Scope {
     epoch: OffsetDateTime,
     revision: i32,
     target: Target,
+    classes: Vec<EntryRef>,
+    advancing_from: Option<u8>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -108,6 +112,7 @@ pub(super) async fn permitted(
 struct Decision {
     id: Uuid,
     actor_id: Uuid,
+    name: Option<String>,
     reason: String,
     reference: DbJson<EntryRef>,
     revoked: bool,
@@ -121,6 +126,7 @@ struct Page {
     membership_epoch: OffsetDateTime,
     advancement_id: Option<Uuid>,
     enabled: bool,
+    class_plan_required: bool,
     printings: Vec<Printing>,
     decisions: Vec<Decision>,
 }
@@ -153,39 +159,46 @@ async fn scope(
     request: RequestScope,
     write: bool,
 ) -> Result<Scope> {
-    let (account, revision, target) = match request {
+    let (account, revision, DbJson(build), target, advancing_from): (
+        _,
+        _,
+        DbJson<BuilderInput>,
+        _,
+        _,
+    ) = match request {
         RequestScope::Draft(draft) => {
             let query = if write {
-                "SELECT account_id,revision FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND mode='guided' AND character_id IS NULL FOR UPDATE"
+                "SELECT account_id,revision,build FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND mode='guided' AND character_id IS NULL FOR UPDATE"
             } else {
-                "SELECT account_id,revision FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND mode='guided' AND character_id IS NULL FOR SHARE"
+                "SELECT account_id,revision,build FROM grimoria.builder_drafts WHERE campaign_id=$1 AND id=$2 AND mode='guided' AND character_id IS NULL FOR SHARE"
             };
-            let (account, revision) = sqlx::query_as(query)
+            let (account, revision, build) = sqlx::query_as(query)
                 .bind(campaign)
                 .bind(draft)
                 .fetch_one(&mut **tx)
                 .await?;
-            (account, revision, Target::Draft(draft))
+            (account, revision, build, Target::Draft(draft), None)
         }
         RequestScope::Advancement(character) => {
             // Same row order as the advancement preview and confirmation.
             let query = if write {
-                "SELECT c.account_id,s.revision FROM grimoria.characters c JOIN grimoria.character_sheets s
+                "SELECT c.account_id,s.revision,s.build FROM grimoria.characters c JOIN grimoria.character_sheets s
                  ON (s.campaign_id,s.character_id)=(c.campaign_id,c.id)
                  WHERE c.campaign_id=$1 AND c.id=$2 AND c.status='active' FOR UPDATE OF c,s"
             } else {
-                "SELECT c.account_id,s.revision FROM grimoria.characters c JOIN grimoria.character_sheets s
+                "SELECT c.account_id,s.revision,s.build FROM grimoria.characters c JOIN grimoria.character_sheets s
                  ON (s.campaign_id,s.character_id)=(c.campaign_id,c.id)
                  WHERE c.campaign_id=$1 AND c.id=$2 AND c.status='active' FOR SHARE OF c,s"
             };
-            let (account, revision) = sqlx::query_as(query)
+            let (account, revision, build) = sqlx::query_as(query)
                 .bind(campaign)
                 .bind(character)
                 .fetch_one(&mut **tx)
                 .await?;
-            let window = sqlx::query_scalar(
-                "SELECT advancement_id FROM grimoria.character_sheet_lifecycle
-                 WHERE character_id=$1 AND death_state='alive' AND advancement_id IS NOT NULL",
+            let (window, from_level): (Uuid, i16) = sqlx::query_as(
+                "SELECT advancement_id,advancement_from_level FROM grimoria.character_sheet_lifecycle
+                 WHERE character_id=$1 AND death_state='alive'
+                   AND advancement_id IS NOT NULL AND advancement_from_level BETWEEN 1 AND 19",
             )
             .bind(character)
             .fetch_optional(&mut **tx)
@@ -193,7 +206,13 @@ async fn scope(
             .ok_or_else(|| {
                 Problem::conflict("Il Dungeon Master deve sbloccare questo passaggio di livello.")
             })?;
-            (account, revision, Target::Advancement { character, window })
+            (
+                account,
+                revision,
+                build,
+                Target::Advancement { character, window },
+                Some(from_level as u8),
+            )
         }
     };
     let epoch = sqlx::query_scalar("SELECT m.joined_at FROM grimoria.memberships m JOIN grimoria.accounts a
@@ -204,10 +223,12 @@ async fn scope(
         epoch,
         revision,
         target,
+        classes: build.classes,
+        advancing_from,
     })
 }
 
-async fn candidates(
+async fn visible_printings(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     account: Uuid,
@@ -223,7 +244,7 @@ async fn candidates(
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,COALESCE(
              (SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) label
          WHERE p.campaign_id=$1 AND (r.campaign_id IS NULL OR r.campaign_id=$1)
-           AND (e.edition IN ('2014','2024') OR r.homebrew)
+           AND e.edition <> '2024' AND (e.edition='2014' OR r.homebrew)
            AND ($3::text IS NULL OR (e.pack_id,e.version,e.entry_id,e.revision)=($3,$4,$5,$6))
            AND grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
            AND NOT EXISTS (SELECT 1 FROM grimoria.campaign_catalog_entries active
@@ -237,18 +258,70 @@ async fn candidates(
     .fetch_all(&mut **tx).await?)
 }
 
+async fn candidates(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    scope: &Scope,
+    reference: Option<&EntryRef>,
+) -> Result<Vec<Printing>> {
+    if scope.advancing_from.is_none() && scope.classes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut visible = visible_printings(tx, campaign, scope.account, reference).await?;
+    if visible.is_empty() {
+        return Ok(visible);
+    }
+    let current = permitted(tx, campaign, scope.account, scope.target).await?;
+    let current_refs: BTreeSet<_> = current.iter().map(|pin| pin.reference.clone()).collect();
+    if reference.is_some_and(|reference| current_refs.contains(reference)) {
+        return Err(Problem::conflict(
+            "Questa revisione del talento è già autorizzata.",
+        ));
+    }
+    let printings: Vec<_> = current
+        .into_iter()
+        .chain(visible.iter().map(|row| Pin {
+            release_id: row.release_id,
+            reference: row.reference.0.clone(),
+        }))
+        .collect();
+    let (_, character, _) = scope.target.ids();
+    let catalog =
+        catalog::for_legacy_printings(tx, campaign, scope.account, character, &printings).await?;
+    let proposed = catalog
+        .legacy_printing_overrides
+        .difference(&current_refs)
+        .cloned()
+        .collect();
+    let alternatives = legacy_asi_printing_options(
+        &catalog.entries(),
+        &scope.classes,
+        scope.advancing_from,
+        &current_refs,
+        &proposed,
+    );
+    visible.retain(|row| alternatives.contains(&row.reference.0));
+    Ok(visible)
+}
+
 async fn page(tx: &mut Tx<'_>, campaign: Uuid, scope: &Scope) -> Result<Page> {
     let (draft, character, window) = scope.target.ids();
     let enabled = enabled(tx, campaign).await?;
     let printings = if enabled {
-        candidates(tx, campaign, scope.account, None).await?
+        candidates(tx, campaign, scope, None).await?
     } else {
         Vec::new()
     };
     let decisions=sqlx::query_as(
         "SELECT o.id,o.actor_id,o.reason,(o.revoked_at IS NOT NULL) AS revoked,
+                label.summary->>'name' AS name,
                 jsonb_build_object('packId',r.pack_id,'packVersion',r.version,'entryId',o.entry_id,'revision',o.entry_revision) AS reference
          FROM grimoria.builder_legacy_feat_printings o JOIN grimoria.catalog_releases r ON r.id=o.release_id
+         JOIN grimoria.catalog_entries e
+           ON (e.release_id,e.entry_id,e.revision)=(o.release_id,o.entry_id,o.entry_revision)
+         LEFT JOIN LATERAL grimoria.catalog_localized_entry(o.release_id,o.entry_id,COALESCE(
+             (SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) label
+           ON grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
          WHERE o.campaign_id=$1 AND o.account_id=$2 AND o.membership_joined_at=$3
            AND o.draft_id IS NOT DISTINCT FROM $4 AND o.character_id IS NOT DISTINCT FROM $5
            AND o.advancement_id IS NOT DISTINCT FROM $6 ORDER BY o.created_at DESC,o.id",
@@ -259,6 +332,7 @@ async fn page(tx: &mut Tx<'_>, campaign: Uuid, scope: &Scope) -> Result<Page> {
         membership_epoch: scope.epoch,
         advancement_id: window,
         enabled,
+        class_plan_required: scope.advancing_from.is_none() && scope.classes.is_empty(),
         printings,
         decisions,
     })
@@ -318,7 +392,7 @@ async fn write_scope(
                     "Inserisci una motivazione da 1 a 1000 caratteri.",
                 ));
             }
-            let printing = candidates(&mut tx, campaign, current.account, Some(&reference))
+            let printing = candidates(&mut tx, campaign, &current, Some(&reference))
                 .await?
                 .into_iter()
                 .next()

@@ -6,6 +6,8 @@ const OLDER: &str = "feat.leggio2014.mist-trail";
 const MODERN: &str = "feat.leggio2024.mist-trail";
 const LOCKED: &str = "feat.leggio2014.high-watch";
 const HIDDEN: &str = "feat.leggio2014.closed-gate";
+const UNRELATED: &str = "feat.leggio2014.harbor-craft";
+const ALREADY_OFFERED: &str = "feat.leggio2014.foam-sense";
 
 fn printings_book() -> Value {
     let mut pack = handbook(false);
@@ -28,18 +30,23 @@ fn printings_book() -> Value {
             {"kind":"modifier","modifier":{"stat":"ability.dex","operation":"add","value":2}}
           ]}]}],
           "featChoices":[{"id":"legacy-feat","count":1,"alternativeTo":"asi","requiresPolicy":"legacyAsiFeats",
-                          "entries":[{"target":OLDER},{"target":MODERN},{"target":LOCKED},{"target":HIDDEN}]}]}
+                          "entries":[{"target":OLDER},{"target":MODERN},{"target":LOCKED},
+                                     {"target":HIDDEN},{"target":ALREADY_OFFERED}]}]}
     ]);
     let mut older = feat(OLDER, "leggio2014-feats", "public");
     older["relations"] = json!([{"kind":"equivalentTo","target":MODERN}]);
     older["data"] = json!({"modifiers":[{"stat":"ability.wis","operation":"add","value":1}]});
     let mut modern = feat(MODERN, "leggio2024", "public");
     modern["data"] = json!({"modifiers":[{"stat":"ability.con","operation":"add","value":1}]});
+    let mut already_offered = feat(ALREADY_OFFERED, "leggio2014", "public");
+    already_offered["data"] = json!({});
     entries.extend([
         older,
         modern,
         feat(LOCKED, "leggio2014-feats", "public"),
         feat(HIDDEN, "leggio2014-feats", "dm"),
+        feat(UNRELATED, "leggio2014-feats", "public"),
+        already_offered,
     ]);
     pack
 }
@@ -121,15 +128,6 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     let (app, campaign, player, dm, user, release) = setup(&db).await;
     let (draft, created) = create_draft(&app, &user, campaign).await;
     let endpoint = format!("{draft}/legacy-feat-printings");
-    let original = save_draft(
-        &app,
-        &user,
-        &draft,
-        &created["revision"],
-        json!({}),
-        selected_build(4),
-    )
-    .await;
     let off = expect(
         &app,
         &dm,
@@ -150,6 +148,35 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     )
     .await;
     enable(&app, &dm, campaign).await;
+    let unplanned = expect(
+        &app,
+        &dm,
+        Method::GET,
+        &endpoint,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(unplanned["classPlanRequired"], true);
+    assert_eq!(unplanned["printings"], json!([]));
+    expect(
+        &app,
+        &dm,
+        Method::POST,
+        &endpoint,
+        authorizing(&unplanned, OLDER),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let original = save_draft(
+        &app,
+        &user,
+        &draft,
+        &created["revision"],
+        json!({}),
+        selected_build(4),
+    )
+    .await;
     let before = expect(
         &app,
         &user,
@@ -161,6 +188,10 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
     .await;
     assert_eq!(before["revision"], original["revision"]);
     assert!(option(asi(&before), MODERN).is_some());
+    assert_eq!(
+        option(asi(&before), ALREADY_OFFERED).unwrap()["available"],
+        true
+    );
     assert!(option(asi(&before), OLDER).is_none());
     let page = expect(
         &app,
@@ -178,13 +209,25 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
             .iter()
             .any(|entry| entry["reference"] == reference(PACK, OLDER))
     );
-    assert!(
-        !page["printings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["reference"] == reference(PACK, HIDDEN))
-    );
+    assert_eq!(page["classPlanRequired"], false);
+    for rejected in [HIDDEN, MODERN, UNRELATED, ALREADY_OFFERED] {
+        assert!(
+            page["printings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["reference"] != reference(PACK, rejected))
+        );
+        expect(
+            &app,
+            &dm,
+            Method::POST,
+            &endpoint,
+            authorizing(&page, rejected),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
     expect(
         &app,
         &user,
@@ -203,15 +246,6 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
         StatusCode::FORBIDDEN,
     )
     .await;
-    expect(
-        &app,
-        &dm,
-        Method::POST,
-        &endpoint,
-        authorizing(&page, HIDDEN),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
     let mut wrong = authorizing(&page, OLDER);
     wrong["operation"]["reference"]["revision"] = json!(999);
     expect(
@@ -223,7 +257,6 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
         StatusCode::NOT_FOUND,
     )
     .await;
-
     let approved = expect(
         &app,
         &dm,
@@ -233,6 +266,18 @@ async fn draft_printing_override_is_exact_visible_revocable_and_bound_to_members
         StatusCode::OK,
     )
     .await;
+    assert_eq!(
+        approved["decisions"][0]["reference"],
+        reference(PACK, OLDER)
+    );
+    assert_eq!(approved["decisions"][0]["name"], OLDER);
+    assert!(
+        approved["printings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["reference"] != reference(PACK, OLDER))
+    );
     let allowed = expect(
         &app,
         &user,

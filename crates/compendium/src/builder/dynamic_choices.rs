@@ -1,5 +1,5 @@
 //! Choices whose candidates come from a typed catalog selection rather than a fixed list.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -620,20 +620,8 @@ fn feat_option(entry: &CatalogEntry) -> Value {
     choice
 }
 
-pub(super) fn with_legacy_feat_alternatives(
-    catalog: &Catalog<'_>,
-    owner: &CatalogEntry,
-    level: &Value,
-    group: &Value,
-    allow_fresh: bool,
-    confirmed: &[String],
-    printing_overrides: &BTreeSet<EntryRef>,
-) -> Option<Value> {
-    if owner.edition != "2014"
-        || (!allow_fresh && confirmed.is_empty())
-        || group["min"] != 1
-        || group["max"] != 1
-    {
+fn legacy_asi_rule(level: &Value, group: &Value) -> Option<FeatChoice> {
+    if group["min"] != 1 || group["max"] != 1 {
         return None;
     }
     let group_id = group["id"].as_str()?;
@@ -643,16 +631,24 @@ pub(super) fn with_legacy_feat_alternatives(
             && rule.count.unwrap_or(1) == 1
     });
     let rule = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
+    matching.next().is_none().then_some(rule)
+}
+
+fn legacy_asi_entries<'a>(
+    catalog: &Catalog<'a>,
+    owner: &CatalogEntry,
+    rule: &FeatChoice,
+    allow_fresh: bool,
+    confirmed: &[String],
+    printing_overrides: &BTreeSet<EntryRef>,
+) -> Vec<&'a CatalogEntry> {
     let candidates = rule.candidates(catalog, owner, Some(printing_overrides));
     let preferred: BTreeSet<_> = candidates
         .iter()
         .filter(|entry| entry.selectable && entry.edition == "2024")
         .map(|entry| catalog.feat_identity(&entry.reference))
         .collect();
-    let candidates: Vec<_> = candidates
+    candidates
         .iter()
         .copied()
         .filter(|entry| {
@@ -666,15 +662,112 @@ pub(super) fn with_legacy_feat_alternatives(
                 entry.edition != "2024" && printing_overrides.contains(&entry.reference);
             allow_fresh && compatible && (authorized_printing || entry.selectable && !superseded)
         })
-        .map(feat_option)
-        .collect();
+        .collect()
+}
+
+pub(super) fn with_legacy_feat_alternatives(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    level: &Value,
+    group: &Value,
+    allow_fresh: bool,
+    confirmed: &[String],
+    printing_overrides: &BTreeSet<EntryRef>,
+) -> Option<Value> {
+    if owner.edition != "2014" || (!allow_fresh && confirmed.is_empty()) {
+        return None;
+    }
+    let rule = legacy_asi_rule(level, group)?;
+    let candidates = legacy_asi_entries(
+        catalog,
+        owner,
+        &rule,
+        allow_fresh,
+        confirmed,
+        printing_overrides,
+    );
     if candidates.is_empty() {
         return None;
     }
     let mut expanded = group.clone();
-    expanded["options"].as_array_mut()?.extend(candidates);
+    expanded["options"]
+        .as_array_mut()?
+        .extend(candidates.into_iter().map(feat_option));
     expanded["label"] = json!("Aumento di caratteristica o talento");
     Some(expanded)
+}
+
+/// Revisions that would add an alternative to a reachable, new legacy ASI.
+/// The caller supplies only visible releases and the pins it may authorize.
+/// A pending advancement uses the next level of any available or pinned class.
+/// Eligibility and repeats are still checked when the character makes a choice.
+pub fn legacy_asi_printing_options(
+    entries: &[CatalogEntry],
+    classes: &[EntryRef],
+    advancing_from: Option<u8>,
+    current: &BTreeSet<EntryRef>,
+    proposed: &BTreeSet<EntryRef>,
+) -> BTreeSet<EntryRef> {
+    let mut class_counts = BTreeMap::<_, u8>::new();
+    for class in classes.iter().take(20) {
+        *class_counts.entry(class.clone()).or_default() += 1;
+    }
+    let historical = if advancing_from.is_some() {
+        classes.iter().cloned().collect()
+    } else {
+        BTreeSet::new()
+    };
+    let catalog = Catalog::new(entries).with_history(&historical);
+    let expanded = current.union(proposed).cloned().collect();
+    let mut result = BTreeSet::new();
+    for class in catalog
+        .entries()
+        .filter(|class| class.kind == "class" && class.edition == "2014")
+    {
+        let count = class_counts.get(&class.reference).copied().unwrap_or(0);
+        let levels = match advancing_from {
+            Some(from) if from < 20 && (class.selectable || count > 0) => {
+                let unrecorded = if class.selectable {
+                    from.saturating_sub(classes.len().min(20) as u8)
+                } else {
+                    0
+                };
+                // A first level as a multiclass entry never adds its initial ASI.
+                (count + 1).max(2)..=count + unrecorded + 1
+            }
+            None if class.selectable => {
+                let first = if classes.first() == Some(&class.reference) {
+                    1
+                } else {
+                    2
+                };
+                first..=count
+            }
+            _ => continue,
+        };
+        for level in levels.filter_map(|level| progression::level_records(class, level)) {
+            for group in rows(level, "choices").filter(|group| group["options"].is_array()) {
+                let Some(rule) = legacy_asi_rule(level, group) else {
+                    continue;
+                };
+                let before: BTreeSet<_> =
+                    legacy_asi_entries(&catalog, class, &rule, true, &[], current)
+                        .into_iter()
+                        .map(|entry| &entry.reference)
+                        .collect();
+                result.extend(
+                    legacy_asi_entries(&catalog, class, &rule, true, &[], &expanded)
+                        .into_iter()
+                        .map(|entry| &entry.reference)
+                        .filter(|reference| {
+                            proposed.contains(*reference) && !before.contains(reference)
+                        })
+                        .cloned(),
+                );
+            }
+        }
+    }
+    result
 }
 
 pub(crate) fn class_choices(

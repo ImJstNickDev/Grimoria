@@ -56,8 +56,9 @@ export type LegacyPrintingPage = {
   membershipEpoch: string;
   advancementId: string | null;
   enabled: boolean;
+  classPlanRequired: boolean;
   printings: {releaseId: string; reference: EntryRef; name: string; edition: string}[];
-  decisions: {id: string; actorId: string; reference: EntryRef; reason: string; revoked: boolean}[];
+  decisions: {id: string; actorId: string; reference: EntryRef; name: string | null; reason: string; revoked: boolean}[];
 };
 const legacyPrintingPath = (campaignId: string, scope: LegacyPrintingScope) => scope.kind === 'draft'
   ? `${draftPath(campaignId, scope.id)}/legacy-feat-printings`

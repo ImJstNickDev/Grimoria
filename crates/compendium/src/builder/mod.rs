@@ -22,7 +22,8 @@ mod stats;
 pub use armor_training::ArmorTraining;
 pub use choices::proficiency_equivalences;
 pub use dynamic_choices::{
-    PreparationOptions, preparation_options, preparation_options_with_modifier, preparation_rank,
+    PreparationOptions, legacy_asi_printing_options, preparation_options,
+    preparation_options_with_modifier, preparation_rank,
 };
 pub use mechanics::{Ability, CastingFeature, Modifier, ModifierOperation, Prerequisite, Target};
 pub use origin::guided_background_issue;

@@ -1,7 +1,7 @@
 use grimoria_compendium::{
     builder::{
         AbilityAssignment, AbilityMethod, Benefit, BuilderInput, BuilderResult, CatalogEntry,
-        ChoiceView, EntryRef, evaluate, evaluate_advancement,
+        ChoiceView, EntryRef, evaluate, evaluate_advancement, legacy_asi_printing_options,
     },
     domain_schema::validate_data,
     parse_pack,
@@ -151,6 +151,42 @@ fn legacy_asi_and_feat_share_one_group_and_one_benefit() {
     assert!(has_grant(&duplicate, &feat.reference));
     assert!(!duplicate.retained_choices.contains_key(&allocation));
     assert_eq!(duplicate.stats.values["ability.str"].value, 19.0);
+}
+
+#[test]
+fn printing_options_respect_historical_class_and_homebrew_equivalence() {
+    let mut class = entry(
+        "class.legacy.warden",
+        "2014",
+        json!({"hitDie":"d8","levels":[{"level":1},legacy_level(2)]}),
+    );
+    class.selectable = false;
+    let mut local = entry("feat.local.warden", "system", json!({}));
+    local.homebrew = true;
+    let mut modern = entry("feat.modern.warden", "2024", json!({}));
+    modern.relations.push(grimoria_compendium::Relation {
+        kind: "equivalentTo".into(),
+        target: local.reference.entry_id.clone(),
+    });
+    let classes = vec![class.reference.clone()];
+    let proposed = [local.reference.clone(), modern.reference.clone()].into();
+    let expected = [local.reference.clone()].into();
+    let catalog = [class, local, modern];
+
+    assert!(
+        legacy_asi_printing_options(&catalog, &classes, None, &Default::default(), &proposed)
+            .is_empty()
+    );
+    assert_eq!(
+        legacy_asi_printing_options(&catalog, &classes, Some(1), &Default::default(), &proposed),
+        expected
+    );
+    assert!(
+        legacy_asi_printing_options(&catalog, &classes, Some(2), &expected, &proposed).is_empty()
+    );
+    assert!(
+        legacy_asi_printing_options(&catalog, &classes, Some(1), &expected, &proposed).is_empty()
+    );
 }
 
 #[test]
