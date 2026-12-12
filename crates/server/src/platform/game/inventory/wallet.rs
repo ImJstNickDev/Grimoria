@@ -1,4 +1,7 @@
+use std::num::NonZeroU8;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{Problem, Result, Sheet};
 
@@ -15,38 +18,52 @@ pub(super) enum Denomination {
     Pp,
 }
 
-pub(in crate::platform::game) fn catalog_denomination(target: &str) -> Option<&'static str> {
-    match target
+const CATALOG_DENOMINATIONS: [(&str, &str); 5] = [
+    ("copper-piece", "cp"),
+    ("silver-piece", "sp"),
+    ("electrum-piece", "ep"),
+    ("gold-piece", "gp"),
+    ("platinum-piece", "pp"),
+];
+
+fn catalog_index(target: &str) -> Option<usize> {
+    let name = target
         .strip_prefix("currency.phb-2014.")
-        .or_else(|| target.strip_prefix("currency.phb-2024."))?
-    {
-        "copper-piece" => Some("cp"),
-        "silver-piece" => Some("sp"),
-        "electrum-piece" => Some("ep"),
-        "gold-piece" => Some("gp"),
-        "platinum-piece" => Some("pp"),
-        _ => None,
+        .or_else(|| target.strip_prefix("currency.phb-2024."))?;
+    CATALOG_DENOMINATIONS.iter().position(|(id, _)| *id == name)
+}
+
+pub(in crate::platform::game) fn catalog_denomination(target: &str) -> Option<&'static str> {
+    Some(CATALOG_DENOMINATIONS[catalog_index(target)?].1)
+}
+
+pub(in crate::platform::game) fn catalog_currency_matches(target: &str, data: &Value) -> bool {
+    let Some(index) = catalog_index(target) else {
+        return false;
+    };
+    if data["symbol"] != CATALOG_DENOMINATIONS[index].1.to_ascii_uppercase() {
+        return false;
     }
+    if index == Denomination::Gp as usize {
+        return data["exchange"].is_null();
+    }
+    let Some((source, _)) = target.rsplit_once('.') else {
+        return false;
+    };
+    data["exchange"]["currency"]["target"] == format!("{source}.gold-piece")
+        && data["exchange"]["amount"].as_f64()
+            == Some(VALUE[index] as f64 / VALUE[Denomination::Gp as usize] as f64)
 }
 
 pub(in crate::platform::game) fn catalog_price(
     target: &str,
     quantity: i64,
-    half: bool,
+    divisor: NonZeroU8,
 ) -> Result<Coins> {
-    let divisor = if half { 2 } else { 1 };
-    let index = match catalog_denomination(target) {
-        Some("cp") => Denomination::Cp as usize,
-        Some("sp") => Denomination::Sp as usize,
-        Some("ep") => Denomination::Ep as usize,
-        Some("gp") => Denomination::Gp as usize,
-        Some("pp") => Denomination::Pp as usize,
-        _ => {
-            return Err(Problem::conflict(
-                "La moneta del costo non è disponibile nel portafoglio.",
-            ));
-        }
-    };
+    let divisor = i64::from(divisor.get());
+    let index = catalog_index(target).ok_or_else(|| {
+        Problem::conflict("La moneta del costo non è disponibile nel portafoglio.")
+    })?;
     let mut counts = [0; 5];
     counts[index] = quantity;
     let nominal = Coins::from_counts(counts).amount()?;

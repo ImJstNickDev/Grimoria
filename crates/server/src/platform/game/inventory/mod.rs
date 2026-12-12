@@ -36,7 +36,9 @@ pub(in crate::platform) use reward::{
 };
 pub(in crate::platform) use secret::{definition_visible, has_property_access, view_item};
 
-pub(in crate::platform::game) use wallet::{Coins, catalog_denomination, catalog_price};
+pub(in crate::platform::game) use wallet::{
+    Coins, catalog_currency_matches, catalog_denomination, catalog_price,
+};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()

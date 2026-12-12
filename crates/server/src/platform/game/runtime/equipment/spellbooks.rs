@@ -113,6 +113,7 @@ struct CastingClass<'a> {
     reference: &'a EntryRef,
     rank: u8,
     release: Uuid,
+    exact_native_membership: bool,
 }
 
 async fn book_spells(
@@ -138,6 +139,11 @@ async fn book_spells(
         .bind(school)
         .bind(class.release)
         .bind(item.id)
+        .bind(class.exact_native_membership)
+        .bind(class.reference.revision)
+        .bind(source.pack_version)
+        .bind(source.pack_id)
+        .bind(source.revision)
         .fetch_all(&mut **tx)
         .await?)
 }
@@ -247,6 +253,9 @@ async fn options(
                 reference: &class,
                 rank,
                 release: pin.release_id,
+                // Legacy findings already use the settled class identity compatibility.
+                // Written additions are checked against the exact class release in SQL.
+                exact_native_membership: false,
             },
             rule["school"].as_str(),
         )

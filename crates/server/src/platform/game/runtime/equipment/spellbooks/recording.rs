@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeMap, num::NonZeroU8};
 
 use grimoria_compendium::builder::EntryRef;
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,6 @@ use crate::platform::{
         },
     },
 };
-
-type Identity = (String, String);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -159,80 +157,193 @@ async fn accessible(
         && attunement::permits(tx, campaign, actor, &super::snapshot(sheet), pins, item).await?)
 }
 
-async fn declared_class(tx: &mut Tx<'_>, item: &Item, policy: &Policy) -> Result<Option<Identity>> {
+struct Authority {
+    class: EntryRef,
+    release: Uuid,
+}
+
+#[derive(sqlx::FromRow)]
+struct RuleBinding {
+    path: String,
+    release_id: Uuid,
+    pack_id: String,
+    pack_version: String,
+    entry_id: String,
+    revision: i32,
+    kind: String,
+    data: Value,
+    wallet_currency: bool,
+}
+
+impl RuleBinding {
+    fn reference(&self) -> EntryRef {
+        EntryRef {
+            pack_id: self.pack_id.clone(),
+            pack_version: self.pack_version.clone(),
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
+async fn declared_authority(
+    tx: &mut Tx<'_>,
+    item: &Item,
+    policy: &Policy,
+) -> Result<Option<Authority>> {
     let Some((source, release)) = book_reference(item) else {
         return Ok(None);
     };
-    Ok(sqlx::query_as(
-        "SELECT class.pack_id,class.entry_id FROM grimoria.catalog_relations recording
-         JOIN grimoria.catalog_entry_details class
-           ON (class.release_id,class.entry_id)=(recording.target_release_id,recording.target_entry_id)
+    let bindings: Vec<RuleBinding> = sqlx::query_as(
+        "SELECT recording.kind AS path,e.release_id,e.pack_id,e.version AS pack_version,e.entry_id,e.revision,e.kind,
+                e.entry->'data' AS data,
+                (e.entry #> '{data,exchange}' IS NULL OR EXISTS(
+                    SELECT FROM grimoria.catalog_relations peg
+                    JOIN grimoria.catalog_entry_details gold
+                      ON (gold.release_id,gold.entry_id)=(peg.target_release_id,peg.target_entry_id)
+                    WHERE (peg.release_id,peg.entry_id)=(e.release_id,e.entry_id)
+                      AND peg.kind='/exchange/currency/target'
+                      AND gold.release_id=e.release_id AND gold.kind='currency'
+                      AND gold.entry_id=e.entry #>> '{data,exchange,currency,target}'
+                      AND gold.entry #>> '{data,symbol}'='GP' AND gold.entry #> '{data,exchange}' IS NULL
+                )) AS wallet_currency
+         FROM grimoria.catalog_relations recording
+         JOIN grimoria.catalog_entry_details book USING (release_id,entry_id)
+         JOIN grimoria.catalog_entry_details e
+           ON (e.release_id,e.entry_id)=(recording.target_release_id,recording.target_entry_id)
          WHERE (recording.release_id,recording.entry_id)=($1,$2)
-           AND recording.kind='/spellbookStudy/recording/class/target'
-           AND class.kind='class' AND class.entry_id=$3
-           AND EXISTS (SELECT FROM grimoria.catalog_relations study
-                       WHERE (study.release_id,study.entry_id)=(recording.release_id,recording.entry_id)
-                         AND study.kind ~ '^/spellbookStudy/classes/[0-9]+/target$'
-                         AND (study.target_release_id,study.target_entry_id)=(class.release_id,class.entry_id))",
-    ).bind(release).bind(&source.entry_id).bind(&policy.class.target).fetch_optional(&mut **tx).await?)
+           AND (book.revision,book.version,book.pack_id)=($3,$4,$5)
+           AND book.entry #> '{data,spellbookStudy,recording}'=$6
+           AND (recording.kind LIKE '/spellbookStudy/recording/%'
+                OR recording.kind ~ '^/spellbookStudy/classes/[0-9]+/target$')",
+    ).bind(release).bind(&source.entry_id).bind(source.revision).bind(&source.pack_version).bind(&source.pack_id)
+        .bind(item.definition.pointer("/mechanics/data/spellbookStudy/recording"))
+        .fetch_all(&mut **tx).await?;
+    let Some(class) = bindings.iter().find(|row| {
+        row.path == "/spellbookStudy/recording/class/target"
+            && row.kind == "class"
+            && row.entry_id == policy.class.target
+    }) else {
+        return Ok(None);
+    };
+    let class_ref = class.reference();
+    let study_class = bindings.iter().any(|row| {
+        row.path.starts_with("/spellbookStudy/classes/")
+            && row.kind == "class"
+            && row.release_id == class.release_id
+            && row.reference() == class_ref
+    });
+    let rates_bound = [
+        (
+            "/spellbookStudy/recording/copy/costPerLevel/currency/target",
+            &policy.copy,
+        ),
+        (
+            "/spellbookStudy/recording/backup/costPerLevel/currency/target",
+            &policy.backup,
+        ),
+    ]
+    .into_iter()
+    .all(|(path, rate)| {
+        bindings.iter().any(|currency| {
+            currency.path == path
+                && currency.kind == "currency"
+                && currency.wallet_currency
+                && currency.entry_id == rate.cost_per_level.currency.target
+                && currency
+                    .entry_id
+                    .strip_prefix("currency.")
+                    .and_then(|id| id.split('.').next())
+                    == currency.pack_id.strip_prefix("official.")
+                && inventory::catalog_currency_matches(&currency.entry_id, &currency.data)
+        })
+    });
+    Ok((study_class && rates_bound).then_some(Authority {
+        class: class_ref,
+        release: class.release_id,
+    }))
 }
 
-#[derive(Default)]
-struct CopyFeatures<'a> {
-    savant_schools: BTreeSet<&'a str>,
-    wizardly_quill: bool,
+#[derive(sqlx::FromRow)]
+struct ModifierBinding {
+    release_id: Uuid,
+    pack_id: String,
+    pack_version: String,
+    entry_id: String,
+    revision: i32,
+    modifier: Value,
 }
 
-const SCHOOLS: [&str; 8] = [
-    "abjuration",
-    "conjuration",
-    "divination",
-    "enchantment",
-    "evocation",
-    "illusion",
-    "necromancy",
-    "transmutation",
-];
-
-fn copy_features<'a>(pins: &'a [SheetReference], report: &Value) -> CopyFeatures<'a> {
-    let mut features = CopyFeatures::default();
-    for pin in pins
-        .iter()
-        .filter(|pin| pin.kind == "feature" && acquired(pin, report).is_some())
-    {
-        let identity = pin.entry_id.as_str();
-        if pin.pack_id == "official.tasha"
-            && identity == "feature.tasha.subclassfeature-wizard-phb-scribes-tce-2-wizardly-quill"
-        {
-            features.wizardly_quill = true;
-        }
-        if pin.pack_id == "official.phb-2014"
-            && let Some(savant) =
-                identity.strip_prefix("feature.phb-2014.subclassfeature-wizard-phb-")
-            && let Some((school, suffix)) = savant.split_once("-phb-2-")
-            && SCHOOLS.contains(&school)
-            && suffix.strip_suffix("-savant") == Some(school)
-        {
-            features.savant_schools.insert(school);
-        }
+async fn modifier_bindings(
+    tx: &mut Tx<'_>,
+    active: &[&SheetReference],
+) -> Result<Vec<ModifierBinding>> {
+    if active.is_empty() {
+        return Ok(Vec::new());
     }
-    features
+    Ok(sqlx::query_as(
+        "SELECT class.release_id,class.pack_id,class.version AS pack_version,class.entry_id,class.revision,
+                feature.entry #> '{data,spellbookRecordingModifier}' AS modifier
+         FROM unnest($1::uuid[],$2::text[],$3::integer[]) AS pin(release_id,entry_id,revision)
+         JOIN grimoria.catalog_entries feature USING(release_id,entry_id,revision)
+         JOIN grimoria.catalog_relations declared ON (declared.release_id,declared.entry_id)=(feature.release_id,feature.entry_id)
+         JOIN grimoria.catalog_entry_details class ON (class.release_id,class.entry_id)=(declared.target_release_id,declared.target_entry_id)
+         WHERE declared.kind='/spellbookRecordingModifier/class/target' AND class.kind='class'
+           AND feature.kind IN ('feature','feat') AND feature.entry #> '{data,spellbookRecordingModifier}' IS NOT NULL",
+    ).bind(active.iter().map(|pin| pin.release_id).collect::<Vec<_>>())
+        .bind(active.iter().map(|pin| pin.entry_id.as_str()).collect::<Vec<_>>())
+        .bind(active.iter().map(|pin| pin.revision).collect::<Vec<_>>())
+        .fetch_all(&mut **tx).await?)
 }
 
-fn price(rate: &Rate, level: i32, half: bool) -> Result<(u32, Coins)> {
+fn rate_divisor(
+    class: &EntryRef,
+    release: Uuid,
+    school: Option<&str>,
+    modifiers: &[ModifierBinding],
+) -> Option<NonZeroU8> {
+    let mut divisor = NonZeroU8::MIN;
+    for row in modifiers
+        .iter()
+        .filter(|row| row.pack_id == class.pack_id && row.entry_id == class.entry_id)
+    {
+        if school.is_none() {
+            return None;
+        }
+        if row.modifier["school"].as_str() != school {
+            continue;
+        }
+        if (row.release_id, row.pack_version.as_str(), row.revision)
+            != (release, class.pack_version.as_str(), class.revision)
+            || row.modifier["version"] != 1
+            || row.modifier["class"]["target"] != class.entry_id
+            || divisor != NonZeroU8::MIN
+        {
+            return None;
+        }
+        divisor = row.modifier["divisor"]
+            .as_u64()
+            .and_then(|value| u8::try_from(value).ok())
+            .filter(|value| *value > 1)
+            .and_then(NonZeroU8::new)?;
+    }
+    Some(divisor)
+}
+
+fn price(rate: &Rate, level: i32, divisor: NonZeroU8) -> Result<(u32, Coins)> {
     let level = u32::try_from(level)
         .ok()
         .filter(|level| (1..=9).contains(level))
         .ok_or_else(|| {
             Problem::conflict("La registrazione richiede una magia di cerchia positiva.")
         })?;
-    let divisor = if half { 2 } else { 1 };
+    let parts = u32::from(divisor.get());
     let minutes = rate
         .minutes_per_level
         .checked_mul(level)
-        .filter(|value| *value > 0 && value % divisor == 0)
+        .filter(|value| *value > 0 && value % parts == 0)
         .ok_or_else(|| Problem::conflict("Il tempo di trascrizione non è rappresentabile."))?
-        / divisor;
+        / parts;
     let amount = rate
         .cost_per_level
         .amount
@@ -240,7 +351,7 @@ fn price(rate: &Rate, level: i32, half: bool) -> Result<(u32, Coins)> {
         .ok_or_else(|| Problem::conflict("Il costo di trascrizione è fuori intervallo."))?;
     Ok((
         minutes,
-        inventory::catalog_price(&rate.cost_per_level.currency.target, amount, half)?,
+        inventory::catalog_price(&rate.cost_per_level.currency.target, amount, divisor)?,
     ))
 }
 
@@ -275,9 +386,9 @@ async fn read_plans(
     for item in &accessible_books {
         if destination.is_none_or(|id| id == item.id)
             && let Some(policy) = Policy::declared(item)
-            && let Some(identity) = declared_class(tx, item, &policy).await?
+            && let Some(authority) = declared_authority(tx, item, &policy).await?
         {
-            destinations.insert(item.id, (identity, policy));
+            destinations.insert(item.id, (authority, policy));
         }
     }
     if destinations.is_empty() {
@@ -287,7 +398,7 @@ async fn read_plans(
     for class in rows(&sheet.build["classes"]).filter_map(read_reference) {
         if destinations
             .values()
-            .any(|(identity, _)| identity.0 == class.pack_id && identity.1 == class.entry_id)
+            .any(|(authority, _)| authority.class == class)
         {
             let level = classes.entry(class).or_default();
             *level = level.saturating_add(1);
@@ -295,7 +406,18 @@ async fn read_plans(
     }
     let ranks =
         rest_preparation::study_ranks(tx, campaign, sheet.account_id, sheet.id, &classes).await?;
-    let features = copy_features(&pins, &sheet.report);
+    let active: Vec<_> = pins
+        .iter()
+        .filter(|pin| {
+            matches!(pin.kind.as_str(), "feature" | "feat")
+                && acquired(pin, &sheet.report).is_some()
+        })
+        .collect();
+    let modifiers = if can_copy {
+        modifier_bindings(tx, &active).await?
+    } else {
+        Vec::new()
+    };
     let balance = sheet.wallet()?.value()?;
     let mut views = BTreeMap::new();
     for (class, rank) in ranks {
@@ -316,6 +438,7 @@ async fn read_plans(
                     reference: &class,
                     rank: 9,
                     release: pin.release_id,
+                    exact_native_membership: true,
                 },
                 None,
             )
@@ -326,8 +449,8 @@ async fn read_plans(
                 .to_owned();
             contents.insert(item.id, (*item, name, spells));
         }
-        for (destination, (identity, policy)) in &destinations {
-            if identity.0 != class.pack_id || identity.1 != class.entry_id {
+        for (destination, (authority, policy)) in &destinations {
+            if authority.class != class || authority.release != pin.release_id {
                 continue;
             }
             let (_, _, written) = &contents[destination];
@@ -340,6 +463,11 @@ async fn read_plans(
                     spell_level: spell.level,
                 })
                 .collect();
+            // A mixed historical class source needs its own compatibility rule before quoting a rate.
+            let can_copy = can_copy
+                && !active.iter().any(|feature| {
+                    feature.pack_id == class.pack_id && feature.release_id != pin.release_id
+                });
             let mut options = Vec::new();
             for (item, source_name, spells) in contents
                 .values()
@@ -355,28 +483,17 @@ async fn read_plans(
                         continue;
                     }
                     let mode = Mode::from_author(spell.written_by, sheet.id);
-                    // This first increment models the PHB school discount. The order's
-                    // quill requires an independently active quill and a separate rate.
-                    if features.wizardly_quill && mode == Mode::Copy {
+                    let Some(divisor) =
+                        rate_divisor(&class, pin.release_id, spell.school.as_deref(), &modifiers)
+                    else {
                         continue;
-                    }
-                    if class.pack_id == "official.phb-2014"
-                        && !features.savant_schools.is_empty()
-                        && spell.school.is_none()
-                    {
-                        continue;
-                    }
-                    let half = class.pack_id == "official.phb-2014"
-                        && spell
-                            .school
-                            .as_deref()
-                            .is_some_and(|school| features.savant_schools.contains(school));
+                    };
                     let rate = if mode == Mode::Backup {
                         &policy.backup
                     } else {
                         &policy.copy
                     };
-                    let Ok((minutes, cost)) = price(rate, spell.level, half) else {
+                    let Ok((minutes, cost)) = price(rate, spell.level, divisor) else {
                         continue;
                     };
                     options.push(OptionView {
