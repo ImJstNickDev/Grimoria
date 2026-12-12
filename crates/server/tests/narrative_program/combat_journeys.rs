@@ -1239,6 +1239,337 @@ async fn help_attack_roll(
     saved["id"].as_str().unwrap().into()
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = catalog_fixture(&db, f.campaign).await;
+    let classic = "action.codex.creature-help-classic";
+    let revised = "action.codex.creature-help-revised";
+    let owl = "creature.codex.perceptive-owl";
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+                 VALUES ($1,'classic','Codice classico','2014','demo')",
+    )
+    .bind(release)
+    .execute(&db)
+    .await
+    .unwrap();
+    for (entry, kind, source, data) in [
+        (
+            classic,
+            "action",
+            "classic",
+            json!({"economy":"action","help":{
+            "version":1,"check":"task","attack":"selectedAlly","expires":"startOfHelperNextTurn"}}),
+        ),
+        (
+            revised,
+            "action",
+            "codex",
+            json!({"economy":"action","help":{
+            "version":1,"check":"proficientSkillOrTool","attack":"firstAlly","expires":"startOfHelperNextTurn"}}),
+        ),
+        (
+            owl,
+            "creature",
+            "codex",
+            json!({"statBlock":{"hitPoints":5,"armorClass":11,
+            "skills":[{"name":"Perception","bonus":3}]}}),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+                     SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(entry)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_entries
+                     (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+                     SELECT id,pack_key,$2,$3,$4,1,'synthetic','dm',$5
+                     FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release).bind(entry).bind(source).bind(kind).bind(json!({"data":data}))
+            .execute(&db).await.unwrap();
+    }
+
+    opened(&f).await;
+    let ally = &f.players[0];
+    let ally_character = ally.character.unwrap();
+    let familiar = "Famiglio attento";
+    let enemy = "Custode";
+    let reference = |entry| json!({"entryId":entry,"releaseId":release,"revision":1});
+    apply(&f, &f.dm, "startEncounter", json!({
+        "title":"Il varco","mode":"hidden","characters":[ally_character],
+        "creatures":[
+            {"name":familiar,"kind":"familiar","quantity":1,"controller":ally_character,"reference":reference(owl)},
+            {"name":enemy,"kind":"enemy","quantity":1,"maxHp":8,"armorClass":11}
+        ]
+    })).await;
+    let prep = snapshot(&f, &f.dm).await;
+    let helper = participant(&prep, familiar)["id"].clone();
+    let target = participant(&prep, enemy)["id"].clone();
+    let ally_id = participant(&prep, "Viandante 0")["id"].clone();
+    for (name, total) in [(familiar, 20), ("Viandante 0", 14), (enemy, 6)] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":participant(&prep,name)["rowId"],"total":total}),
+        )
+        .await;
+    }
+    let grant = |entry, scope| {
+        json!({"participantId":helper,"allies":[ally_id],
+        "source":reference(entry),"scope":scope,"secret":true,"confirm":true})
+    };
+    let skill = |stat| grant(revised, json!({"kind":"skill","stat":stat}));
+    let attack = |enemy, within_five_feet, can_distract| {
+        let mut action = grant(revised, json!({"kind":"attack","target":target}));
+        action["attackAttestation"] =
+            json!({"enemy":enemy,"withinFiveFeet":within_five_feet,"canDistract":can_distract});
+        action
+    };
+    let deny = async |actor: &Member, payload: Value, status: StatusCode| {
+        let active = snapshot(&f, actor).await;
+        let response = send(&f, actor, &command(&active, "grantHelp", payload)).await;
+        assert_eq!(response.status(), status, "{}", body(response).await);
+    };
+    deny(&f.dm, skill("skill.perception"), StatusCode::CONFLICT).await;
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let initial = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&initial, familiar)["economy"]["helpSkills"],
+        json!(["perception"])
+    );
+    assert_eq!(
+        participant(&initial, familiar)["economy"]["pools"][0]["canHelp"],
+        true
+    );
+    deny(ally, skill("skill.perception"), StatusCode::FORBIDDEN).await;
+    deny(&f.dm, skill("skill.stealth"), StatusCode::CONFLICT).await;
+    deny(
+        &f.dm,
+        grant(revised, json!({"kind":"tool","tool":"Strumenti"})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    for attested in [
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        deny(
+            &f.dm,
+            attack(attested.0, attested.1, attested.2),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    deny(
+        &f.dm,
+        grant(revised, json!({"kind":"attack","target":target})),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let mut creature_recipient = skill("skill.perception");
+    creature_recipient["allies"] = json!([target]);
+    deny(&f.dm, creature_recipient, StatusCode::BAD_REQUEST).await;
+
+    // The effect is applied by the real Combat condition command. Manual tracking
+    // keeps the ordinary pool visible but the condition prevents granting Help.
+    apply(
+        &f,
+        &f.dm,
+        "configureEconomy",
+        json!({"participantId":helper,"mode":"manual","reason":"Contatore al tavolo"}),
+    )
+    .await;
+    apply(&f,&f.dm,"condition",json!({"participantId":helper,"operation":"apply",
+        "effect":{"name":"Incapacitato","description":"","concentration":false,"modifiers":[],"condition":"incapacitated"}})).await;
+    let incapacitated = snapshot(&f, &f.dm).await;
+    let effect = participant(&incapacitated, familiar)["effects"][0]["id"].clone();
+    assert_eq!(
+        participant(&incapacitated, familiar)["economy"]["pools"][0]["canHelp"],
+        false
+    );
+    deny(&f.dm, attack(true, true, true), StatusCode::CONFLICT).await;
+    apply(
+        &f,
+        &f.dm,
+        "endEffect",
+        json!({"participantId":helper,"effectId":effect}),
+    )
+    .await;
+
+    apply(
+        &f,
+        &f.dm,
+        "attestMountedPosition",
+        json!({"riderId":ally_id,"mountId":helper}),
+    )
+    .await;
+    deny(&f.dm, skill("skill.perception"), StatusCode::CONFLICT).await;
+    let mut controlled = skill("skill.perception");
+    controlled["mountControl"] = json!("controlled");
+    deny(&f.dm, controlled, StatusCode::CONFLICT).await;
+    let mut independent = skill("skill.perception");
+    independent["mountControl"] = json!("independent");
+    let before = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&before, familiar)["economy"]["pools"][0]["remaining"],
+        1
+    );
+    assert!(before["active"]["help"].as_array().unwrap().is_empty());
+    let request = command(&before, "grantHelp", independent);
+    let granted = send(&f, &f.dm, &request).await;
+    assert_eq!(granted.status(), StatusCode::OK, "{}", body(granted).await);
+    assert_eq!(send(&f, &f.dm, &request).await.status(), StatusCode::OK);
+    let skill_granted = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&skill_granted, familiar)["economy"]["pools"][0]["remaining"],
+        0
+    );
+    assert_eq!(skill_granted["active"]["help"].as_array().unwrap().len(), 1);
+    let help_id = &skill_granted["active"]["help"][0]["id"];
+    let roll = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "normal",
+        ally_character,
+        None,
+    )
+    .await;
+    let pending = help_roll_detail(&f, ally, &roll).await;
+    assert_eq!(pending["recipients"][0]["helpId"], *help_id);
+    let response = help_roll_change(&f, ally, &pending, Some(help_id), "answer").await;
+    assert_eq!(
+        f.api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{roll}/{ally_character}"),
+            Some(response)
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert!(
+        snapshot(&f, &f.dm).await["active"]["help"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    apply(
+        &f,
+        &f.dm,
+        "attestMountedPosition",
+        json!({"riderId":ally_id,"mountId":null}),
+    )
+    .await;
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+
+    // Seed only the object marker across the grant boundary; form application has
+    // separate tests. Restore the exact encounter before running the live rolls.
+    let fresh = snapshot(&f, &f.dm).await;
+    let encounter = Uuid::parse_str(fresh["active"]["id"].as_str().unwrap()).unwrap();
+    let state: Value =
+        sqlx::query_scalar("SELECT state FROM grimoria.combat_encounters WHERE id=$1")
+            .bind(encounter)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    for (transformed, status) in [
+        (&target, StatusCode::BAD_REQUEST),
+        (&ally_id, StatusCode::BAD_REQUEST),
+        (&helper, StatusCode::CONFLICT),
+    ] {
+        let mut object = state.clone();
+        let row = object["participants"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == *transformed)
+            .unwrap();
+        row["transformation"] = json!({"object":{}});
+        sqlx::query("UPDATE grimoria.combat_encounters SET state=$2 WHERE id=$1")
+            .bind(encounter)
+            .bind(&object)
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            send(
+                &f,
+                &f.dm,
+                &command(&fresh, "grantHelp", attack(true, true, true))
+            )
+            .await
+            .status(),
+            status
+        );
+    }
+    sqlx::query("UPDATE grimoria.combat_encounters SET state=$2 WHERE id=$1")
+        .bind(encounter)
+        .bind(&state)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let attack_help = apply(&f, &f.dm, "grantHelp", attack(true, true, true)).await;
+    let strike = help_attack_roll(&f, ally_character, &fresh["active"]["id"], &target).await;
+    let pending = help_roll_detail(&f, ally, &strike).await;
+    assert_eq!(pending["recipients"][0]["helpId"], attack_help["helpId"]);
+    let response =
+        help_roll_change(&f, ally, &pending, Some(&attack_help["helpId"]), "answer").await;
+    let result = f
+        .api(
+            ally,
+            Method::PUT,
+            &format!("/rolls/{strike}/{ally_character}"),
+            Some(response),
+        )
+        .await;
+    assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    assert!(
+        snapshot(&f, &f.dm).await["active"]["help"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let task_help = apply(
+        &f,
+        &f.dm,
+        "grantHelp",
+        grant(classic, json!({"kind":"task","task":"Cercare il varco"})),
+    )
+    .await;
+    let task = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "normal",
+        ally_character,
+        Some(json!({"kind":"task","task":"Cercare il varco"})),
+    )
+    .await;
+    let pending = help_roll_detail(&f, ally, &task).await;
+    assert_eq!(pending["recipients"][0]["helpId"], task_help["helpId"]);
+    for _ in 0..3 {
+        apply(&f, &f.dm, "nextTurn", json!({})).await;
+    }
+    let expired = help_roll_detail(&f, ally, &task).await;
+    assert!(expired["recipients"][0].get("helpId").is_none());
+}
+
 async fn new_help_roll(
     f: &Fixture,
     kind: &str,

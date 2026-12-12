@@ -76,6 +76,31 @@ struct Grant {
     source: Reference,
     secret: bool,
     confirm: bool,
+    #[serde(default)]
+    mount_control: Option<MountControl>,
+    #[serde(default)]
+    attack_attestation: Option<AttackAttestation>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum MountControl {
+    Controlled,
+    Independent,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AttackAttestation {
+    enemy: bool,
+    within_five_feet: bool,
+    can_distract: bool,
+}
+
+impl AttackAttestation {
+    fn valid(&self) -> bool {
+        self.enemy && self.within_five_feet && self.can_distract
+    }
 }
 
 #[derive(Deserialize)]
@@ -174,12 +199,44 @@ pub(super) async fn sources(tx: &mut Tx<'_>, scope: &Scope<'_>) -> Result<Vec<Va
     ).bind(scope.campaign).bind(scope.actor.account_id).fetch_all(&mut **tx).await?)
 }
 
+pub(super) fn creature_helper(participant: &Value) -> bool {
+    uid(participant, "characterId").is_none()
+        && matches!(
+            participant["kind"].as_str(),
+            Some("enemy" | "ally" | "neutral" | "familiar" | "summon")
+        )
+}
+
+pub(super) fn creature_skills(participant: &Value) -> Vec<String> {
+    participant["statBlock"]["skills"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["bonus"].is_i64())
+        .filter_map(|row| row["name"].as_str())
+        .map(|name| name.to_ascii_lowercase().replace(' ', "-"))
+        .filter(|name| game::transformation::skill_ability(name).is_some())
+        .collect()
+}
+
+fn present_creature(stored: &Stored, participant: Uuid) -> bool {
+    stored.enc.participant(participant).is_ok_and(|member| {
+        !stored.is_object(participant)
+            && suppression::present(member)
+            && member["dead"] != true
+            && member["life"] != "dead"
+    })
+}
+
 pub(super) async fn grant(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
     stored: &mut Stored,
     payload: Value,
 ) -> Result<Value> {
+    if !scope.actor.is_dm {
+        return Err(Problem::forbidden());
+    }
     let input: Grant = decode(payload)?;
     if !input.confirm
         || !stored.enc.active_visit()
@@ -188,15 +245,32 @@ pub(super) async fn grant(
         || stored.enc.help.len() >= 150
     {
         return Err(Problem::conflict(
-            "Conferma la possibilità di aiutare nel turno del personaggio.",
+            "Conferma la possibilità di aiutare nel turno del partecipante.",
         ));
     }
     let index = stored
         .enc
         .participants
         .iter()
-        .position(|p| uid(p, "id") == Some(input.participant_id) && uid(p, "characterId").is_some())
+        .position(|p| {
+            uid(p, "id") == Some(input.participant_id)
+                && (uid(p, "characterId").is_some() || creature_helper(p))
+        })
         .ok_or_else(Problem::missing)?;
+    let helper = &stored.enc.participants[index];
+    let creature = creature_helper(helper);
+    let mounted = stored
+        .enc
+        .mounted
+        .keys()
+        .any(|rider| mounted::mount_of(stored, *rider) == Some(input.participant_id));
+    if input.mount_control == Some(MountControl::Controlled)
+        || mounted && input.mount_control != Some(MountControl::Independent)
+    {
+        return Err(Problem::conflict(
+            "Conferma che la cavalcatura agisce in modo indipendente per usare Aiutare.",
+        ));
+    }
     options::require_module_tx(tx, scope.campaign, "compendium").await?;
     let definition: Value = sqlx::query_scalar(
         "SELECT e.entry->'data'->'help' FROM grimoria.catalog_visible_entries($1,$2,true) v
@@ -236,11 +310,12 @@ pub(super) async fn grant(
             *target != input.participant_id
                 && !input.allies.contains(target)
                 && (rule.attack == Attack::FirstAlly || input.allies.len() == 1)
-                && stored.enc.participant(*target).is_ok()
+                && present_creature(stored, *target)
         }
     };
     if rule.version != 1
         || !valid
+        || input.attack_attestation.is_some() && !matches!(&input.scope, Match::Attack { .. })
         || input.allies.is_empty()
         || input.allies.len() > 100
         || input
@@ -256,14 +331,37 @@ pub(super) async fn grant(
                     .participants
                     .iter()
                     .any(|p| uid(p, "id") == Some(*id) && uid(p, "characterId").is_some())
+                || !present_creature(stored, *id)
         })
     {
         return Err(Problem::bad(
             "Verifica la fonte, i partecipanti e il tiro da aiutare.",
         ));
     }
-    let helper = &stored.enc.participants[index];
     match &input.scope {
+        Match::Attack { .. }
+            if !input
+                .attack_attestation
+                .as_ref()
+                .map_or(!creature, AttackAttestation::valid) =>
+        {
+            return Err(Problem::conflict(
+                "Conferma che l’avversario è entro 5 piedi e che chi aiuta può distrarlo.",
+            ));
+        }
+        Match::Skill { stat } if creature => {
+            let skill = stat.strip_prefix("skill.").ok_or_else(Problem::internal)?;
+            if !creature_skills(helper).iter().any(|name| name == skill) {
+                return Err(Problem::conflict(
+                    "Il profilo della creatura deve riportare la competenza nell’abilità selezionata.",
+                ));
+            }
+        }
+        Match::Tool { .. } if creature => {
+            return Err(Problem::conflict(
+                "Il profilo della creatura deve riportare la competenza nello strumento.",
+            ));
+        }
         Match::Skill { stat } => confirm_skill_training(tx, scope.campaign, helper, stat).await?,
         Match::Tool {
             tool_reference: Some(tool),
@@ -288,7 +386,7 @@ pub(super) async fn grant(
         "action",
         None,
         true,
-        rules::PaymentPurpose::Ability,
+        rules::PaymentPurpose::Help,
     )
     .await?;
     let help = Help {
@@ -299,7 +397,13 @@ pub(super) async fn grant(
         source: input.source,
         secret: input.secret,
     };
-    let result = json!({"helpId":help.id,"allies":help.allies,"scope":help.scope,"source":help.source,"secret":help.secret});
+    let mut result = json!({"helpId":help.id,"allies":help.allies,"scope":help.scope,"source":help.source,"secret":help.secret});
+    if mounted {
+        result["mountControl"] = json!(input.mount_control);
+    }
+    if let Some(attestation) = input.attack_attestation {
+        result["attackAttestation"] = json!(attestation);
+    }
     stored.enc.help.push(help);
     Ok(result)
 }

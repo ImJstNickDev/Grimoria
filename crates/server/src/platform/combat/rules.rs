@@ -1591,6 +1591,9 @@ pub(super) async fn project(
         return Ok(json!({}));
     }
     let mut fields = json!({"economy":Economy::read(participant)?.view(&mechanics.window(context, participant))});
+    if context.actor.is_dm && super::help::creature_helper(participant) {
+        fields["economy"]["helpSkills"] = json!(super::help::creature_skills(participant));
+    }
     if uid(participant, "characterId").is_none()
         && let Some(effect) = game::transformation::bonus_exit(participant)?
     {

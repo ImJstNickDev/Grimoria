@@ -91,6 +91,7 @@ export type EconomyPool = {
   options?: string[];
   actionChoices?: AdditionalActionChoice[];
   canDash?: boolean;
+  canHelp?: boolean;
   movementModes?: MovementBudget[];
   available: boolean;
   reset?: 'startTurn' | 'encounter' | 'manual';
@@ -101,6 +102,7 @@ export type Economy = {
   mode: RuleMode;
   pools: EconomyPool[];
   restrictions?: string[];
+  helpSkills?: string[];
   dashModes?: { mode: MovementMode; feet: number; restriction?: string | null }[];
   dashRestrictions?: string[];
 };

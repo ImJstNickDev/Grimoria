@@ -48,6 +48,14 @@ Apri la sessione, seleziona i personaggi presenti e avvia l’incontro. **Tirate
 
 Un famiglio può condividere la riga del controllore oppure avere un turno indipendente. In entrambi i casi conserva PF, effetti e disponibilità propri. Per una creatura con limiti particolari il Dungeon Master consulta la fonte e configura le restrizioni pertinenti.
 
+### Aiutare con una creatura
+
+Il Dungeon Master può registrare **Aiutare** per una creatura o un famiglio durante il suo turno, spendendo l’azione ordinaria dell’esemplare. La creatura può aiutare un personaggio giocante anche quando il famiglio ha una restrizione sugli attacchi. Una condizione che impedisce le azioni rende indisponibile Aiutare. Le forme di oggetto sono escluse dai ruoli di aiutante, beneficiario e avversario da distrarre.
+
+Il Dungeon Master sceglie la fonte esatta. Il PHB 2014 richiede di attestare che la creatura può svolgere il compito e contribuire alla prova. Il PHB 2024 offre le abilità in cui il profilo attivo indica competenza. Gli strumenti delle creature richiedono un profilo di competenza dedicato. Per la distrazione Il Dungeon Master attesta il rapporto di avversario, la distanza entro 5 piedi dall’aiutante e la possibilità di distrarre il bersaglio. Il beneficio segue il primo tiro pertinente dell’alleato scelto nel 2014 o di un alleato indicato nel 2024.
+
+Quando la creatura è registrata come cavalcatura, Il Dungeon Master conferma che agisce in modo indipendente per quell’Aiutare. Una cavalcatura controllata può scattare, disimpegnarsi o schivare. Il vantaggio di Aiutare si consuma sul tiro fisico compatibile del personaggio prima dell’inizio del prossimo turno dell’aiutante. I tiri fisici delle creature richiedono una qualifica dedicata.
+
 ## Condurre l’incontro
 
 **Incontro attivo** raccoglie iniziativa, dettaglio del partecipante e registro. Espandi le sentinelle e selezionane una per registrare i danni a quella miniatura. La selezione rimane indipendente dal turno attivo. I personaggi fanno riferimento alla scheda corrente, comprese le modifiche a PF, equipaggiamento ed effetti. Per le creature il dettaglio usa lo stat block della revisione scelta. Le sezioni disponibili dipendono dai dati del manuale.

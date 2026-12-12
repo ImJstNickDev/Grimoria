@@ -1122,8 +1122,13 @@ impl Window<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum PaymentPurpose {
     Ability,
+    Help,
     Cast,
     Attack,
+}
+
+fn may_take_help_action(window: &Window<'_>) -> bool {
+    !window.tags.no_actions && !window.tags.revised_incapacitated
 }
 
 impl Economy {
@@ -1470,8 +1475,14 @@ impl Economy {
         spend: bool,
         purpose: PaymentPurpose,
     ) -> Result<(Value, Option<u32>)> {
+        if purpose == PaymentPurpose::Help && !may_take_help_action(window) {
+            return Err(Problem::conflict(
+                "Una condizione impedisce a chi aiuta di compiere azioni.",
+            ));
+        }
         let valid = match purpose {
             PaymentPurpose::Ability => matches!(pool, "action" | "bonusAction" | "reaction"),
+            PaymentPurpose::Help => pool == "action",
             PaymentPurpose::Cast => {
                 matches!(pool, "action" | "actionSurge" | "bonusAction" | "reaction")
                     && (pool != "actionSurge"
@@ -1484,6 +1495,7 @@ impl Economy {
                 PaymentPurpose::Ability => {
                     "Questa disponibilità non consente l’uso della capacità."
                 }
+                PaymentPurpose::Help => "Aiutare richiede l’azione disponibile.",
                 PaymentPurpose::Cast => "Questa disponibilità non consente il lancio.",
                 PaymentPurpose::Attack => "Questa disponibilità non consente l’azione di Attacco.",
             }));
@@ -1520,6 +1532,9 @@ impl Economy {
                 return Err(Problem::conflict(match purpose {
                     PaymentPurpose::Ability => {
                         "L’azione registrata non può più essere associata alla capacità."
+                    }
+                    PaymentPurpose::Help => {
+                        "L’azione registrata non può più essere associata ad Aiutare."
                     }
                     PaymentPurpose::Cast => {
                         "L’azione registrata non può più essere associata al lancio."
@@ -1597,11 +1612,15 @@ impl Economy {
             )
             .iter()
             .map(|pool| {
+                let available = self.can_spend(pool, window);
                 let mut row = pool.view(
                     self.used.get(window.spend_key(&pool.id)).copied().unwrap_or_default(),
-                    self.can_spend(pool, window),
+                    available,
                     self.pools.iter().any(|custom| custom.id == pool.id),
                 );
+                if pool.id == "action" {
+                    row["canHelp"] = json!(available && may_take_help_action(window));
+                }
                 if let Some(choices) = window.tags.action_choices(&pool.id) {
                     row["actionChoices"] = json!(choices);
                     row["canDash"] = json!(choices.contains(&AdditionalActionChoice::Dash));
