@@ -88,31 +88,39 @@ impl Effect {
         if self.suppressed() {
             return None;
         }
-        if let Some(rule) = self.rule().filter(|rule| rule.applies_mechanics()) {
+        let qualified = self.rule().filter(|rule| rule.applies_mechanics());
+        if qualified == Some(QualifiedRule::Haste) {
+            return qualified.map(StackKey::Qualified);
+        }
+        if self.operational
+            && let Some(reference) = &self.reference
+        {
+            let additional_action = self
+                .lifecycle
+                .as_ref()
+                .is_some_and(|rule| rule.additional_action.is_some());
+            let speed_factor = self.definition.as_ref().is_some_and(|rule| {
+                rule.contributions
+                    .iter()
+                    .any(|row| row.operation == Operation::MultiplyPercent)
+            });
+            if additional_action || speed_factor {
+                if additional_action
+                    && speed_factor
+                    && let Some(group) = qualified_bindings::continuity(reference)
+                {
+                    return Some(StackKey::Qualified(group));
+                }
+                return Some(StackKey::Composed {
+                    pack: reference.pack_id.clone(),
+                    entry: reference.entry_id.clone(),
+                });
+            }
+        }
+        if let Some(rule) = qualified {
             return Some(StackKey::Qualified(rule));
         }
         let reference = self.reference.as_ref()?;
-        let additional_action = self
-            .lifecycle
-            .as_ref()
-            .is_some_and(|rule| rule.additional_action.is_some());
-        let speed_factor = self.definition.as_ref().is_some_and(|rule| {
-            rule.contributions
-                .iter()
-                .any(|row| row.operation == Operation::MultiplyPercent)
-        });
-        if self.operational && (additional_action || speed_factor) {
-            if additional_action
-                && speed_factor
-                && let Some(group) = qualified_bindings::continuity(reference)
-            {
-                return Some(StackKey::Qualified(group));
-            }
-            return Some(StackKey::Composed {
-                pack: reference.pack_id.clone(),
-                entry: reference.entry_id.clone(),
-            });
-        }
         self.definition.as_ref()?;
         // The two migrated releases keep the same numeric contributions on the
         // four reviewed sources. The casting data added in 1.5.0 is separate.

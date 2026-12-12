@@ -387,7 +387,9 @@ impl Effects {
                 continue;
             };
             let is_haste_group = key == StackKey::Qualified(QualifiedRule::Haste);
-            if !sources.insert(key) {
+            if (!is_haste_group && !matches!(key, StackKey::Composed { .. }))
+                || !sources.insert(key)
+            {
                 continue;
             }
             if effect.rule() == Some(QualifiedRule::Haste) {
@@ -1240,6 +1242,38 @@ mod tests {
             assert!(effects.tags().haste.is_none());
             assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
         }
+    }
+
+    #[test]
+    fn a_shared_condition_does_not_merge_independent_composed_benefits() {
+        let prone = json!({"id":Uuid::new_v4(),"operational":true,"condition":"prone","reference":{
+            "packId":"official.phb-2024","packVersion":"1.3.0",
+            "entryId":"condition.phb-2024.condition-prone","revision":1
+        }});
+        let effect = |entry| {
+            json!({"id":Uuid::new_v4(),"operational":true,"reference":{
+            "packId":"homebrew.windstone","packVersion":"1.0.0","entryId":entry,"revision":1
+        },"definition":{"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":150}}
+        ]},"lifecycle":{"version":1,"condition":{"kind":"prone","edition":"2024"},
+            "additionalAction":{"choices":["dodge"]}}})
+        };
+        let first = "spell.windstone.practice-one";
+        let second = "spell.windstone.practice-two";
+        let rows = json!([prone, effect(first), effect(first), effect(second)]);
+        let effects = Effects::read(Some(&rows)).unwrap();
+        let tags = effects.tags();
+        assert!(tags.prone);
+        assert_eq!(tags.additional_actions.len(), 2);
+        assert_ne!(
+            tags.additional_actions[0].spend_key,
+            tags.additional_actions[1].spend_key
+        );
+        let values = effects
+            .statistics(None, [("movement.walk", 40.0)])
+            .unwrap()
+            .values;
+        assert_eq!(values["movement.walk"].value, 90.0);
     }
 
     #[test]
