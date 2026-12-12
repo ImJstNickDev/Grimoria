@@ -67,7 +67,7 @@
   }
   $effect(() => {
     const current = session.view?.active, chosen = choice, selected = [...targets];
-    if (chosen.kind !== 'save' || !selected.length || !current || revision !== current.revision) {
+    if (chosen.kind !== 'save' || !selected.length || current?.revision === undefined || revision !== current.revision) {
       offers = {};
       offersLoading = false;
       offersError = '';
