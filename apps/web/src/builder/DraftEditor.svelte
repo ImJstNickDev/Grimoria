@@ -692,7 +692,8 @@
         {/snippet}
         {#snippet overrides()}
           {#if isDm && draft}
-            <RuleOverrides {campaignId} {draftId} revision={draft.revision} {isDm} mode={draft.evaluation?.armorClassPolicy?.mode}
+            <RuleOverrides {campaignId} {draftId} {accountId} revision={draft.revision} {isDm} mode={draft.evaluation?.armorClassPolicy?.mode}
+              bind:printingPanelScope={session.printingPanelScope} bind:languagePanelScope={session.languagePanelScope}
               disabled={reading || writing !== null} onUpdate={(next) => accept(next)} onDecisionUpdate={() => refreshDraft()} />
           {/if}
         {/snippet}

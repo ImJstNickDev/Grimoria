@@ -36,7 +36,8 @@
   import '../game/runtime/companion.css';
 
   import type {SheetTab} from './draft-session';
-  let {campaignId, characterId, accountId, isDm, revision, combatRevision = 0, people, onUpdate, rememberedTab, onTab}: {
+  let {campaignId, characterId, accountId, isDm, revision, combatRevision = 0, people, onUpdate, rememberedTab, onTab,
+    printingPanelScope = $bindable()}: {
     campaignId: string;
     characterId: string;
     rememberedTab?: SheetTab;
@@ -47,6 +48,7 @@
     combatRevision?: number;
     people: People;
     onUpdate: (clear?: boolean) => void;
+    printingPanelScope: string | null;
   } = $props();
   const uid = $props.id();
   const sheetRequests = latestRequest();
@@ -609,8 +611,8 @@
                           advancement={lifecycle.advancement} status={sheet.status} {isDm} {isOwner} canAdvance={(level ?? 1) < 20}
                           mechanicsSuspended={sheet.mechanicsSuspended} canArchiveForCatalogReview={sheet.canArchiveForCatalogReview} {onUpdate} />
                         {#if isDm && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive' && !sheet.mechanicsSuspended}
-                          <LegacyPrintingOverrides {campaignId} scope={{kind:'advancement', id:characterId, window:lifecycle.advancement.id}}
-                            revision={sheet.revision} {onUpdate} />
+                          <LegacyPrintingOverrides {campaignId} {accountId} scope={{kind:'advancement', id:characterId, window:lifecycle.advancement.id}}
+                            revision={sheet.revision} bind:openScope={printingPanelScope} {onUpdate} />
                         {/if}
                         {#if isOwner && lifecycle.advancement && sheet.status === 'active' && lifecycle.deathState === 'alive' && !sheet.mechanicsSuspended}
                           {#if catalogFailure}

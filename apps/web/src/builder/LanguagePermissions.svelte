@@ -5,17 +5,18 @@
   import { changeLanguagePermission, dmError, readLanguagePermissions } from './dm-api';
   import type { LanguagePermissionOperation, LanguagePermissionPage } from './dm-api';
 
-  let {campaignId, draftId, revision, disabled = false, onUpdate}: {
+  let {campaignId, draftId, accountId, revision, disabled = false, onUpdate, openScope = $bindable()}: {
     campaignId: string;
     draftId: string;
+    accountId: string;
     revision: number;
     disabled?: boolean;
     onUpdate: () => void | Promise<void>;
+    openScope: string | null;
   } = $props();
 
   const uid = $props.id();
   const requests = latestRequest();
-  let open = $state(false);
   let page = $state<LanguagePermissionPage | null>(null);
   let pageScope = $state('');
   let choice = $state('');
@@ -24,7 +25,8 @@
   let writing = $state(false);
   let problem = $state('');
   let notice = $state('');
-  const scope = $derived(`${campaignId}/${draftId}`);
+  const scope = $derived(`${campaignId}/${accountId}/${draftId}`);
+  const open = $derived(openScope === scope);
   const visible = $derived(pageScope === scope ? page : null);
   const grants = $derived(new Set(visible?.decisions.filter(decision => !decision.revoked).map(key)));
   const candidates = $derived(visible?.candidates.filter(candidate => !grants.has(key(candidate))) ?? []);
@@ -118,7 +120,10 @@
   }
 </script>
 
-<details class="builder-card builder-details" bind:open data-pwa-update-blocked={writing || reason ? '' : undefined}>
+<details class="builder-card builder-details" {open} ontoggle={event => {
+  if (event.currentTarget.open) openScope = scope;
+  else if (open) openScope = null;
+}} data-pwa-update-blocked={writing || reason ? '' : undefined}>
   <summary>Permessi linguistici della bozza</summary>
   {#if open}
     {#if candidates.length}

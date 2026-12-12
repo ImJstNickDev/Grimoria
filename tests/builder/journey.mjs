@@ -572,10 +572,34 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
   async function change(endpoint, page, operation, trigger) {
     const sent = dmPage.waitForRequest(request => request.method() === 'POST' &&
       new URL(request.url()).pathname === `/api/v1${endpoint}`);
-    const updated = await action(dmPage, 'POST', endpoint, 200, () => trigger.click());
+    const projection = endpoint.endsWith('/advancement/legacy-feat-printings')
+      ? endpoint.replace('/advancement/legacy-feat-printings', '/sheet')
+      : endpoint.replace('/legacy-feat-printings', '');
+    const refreshed = dmPage.waitForResponse(async response => {
+      if (response.status() !== 200 || response.request().method() !== 'GET'
+        || new URL(response.url()).pathname !== `/api/v1${projection}`) return false;
+      return (await response.json()).revision > page.revision;
+    });
+    const [updated] = await Promise.all([
+      action(dmPage, 'POST', endpoint, 200, () => trigger.click()),
+      refreshed,
+    ]);
     assert.deepEqual((await sent).postDataJSON(), { revision: page.revision, expectedMembershipEpoch: page.membershipEpoch,
       advancementId: page.advancementId, operation });
     return updated;
+  }
+  async function observeDecision(panel, expected) {
+    const { reason, revoked } = expected.decisions[0];
+    const row = panel.getByRole('list', { name: 'Deroghe di stampa registrate' }).getByRole('listitem');
+    await row.getByText(reason, { exact: true }).waitFor();
+    if (revoked) await row.getByText('Revocata', { exact: true }).waitFor();
+    else await button(row, 'Revoca').waitFor();
+    assert.equal(await panel.evaluate(details => details.open), true);
+  }
+  async function readBack(context, expected) {
+    assert.deepEqual(context.page.decisions, expected.decisions);
+    await observeDecision(context.panel, expected);
+    return context;
   }
   async function authorize(endpoint, context, reason) {
     const { panel, page } = context;
@@ -587,18 +611,21 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
     assert.equal(await authorize.isDisabled(), true);
     await field(panel, 'Motivazione').fill(`  ${reason}  `);
     const granted = await change(endpoint, page, { kind: 'authorize', reference: oldRef, reason }, authorize);
-    const row = panel.getByRole('list', { name: 'Deroghe di stampa registrate' }).getByRole('listitem');
-    await row.getByText(reason, { exact: true }).waitFor();
+    assert.equal(granted.decisions.length, 1, JSON.stringify(granted));
+    assert.equal(granted.decisions[0].reason, reason);
+    assert.equal(granted.decisions[0].revoked, false);
     assert.equal(granted.decisions[0].actorId, dm.id);
     assert.deepEqual(granted.decisions[0].reference, oldRef);
+    await observeDecision(panel, granted);
     return granted;
   }
   async function revoke(endpoint, panel, current) {
     const id = current.decisions[0].id;
     const revoked = await change(endpoint, current, { kind: 'revoke', id }, button(panel, 'Revoca'));
-    await panel.getByText('Revocata', { exact: true }).waitFor();
     assert.equal(revoked.decisions[0].id, id);
     assert.equal(revoked.decisions[0].revoked, true);
+    await observeDecision(panel, revoked);
+    return revoked;
   }
 
   try {
@@ -618,6 +645,7 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
     };
     await inspectDraft(false);
     const draftDecision = await authorize(draftEndpoint, await openDraft(), 'Stampa dichiarata per questa bozza');
+    await readBack(await openDraft(), draftDecision);
     await inspectDraft(true);
 
     const ready = await seededDraft(3, 'Vedetta delle due stampe');
@@ -638,19 +666,25 @@ export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: play
       await checkChoices('checkbox', oldVisible);
       await button(playerPage, 'Chiudi avanzamento').click();
     };
+    const openAdvancement = async () => {
+      await characterPage(dmPage);
+      await openSheet(dmPage, sheet.name);
+      return openPrintings(advancementEndpoint, unlocked.lifecycle.advancement.id);
+    };
     await inspectAdvancement(false);
     const advancement = await openPrintings(advancementEndpoint, unlocked.lifecycle.advancement.id);
     assert.deepEqual(advancement.page.decisions, []);
     const advancementDecision = await authorize(advancementEndpoint, advancement, 'Stampa dichiarata per questo avanzamento');
     assert.notEqual(advancementDecision.decisions[0].id, draftDecision.decisions[0].id);
+    const reopenedAdvancement = await readBack(await openAdvancement(), advancementDecision);
     await inspectAdvancement(true);
-    await revoke(advancementEndpoint, advancement.panel, advancementDecision);
+    const advancementRevoked = await revoke(advancementEndpoint, reopenedAdvancement.panel, reopenedAdvancement.page);
+    await readBack(await openAdvancement(), advancementRevoked);
     await inspectAdvancement(false);
 
-    const reopenedDraft = await openDraft();
-    assert.equal(reopenedDraft.page.decisions[0].id, draftDecision.decisions[0].id);
-    assert.equal(reopenedDraft.page.decisions[0].revoked, false);
-    await revoke(draftEndpoint, reopenedDraft.panel, reopenedDraft.page);
+    const reopenedDraft = await readBack(await openDraft(), draftDecision);
+    const draftRevoked = await revoke(draftEndpoint, reopenedDraft.panel, reopenedDraft.page);
+    await readBack(await openDraft(), draftRevoked);
     await inspectDraft(false);
     assert.deepEqual(errors, [], 'Client exceptions');
   } finally {

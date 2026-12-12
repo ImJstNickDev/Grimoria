@@ -9,15 +9,19 @@
   import LanguagePermissions from './LanguagePermissions.svelte';
   import './dm-controls.css';
 
-  let {campaignId, draftId, revision, isDm, mode, disabled = false, onUpdate, onDecisionUpdate}: {
+  let {campaignId, draftId, accountId, revision, isDm, mode, disabled = false, onUpdate, onDecisionUpdate,
+    printingPanelScope = $bindable(), languagePanelScope = $bindable()}: {
     campaignId: string;
     draftId: string;
+    accountId: string;
     revision: number;
     isDm: boolean;
     mode?: ArmorMode;
     disabled?: boolean;
     onUpdate: (draft: Draft) => void;
     onDecisionUpdate: () => void | Promise<void>;
+    printingPanelScope: string | null;
+    languagePanelScope: string | null;
   } = $props();
 
   type OverrideCatalog = Awaited<ReturnType<typeof readOverrides>>;
@@ -143,8 +147,10 @@
     {/if}
     {#if problem}<p class="campaign-problem" role="alert">{problem}</p>{/if}
     {#if notice}<p class="campaign-feedback" role="status">{notice}</p>{/if}
-    <LegacyPrintingOverrides {campaignId} scope={{kind:'draft', id:draftId}} {revision} {disabled}
+    <LegacyPrintingOverrides {campaignId} {accountId} scope={{kind:'draft', id:draftId}} {revision} {disabled}
+      bind:openScope={printingPanelScope}
       onUpdate={onDecisionUpdate} />
-    <LanguagePermissions {campaignId} {draftId} {revision} {disabled} onUpdate={onDecisionUpdate} />
+    <LanguagePermissions {campaignId} {draftId} {accountId} {revision} {disabled}
+      bind:openScope={languagePanelScope} onUpdate={onDecisionUpdate} />
   </section>
 {/if}

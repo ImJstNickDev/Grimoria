@@ -258,6 +258,10 @@
     const openActiveSheet = campaign?.role === 'player' && page === 'characters';
     const leavingCharacterView = openActiveSheet && (!preferActiveSheet || builderSession.view?.type === 'sheet');
     if ((page !== currentPage || leavingCharacterView) && !canLeavePage(page)) return;
+    if (currentPage === 'characters' && page !== currentPage) {
+      builderSession.printingPanelScope = null;
+      builderSession.languagePanelScope = null;
+    }
     if (openActiveSheet) {
       preferActiveSheet = true;
       if (builderSession.view?.type === 'sheet') builderSession.view = null;

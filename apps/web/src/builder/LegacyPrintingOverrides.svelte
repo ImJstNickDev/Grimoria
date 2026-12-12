@@ -6,17 +6,18 @@
   import { changeLegacyPrinting, dmError, readLegacyPrintings } from './dm-api';
   import type { LegacyPrintingOperation, LegacyPrintingPage, LegacyPrintingScope } from './dm-api';
 
-  let {campaignId, scope, revision, disabled = false, onUpdate}: {
+  let {campaignId, accountId, scope, revision, disabled = false, onUpdate, openScope = $bindable()}: {
     campaignId: string;
+    accountId: string;
     scope: LegacyPrintingScope;
     revision: number;
     disabled?: boolean;
     onUpdate: () => void | Promise<void>;
+    openScope: string | null;
   } = $props();
 
   const uid = $props.id();
   const requests = latestRequest();
-  let open = $state(false);
   let page = $state<LegacyPrintingPage | null>(null);
   let pageScope = $state('');
   let choice = $state('');
@@ -25,8 +26,10 @@
   let writing = $state(false);
   let problem = $state('');
   let notice = $state('');
-  const scopeKey = $derived(`${campaignId}/${scope.kind}/${scope.id}/${scope.kind === 'advancement' ? scope.window : ''}`);
+  const scopeKey = $derived(`${campaignId}/${accountId}/${scope.kind}/${scope.id}/${scope.kind === 'advancement' ? scope.window : ''}`);
+  const open = $derived(openScope === scopeKey);
   const visible = $derived(pageScope === scopeKey ? page : null);
+  const busy = $derived(disabled || reading || writing || visible?.revision !== revision);
   const selected = $derived(visible?.printings.find(option => referenceKey(option.reference) === choice));
   const valid = $derived(Boolean(selected && reason.trim() && Array.from(reason.trim()).length <= 1000));
 
@@ -54,14 +57,21 @@
         pageScope = expectedScope;
       }
     } catch (error) {
-      if (request.current()) problem = dmError(error, 'Impossibile leggere le deroghe di stampa.');
+      if (request.current() && scopeKey === expectedScope) {
+        if ([401, 403, 404].includes(errorStatus(error) ?? 0)) {
+          page = null;
+          choice = '';
+          reason = '';
+        }
+        problem = dmError(error, 'Impossibile leggere le deroghe di stampa.');
+      }
     } finally {
       if (request.current()) reading = false;
     }
   }
 
   async function change(operation: LegacyPrintingOperation) {
-    if (disabled || reading || writing || !visible) return;
+    if (busy || !visible) return;
     const expectedScope = scopeKey;
     requests.cancel();
     writing = true;
@@ -81,6 +91,10 @@
         try { await onUpdate(); } catch { /* The stale-context response remains visible. */ }
         if (scopeKey !== expectedScope) return;
         await load();
+      } else if ([401, 403, 404].includes(errorStatus(error) ?? 0)) {
+        page = null;
+        choice = '';
+        reason = '';
       }
       if (scopeKey === expectedScope) problem = dmError(error, 'Impossibile aggiornare la deroga di stampa.');
     } finally {
@@ -94,21 +108,24 @@
   }
 </script>
 
-<details class="builder-card builder-details" bind:open data-pwa-update-blocked={writing || reason ? '' : undefined}>
+<details class="builder-card builder-details" {open} ontoggle={event => {
+  if (event.currentTarget.open) openScope = scopeKey;
+  else if (open) openScope = null;
+}} data-pwa-update-blocked={writing || reason ? '' : undefined}>
   <summary>Deroghe di stampa dei talenti 2014</summary>
   {#if open}
     {#if visible?.enabled && visible.printings.length}
       <form class="campaign-form dm-editor" onsubmit={authorize}>
         <label for={uid + '-printing'}>Revisione del talento</label>
-        <select id={uid + '-printing'} bind:value={choice} disabled={disabled || reading || writing} required>
+        <select id={uid + '-printing'} bind:value={choice} disabled={busy} required>
           <option value="">Scegli una revisione</option>
           {#each visible.printings as printing (printing.releaseId + referenceKey(printing.reference))}
             <option value={referenceKey(printing.reference)}>{printing.name} · {printing.edition} · {printing.reference.packId} {printing.reference.packVersion} r{printing.reference.revision}</option>
           {/each}
         </select>
         <label for={uid + '-reason'}>Motivazione</label>
-        <textarea id={uid + '-reason'} bind:value={reason} disabled={disabled || reading || writing} required></textarea>
-        <button type="submit" class="campaign-primary" disabled={disabled || reading || writing || !valid}>Autorizza revisione</button>
+        <textarea id={uid + '-reason'} bind:value={reason} disabled={busy} required></textarea>
+        <button type="submit" class="campaign-primary" disabled={busy || !valid}>Autorizza revisione</button>
       </form>
     {:else if visible?.enabled}
       <p class="campaign-muted">{visible.classPlanRequired
@@ -130,7 +147,7 @@
             {#if decision.revoked}
               <span class="campaign-muted">Revocata</span>
             {:else}
-              <button type="button" class="shell-button" disabled={disabled || reading || writing}
+              <button type="button" class="shell-button" disabled={busy}
                 onclick={() => change({kind: 'revoke', id: decision.id})}>Revoca</button>
             {/if}
           </li>

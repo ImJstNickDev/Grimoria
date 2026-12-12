@@ -26,12 +26,15 @@ export type BuilderSession = {
   needsReferenceCheck: boolean;
   wizard: WizardPosition | null;
   provisional: {draftId: string; revision: number; discardToken: string} | null;
+  printingPanelScope: string | null;
+  languagePanelScope: string | null;
 };
 
 export const draftModeLabel: Record<DraftMode, string> = {guided: 'Creazione guidata', transcription: 'Trascrizione'};
 
 export function newBuilderSession(): BuilderSession {
-  return {view: null, buffer: null, needsReferenceCheck: false, wizard: null, provisional: null};
+  return {view: null, buffer: null, needsReferenceCheck: false, wizard: null, provisional: null,
+    printingPanelScope: null, languagePanelScope: null};
 }
 
 export const wizardSteps = [
