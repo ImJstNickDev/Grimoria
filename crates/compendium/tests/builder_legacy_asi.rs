@@ -21,7 +21,7 @@ fn entry(id: &str, edition: &str, data: Value) -> CatalogEntry {
         edition: edition.into(),
         data,
         relations: Vec::new(),
-        dependencies: BTreeMap::new(),
+        dependencies: Default::default(),
         homebrew: false,
         selectable: true,
     }
@@ -39,7 +39,7 @@ fn legacy_level(level: u8) -> Value {
     })
 }
 
-fn group(result: &BuilderResult, level: u8, suffix: &str) -> &ChoiceView {
+fn group<'a>(result: &'a BuilderResult, level: u8, suffix: &str) -> &'a ChoiceView {
     result
         .choices
         .iter()
