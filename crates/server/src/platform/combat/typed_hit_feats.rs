@@ -169,6 +169,10 @@ impl Acquired {
             Some(Critical::AttacksAgainstAdvantage | Critical::TargetAttackDisadvantage)
         )
     }
+
+    fn has_duration(&self) -> bool {
+        self.profile.on_hit == Some(Hit::ReduceSpeedTenFeet) || self.automatic_critical()
+    }
 }
 
 async fn acquired(
@@ -400,9 +404,8 @@ pub(super) async fn apply(
         ));
     }
     let mut uses = Uses::read(&participants[attacker])?;
-    let timed_available = !qualified.iter().any(|rule| {
-        rule.profile.on_hit == Some(Hit::ReduceSpeedTenFeet) || rule.automatic_critical()
-    }) || duration_available(tx, context, origin.attacker, visit).await?;
+    let timed_available = !qualified.iter().any(Acquired::has_duration)
+        || duration_available(tx, context, origin.attacker, visit).await?;
 
     let mut selected_groups = BTreeMap::new();
     let mut automatic_groups = BTreeMap::new();
@@ -603,6 +606,7 @@ pub(super) async fn annotate_attacks(
     attacks: &mut Vec<Value>,
 ) -> Result<()> {
     let mut lines = BTreeMap::<Uuid, Vec<Acquired>>::new();
+    let mut timing = BTreeMap::<(Uuid, i32), bool>::new();
     for attack in attacks.iter_mut() {
         let visit = observed_visit(
             attack
@@ -633,12 +637,20 @@ pub(super) async fn annotate_attacks(
                 slot.insert(acquired(tx, context, character).await?);
             }
             let rules = &lines[&character];
+            keep_link |= !rules.is_empty();
             if object_body && !rules.is_empty() {
                 continue;
             }
             let uses = Uses::read(participant)?;
-            let timed_available =
-                rules.is_empty() || duration_available(tx, context, attacker, visit).await?;
+            let timed_available = if rules.iter().any(Acquired::has_duration) {
+                let key = (attacker, visit);
+                if let std::collections::btree_map::Entry::Vacant(slot) = timing.entry(key) {
+                    slot.insert(duration_available(tx, context, attacker, visit).await?);
+                }
+                timing[&key]
+            } else {
+                true
+            };
             let critical = attack["critical"] == true;
             let benefits: Vec<_> = rules
                 .iter()
@@ -665,7 +677,6 @@ pub(super) async fn annotate_attacks(
                 .collect();
             if !benefits.is_empty() {
                 attack["typedHitFeats"] = json!(benefits);
-                keep_link = true;
             }
         }
         if !keep_link {
