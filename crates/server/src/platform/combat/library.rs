@@ -334,6 +334,7 @@ pub(super) async fn return_creature(
             "Riprendi una creatura evocata dal pannello Evocazioni.",
         ));
     }
+    super::scene_branches::authorize_return(tx, scope, &creature).await?;
     crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
     claim_creature_return(tx, source, participant, current.enc.id).await?;
     let row = Uuid::new_v4();

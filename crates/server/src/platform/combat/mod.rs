@@ -25,6 +25,7 @@ pub(in crate::platform) mod physical_save_dice;
 mod projection;
 mod retaliations;
 mod rules;
+mod scene_branches;
 mod spell_effects;
 mod summons;
 pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};
@@ -77,6 +78,10 @@ pub(super) fn routes() -> Router<PgPool> {
         .route("/api/v1/campaigns/{campaign}/combat/preview", post(preview))
         .merge(physical_save_dice::routes())
         .route("/api/v1/campaigns/{campaign}/combat/{id}", get(encounter))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/{id}/scene-branches",
+            get(scene_branches::list),
+        )
         .route(
             "/api/v1/campaigns/{campaign}/combat/{id}/history",
             get(history),

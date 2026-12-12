@@ -23,7 +23,7 @@ pub(super) struct Visibility {
     pub conditions: bool,
     pub death: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Reference {
     pub entry_id: String,
@@ -152,6 +152,8 @@ pub(super) struct Encounter {
     pub legendary_window: Option<super::creature_actions::LegendaryWindow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub help: Vec<super::help::Help>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scene_choices: Vec<super::scene_branches::Choice>,
     pub rows: Vec<Row>,
     pub participants: Vec<Value>,
     pub discovered: BTreeSet<Uuid>,
@@ -176,6 +178,7 @@ impl Encounter {
             sphere_ends: vec![],
             legendary_window: None,
             help: Vec::new(),
+            scene_choices: Vec::new(),
             rows: vec![],
             participants: vec![],
             discovered: BTreeSet::new(),

@@ -1,0 +1,286 @@
+use super::combat::{apply, command, send, snapshot};
+use super::combat_bound_calls::checked;
+use super::*;
+
+const SOURCE: &str = "lore.paper-scenes.field-notes";
+const HIDDEN: &str = "creature.paper-scenes.folded-guardian";
+const AVAILABLE: &str = "creature.paper-scenes.paper-companion";
+
+fn entry(id: &str, kind: &str, name: &str, data: Value) -> Value {
+    json!({
+        "id":id, "kind":kind, "source":"paper-scenes", "revision":1, "visibility":"public",
+        "translations":{"en":{"name":name,"description":"A synthetic entry."}},
+        "data":data, "relations":[],
+    })
+}
+
+fn creature(id: &str, hp: u8, ac: u8) -> Value {
+    entry(
+        id,
+        "creature",
+        "Paper Figure",
+        json!({"statBlock":{
+            "size":"small","type":"construct","armorClass":ac,"hitPoints":hp,
+            "movement":[{"mode":"walk","feet":20}],
+        }}),
+    )
+}
+
+async fn select_lock(fixture: &Fixture, releases: Value) {
+    checked(
+        fixture
+            .api(
+                &fixture.dm,
+                Method::PUT,
+                "/catalog/lock",
+                Some(json!({"ruleset":"2024","releaseIds":releases})),
+            )
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    let mut hidden = creature(HIDDEN, 13, 9);
+    hidden["availability"] = json!("operational");
+    let pack = json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.paper-scenes","name":"Paper Scenes",
+         "version":"1.0.0","sources":[{"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"}],
+         "languages":["en"],"dependencies":[]},
+        "entries":[
+            entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
+                "at-the-door":{"version":1,"branches":{
+                    "watch":{"kind":"introduceCreature","statBlock":{"target":HIDDEN},"disposition":"enemy"},
+                    "listen":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},"disposition":"neutral"},
+                }},
+                "in-the-yard":{"version":1,"branches":{
+                    "arrivals":{"kind":"introduceCreature","statBlock":{"target":AVAILABLE},"quantity":2},
+                }},
+            }})),
+            hidden,
+            creature(AVAILABLE, 22, 16),
+        ],
+    });
+    let installed = checked(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(pack),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let release = &installed["releaseId"];
+    select_lock(&f, json!([release])).await;
+    checked(
+        f.api(&f.dm, Method::POST, "/sessions", Some(json!({})))
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    let source = json!({"releaseId":release,"entryId":SOURCE,"revision":1});
+    let provider = json!({"releaseId":release,"entryId":HIDDEN,"revision":1});
+    let pc = f.players[0].character;
+    let start = json!({"title":"Paper encounter","mode":"public","characters":[pc]});
+    let mut generic = start.clone();
+    generic["creatures"] = json!([{
+        "name":"Injected","kind":"enemy","quantity":1,"reference":provider,
+    }]);
+    let empty = snapshot(&f, &f.dm).await;
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&empty, "startEncounter", generic.clone()),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let encounter = apply(&f, &f.dm, "startEncounter", start.clone()).await;
+    let before = snapshot(&f, &f.codm).await;
+    let reinforce = json!({"creatures":generic["creatures"]});
+    checked(
+        send(&f, &f.codm, &command(&before, "reinforce", reinforce)).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let path = format!(
+        "/combat/{}/scene-branches?releaseId={}&entryId={SOURCE}&revision=1",
+        encounter["id"].as_str().unwrap(),
+        release.as_str().unwrap(),
+    );
+    let available = checked(
+        f.api(&f.codm, Method::GET, &path, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(available["source"], source);
+    assert_eq!(available["branches"].as_array().unwrap().len(), 3);
+    assert!(!available.to_string().contains(HIDDEN));
+    checked(
+        f.api(&f.players[0], Method::GET, &path, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let pick = json!({"source":source,"sceneId":"at-the-door","branchId":"watch"});
+    let forged = command(
+        &before,
+        "chooseSceneBranch",
+        json!({
+            "source":source,"sceneId":"at-the-door","branchId":"watch","statBlock":provider,
+        }),
+    );
+    checked(send(&f, &f.codm, &forged).await, StatusCode::BAD_REQUEST).await;
+    let mut stale = pick.clone();
+    stale["source"]["revision"] = json!(2);
+    checked(
+        send(&f, &f.codm, &command(&before, "chooseSceneBranch", stale)).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let mut override_pick = pick.clone();
+    override_pick["disposition"] = json!("ally");
+    checked(
+        send(
+            &f,
+            &f.codm,
+            &command(&before, "chooseSceneBranch", override_pick),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let denied = command(
+        &snapshot(&f, &f.players[0]).await,
+        "chooseSceneBranch",
+        pick.clone(),
+    );
+    checked(
+        send(&f, &f.players[0], &denied).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let chosen = command(&before, "chooseSceneBranch", pick);
+    let first = checked(send(&f, &f.codm, &chosen).await, StatusCode::OK).await;
+    let retry = checked(send(&f, &f.codm, &chosen).await, StatusCode::OK).await;
+    assert_eq!(retry, first);
+    let view = snapshot(&f, &f.dm).await;
+    let choice = &view["active"]["sceneChoices"][0];
+    assert_eq!(choice["accountId"], json!(f.codm.id));
+    assert_eq!(choice["commandId"], chosen["commandId"]);
+    assert_eq!(choice["origin"]["source"], source);
+    assert_eq!(choice["origin"]["provider"], provider);
+    let first_member = choice["participantIds"][0].clone();
+    let participants = view["active"]["participants"].as_array().unwrap();
+    assert_eq!(participants.len(), 2);
+    let figure = participants
+        .iter()
+        .find(|p| p["id"] == first_member)
+        .unwrap();
+    assert_eq!(figure["reference"], provider);
+    assert_eq!(figure["maxHp"], 13);
+    assert_eq!(figure["armorClass"], 9);
+    assert_eq!(figure["kind"], "enemy");
+    let player = snapshot(&f, &f.players[0]).await;
+    assert_eq!(
+        player["active"]["participants"].as_array().unwrap().len(),
+        1
+    );
+    assert!(player["active"]["sceneChoices"].is_null());
+    assert!(!player.to_string().contains(HIDDEN));
+    let again = command(
+        &view,
+        "chooseSceneBranch",
+        json!({
+            "source":source,"sceneId":"at-the-door","branchId":"listen",
+        }),
+    );
+    checked(send(&f, &f.dm, &again).await, StatusCode::CONFLICT).await;
+
+    let mut arrivals = json!({"source":source,"sceneId":"in-the-yard","branchId":"arrivals"});
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&view, "chooseSceneBranch", arrivals.clone()),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    arrivals["disposition"] = json!("ally");
+    apply(&f, &f.dm, "chooseSceneBranch", arrivals.clone()).await;
+    let view = snapshot(&f, &f.dm).await;
+    let second = &view["active"]["sceneChoices"][1];
+    assert_eq!(second["participantIds"].as_array().unwrap().len(), 2);
+    for participant in view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "ally")
+    {
+        assert_eq!(participant["maxHp"], 22);
+        assert_eq!(participant["armorClass"], 16);
+    }
+    apply(
+        &f,
+        &f.dm,
+        "remove",
+        json!({"participantId":second["participantIds"][0]}),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    checked(
+        send(&f, &f.dm, &command(&view, "chooseSceneBranch", arrivals)).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE grimoria.memberships SET role='player' WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(f.campaign)
+    .bind(f.codm.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    checked(send(&f, &f.codm, &chosen).await, StatusCode::FORBIDDEN).await;
+
+    apply(&f, &f.dm, "conclude", json!({})).await;
+    select_lock(&f, json!([])).await;
+    apply(&f, &f.dm, "startEncounter", start).await;
+    let view = snapshot(&f, &f.dm).await;
+    let returning = json!({"sourceEncounterId":encounter["id"],"participantId":first_member});
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&view, "returnCreature", returning.clone()),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    select_lock(&f, json!([release])).await;
+    apply(&f, &f.dm, "returnCreature", returning).await;
+    let returned = snapshot(&f, &f.dm).await;
+    let players = returned["active"]["participants"].as_array().unwrap();
+    let same = players
+        .iter()
+        .find(|row| row["id"] == first_member)
+        .unwrap();
+    assert_eq!(same["reference"], provider);
+    assert_eq!(same["sceneOrigin"]["source"], source);
+}

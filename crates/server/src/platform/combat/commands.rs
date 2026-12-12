@@ -73,6 +73,9 @@ pub(super) async fn apply(
         "advanceSurvivor" => {
             detail = survivor_advancement::command(tx, scope, s, p.clone()).await?;
         }
+        "chooseSceneBranch" => {
+            detail = scene_branches::choose(tx, scope, &mut s.enc, p.clone()).await?;
+        }
         "grantHelp" => {
             detail = help::grant(tx, scope, s, p.clone()).await?;
         }

@@ -7068,6 +7068,13 @@
     "lore": {
       "type": "object",
       "properties": {
+        "encounterScenes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/encounterScene"}
+        },
         "references": {
           "type": "array",
           "items": {
@@ -7132,6 +7139,48 @@
           }
         }
       },
+      "additionalProperties": false
+    },
+    "encounterSceneKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "encounterScene": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "branches": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/encounterSceneBranch"}
+        }
+      },
+      "required": ["version", "branches"],
+      "additionalProperties": false
+    },
+    "encounterSceneBranch": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "introduceCreature"},
+        "statBlock": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["creature"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "quantity": {"type": "integer", "minimum": 1, "maximum": 100},
+        "disposition": {"enum": ["enemy", "ally", "neutral"]}
+      },
+      "required": ["kind", "statBlock"],
       "additionalProperties": false
     },
     "damage-type": {

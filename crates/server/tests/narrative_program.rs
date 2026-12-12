@@ -14,6 +14,8 @@ mod combat_bound_reformation;
 mod combat_bound_service;
 #[path = "narrative_program/combat_journeys.rs"]
 mod combat_journeys;
+#[path = "narrative_program/combat_scene_branches.rs"]
+mod combat_scene_branches;
 #[path = "narrative_program/combat_summons.rs"]
 mod combat_summons;
 #[path = "narrative_program/combat_visibility.rs"]

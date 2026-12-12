@@ -1,0 +1,292 @@
+use super::{model::*, *};
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Disposition {
+    Enemy,
+    Ally,
+    Neutral,
+}
+
+impl Disposition {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Enemy => "enemy",
+            Self::Ally => "ally",
+            Self::Neutral => "neutral",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Branch {
+    IntroduceCreature {
+        stat_block: Target,
+        quantity: Option<usize>,
+        disposition: Option<Disposition>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    target: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    source: Reference,
+    scene_id: String,
+    branch_id: String,
+    disposition: Option<Disposition>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Origin {
+    source: Reference,
+    scene_id: String,
+    branch_id: String,
+    provider: Reference,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Choice {
+    origin: Origin,
+    account_id: Uuid,
+    command_id: Uuid,
+    disposition: Disposition,
+    participant_ids: Vec<Uuid>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Opportunity {
+    scene_id: String,
+    branch_id: String,
+    definition: DbJson<Branch>,
+    release_id: Uuid,
+    entry_id: String,
+    revision: i32,
+    stat_block: Option<DbJson<Value>>,
+    name: Option<String>,
+}
+
+impl Opportunity {
+    fn recipe(&self) -> Result<(usize, Option<Disposition>)> {
+        let Branch::IntroduceCreature {
+            stat_block,
+            quantity,
+            disposition,
+        } = &self.definition.0;
+        let quantity = quantity.unwrap_or(1);
+        if stat_block.target != self.entry_id || !(1..=100).contains(&quantity) {
+            return Err(Problem::missing());
+        }
+        Ok((quantity, *disposition))
+    }
+
+    fn reference(&self) -> Reference {
+        Reference {
+            release_id: self.release_id,
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
+fn chosen(enc: &Encounter, source: &Reference, scene: &str) -> bool {
+    enc.scene_choices.iter().any(|choice| {
+        choice.origin.source.entry_id == source.entry_id && choice.origin.scene_id == scene
+    })
+}
+
+async fn options_for(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    source: &Reference,
+    exact_branch: Option<(&str, &str)>,
+    load_block: bool,
+) -> Result<Vec<Opportunity>> {
+    if !scope.actor.is_dm {
+        return Err(Problem::missing());
+    }
+    options::require_module_tx(tx, scope.campaign, "compendium").await?;
+    let (scene, branch) = exact_branch
+        .map(|(scene, branch)| (Some(scene), Some(branch)))
+        .unwrap_or_default();
+    Ok(sqlx::query_as(include_str!("scene_branches.sql"))
+        .bind(scope.campaign)
+        .bind(scope.actor.account_id)
+        .bind(source.release_id)
+        .bind(&source.entry_id)
+        .bind(source.revision)
+        .bind(scene)
+        .bind(branch)
+        .bind(load_block)
+        .fetch_all(&mut **tx)
+        .await?)
+}
+
+async fn exact(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    source: &Reference,
+    scene: &str,
+    branch: &str,
+    load_block: bool,
+) -> Result<Opportunity> {
+    let choices = options_for(tx, scope, source, Some((scene, branch)), load_block).await?;
+    let [choice]: [Opportunity; 1] = choices.try_into().map_err(|_| Problem::missing())?;
+    Ok(choice)
+}
+
+pub(super) async fn list(
+    State(db): State<PgPool>,
+    Path((campaign, encounter)): Path<(Uuid, Uuid)>,
+    Query(source): Query<Reference>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin_mechanics(&db, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::missing());
+    }
+    let active = read_stored(&mut tx, campaign, Some(encounter), false)
+        .await?
+        .filter(|stored| stored.enc.phase != Phase::Concluded)
+        .ok_or_else(Problem::missing)?;
+    if game::live_session(&mut tx, campaign).await? != Some(active.session) {
+        return Err(Problem::missing());
+    }
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: None,
+    };
+    let mut branches = Vec::new();
+    for row in options_for(&mut tx, &scope, &source, None, false).await? {
+        if chosen(&active.enc, &source, &row.scene_id) {
+            continue;
+        }
+        let (quantity, disposition) = row.recipe()?;
+        branches.push(
+            json!({"sceneId":row.scene_id,"branchId":row.branch_id,"quantity":quantity,
+                            "disposition":disposition}),
+        );
+    }
+    tx.commit().await?;
+    Ok(Json(
+        json!({"source":source,"revision":active.revision,"branches":branches}),
+    ))
+}
+
+pub(super) async fn choose(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    encounter: &mut Encounter,
+    payload: Value,
+) -> Result<Value> {
+    let Input {
+        source,
+        scene_id,
+        branch_id,
+        disposition,
+    } = decode(payload)?;
+    let command_id = scope.cmd.ok_or_else(Problem::internal)?;
+    let opportunity = exact(tx, scope, &source, &scene_id, &branch_id, true).await?;
+    if chosen(encounter, &source, &scene_id) {
+        return Err(Problem::conflict(
+            "È già stato scelto il ramo di questa scena.",
+        ));
+    }
+    let (quantity, declared_disposition) = opportunity.recipe()?;
+    let disposition = match (declared_disposition, disposition) {
+        (Some(fixed), Some(selected)) if fixed != selected => {
+            return Err(Problem::bad("La disposizione è stabilita dalla scena."));
+        }
+        (declared, selected) => declared
+            .or(selected)
+            .ok_or_else(|| Problem::bad("Indica la disposizione della creatura nella scena."))?,
+    };
+    let origin = Origin {
+        source,
+        scene_id,
+        branch_id,
+        provider: opportunity.reference(),
+    };
+    let seed = Seed {
+        name: opportunity.name.ok_or_else(Problem::missing)?,
+        kind: disposition.kind().into(),
+        quantity,
+        max_hp: None,
+        armor_class: None,
+        speed_feet: None,
+        group: None,
+        controller: None,
+        creator_binding: None,
+        shared_turn: false,
+        reference: Some(origin.provider.clone()),
+        visibility: Visibility::default(),
+        notes: String::new(),
+        creature_progression: None,
+    };
+    let stat_block = opportunity.stat_block.ok_or_else(Problem::missing)?.0;
+    let before = encounter.participants.len();
+    library::add_creatures_with_provider(
+        tx,
+        scope.campaign,
+        scope.actor,
+        encounter,
+        vec![seed],
+        None,
+        Some(stat_block),
+    )
+    .await?;
+    let mut participant_ids = Vec::with_capacity(quantity);
+    for participant in &mut encounter.participants[before..] {
+        participant_ids.push(required(participant, "id")?);
+        participant["sceneOrigin"] = json!(origin);
+    }
+    let choice = Choice {
+        origin,
+        account_id: scope.actor.account_id,
+        command_id,
+        disposition,
+        participant_ids,
+    };
+    let recorded = json!(choice);
+    encounter.scene_choices.push(choice);
+    Ok(json!({"sceneChoice":recorded}))
+}
+
+pub(super) async fn authorize_return(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    participant: &Value,
+) -> Result<()> {
+    let Some(origin) = participant.get("sceneOrigin") else {
+        return Ok(());
+    };
+    let origin: Origin = decode(origin.clone())?;
+    let provider: Reference = decode(participant["reference"].clone())?;
+    let current = exact(
+        tx,
+        scope,
+        &origin.source,
+        &origin.scene_id,
+        &origin.branch_id,
+        false,
+    )
+    .await?;
+    if origin.provider != provider || current.reference() != origin.provider {
+        return Err(Problem::missing());
+    }
+    Ok(())
+}

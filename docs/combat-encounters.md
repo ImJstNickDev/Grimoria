@@ -4,6 +4,14 @@
 
 Il Dungeon Master apre **Combattimento → Libreria** anche a sessione chiusa. Crea un incontro, sceglie il titolo e annota ciò che gli servirà al tavolo. Può cercare nel Compendium fra creature e PNG, usare una definizione Homebrew pubblicata nel catalogo oppure preparare una creatura improvvisata. Per distinguere tre miniature può assegnare un nome a ciascun esemplare. PF iniziali, visibilità, associazione a un controllore e gruppi si configurano nella preparazione.
 
+### Rami di scena
+
+Il Dungeon Master può scegliere i rami operativi dichiarati da una fonte di ambientazione durante un incontro. L’ingresso Combattimento legge le opportunità dal custode esatto con `GET /combat/{encounterId}/scene-branches` e i parametri `releaseId`, `entryId` e `revision`. Il comando `chooseSceneBranch` riceve il riferimento al custode in `source` e le chiavi `sceneId` e `branchId`. Se la fonte lascia libera la disposizione, Il Dungeon Master sceglie `enemy`, `ally` o `neutral`.
+
+La scena fornisce la quantità e lega la creatura alla revisione esatta che contiene nome, punti ferita e CA di base. Gli esemplari entrano nell’incontro con visibilità privata, pronti per l’iniziativa ordinaria. La scelta registra account, comando e partecipanti. Ogni scena del custode può essere scelta una volta per incontro e la rimozione di un esemplare conserva quella scelta. Le scene ripetibili richiedono un contratto di occorrenza distinto.
+
+Il Dungeon Master può riprendere dallo storico un individuo già introdotto quando custode, ramo e creatura sono ancora autorizzati nella selezione attuale. Le proiezioni dei giocatori seguono le normali divulgazioni del combattimento. [Contratto delle fonti](../contracts/compendium/README.md#rami-operativi-delle-scene)
+
 Per un’imboscata, aggiungi un capitano e tre sentinelle. Assegna alle sentinelle lo stesso gruppo di iniziativa. Il capitano ha una riga propria. Seleziona **Discover** e scegli quali identità e informazioni sulla salute i giocatori potranno vedere. Salva. La duplicazione crea una nuova definizione. All’avvio di ciascuna istanza il server registra la revisione scelta e assegna nuovi identificatori alle creature. Puoi quindi preparare una variante in Libreria mentre conduci l’originale.
 
 ## Tirare iniziativa

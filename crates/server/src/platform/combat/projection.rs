@@ -410,6 +410,9 @@ pub(super) async fn read(
         if !classic_grapple.is_empty() {
             result["classicGrappleSources"] = json!(classic_grapple);
         }
+        if !s.enc.scene_choices.is_empty() {
+            result["sceneChoices"] = json!(s.enc.scene_choices);
+        }
         if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
             result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
         }
