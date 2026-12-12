@@ -21,6 +21,7 @@
   import ChoiceForm from './rest/ChoiceForm.svelte';
   import type { CharacterRests } from './rest/model';
   import type { RuntimeActivation, RuntimeBonusRecovery, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import { conversionAmounts, conversionCadence, conversionKey, declaredConversionRequest, needsConversionAttestation } from './runtime/conversions';
   import TransformationAbility from './runtime/TransformationAbility.svelte';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import CastLedger from './magic/CastLedger.svelte';
@@ -305,16 +306,26 @@
   }
 
   function convert(operation: RuntimeConversion, from: RuntimeResource, to: RuntimeResource, opener: HTMLButtonElement) {
-    if (operation.id === 'slotToWildShape' || operation.id === 'slotToResource') {
-      const restriction = operation.id === 'slotToWildShape' ? ' Puoi usare questa conversione una volta per turno.' : '';
+    if (operation.id !== 'wildShapeToSlot') {
+      const {spend, grant} = conversionAmounts(operation);
+      const cadence = conversionCadence(operation);
       openDetail({
-        id: from.id, name: 'Converti lo slot', icon: 'spell-slot',
-        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}.${restriction}`,
+        id: from.id, name: operation.id === 'declared' ? 'Converti risorse' : 'Converti lo slot', icon: 'spell-slot',
+        summary: `Consuma ${spend} di ${resourceName(from)} per ottenere ${grant} di ${resourceName(to)}.${cadence ? ` ${cadence}.` : ''}`,
       }, opener);
       selectedConversion = operation;
     } else {
       void command({kind: 'convert', conversionId: operation.id, fromResourceId: from.id});
     }
+  }
+
+  function submitConversion(conversion: RuntimeConversion) {
+    if (conversion.id === 'declared') {
+      return command({kind:'convertResources', conversion:declaredConversionRequest(conversion,true)},true);
+    }
+    return command({kind:'convert', conversionId:conversion.id, fromResourceId:conversion.fromResourceId,
+      confirmTurn:needsConversionAttestation(conversion) ? true : undefined, expectedTurn:conversion.expectedTurn,
+      source:conversion.id === 'slotToResource' ? conversion.source : undefined},true);
   }
 
   function recoverWithAbility(recovery: RuntimeBonusRecovery, opener: HTMLButtonElement) {
@@ -471,12 +482,12 @@
   {/each}
   {#if conversions.length || runtime?.canResetConversion}
     <section class="rest-options"><h3>Conversioni</h3>
-      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId + referenceKey(operation.source))}
+      {#each conversions as {operation, from, to} (conversionKey(operation))}
         <p>{resourceName(from)} → {resourceName(to)}</p>
         {#if runtime?.capabilities.convert}
           <button type="button" class="shell-button" disabled={writing}
             onclick={event => convert(operation, from, to, event.currentTarget)}>
-            {operation.id === 'wildShapeToSlot' ? 'Converti un uso' : 'Converti lo slot'}
+            {operation.id === 'declared' ? 'Converti risorse' : operation.id === 'wildShapeToSlot' ? 'Converti un uso' : 'Converti lo slot'}
           </button>
         {/if}
       {/each}
@@ -895,13 +906,8 @@
       {#if selectedConversion && runtime?.capabilities.convert}
         {@const conversion = selectedConversion}
         <button type="button" class="shell-button shell-primary" disabled={writing}
-          onclick={() => command({
-            kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId,
-            confirmTurn: conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? true : undefined,
-            expectedTurn: conversion.expectedTurn,
-            source: conversion.id === 'slotToResource' ? conversion.source : undefined,
-          }, true)}>
-          {conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? 'Conferma conversione per il turno' : 'Conferma conversione'}
+          onclick={() => submitConversion(conversion)}>
+          {needsConversionAttestation(conversion) ? 'Conferma conversione per il turno' : 'Conferma conversione'}
         </button>
       {/if}
       {#if selectedBonusRecovery && runtime?.capabilities.activateAbility}

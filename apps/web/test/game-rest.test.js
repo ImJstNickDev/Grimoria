@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { choiceResolution, declarationParticipants, physicalRolls } from '../src/game/rest/model.ts';
+import { conversionKey } from '../src/game/runtime/conversions.ts';
 
 const row = (characterId, short = []) => ({characterId, name: characterId, revision: 3, short, long: []});
 const roster = [row('A'), row('B', [{message: 'Requisito mancante', canOverride: true}]), row('C', [{canOverride: false}])];
@@ -16,6 +17,24 @@ test('wild resurgence uses the observed turn or the physical attestation from th
   assert.deepEqual(choiceResolution(choice,{from:'slot'},false),{
     kind:choice.kind, conversionId:'slotToWildShape', fromResourceId:'slot', confirmTurn:false, expectedTurn,
   });
+});
+
+test('declared conversions distinguish destinations and relay the exact source and turn', () => {
+  const source = {packId:'homebrew.atelier', packVersion:'1.0.0', entryId:'feature.atelier.sparks', revision:2};
+  const option = {id:'declared', optionId:'refill', source, fromResourceId:'slot', toResourceId:'spark', requiresTurnAttestation:true};
+  const other = {...option, toResourceId:'embers'};
+  const choice = {kind:'convertResources', conversions:[option,other]};
+  const fields = {from:conversionKey(other)};
+  assert.notEqual(fields.from,conversionKey(option));
+  assert.equal(choiceResolution(choice,fields,false),null);
+  assert.deepEqual(choiceResolution(choice,fields,true),{kind:'convertResources',conversion:{
+    source, optionId:'refill', fromResourceId:'slot', toResourceId:'embers', expectedTurn:undefined, confirmTurn:true,
+  }});
+  const expectedTurn = {encounterId:'encounter',participantId:'artisan',actionRevision:5};
+  other.expectedTurn = expectedTurn;
+  assert.deepEqual(choiceResolution(choice,fields,false),{kind:'convertResources',conversion:{
+    source, optionId:'refill', fromResourceId:'slot', toResourceId:'embers', expectedTurn, confirmTurn:false,
+  }});
 });
 
 test('the declaration uses current participants and only sends a reason where required', () => {

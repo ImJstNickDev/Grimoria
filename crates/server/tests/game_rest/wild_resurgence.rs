@@ -3,19 +3,25 @@ use super::{qualified::Catalog, *};
 const FEATURE: &str = "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence";
 const SHAPE: &str = "resource.phb-2024.druid-wild-shape-1-1";
 
-async fn get(table: &Table, actor: &Actor, path: &str) -> Value {
+pub(super) async fn get(table: &Table, actor: &Actor, path: &str) -> Value {
     let (status, view) = table.request(actor, Method::GET, path, None).await;
     assert_eq!(status, 200, "{path}: {view}");
     view
 }
 
-async fn post(table: &Table, actor: &Actor, path: &str, body: &Value, expected: u16) -> Value {
+pub(super) async fn post(
+    table: &Table,
+    actor: &Actor,
+    path: &str,
+    body: &Value,
+    expected: u16,
+) -> Value {
     let (status, result) = table.request(actor, Method::POST, path, Some(body)).await;
     assert_eq!(status, expected, "{path}: {result}");
     result
 }
 
-async fn combat(table: &Table, actor: &Actor, kind: &str, payload: Value) {
+pub(super) async fn combat(table: &Table, actor: &Actor, kind: &str, payload: Value) {
     let view = get(table, actor, "/combat").await;
     post(table, actor, "/combat/commands", &json!({
         "protocolVersion":1, "commandId":Uuid::new_v4(), "expectedSessionId":view["sessionId"],
@@ -24,7 +30,7 @@ async fn combat(table: &Table, actor: &Actor, kind: &str, payload: Value) {
     }), 200).await;
 }
 
-fn runtime_command(view: &Value, operation: Value) -> Value {
+pub(super) fn runtime_command(view: &Value, operation: Value) -> Value {
     json!({
         "protocolVersion":1, "commandId":Uuid::new_v4(), "expectedSessionId":view["sessionId"],
         "expectedMembershipEpoch":view["membershipEpoch"], "expectedRevision":view["revision"], "operation":operation,

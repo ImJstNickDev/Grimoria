@@ -16,8 +16,8 @@ use uuid::Uuid;
 use super::{
     CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin_mechanics,
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
-    require_enrollment, reserve,
-    resources::{self, ConversionId, SlotToWildShapeTurn, WILD_RESURGENCE, active_capability},
+    require_enrollment, reserve, resource_conversions,
+    resources::{self, ConversionId, ConversionTurn, WILD_RESURGENCE, active_capability},
     rest_rules::{
         self, Choice, Outcome, Resolution, RestEdition, RestKind, rest_song, slot_recovery,
     },
@@ -473,12 +473,14 @@ async fn declare(
         if let Some(legacy_items) = legacy.get("items") {
             sheet.state["items"] = legacy_items.clone();
         }
+        let declared = resource_conversions::qualified(&mut tx, sheet, &references).await?;
         let mut outcome = rest_rules::begin_attested(
             input.kind,
             edition,
             sheet,
             &mut private,
             &references,
+            &declared,
             selection.exhaustion_recovery_confirmed,
             &selection.confirmed_reductions,
         )?;
@@ -518,7 +520,7 @@ async fn declare(
         if !outcome
             .pending
             .iter()
-            .any(|choice| matches!(choice, Choice::ConvertWildShape { .. }))
+            .any(|choice| choice.conversion_options().is_some())
         {
             outcome.pending.extend(
                 slot_recovery::plans(&mut tx, input.kind, sheet, &references, &private)
@@ -931,19 +933,27 @@ async fn character_view(
         Vec::new()
     };
     let has_pending = rows.iter().any(Progress::blocks_next_rest);
+    let declared = resource_conversions::qualified(&mut tx, &sheet, &references).await?;
     let own_turn = if active_participant
         && rows.iter().any(|row| {
             row.pending_choices.iter().any(|pending| {
-                matches!(&pending.choice,
-            Choice::ConvertWildShape { conversions, .. }
-            if conversions.iter().any(|option| option.id == ConversionId::SlotToWildShape))
+                pending
+                    .choice
+                    .conversion_options()
+                    .is_some_and(|conversions| {
+                        conversions.iter().any(|option| {
+                            option.id == ConversionId::SlotToWildShape
+                                || option.id == ConversionId::Declared && declared.reads_turns()
+                        })
+                    })
             })
         }) {
         AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?
     } else {
         OwnTurn::Physical
     };
-    let slot_turn = SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit);
+    let slot_turn = ConversionTurn::new(own_turn, private.slot_to_wild_shape_visit);
+    let pools = resources::visible_pools(&sheet.state, &sheet.report, &references);
     let mut visibility = RestHistoryVisibility::new(&sheet, &references);
     let charges = super::equipment::inventory_pools(&mut tx, campaign, &actor, character).await?;
     visibility
@@ -1000,9 +1010,16 @@ async fn character_view(
                 .await?;
             if visible || active_participant {
                 if active_participant
-                    && let Choice::ConvertWildShape { conversions, .. } = &mut choice
+                    && let Choice::ConvertWildShape { conversions, .. }
+                    | Choice::ConvertResources { conversions, .. } = &mut choice
                 {
                     slot_turn.project(conversions);
+                    if conversions
+                        .iter()
+                        .any(|option| option.id == ConversionId::Declared)
+                    {
+                        declared.refresh_pending(conversions, &pools, &private, own_turn);
+                    }
                 }
                 let ready = match choice {
                     Choice::GrantResourceful { .. } => {
@@ -1010,6 +1027,9 @@ async fn character_view(
                     }
                     Choice::RestSong { .. } => rest_song::can_heal(&sheet)?,
                     Choice::ConvertWildShape {
+                        ref conversions, ..
+                    }
+                    | Choice::ConvertResources {
                         ref conversions, ..
                     } => !conversions.is_empty(),
                     _ => true,
@@ -1035,7 +1055,14 @@ async fn character_view(
             choices,
         });
     }
-    let mut short = rest_rules::preview(RestKind::Short, edition, &sheet, &private, &references)?;
+    let mut short = rest_rules::preview(
+        RestKind::Short,
+        edition,
+        &sheet,
+        &private,
+        &references,
+        &declared,
+    )?;
     rest_rules::prepare_choices(
         &mut tx,
         campaign,
@@ -1050,7 +1077,14 @@ async fn character_view(
             .into_iter()
             .map(|plan| Choice::RecoverSpellSlots { plan }),
     );
-    let mut long = rest_rules::preview(RestKind::Long, edition, &sheet, &private, &references)?;
+    let mut long = rest_rules::preview(
+        RestKind::Long,
+        edition,
+        &sheet,
+        &private,
+        &references,
+        &declared,
+    )?;
     rest_rules::prepare_choices(
         &mut tx,
         campaign,
@@ -1112,7 +1146,9 @@ fn permits_resolution(effective: &policy::Effective, choice: &Choice) -> bool {
         | Choice::RecordD20Substitution { .. } => {
             effective.runtime[&RuntimeAction::RecoverResource]
         }
-        Choice::ConvertWildShape { .. } => effective.runtime[&RuntimeAction::Convert],
+        Choice::ConvertWildShape { .. } | Choice::ConvertResources { .. } => {
+            effective.runtime[&RuntimeAction::Convert]
+        }
         // The Dungeon Master already declared the rest that granted this opportunity.
         Choice::AcknowledgePreparation { .. }
         | Choice::PrepareSpells { .. }
@@ -1150,7 +1186,7 @@ async fn resolve(
         Resolution::ConvertWildShape {
             conversion_id: ConversionId::SlotToWildShape,
             ..
-        }
+        } | Resolution::ConvertResources { .. }
     ) {
         AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, true).await?
     } else {
@@ -1266,6 +1302,7 @@ async fn resolve(
             "kind": "restChoice", "proficiencyCount": proficiencies.len(),
         }),
         (_, Resolution::ReplaceRestProficiency { .. }) => json!({"kind":"replaceRestProficiency"}),
+        (_, Resolution::ConvertResources { .. }) => json!({"kind":"convertResources"}),
         (
             Choice::RecordD20Substitution { source, .. },
             Resolution::RecordD20Substitution { results },
@@ -1301,7 +1338,7 @@ async fn resolve(
             pending: Vec::new(),
         }
     } else {
-        let slot_turn = SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit);
+        let declared = resource_conversions::qualified(&mut tx, &sheet, &references).await?;
         rest_rules::resolve(
             kind,
             row.edition.0,
@@ -1310,10 +1347,11 @@ async fn resolve(
             &references,
             &choice,
             input.resolution,
-            slot_turn,
+            own_turn,
+            &declared,
         )?
     };
-    if matches!(choice, Choice::ConvertWildShape { .. }) {
+    if choice.conversion_options().is_some() {
         outcome.pending.extend(
             slot_recovery::plans(&mut tx, kind, &sheet, &references, &private)
                 .await?

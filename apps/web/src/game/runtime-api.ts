@@ -73,11 +73,18 @@ export type RuntimeActivation = {
   }[];
 };
 export type RuntimeConversion = {
-  id: 'slotToWildShape' | 'wildShapeToSlot' | 'slotToResource';
   source: EntryRef;
   fromResourceId: string;
   toResourceId: string;
   expectedTurn?: AbilityTurn;
+} & ({id: 'slotToWildShape' | 'wildShapeToSlot' | 'slotToResource'} | {
+  id: 'declared'; optionId: string;
+  amounts: {spend: number; grant: number; increasesCapacity: boolean};
+  frequency: 'unlimited' | 'onceOnOwnTurn' | 'oncePerLongRest';
+  requiresTurnAttestation?: true;
+});
+export type DeclaredConversionRequest = Pick<RuntimeConversion, 'source' | 'fromResourceId' | 'toResourceId' | 'expectedTurn'> & {
+  optionId: string; confirmTurn?: boolean;
 };
 export type RuntimeBonusRecovery = {
   source: EntryRef;
@@ -117,7 +124,8 @@ export type RuntimeOperation =
   | {kind: 'recoverWithAbility'; source: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean}
   | {kind: 'rearmRecovery'; source: EntryRef}
   | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
-  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; expectedTurn?: AbilityTurn; source?: EntryRef}
+  | {kind: 'convert'; conversionId: Exclude<RuntimeConversion['id'], 'declared'>; fromResourceId: string; confirmTurn?: true; expectedTurn?: AbilityTurn; source?: EntryRef}
+  | {kind: 'convertResources'; conversion: DeclaredConversionRequest}
   | {kind: 'learnForms'; reference: EntryRef; forms: EntryRef[]}
   | {kind: 'activateForm'; input: {reference: EntryRef; selection: {form: EntryRef; temporaryChoice?: 'keep' | 'replace'};
       expectedTurn: AbilityTurn | null; confirmedAtTable: boolean; seen: boolean}}

@@ -7,7 +7,8 @@
   import Sun from '@lucide/svelte/icons/sun';
   const restIcons = {leaf: Leaf, snowflake: Snowflake, sprout: Sprout, sun: Sun};
   import { resourceName } from '../runtime/pages-model';
-  import type { RuntimeResource } from '../runtime-api';
+  import type { RuntimeConversion, RuntimeResource } from '../runtime-api';
+  import { conversionAmounts, conversionCadence, conversionKey, needsConversionAttestation } from '../runtime/conversions';
   import {choiceName, choiceResolution, type Choice, type Resolution} from './model';
   let {choice, resources, sourceLabel, submit, canResolve = false, canSkip = false, busy = false, inspirationFull, manageInspiration}: {
     choice:Choice; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
@@ -20,6 +21,9 @@
   function label(id:string) {
     const pool = resources.find(r => r.id === id);
     return pool ? resourceName(pool) : 'Risorsa';
+  }
+  function optionValue(conversion:RuntimeConversion) {
+    return choice.kind === 'convertResources' ? conversionKey(conversion) : conversion.fromResourceId;
   }
 </script>
 <section class="choice" aria-labelledby={uid}>
@@ -50,23 +54,25 @@
         </label>
       {:else}<p>d{die.faces} · {die.current}/{die.maximum} disponibili</p>{/if}
     {/each}
-  {:else if choice.kind === 'convertWildShape'}
+  {:else if choice.kind === 'convertWildShape' || choice.kind === 'convertResources'}
     <p>La scelta o il salto avvia il recupero delle risorse coinvolte.</p>
     {#if !choice.conversions.length}<p>Conversione indisponibile in questo turno.</p>{/if}
-    {#each choice.conversions as c (c.fromResourceId)}
+    {#each choice.conversions as c (optionValue(c))}
       {@const from = resources.find(r => r.id === c.fromResourceId)}
       {@const to = resources.find(r => r.id === c.toResourceId)}
-      <p>{#if canResolve}<label><input type="radio" name={uid} value={c.fromResourceId} bind:group={fields.from} disabled={busy} />
+      {@const amounts = conversionAmounts(c)}
+      {@const cadence = conversionCadence(c)}
+      <p>{#if canResolve}<label><input type="radio" name={uid} value={optionValue(c)} bind:group={fields.from} disabled={busy} onchange={() => confirmed = false} />
         {label(c.fromResourceId)} → {label(c.toResourceId)}</label>
       {:else}{label(c.fromResourceId)} → {label(c.toResourceId)}{/if}</p>
-      <p>{sourceLabel(c.source)} · {c.id === 'slotToWildShape' ? 'Una volta per turno' : 'Una volta per riposo lungo'}</p>
+      <p>{sourceLabel(c.source)}{cadence ? ` · ${cadence}` : ''}</p>
       {#if from && to}
-        <p>{resourceName(from)} · {from.current}/{from.maximum} → {from.current - 1}/{from.maximum}<br/>
-          {resourceName(to)} · {to.current}/{to.maximum} → {to.current + 1}/{to.maximum + Number(c.id === 'wildShapeToSlot')}</p>
+        <p>{resourceName(from)} · {from.current}/{from.maximum} → {from.current - amounts.spend}/{from.maximum}<br/>
+          {resourceName(to)} · {to.current}/{to.maximum} → {to.current + amounts.grant}/{to.maximum + Number(amounts.increasesCapacity) * amounts.grant}</p>
       {/if}
     {/each}
-    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape' && !c.expectedTurn)}
-      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo di poter convertire uno slot in questo turno</label>
+    {#if canResolve && choice.conversions.some(c => optionValue(c) === fields.from && needsConversionAttestation(c))}
+      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo la conversione in questo turno</label>
     {/if}
   {:else if choice.kind === 'grantResourceful'}
     {#if inspirationFull === false}

@@ -130,6 +130,10 @@ pub(super) fn slot_conversions(recoveries: &[Recovery<'_>], pools: &[Pool]) -> V
                     source: entry_reference(row.source),
                     from_resource_id: pool.id,
                     to_resource_id: row.resource.id,
+                    option_id: None,
+                    amounts: None,
+                    frequency: None,
+                    requires_turn_attestation: None,
                     expected_turn: None,
                 })
         })

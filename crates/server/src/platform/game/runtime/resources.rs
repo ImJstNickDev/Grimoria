@@ -97,6 +97,13 @@ impl Pool {
                 .is_some_and(|entry| same_reference(source, entry))
     }
 
+    pub(super) fn has_exact_resource(&self, source: &EntryRef) -> bool {
+        self.kind == "custom"
+            && self.charge_item.is_none()
+            && self.key.as_deref() == Some(source.entry_id.as_str())
+            && self.reference.as_ref() == Some(source)
+    }
+
     pub(super) fn is_recoverable_spell_slot(&self, highest_level: u8) -> bool {
         self.slot()
             && self
@@ -523,10 +530,16 @@ pub(super) fn update_balance(
         BalanceChange::Correct { current, maximum } if current <= maximum => {
             (u64::from(current), u64::from(maximum))
         }
-        BalanceChange::CreateTemporarySlot
-            if pool.first_level_slot() && pool.maximum < u64::from(u32::MAX) =>
+        BalanceChange::CreateExtraSlots { level, amount }
+            if pool.kind == "spellSlot"
+                && pool.slot_level == Some(level)
+                && amount > 0
+                && pool.maximum <= u64::from(u32::MAX - amount) =>
         {
-            (pool.current + 1, pool.maximum + 1)
+            (
+                pool.current + u64::from(amount),
+                pool.maximum + u64::from(amount),
+            )
         }
         _ => {
             return Err(Problem::conflict(
@@ -543,9 +556,11 @@ pub(super) fn update_balance(
             let unspent = row["extraUnspent"].as_u64().unwrap_or_default();
             row["extraUnspent"] = json!(unspent.saturating_sub(u64::from(amount)));
         }
-        BalanceChange::CreateTemporarySlot => {
-            row["extraCapacity"] = json!(row["extraCapacity"].as_u64().unwrap_or_default() + 1);
-            row["extraUnspent"] = json!(row["extraUnspent"].as_u64().unwrap_or_default() + 1);
+        BalanceChange::CreateExtraSlots { amount, .. } => {
+            let amount = u64::from(amount);
+            row["extraCapacity"] =
+                json!(row["extraCapacity"].as_u64().unwrap_or_default() + amount);
+            row["extraUnspent"] = json!(row["extraUnspent"].as_u64().unwrap_or_default() + amount);
         }
         BalanceChange::Correct { .. } => {
             let row = row.as_object_mut().ok_or_else(Problem::internal)?;
@@ -654,7 +669,7 @@ pub(super) enum BalanceChange {
     Spend(u32),
     Recover(u32),
     Correct { current: u32, maximum: u32 },
-    CreateTemporarySlot,
+    CreateExtraSlots { level: u8, amount: u32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -663,6 +678,18 @@ pub(super) enum ConversionId {
     SlotToWildShape,
     WildShapeToSlot,
     SlotToResource,
+    Declared,
+}
+
+pub(super) fn historical_conversion(source: &EntryRef, option: &str) -> Option<ConversionId> {
+    if source.pack_id != "official.phb-2024" || source.entry_id != WILD_RESURGENCE {
+        return None;
+    }
+    match option {
+        "slot-to-wild-shape" => Some(ConversionId::SlotToWildShape),
+        "wild-shape-to-slot" => Some(ConversionId::WildShapeToSlot),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -673,7 +700,23 @@ pub(super) struct Conversion {
     pub from_resource_id: Uuid,
     pub to_resource_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amounts: Option<ConversionAmounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency: Option<super::resource_conversions::Frequency>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_turn_attestation: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_turn: Option<AbilityTurn>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ConversionAmounts {
+    pub spend: u32,
+    pub grant: u32,
+    pub increases_capacity: bool,
 }
 
 impl Conversion {
@@ -688,7 +731,11 @@ impl Conversion {
             ConversionId::SlotToWildShape | ConversionId::SlotToResource => {
                 BalanceChange::Recover(1)
             }
-            ConversionId::WildShapeToSlot => BalanceChange::CreateTemporarySlot,
+            ConversionId::WildShapeToSlot => BalanceChange::CreateExtraSlots {
+                level: 1,
+                amount: 1,
+            },
+            ConversionId::Declared => return Err(Problem::internal()),
         };
         let (old_gain, new_gain) = update_balance(pools, state, self.to_resource_id, gain)?;
         Ok((
@@ -699,7 +746,7 @@ impl Conversion {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum SlotToWildShapeTurn {
+pub(super) enum ConversionTurn {
     Physical,
     Blocked,
     Observed {
@@ -708,7 +755,7 @@ pub(super) enum SlotToWildShapeTurn {
     },
 }
 
-impl SlotToWildShapeTurn {
+impl ConversionTurn {
     pub fn new(turn: OwnTurn, used: Option<(Uuid, i32)>) -> Self {
         match turn {
             OwnTurn::Physical => Self::Physical,
@@ -776,6 +823,10 @@ pub(super) fn conversions(
                 source: source.clone(),
                 from_resource_id: pool.id,
                 to_resource_id: wild_shape.id,
+                option_id: None,
+                amounts: None,
+                frequency: None,
+                requires_turn_attestation: None,
                 expected_turn: None,
             })
             .collect();
@@ -791,6 +842,10 @@ pub(super) fn conversions(
             source,
             from_resource_id: wild_shape.id,
             to_resource_id: slot.id,
+            option_id: None,
+            amounts: None,
+            frequency: None,
+            requires_turn_attestation: None,
             expected_turn: None,
         }];
     }

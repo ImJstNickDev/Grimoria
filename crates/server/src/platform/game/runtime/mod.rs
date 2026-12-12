@@ -41,6 +41,7 @@ pub(in crate::platform::game) use magic::sentient::prevents_voluntary_detuning;
 pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
 mod offense;
+mod resource_conversions;
 mod resource_recovery;
 mod resources;
 pub(in crate::platform) use resources::acquired as acquired_sheet_feature;
@@ -48,7 +49,7 @@ mod rest;
 mod rest_rules;
 use offense::Favorite;
 use resources::{
-    BalanceChange, Conversion, ConversionId, Pool, SlotToWildShapeTurn, active_capability,
+    BalanceChange, Conversion, ConversionId, ConversionTurn, Pool, active_capability,
     same_reference,
 };
 pub(super) use rest::{RestHistoryVisibility, rest_history_visibility};
@@ -92,6 +93,8 @@ struct PrivateState {
     wild_shape_to_slot_used: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     slot_to_wild_shape_visit: Option<(Uuid, i32)>,
+    #[serde(skip_serializing_if = "resource_conversions::Uses::is_empty")]
+    resource_conversion_uses: resource_conversions::Uses,
     sorcerous_restoration_used: bool,
     slot_recovery_uses: rest_rules::slot_recovery::Uses,
     resource_recovery_used: BTreeSet<EntryRef>,
@@ -365,24 +368,33 @@ async fn view(
     } else {
         Vec::new()
     };
-    let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE);
+    let declared = resource_conversions::qualified(&mut tx, &sheet, &references).await?;
+    let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE)
+        .filter(|source| !declared.replaces_legacy(source));
     let rest_conversion_pending = wild_resurgence.is_some()
         && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?;
     let mut conversions = wild_resurgence
         .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
-    if conversions
+    let turn = if conversions
         .iter()
         .any(|option| option.id == ConversionId::SlotToWildShape)
+        || permissions.runtime[&RuntimeAction::Convert] && declared.reads_turns()
     {
-        let turn =
-            AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?;
-        SlotToWildShapeTurn::new(turn, private.slot_to_wild_shape_visit).project(&mut conversions);
-    }
+        AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?
+    } else {
+        OwnTurn::Physical
+    };
+    ConversionTurn::new(turn, private.slot_to_wild_shape_visit).project(&mut conversions);
     let recovery = resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
     if permissions.runtime[&RuntimeAction::Convert] {
-        for conversion in resource_recovery::slot_conversions(&recovery, &resources) {
+        let options = std::mem::take(&mut conversions);
+        for conversion in options
+            .into_iter()
+            .chain(resource_recovery::slot_conversions(&recovery, &resources))
+            .chain(declared.offers(&resources, &private, Some(turn), false))
+        {
             if !rest::pending_resource_choice(
                 &mut tx,
                 campaign,
@@ -547,6 +559,9 @@ enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_turn: Option<AbilityTurn>,
     },
+    ConvertResources {
+        conversion: resource_conversions::Request,
+    },
     ResetConversion,
     RecoverWithAbility {
         source: EntryRef,
@@ -605,7 +620,7 @@ impl Operation {
             Self::CorrectResource { .. } | Self::ResetConversion | Self::RearmRecovery { .. } => {
                 RuntimeAction::CorrectResource
             }
-            Self::Convert { .. } => RuntimeAction::Convert,
+            Self::Convert { .. } | Self::ConvertResources { .. } => RuntimeAction::Convert,
             Self::GrantInspiration { .. } => RuntimeAction::GrantInspiration,
             Self::SpendInspiration => RuntimeAction::SpendInspiration,
             Self::AssignInspiration { .. } | Self::DiscardInspirationExcess => {
@@ -626,7 +641,7 @@ impl Operation {
             Self::SpendResource { .. } => "character.resource_spent",
             Self::RecoverResource { .. } => "character.resource_recovered",
             Self::CorrectResource { .. } => "character.resource_corrected",
-            Self::Convert { .. } => "character.resource_converted",
+            Self::Convert { .. } | Self::ConvertResources { .. } => "character.resource_converted",
             Self::ResetConversion => "character.resource_conversion_recovered",
             Self::RecoverWithAbility { .. } => "character.resource_ability_used",
             Self::RearmRecovery { .. } => "character.resource_ability_rearmed",
@@ -723,7 +738,7 @@ async fn command_tx(
         Operation::Convert {
             conversion_id: ConversionId::SlotToWildShape,
             ..
-        }
+        } | Operation::ConvertResources { .. }
     ) {
         AbilityCombat::read_own_turn(tx, campaign, character, actor, true).await?
     } else {
@@ -772,6 +787,7 @@ async fn command_tx(
                 | Operation::RecoverWithAbility { .. }
                 | Operation::SpendResource { .. }
                 | Operation::Convert { .. }
+                | Operation::ConvertResources { .. }
         )
     {
         return Err(Problem::conflict(
@@ -1069,6 +1085,25 @@ async fn apply(
         });
     }
     match *operation {
+        Operation::ConvertResources { ref conversion } => {
+            for pool in [conversion.from_resource_id, conversion.to_resource_id] {
+                if rest::pending_resource_choice(tx, campaign, sheet, Some(pool)).await? {
+                    return Err(Problem::conflict(
+                        "Completa prima la relativa scelta del riposo.",
+                    ));
+                }
+            }
+            let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
+            let declared = resource_conversions::qualified(tx, sheet, references).await?;
+            declared.apply(
+                conversion,
+                &pools,
+                &mut sheet.state,
+                private,
+                own_turn,
+                false,
+            )
+        }
         Operation::Convert {
             conversion_id,
             from_resource_id,
@@ -1077,7 +1112,7 @@ async fn apply(
             expected_turn,
         } => {
             let visit = if conversion_id == ConversionId::SlotToWildShape {
-                SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit)
+                ConversionTurn::new(own_turn, private.slot_to_wild_shape_visit)
                     .claim(expected_turn, confirm_turn)?
             } else {
                 None
@@ -1087,8 +1122,10 @@ async fn apply(
                 let recovery = resource_recovery::qualified(tx, sheet, references, &pools).await?;
                 resource_recovery::slot_conversions(&recovery, &pools)
             } else {
+                let declared = resource_conversions::qualified(tx, sheet, references).await?;
                 let definition =
                     active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
+                        .filter(|source| !declared.replaces_legacy(source))
                         .ok_or_else(Problem::missing)?;
                 resources::conversions(&pools, definition, private.wild_shape_to_slot_used)
             };
@@ -1102,21 +1139,15 @@ async fn apply(
                 .ok_or_else(|| {
                     Problem::conflict("La conversione non è disponibile con questi saldi.")
                 })?;
-            if conversion_id == ConversionId::SlotToResource
-                && (rest::pending_resource_choice(
+            if rest::pending_resource_choice(tx, campaign, sheet, Some(conversion.from_resource_id))
+                .await?
+                || rest::pending_resource_choice(
                     tx,
                     campaign,
                     sheet,
-                    Some(conversion.from_resource_id),
+                    Some(conversion.to_resource_id),
                 )
                 .await?
-                    || rest::pending_resource_choice(
-                        tx,
-                        campaign,
-                        sheet,
-                        Some(conversion.to_resource_id),
-                    )
-                    .await?)
             {
                 return Err(Problem::conflict(
                     "Completa prima la relativa scelta del riposo.",

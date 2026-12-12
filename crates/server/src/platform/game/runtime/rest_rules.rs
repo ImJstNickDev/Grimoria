@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    InspirationGrant, InspirationOrigin, LockedSheet, PrivateState,
+    InspirationGrant, InspirationOrigin, LockedSheet, PrivateState, resource_conversions,
     resources::{
-        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, SlotToWildShapeTurn,
+        self, BalanceChange, Conversion, ConversionId, ConversionTurn, Pool, RESOURCEFUL,
         WILD_RESURGENCE, acquired, active_capability, entry_reference, pack_reference,
         read_reference, rows, same_reference,
     },
@@ -21,7 +21,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
-    combat::AbilityTurn,
+    combat::{AbilityTurn, OwnTurn},
     game::effects::{exhaustion, rest_reduction},
 };
 
@@ -82,6 +82,10 @@ pub(super) enum Choice {
         conversions: Vec<Conversion>,
         deferred: BTreeSet<Uuid>,
     },
+    ConvertResources {
+        conversions: Vec<Conversion>,
+        deferred: BTreeSet<Uuid>,
+    },
     RecoverSorceryPoints {
         source: EntryRef,
         resource_id: Uuid,
@@ -117,6 +121,14 @@ pub(super) enum Choice {
 }
 
 impl Choice {
+    pub fn conversion_options(&self) -> Option<&[Conversion]> {
+        match self {
+            Self::ConvertWildShape { conversions, .. }
+            | Self::ConvertResources { conversions, .. } => Some(conversions),
+            _ => None,
+        }
+    }
+
     pub(super) fn retain_resources(&mut self, resources: &BTreeSet<Uuid>) -> bool {
         match self {
             Self::RecoverSorceryPoints { resource_id, .. }
@@ -125,7 +137,8 @@ impl Choice {
                 dice.retain(|die| resources.contains(&die.resource_id));
                 !dice.is_empty()
             }
-            Self::ConvertWildShape { conversions, .. } => {
+            Self::ConvertWildShape { conversions, .. }
+            | Self::ConvertResources { conversions, .. } => {
                 conversions.retain(|conversion| {
                     resources.contains(&conversion.from_resource_id)
                         && resources.contains(&conversion.to_resource_id)
@@ -140,6 +153,7 @@ impl Choice {
         matches!(
             self,
             Self::ConvertWildShape { .. }
+                | Self::ConvertResources { .. }
                 | Self::RecoverHitDice { .. }
                 | Self::SpendHitDice { .. }
                 | Self::RestSong { .. }
@@ -156,7 +170,8 @@ impl Choice {
                 .any(|reference| same_reference(reference, source))
         };
         match self {
-            Self::ConvertWildShape { conversions, .. } => {
+            Self::ConvertWildShape { conversions, .. }
+            | Self::ConvertResources { conversions, .. } => {
                 conversions.retain(|conversion| visible(&conversion.source));
                 !conversions.is_empty()
             }
@@ -224,6 +239,9 @@ pub(super) enum Resolution {
         confirm_turn: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_turn: Option<AbilityTurn>,
+    },
+    ConvertResources {
+        conversion: resource_conversions::Request,
     },
     RecoverSorceryPoints {
         amount: u32,
@@ -507,6 +525,7 @@ impl Snapshot {
     }
 }
 
+#[cfg(test)]
 pub(super) fn begin(
     kind: RestKind,
     edition: RestEdition,
@@ -520,6 +539,7 @@ pub(super) fn begin(
         sheet,
         private,
         references,
+        &resource_conversions::Rules::default(),
         false,
         &BTreeSet::new(),
     )
@@ -531,6 +551,7 @@ pub(super) fn begin_attested(
     sheet: &mut LockedSheet,
     private: &mut PrivateState,
     references: &[SheetReference],
+    declared: &resource_conversions::Rules,
     sustenance_confirmed: bool,
     confirmed_reductions: &BTreeSet<Uuid>,
 ) -> Result<Outcome> {
@@ -546,17 +567,28 @@ pub(super) fn begin_attested(
         });
     }
 
-    let conversions = active_capability(&sheet.report, references, WILD_RESURGENCE)
+    let mut conversions = active_capability(&sheet.report, references, WILD_RESURGENCE)
+        .filter(|source| !declared.replaces_legacy(source))
         .map(|source| resources::conversions(&pools, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
+    let declared_options = declared.offers(&pools, private, None, true);
+    let has_declared = !declared_options.is_empty();
+    conversions.extend(declared_options);
     let deferred: BTreeSet<_> = conversions
         .iter()
         .flat_map(|conversion| [conversion.from_resource_id, conversion.to_resource_id])
         .collect();
     if !conversions.is_empty() {
-        pending.push(Choice::ConvertWildShape {
-            conversions,
-            deferred: deferred.clone(),
+        pending.push(if has_declared {
+            Choice::ConvertResources {
+                conversions,
+                deferred: deferred.clone(),
+            }
+        } else {
+            Choice::ConvertWildShape {
+                conversions,
+                deferred: deferred.clone(),
+            }
         });
     }
 
@@ -626,6 +658,20 @@ pub(super) fn begin_attested(
 fn finish_long_conversion(sheet: &mut LockedSheet, private: &mut PrivateState) {
     resources::settle_created_slots(&mut sheet.state);
     private.wild_shape_to_slot_used = false;
+    private.resource_conversion_uses.finish_long_rest();
+}
+
+fn finish_deferred(
+    kind: RestKind,
+    sheet: &mut LockedSheet,
+    private: &mut PrivateState,
+    references: &[SheetReference],
+    deferred: &BTreeSet<Uuid>,
+) -> Result<()> {
+    if kind == RestKind::Long {
+        finish_long_conversion(sheet, private);
+    }
+    refresh(kind, sheet, references, |id| deferred.contains(&id))
 }
 
 pub(super) fn preview(
@@ -634,6 +680,7 @@ pub(super) fn preview(
     sheet: &LockedSheet,
     private: &PrivateState,
     references: &[SheetReference],
+    declared: &resource_conversions::Rules,
 ) -> Result<Outcome> {
     let sheet = &mut LockedSheet {
         character_id: sheet.character_id,
@@ -650,6 +697,7 @@ pub(super) fn preview(
         excess_inspiration: private.excess_inspiration.clone(),
         wild_shape_to_slot_used: private.wild_shape_to_slot_used,
         slot_to_wild_shape_visit: private.slot_to_wild_shape_visit,
+        resource_conversion_uses: private.resource_conversion_uses.clone(),
         sorcerous_restoration_used: private.sorcerous_restoration_used,
         slot_recovery_uses: private.slot_recovery_uses.clone(),
         resource_recovery_used: private.resource_recovery_used.clone(),
@@ -662,10 +710,19 @@ pub(super) fn preview(
     };
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
-    let Outcome { pending, .. } = begin(kind, edition, sheet, private, references)?;
+    let Outcome { pending, .. } = begin_attested(
+        kind,
+        edition,
+        sheet,
+        private,
+        references,
+        declared,
+        false,
+        &BTreeSet::new(),
+    )?;
     for choice in pending
         .iter()
-        .filter(|choice| matches!(choice, Choice::ConvertWildShape { .. }))
+        .filter(|choice| choice.conversion_options().is_some())
     {
         resolve(
             kind,
@@ -675,7 +732,8 @@ pub(super) fn preview(
             references,
             choice,
             Resolution::Skip,
-            SlotToWildShapeTurn::Physical,
+            OwnTurn::Physical,
+            declared,
         )?;
     }
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
@@ -691,20 +749,42 @@ pub(super) fn resolve(
     references: &[SheetReference],
     choice: &Choice,
     resolution: Resolution,
-    slot_turn: SlotToWildShapeTurn,
+    own_turn: OwnTurn,
+    declared: &resource_conversions::Rules,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
     let mut pending = Vec::new();
     match (choice, resolution) {
-        (Choice::ConvertWildShape { deferred, .. }, Resolution::Skip) => {
-            if kind == RestKind::Long {
-                finish_long_conversion(sheet, private);
-            }
-            refresh(kind, sheet, references, |id| deferred.contains(&id))?;
+        (
+            Choice::ConvertWildShape { deferred, .. } | Choice::ConvertResources { deferred, .. },
+            Resolution::Skip,
+        ) => {
+            finish_deferred(kind, sheet, private, references, deferred)?;
+        }
+        (
+            Choice::ConvertResources {
+                conversions,
+                deferred,
+            },
+            Resolution::ConvertResources { conversion },
+        ) if conversions.iter().any(|option| conversion.matches(option)) => {
+            declared.apply(
+                &conversion,
+                &pools,
+                &mut sheet.state,
+                private,
+                own_turn,
+                true,
+            )?;
+            finish_deferred(kind, sheet, private, references, deferred)?;
         }
         (
             Choice::ConvertWildShape {
+                conversions,
+                deferred,
+            }
+            | Choice::ConvertResources {
                 conversions,
                 deferred,
             },
@@ -714,13 +794,15 @@ pub(super) fn resolve(
                 confirm_turn,
                 expected_turn,
             },
-        ) => {
+        ) if conversion_id != ConversionId::Declared => {
             let visit = if conversion_id == ConversionId::SlotToWildShape {
-                slot_turn.claim(expected_turn, confirm_turn)?
+                ConversionTurn::new(own_turn, private.slot_to_wild_shape_visit)
+                    .claim(expected_turn, confirm_turn)?
             } else {
                 None
             };
             let source = active_capability(&sheet.report, references, WILD_RESURGENCE)
+                .filter(|source| !declared.replaces_legacy(source))
                 .ok_or_else(Problem::missing)?;
             let allowed = conversions
                 .iter()
@@ -739,10 +821,7 @@ pub(super) fn resolve(
             if visit.is_some() {
                 private.slot_to_wild_shape_visit = visit;
             }
-            if kind == RestKind::Long {
-                finish_long_conversion(sheet, private);
-            }
-            refresh(kind, sheet, references, |id| deferred.contains(&id))?;
+            finish_deferred(kind, sheet, private, references, deferred)?;
         }
         (
             Choice::SpendHitDice {

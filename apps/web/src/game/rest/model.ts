@@ -1,6 +1,7 @@
 import type { EntryRef } from '../../builder/api';
 import { referenceKey } from '../../builder/references.ts';
-import type { RuntimeConversion, RuntimeRest } from '../runtime-api';
+import type { DeclaredConversionRequest, RuntimeConversion, RuntimeRest } from '../runtime-api';
+import { conversionKey, declaredConversionRequest, needsConversionAttestation } from '../runtime/conversions.ts';
 import type { ReductionTarget } from '../effects-api';
 import type { HitPointContext, HitPointValues } from '../hp-model';
 
@@ -53,7 +54,7 @@ export type Choice =
   | {kind: 'spendHitDice'; constitutionModifier: number; dice: Die[]; songFaces?: number}
   | {kind: 'restSong'; faces: number}
   | {kind: 'recoverHitDice'; limit: number; dice: Die[]}
-  | {kind: 'convertWildShape'; conversions: RuntimeConversion[]}
+  | {kind: 'convertWildShape' | 'convertResources'; conversions: RuntimeConversion[]}
   | {kind: 'grantResourceful'; source:EntryRef}
   | {kind: 'meditateForKi'; source:EntryRef; resourceId:string; amount:number}
   | {kind: 'recoverSorceryPoints'; source:EntryRef; resourceId:string; limit:number}
@@ -76,6 +77,7 @@ export type Resolution =
   | {kind: 'restSong'; result: number}
   | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
   | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean; expectedTurn?: RuntimeConversion['expectedTurn']}
+  | {kind: 'convertResources'; conversion: DeclaredConversionRequest}
   | {kind: 'recoverSorceryPoints'; amount:number}
   | {kind: 'recoverSpellSlots'; allocations: {resourceId: string; amount: number}[]; confirmed: boolean}
   | {kind: 'recordPortent' | 'recordD20Substitution'; results: number[]};
@@ -84,6 +86,7 @@ export const choiceName: Record<Choice['kind'], string> = {
   restSong: 'Canto del Riposo',
   recoverHitDice: 'Recuperare Dadi Vita',
   convertWildShape: 'Conversione di Forma Selvatica',
+  convertResources: 'Conversione di risorse',
   grantResourceful: 'Intraprendente',
   meditateForKi: 'Meditazione per il Ki',
   recoverSorceryPoints: 'Recuperare Punti Stregoneria',
@@ -186,10 +189,12 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
       const results = physicalRolls(fields.portent ?? '', 20, choice.count);
       return results?.length === choice.count ? {kind:choice.kind, results} : null;
     }
-    case 'convertWildShape': {
-      const option = choice.conversions.find(c => c.fromResourceId === fields.from);
-      if (!option || (option.id === 'slotToWildShape' && !option.expectedTurn && !confirmed)) return null;
-      return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId,
+    case 'convertWildShape':
+    case 'convertResources': {
+      const option = choice.conversions.find(c => (choice.kind === 'convertResources' ? conversionKey(c) : c.fromResourceId) === fields.from);
+      if (!option || (needsConversionAttestation(option) && !confirmed)) return null;
+      if (option.id === 'declared') return {kind:'convertResources', conversion:declaredConversionRequest(option,confirmed)};
+      return {kind:'convertWildShape', conversionId:option.id, fromResourceId:option.fromResourceId,
         confirmTurn:!option.expectedTurn && confirmed, ...(option.expectedTurn ? {expectedTurn:option.expectedTurn} : {})};
     }
     case 'restChoice': {

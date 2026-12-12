@@ -1,12 +1,10 @@
 use super::{
-    super::{
-        SlotToWildShapeTurn, WILD_RESURGENCE, active_capability, entry_reference, visible_pools,
-    },
+    super::{WILD_RESURGENCE, active_capability, entry_reference, visible_pools},
     LEGACY_KI, LEGACY_KI_POINTS, LEGACY_SORCEROUS_RESTORATION, LEGACY_SORCERY_POINTS, RestKind,
     SheetReference,
 };
 use crate::platform::game::runtime::{
-    LockedSheet, PrivateState,
+    LockedSheet, PrivateState, resource_conversions,
     rest_rules::{Resolution, RestEdition, begin, resolve},
 };
 use serde_json::{Value, json};
@@ -188,7 +186,8 @@ fn legacy_ki_waits_for_meditation_after_either_rest() {
                 &pins,
                 choice,
                 resolution,
-                SlotToWildShapeTurn::Physical,
+                crate::platform::combat::OwnTurn::Physical,
+                &resource_conversions::Rules::default(),
             )
             .unwrap();
             assert_eq!(
