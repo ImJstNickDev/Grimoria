@@ -1203,6 +1203,7 @@ pub(super) fn inventory_weapon_details(
     });
     if let Some(rule) = grip::requirement(data) {
         result["gripRequirement"] = serde_json::json!(rule);
+        result["gripAttackMode"] = serde_json::json!(weapon_mode(data));
         result["minimumHands"] = serde_json::json!(rule.minimum(*mounted));
         result["otherHandsUnverified"] = serde_json::json!(other_hands_unverified);
     }

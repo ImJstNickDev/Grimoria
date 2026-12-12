@@ -161,6 +161,15 @@ impl Context {
                     "Attesta un solo uso fisico della stessa arma.",
                 ));
             }
+            if !matches!(
+                (source, self.attack_mode),
+                (AttackSource::MeleeWeapon, Some(AttackMode::Melee))
+                    | (AttackSource::RangedWeapon, Some(AttackMode::Ranged))
+            ) {
+                return Err(Problem::bad(
+                    "La modalità del tiro deve corrispondere all’arma impugnata.",
+                ));
+            }
             Some(grip::attest(tx, campaign, session, attacker, actor, physical, source).await?)
         } else {
             None

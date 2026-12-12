@@ -91,7 +91,7 @@
       circumstances.weaponUse = { ...selected, held: false, ...(weapon.gripRequirement ? {grip:{}} : {}) };
     } else if (weapon.gripRequirement) {
       circumstances.weaponGrip = { ...selected, grip: {} };
-      const mode = weapon.options?.find(option => option.attackMode === 'melee' || option.attackMode === 'ranged')?.attackMode;
+      const mode = weapon.gripAttackMode ?? weapon.options?.find(option => option.attackMode === 'melee' || option.attackMode === 'ranged')?.attackMode;
       if (mode === 'melee' || mode === 'ranged') {
         circumstances.attackMode = mode;
         circumstances.attackSource = mode === 'melee' ? 'meleeWeapon' : 'rangedWeapon';
