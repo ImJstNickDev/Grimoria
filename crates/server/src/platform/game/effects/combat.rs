@@ -1170,6 +1170,10 @@ mod tests {
         let alpha12 = source(current, "1.6.0-alpha.12.consolidated.1", 16);
         let mut alpha13 = source(legacy, "1.6.0-alpha.13.consolidated.1", 17);
         alpha13["lifecycle"] = json!({"version":1,"additionalAction":{"choices":["dash"]}});
+        alpha13["definition"] = json!({"version":1,"trigger":"effectApplied","contributions":[
+            {"stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":200}},
+            {"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}
+        ]});
         for (pair, first, second) in [
             (json!([old, prior]), legacy, current),
             (json!([prior, old]), current, legacy),

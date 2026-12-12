@@ -496,16 +496,17 @@ impl Effect {
                 condition.edition,
             ));
         }
-        if self.definition.is_some() {
+        let attributed = self
+            .reference
+            .as_ref()
+            .and_then(QualifiedRule::for_reference);
+        // Exact Haste bindings own the benefit until their pack migration is qualified.
+        if self.definition.is_some() && attributed != Some(QualifiedRule::Haste) {
             return None;
         }
         if self.area_consequences().is_some_and(|area| area.deafened) {
             return Some(QualifiedRule::Condition(Condition::Deafened));
         }
-        let attributed = self
-            .reference
-            .as_ref()
-            .and_then(QualifiedRule::for_reference);
         self.condition.map_or(attributed, |condition| {
             attributed
                 .filter(|rule| rule.condition() == Some(condition))

@@ -724,7 +724,28 @@ async fn check_additional_actions(table: &Table, first: Uuid, second: Uuid) {
     assert_eq!(extra(&participant(&after_spend, first))["remaining"], 0);
     assert_eq!(extra(&participant(&after_spend, second))["remaining"], 1);
     apply("nextTurn", json!({})).await;
-    apply("economy", action(second_member, &second_pool, "dodge")).await;
+    let (status, controlled) = table
+        .request(&table.other, Method::GET, "/combat", None)
+        .await;
+    assert_eq!(status, 200);
+    let own = controlled["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["own"] == true)
+        .unwrap();
+    let mut controlled_use = command("economy", action(&own["id"], &second_pool, "dodge")).await;
+    controlled_use["expectedRevision"] = own["economy"]["revision"].clone();
+    controlled_use["expectedMembershipEpoch"] = controlled["membershipEpoch"].clone();
+    let (status, stored) = table
+        .request(
+            &table.other,
+            Method::POST,
+            "/combat/commands",
+            Some(&controlled_use),
+        )
+        .await;
+    assert_eq!(status, 200, "{stored}");
     assert_eq!(extra(&participant(&combat().await, second))["remaining"], 0);
     apply("nextTurn", json!({})).await;
     let next = combat().await;

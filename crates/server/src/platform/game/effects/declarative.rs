@@ -64,7 +64,9 @@ pub(super) enum StackKey {
 impl Effect {
     pub(super) fn displayed_modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
         self.definition
-            .iter()
+            .as_ref()
+            .filter(|_| self.rule() != Some(QualifiedRule::Haste))
+            .into_iter()
             .flat_map(|def| &def.contributions)
             .filter_map(|row| {
                 let amount = row.value.as_ref()?.constant_value()?;
@@ -152,8 +154,10 @@ pub(super) fn evaluate(
     for effect in effects {
         let mut rows = Vec::new();
         let first = effect.stack_key().is_some_and(|key| counted.insert(key));
+        let rule = effect.rule().filter(|_| first);
         if let Some(def) = &effect.definition
             && first
+            && rule != Some(QualifiedRule::Haste)
         {
             for row in &def.contributions {
                 let amount = row
@@ -195,7 +199,7 @@ pub(super) fn evaluate(
                 });
             }
         }
-        contributions.push((effect.rule().filter(|_| first), rows));
+        contributions.push((rule, rows));
     }
     Ok(contributions)
 }
