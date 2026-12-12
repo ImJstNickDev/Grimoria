@@ -16,6 +16,37 @@ pub(in crate::platform) struct AbilityCombat {
     index: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::platform) enum OwnTurn {
+    Physical,
+    Unavailable,
+    Observed {
+        visit: (Uuid, i32),
+        token: AbilityTurn,
+    },
+}
+
+async fn load_for_ability(tx: &mut Tx<'_>, campaign: Uuid, lock: bool) -> Result<Option<Stored>> {
+    if lock {
+        // Cover the absence of an encounter as well as an existing row.
+        // Turn commands take the encounter lock before character sheets.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,58))")
+            .bind(campaign.to_string())
+            .execute(&mut **tx)
+            .await?;
+    }
+    load(tx, campaign, None, lock).await
+}
+
+fn character_index(encounter: &Stored, character: Uuid, actor: &game::GameActor) -> Option<usize> {
+    encounter.enc.participants.iter().position(|member| {
+        uid(member, "characterId") == Some(character)
+            && (actor.is_dm
+                || (uid(member, "account") == Some(actor.account_id)
+                    && uid(member, "epoch") == Some(actor.membership_epoch)))
+    })
+}
+
 impl AbilityCombat {
     pub(in crate::platform) fn encounter_id(&self) -> Uuid {
         self.encounter.enc.id
@@ -32,32 +63,48 @@ impl AbilityCombat {
         actor: &game::GameActor,
         lock: bool,
     ) -> Result<Option<Self>> {
-        if lock {
-            // Cover the absence of an encounter as well as an existing row.
-            // Turn commands take the encounter lock before character sheets.
-            sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,58))")
-                .bind(campaign.to_string())
-                .execute(&mut **tx)
-                .await?;
-        }
-        let Some(encounter) = load(tx, campaign, None, lock).await? else {
+        let Some(encounter) = load_for_ability(tx, campaign, lock).await? else {
             return Ok(None);
         };
-        let Some(index) = encounter
-            .enc
-            .participants
-            .iter()
-            .position(|member| uid(member, "characterId") == Some(character))
+        Ok(character_index(&encounter, character, actor).map(|index| Self { encounter, index }))
+    }
+
+    pub(in crate::platform) async fn read_own_turn(
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        character: Uuid,
+        actor: &game::GameActor,
+        lock: bool,
+    ) -> Result<OwnTurn> {
+        let Some(encounter) = load_for_ability(tx, campaign, lock)
+            .await?
+            .filter(|encounter| encounter.enc.phase == Phase::Running)
         else {
-            return Ok(None);
+            return Ok(OwnTurn::Physical);
         };
-        if !actor.is_dm
-            && (uid(&encounter.enc.participants[index], "account") != Some(actor.account_id)
-                || uid(&encounter.enc.participants[index], "epoch") != Some(actor.membership_epoch))
-        {
-            return Ok(None);
+        if let Some(index) = character_index(&encounter, character, actor) {
+            let combat = Self { encounter, index };
+            return Ok(combat
+                .own_turn_visit()
+                .map_or(OwnTurn::Unavailable, |visit| OwnTurn::Observed {
+                    visit,
+                    token: combat.turn(),
+                }));
         }
-        Ok(Some(Self { encounter, index }))
+        // A character suspended from this encounter still has observed turn history.
+        let participated = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.combat_character_participations
+                           WHERE encounter_id=$1 AND character_id=$2)",
+        )
+        .bind(encounter.enc.id)
+        .bind(character)
+        .fetch_one(&mut **tx)
+        .await?;
+        Ok(if participated {
+            OwnTurn::Unavailable
+        } else {
+            OwnTurn::Physical
+        })
     }
 
     pub(in crate::platform) fn turn(&self) -> AbilityTurn {
@@ -142,10 +189,15 @@ impl AbilityCombat {
     }
 
     pub(in crate::platform) fn own_cast_round(&self) -> Option<(Uuid, i32)> {
-        let (encounter, _) = self.casting_boundary()?;
+        let (encounter, _) = self.own_turn_visit()?;
+        Some((encounter, self.encounter.enc.round))
+    }
+
+    fn own_turn_visit(&self) -> Option<(Uuid, i32)> {
+        let visit = self.casting_boundary()?;
         self.encounter
             .is_acting(self.turn().participant_id)
-            .then_some((encounter, self.encounter.enc.round))
+            .then_some(visit)
     }
 
     pub(in crate::platform) fn own_attack_visit(&self, session: Uuid) -> Option<(Uuid, i32, Uuid)> {
@@ -280,7 +332,8 @@ impl AbilityCombat {
         campaign: Uuid,
         actor: &game::GameActor,
     ) -> Result<()> {
-        self.pay_ability(tx, campaign, actor, "action", true).await?;
+        self.pay_ability(tx, campaign, actor, "action", true)
+            .await?;
         Ok(())
     }
 
@@ -292,7 +345,16 @@ impl AbilityCombat {
         pool: &str,
         spend: bool,
     ) -> Result<Value> {
-        self.pay(tx, campaign, actor, pool, None, spend, rules::PaymentPurpose::Ability).await
+        self.pay(
+            tx,
+            campaign,
+            actor,
+            pool,
+            None,
+            spend,
+            rules::PaymentPurpose::Ability,
+        )
+        .await
     }
 
     pub(in crate::platform) async fn attack_action_payment(

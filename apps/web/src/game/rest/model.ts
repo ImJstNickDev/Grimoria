@@ -75,7 +75,7 @@ export type Resolution =
   | {kind: 'spendHitDice'; rolls: {resourceId: string; result: number}[]}
   | {kind: 'restSong'; result: number}
   | {kind: 'recoverHitDice'; allocations: {resourceId: string; amount: number}[]}
-  | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean}
+  | {kind: 'convertWildShape'; conversionId: string; fromResourceId: string; confirmTurn: boolean; expectedTurn?: RuntimeConversion['expectedTurn']}
   | {kind: 'recoverSorceryPoints'; amount:number}
   | {kind: 'recoverSpellSlots'; allocations: {resourceId: string; amount: number}[]; confirmed: boolean}
   | {kind: 'recordPortent' | 'recordD20Substitution'; results: number[]};
@@ -188,8 +188,9 @@ export function choiceResolution(choice: Choice, fields: Record<string,string>, 
     }
     case 'convertWildShape': {
       const option = choice.conversions.find(c => c.fromResourceId === fields.from);
-      if (!option || (option.id === 'slotToWildShape' && !confirmed)) return null;
-      return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId, confirmTurn:confirmed};
+      if (!option || (option.id === 'slotToWildShape' && !option.expectedTurn && !confirmed)) return null;
+      return {kind:choice.kind, conversionId:option.id, fromResourceId:option.fromResourceId,
+        confirmTurn:!option.expectedTurn && confirmed, ...(option.expectedTurn ? {expectedTurn:option.expectedTurn} : {})};
     }
     case 'restChoice': {
       if (!confirmed) return null;

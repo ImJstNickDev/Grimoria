@@ -13,14 +13,15 @@ use uuid::Uuid;
 use super::{
     InspirationGrant, InspirationOrigin, LockedSheet, PrivateState,
     resources::{
-        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, WILD_RESURGENCE,
-        acquired, active_capability, entry_reference, pack_reference, read_reference, rows,
-        same_reference,
+        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, SlotToWildShapeTurn,
+        WILD_RESURGENCE, acquired, active_capability, entry_reference, pack_reference,
+        read_reference, rows, same_reference,
     },
 };
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
+    combat::AbilityTurn,
     game::effects::{exhaustion, rest_reduction},
 };
 
@@ -221,6 +222,8 @@ pub(super) enum Resolution {
         from_resource_id: Uuid,
         #[serde(default)]
         confirm_turn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_turn: Option<AbilityTurn>,
     },
     RecoverSorceryPoints {
         amount: u32,
@@ -677,6 +680,7 @@ pub(super) fn preview(
     Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     kind: RestKind,
     edition: RestEdition,
@@ -685,6 +689,7 @@ pub(super) fn resolve(
     references: &[SheetReference],
     choice: &Choice,
     resolution: Resolution,
+    slot_turn: SlotToWildShapeTurn,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
@@ -705,13 +710,14 @@ pub(super) fn resolve(
                 conversion_id,
                 from_resource_id,
                 confirm_turn,
+                expected_turn,
             },
         ) => {
-            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
-                return Err(Problem::bad(
-                    "Conferma il limite di una conversione in questo turno.",
-                ));
-            }
+            let visit = if conversion_id == ConversionId::SlotToWildShape {
+                slot_turn.claim(expected_turn, confirm_turn)?
+            } else {
+                None
+            };
             let source = active_capability(&sheet.report, references, WILD_RESURGENCE)
                 .ok_or_else(Problem::missing)?;
             let allowed = conversions
@@ -727,6 +733,9 @@ pub(super) fn resolve(
                 .apply(&pools, &mut sheet.state)?;
             if conversion_id == ConversionId::WildShapeToSlot {
                 private.wild_shape_to_slot_used = true;
+            }
+            if visit.is_some() {
+                private.slot_to_wild_shape_visit = visit;
             }
             if kind == RestKind::Long {
                 finish_long_conversion(sheet, private);

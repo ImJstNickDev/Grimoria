@@ -77,6 +77,7 @@ export type RuntimeConversion = {
   source: EntryRef;
   fromResourceId: string;
   toResourceId: string;
+  expectedTurn?: AbilityTurn;
 };
 export type RuntimeBonusRecovery = {
   source: EntryRef;
@@ -116,7 +117,7 @@ export type RuntimeOperation =
   | {kind: 'recoverWithAbility'; source: EntryRef; expectedTurn: AbilityTurn | null; confirmBonusAction: boolean}
   | {kind: 'rearmRecovery'; source: EntryRef}
   | {kind: 'endAbility'; reference: EntryRef; event?: AbilityTableEvent}
-  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; source?: EntryRef}
+  | {kind: 'convert'; conversionId: RuntimeConversion['id']; fromResourceId: string; confirmTurn?: true; expectedTurn?: AbilityTurn; source?: EntryRef}
   | {kind: 'learnForms'; reference: EntryRef; forms: EntryRef[]}
   | {kind: 'activateForm'; input: {reference: EntryRef; selection: {form: EntryRef; temporaryChoice?: 'keep' | 'replace'};
       expectedTurn: AbilityTurn | null; confirmedAtTable: boolean; seen: boolean}}

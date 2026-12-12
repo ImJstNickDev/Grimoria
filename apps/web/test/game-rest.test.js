@@ -5,6 +5,19 @@ import { choiceResolution, declarationParticipants, physicalRolls } from '../src
 const row = (characterId, short = []) => ({characterId, name: characterId, revision: 3, short, long: []});
 const roster = [row('A'), row('B', [{message: 'Requisito mancante', canOverride: true}]), row('C', [{canOverride: false}])];
 
+test('wild resurgence uses the observed turn or the physical attestation from the offered choice', () => {
+  const choice = {kind:'convertWildShape', conversions:[{id:'slotToWildShape',fromResourceId:'slot'}]};
+  const expectedTurn = {encounterId:'encounter',participantId:'druid',actionRevision:4};
+  assert.equal(choiceResolution(choice,{from:'slot'},false),null);
+  assert.deepEqual(choiceResolution(choice,{from:'slot'},true),{
+    kind:choice.kind, conversionId:'slotToWildShape', fromResourceId:'slot', confirmTurn:true,
+  });
+  choice.conversions[0].expectedTurn = expectedTurn;
+  assert.deepEqual(choiceResolution(choice,{from:'slot'},false),{
+    kind:choice.kind, conversionId:'slotToWildShape', fromResourceId:'slot', confirmTurn:false, expectedTurn,
+  });
+});
+
 test('the declaration uses current participants and only sends a reason where required', () => {
   assert.deepEqual(declarationParticipants(roster, 'short', ['A','B','removed'], {A:'old',B:' scelta del tavolo '}), [
     {characterId:'A', expectedRevision:3}, {characterId:'B', expectedRevision:3, overrideReason:'scelta del tavolo'},

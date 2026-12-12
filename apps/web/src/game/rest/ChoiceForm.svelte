@@ -52,6 +52,7 @@
     {/each}
   {:else if choice.kind === 'convertWildShape'}
     <p>La scelta o il salto avvia il recupero delle risorse coinvolte.</p>
+    {#if !choice.conversions.length}<p>Conversione indisponibile in questo turno.</p>{/if}
     {#each choice.conversions as c (c.fromResourceId)}
       {@const from = resources.find(r => r.id === c.fromResourceId)}
       {@const to = resources.find(r => r.id === c.toResourceId)}
@@ -64,7 +65,7 @@
           {resourceName(to)} · {to.current}/{to.maximum} → {to.current + 1}/{to.maximum + Number(c.id === 'wildShapeToSlot')}</p>
       {/if}
     {/each}
-    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape')}
+    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape' && !c.expectedTurn)}
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo di poter convertire uno slot in questo turno</label>
     {/if}
   {:else if choice.kind === 'grantResourceful'}

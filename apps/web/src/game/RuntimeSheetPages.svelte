@@ -893,10 +893,11 @@
         <button type="button" class="shell-button shell-primary" disabled={writing}
           onclick={() => command({
             kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId,
-            confirmTurn: conversion.id === 'slotToWildShape' ? true : undefined,
+            confirmTurn: conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? true : undefined,
+            expectedTurn: conversion.expectedTurn,
             source: conversion.id === 'slotToResource' ? conversion.source : undefined,
           }, true)}>
-          {conversion.id === 'slotToWildShape' ? 'Conferma conversione per il turno' : 'Conferma conversione'}
+          {conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? 'Conferma conversione per il turno' : 'Conferma conversione'}
         </button>
       {/if}
       {#if selectedBonusRecovery && runtime?.capabilities.activateAbility}

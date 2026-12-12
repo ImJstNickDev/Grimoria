@@ -583,7 +583,7 @@
             {#if sheet.mechanicsSuspended}
               <p class="campaign-problem" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
             {:else}
-              <CharacterRestPanel {campaignId} {characterId} {revision} {onUpdate} bind:view={restView}
+              <CharacterRestPanel {campaignId} {characterId} {revision} {combatRevision} {onUpdate} bind:view={restView}
               inspirationFull={runtime ? runtime.inspiration.available && runtime.inspiration.excess : undefined}
               onManageInspiration={runtime?.capabilities.assignInspiration || runtime?.capabilities.spendInspiration
                 ? resume => {resumeRest = resume; dialog = 'inspiration';} : undefined}

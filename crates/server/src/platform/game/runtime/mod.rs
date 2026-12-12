@@ -20,6 +20,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, sheet_references},
+    combat::{AbilityCombat, AbilityTurn, OwnTurn},
     options::require_module_tx,
     people::PersonView,
     runtime_timing,
@@ -46,7 +47,10 @@ pub(in crate::platform) use resources::acquired as acquired_sheet_feature;
 mod rest;
 mod rest_rules;
 use offense::Favorite;
-use resources::{BalanceChange, Conversion, ConversionId, Pool, active_capability, same_reference};
+use resources::{
+    BalanceChange, Conversion, ConversionId, Pool, SlotToWildShapeTurn, active_capability,
+    same_reference,
+};
 pub(super) use rest::{RestHistoryVisibility, rest_history_visibility};
 pub(in crate::platform) use rest_rules::rest_choice::proficiency::{
     active_rest_proficiencies, apply_training_grants, effective_training,
@@ -86,6 +90,8 @@ struct PrivateState {
     inspiration: Option<InspirationGrant>,
     excess_inspiration: Option<InspirationGrant>,
     wild_shape_to_slot_used: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slot_to_wild_shape_visit: Option<(Uuid, i32)>,
     sorcerous_restoration_used: bool,
     slot_recovery_uses: rest_rules::slot_recovery::Uses,
     resource_recovery_used: BTreeSet<EntryRef>,
@@ -357,6 +363,14 @@ async fn view(
         .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
+    if conversions
+        .iter()
+        .any(|option| option.id == ConversionId::SlotToWildShape)
+    {
+        let turn =
+            AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?;
+        SlotToWildShapeTurn::new(turn, private.slot_to_wild_shape_visit).project(&mut conversions);
+    }
     let recovery = resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
     if permissions.runtime[&RuntimeAction::Convert] {
         for conversion in resource_recovery::slot_conversions(&recovery, &resources) {
@@ -521,6 +535,8 @@ enum Operation {
         source: Option<EntryRef>,
         #[serde(default)]
         confirm_turn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_turn: Option<AbilityTurn>,
     },
     ResetConversion,
     RecoverWithAbility {
@@ -689,9 +705,20 @@ async fn command_tx(
             | Operation::LeaveForm { .. }
             | Operation::RecoverWithAbility { .. }
     ) {
-        crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?
+        AbilityCombat::read(tx, campaign, character, actor, true).await?
     } else {
         None
+    };
+    let own_turn = if matches!(
+        input.operation,
+        Operation::Convert {
+            conversion_id: ConversionId::SlotToWildShape,
+            ..
+        }
+    ) {
+        AbilityCombat::read_own_turn(tx, campaign, character, actor, true).await?
+    } else {
+        OwnTurn::Physical
     };
     // Inventory commands also lock the owning sheet before moving or updating
     // item rows. The sheet lock alone serializes these single-sheet balances.
@@ -933,6 +960,7 @@ async fn command_tx(
                 &mut sheet,
                 &mut private,
                 &references,
+                own_turn,
             )
             .await?
         }
@@ -982,6 +1010,7 @@ async fn apply(
     sheet: &mut LockedSheet,
     private: &mut PrivateState,
     references: &[SheetReference],
+    own_turn: OwnTurn,
 ) -> Result<Mutation> {
     let balance = match *operation {
         Operation::SpendResource {
@@ -1036,14 +1065,14 @@ async fn apply(
             from_resource_id,
             ref source,
             confirm_turn,
+            expected_turn,
         } => {
-            // Until the turn tracker exists, the player confirms the real table's
-            // once-per-turn restriction. Balances and rest limits remain authoritative.
-            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
-                return Err(Problem::bad(
-                    "Conferma di non aver già effettuato la conversione in questo turno.",
-                ));
-            }
+            let visit = if conversion_id == ConversionId::SlotToWildShape {
+                SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit)
+                    .claim(expected_turn, confirm_turn)?
+            } else {
+                None
+            };
             let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
             let conversions = if conversion_id == ConversionId::SlotToResource {
                 let recovery = resource_recovery::qualified(tx, sheet, references, &pools).await?;
@@ -1089,10 +1118,13 @@ async fn apply(
             if used {
                 private.wild_shape_to_slot_used = true;
             }
+            if visit.is_some() {
+                private.slot_to_wild_shape_visit = visit;
+            }
             Ok(Mutation::Resources {
                 before,
                 after,
-                update_private: used,
+                update_private: used || visit.is_some(),
             })
         }
         Operation::ResetConversion => {

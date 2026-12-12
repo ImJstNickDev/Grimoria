@@ -17,7 +17,7 @@ use super::{
     CommandMeta, GameActor, GameEvent, LockedSheet, RuntimeAction, Tx, begin_mechanics,
     changed_for_character, complete, lock_sheets, policy, read_private, record_event,
     require_enrollment, reserve,
-    resources::{self, WILD_RESURGENCE, active_capability},
+    resources::{self, ConversionId, SlotToWildShapeTurn, WILD_RESURGENCE, active_capability},
     rest_rules::{
         self, Choice, Outcome, Resolution, RestEdition, RestKind, rest_song, slot_recovery,
     },
@@ -26,6 +26,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, sheet_references},
+    combat::{AbilityCombat, OwnTurn},
     game::{
         effects::{exhaustion, rest_reduction},
         live_session, require_session,
@@ -930,6 +931,19 @@ async fn character_view(
         Vec::new()
     };
     let has_pending = rows.iter().any(Progress::blocks_next_rest);
+    let own_turn = if active_participant
+        && rows.iter().any(|row| {
+            row.pending_choices.iter().any(|pending| {
+                matches!(&pending.choice,
+            Choice::ConvertWildShape { conversions, .. }
+            if conversions.iter().any(|option| option.id == ConversionId::SlotToWildShape))
+            })
+        }) {
+        AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?
+    } else {
+        OwnTurn::Physical
+    };
+    let slot_turn = SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit);
     let mut visibility = RestHistoryVisibility::new(&sheet, &references);
     let charges = super::equipment::inventory_pools(&mut tx, campaign, &actor, character).await?;
     visibility
@@ -985,11 +999,19 @@ async fn character_view(
                 )
                 .await?;
             if visible || active_participant {
+                if active_participant
+                    && let Choice::ConvertWildShape { conversions, .. } = &mut choice
+                {
+                    slot_turn.project(conversions);
+                }
                 let ready = match choice {
                     Choice::GrantResourceful { .. } => {
                         private.inspiration.is_none() || private.excess_inspiration.is_none()
                     }
                     Choice::RestSong { .. } => rest_song::can_heal(&sheet)?,
+                    Choice::ConvertWildShape {
+                        ref conversions, ..
+                    } => !conversions.is_empty(),
                     _ => true,
                 };
                 choices.push(ChoiceView {
@@ -1123,6 +1145,17 @@ async fn resolve(
         input.map_err(|_| Problem::bad("Controlla i dati della scelta di riposo."))?;
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     require_module_tx(&mut tx, campaign, "character-builder").await?;
+    let own_turn = if matches!(
+        &input.resolution,
+        Resolution::ConvertWildShape {
+            conversion_id: ConversionId::SlotToWildShape,
+            ..
+        }
+    ) {
+        AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, true).await?
+    } else {
+        OwnTurn::Physical
+    };
     let (mut sheet, _) = lock_sheets(&mut tx, campaign, character, &actor, None, true).await?;
     let access = sheet.playable(&mut tx).await?;
     if actor.account_id != sheet.account_id || !access.playable() || actor.is_dm {
@@ -1268,6 +1301,7 @@ async fn resolve(
             pending: Vec::new(),
         }
     } else {
+        let slot_turn = SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit);
         rest_rules::resolve(
             kind,
             row.edition.0,
@@ -1276,6 +1310,7 @@ async fn resolve(
             &references,
             &choice,
             input.resolution,
+            slot_turn,
         )?
     };
     if matches!(choice, Choice::ConvertWildShape { .. }) {

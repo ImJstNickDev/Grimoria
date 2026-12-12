@@ -24,10 +24,12 @@ mod rest_reduction;
 mod rest_song;
 #[path = "game_rest/slot_recovery.rs"]
 mod slot_recovery;
-#[path = "game_rest/spell_saves.rs"]
-mod spell_saves;
 #[path = "game_rest/spell_recognition.rs"]
 mod spell_recognition;
+#[path = "game_rest/spell_saves.rs"]
+mod spell_saves;
+#[path = "game_rest/wild_resurgence.rs"]
+mod wild_resurgence;
 
 #[path = "game_rest/summon_recast.rs"]
 mod summon_recast;

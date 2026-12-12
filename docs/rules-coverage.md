@@ -71,6 +71,8 @@ Il recupero di Ispirazione Bardica, Fonte d’Ispirazione e Rinascita Selvaggia 
 
 Sul lock `1.6.0-alpha.12.consolidated.1` il confronto delle definizioni e dei riferimenti conserva 138 corrispondenze [generali](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.12.consolidated.1.json) e 19 [correzioni degli oggetti](../contracts/rules/equipment-errata.v1-1.6.0-alpha.12.consolidated.1.json). Per i tre privilegi del riposo la revisione 16 mantiene la semantica già verificata. Il nuovo profilo di addestramento delle classi collegate riguarda CA e uso dell’equipaggiamento. Il Builder legge quel profilo dalle definizioni delle 12 classi. [Corrispondenze dei riposi](../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.12.consolidated.1.json)
 
+Rinascita Selvaggia consente di spendere uno slot per recuperare un uso di Forma Selvatica quando la riserva è a zero. Se l’incontro osserva il personaggio, la conversione richiede il suo turno effettivo e conserva un unico utilizzo tra Risorse e Riposi. Al tavolo fisico il giocatore conferma il limite. La conversione inversa mantiene la propria cadenza al riposo lungo. [Scenario di regressione](../crates/server/tests/game_rest/wild_resurgence.rs)
+
 Per Velocità 2024 r16 il servizio degli effetti riconosce separatamente la revisione acquisita. La verifica riguarda i modificatori, le azioni consentite e la conseguenza di fine effetto. L’accesso tramite una classe e i costi della fonte di lancio richiedono le rispettive verifiche. La qualifica del comportamento sul nuovo lock richiede un’esecuzione con le revisioni importate.
 
 La corrispondenza consente l’uso dell’adattatore per la revisione verificata. La qualifica del comportamento richiede prove eseguite sui digest del lock selezionato.

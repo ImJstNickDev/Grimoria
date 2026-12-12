@@ -48,7 +48,7 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
-pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
+pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn, OwnTurn};
 pub(in crate::platform) use creature_action_results::{
     Recipient as CreatureActionRecipient, register as register_creature_action_damage,
 };
