@@ -237,10 +237,22 @@ async fn classic_grapple_escape_correlates_opposed_physical_checks(db: PgPool) {
             json!({"participantId":victim,
             "effectId":effects[1],"source":source,"check":check}),
         );
+        let observer_view = snapshot(&f, observer).await;
+        assert_eq!(observer_view["sessionId"], before["sessionId"]);
+        let mut observing = open.clone();
+        observing["expectedMembershipEpoch"] = observer_view["membershipEpoch"].clone();
+        let denied = send(&f, observer, &observing).await;
         assert_eq!(
-            send(&f, observer, &open).await.status(),
-            StatusCode::FORBIDDEN
+            denied.status(),
+            StatusCode::FORBIDDEN,
+            "{}",
+            body(denied).await
         );
+        observing["commandId"] = json!(Uuid::new_v4());
+        observing["payload"]["effectId"] = json!(Uuid::new_v4());
+        let unknown = send(&f, observer, &observing).await;
+        assert_eq!(unknown.status(), StatusCode::FORBIDDEN);
+        assert_eq!(snapshot(&f, &f.dm).await["active"], before["active"]);
         let opened = send(&f, &f.dm, &open).await;
         assert_eq!(opened.status(), StatusCode::OK, "{}", body(opened).await);
         assert_eq!(send(&f, &f.dm, &open).await.status(), StatusCode::OK);
