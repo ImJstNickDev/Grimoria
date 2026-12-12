@@ -880,6 +880,37 @@ async fn physical_casting_restrictions_spend_once_and_finish_the_exact_delayed_s
                 409
             );
             let finish = command(rev, duration_op(true));
+            let zone = Uuid::new_v4().to_string();
+            sqlx::query(
+                "UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1",
+            )
+            .bind(character)
+            .bind(json!({"magicSuppression":{"character":{(zone):{
+                "blocksMagicAction":true,"suppressesSummons":false,
+                "artifactOrDeityExemption":"spell","ongoingEffects":"spell"
+            }}}}))
+            .execute(&db)
+            .await
+            .unwrap();
+            let (http, blocked) = table
+                .request(owner, Method::POST, &path, Some(&finish))
+                .await;
+            assert_eq!(http, 409, "delayed completion in antimagic: {blocked}");
+            assert!(
+                blocked
+                    .to_string()
+                    .contains("Una zona di soppressione magica")
+            );
+            let still_delayed: String = sqlx::query_scalar(
+                "SELECT status FROM grimoria.magic_casts WHERE id=($1::text)::uuid",
+            )
+            .bind(id.as_str().unwrap())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert_eq!(still_delayed, "delayed");
+            sqlx::query("UPDATE grimoria.character_sheets SET state=state-'magicSuppression' WHERE character_id=$1")
+                .bind(character).execute(&db).await.unwrap();
             let (http, completed) = table
                 .request(owner, Method::POST, &path, Some(&finish))
                 .await;

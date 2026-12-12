@@ -1,6 +1,15 @@
 use super::*;
 use grimoria_compendium::magic::Edition;
 
+pub(super) const CAST_BLOCKED: &str = "Una zona di soppressione magica impedisce il lancio.";
+
+pub(super) fn validate_completion(state: &Value) -> Result<()> {
+    if crate::platform::game::effects::suppression::blocks_casting(state)? {
+        return Err(Problem::conflict(CAST_BLOCKED));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outcome {
     Ordinary,

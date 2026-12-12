@@ -486,6 +486,12 @@ async fn command(
                 }
                 CastCommand::Cancel { .. } if row.status == "prepared" => "cancelled",
                 CastCommand::Confirm { .. } if row.status == "announced" => {
+                    // Automatic projectiles are already released by Announce.
+                    if updated.pointer("/option/metaProfile/automaticProjectiles")
+                        != Some(&Value::Bool(true))
+                    {
+                        checks::validate_completion(&sheet.state)?;
+                    }
                     reactions::allow_completion(&mut tx, *intent_id).await?;
                     "confirmed"
                 }
@@ -707,6 +713,9 @@ async fn command(
                 } if row.status == "delayed" => {
                     if sheet.revision != input.expected_revision {
                         return Err(stale());
+                    }
+                    if !abandon {
+                        checks::validate_completion(&sheet.state)?;
                     }
                     let status = checks::finish(
                         &mut tx,

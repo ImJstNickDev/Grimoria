@@ -553,7 +553,7 @@
           onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
       {:else if currentPage === 'combat' && campaign.role === 'dm' && people}
         {#if CombatPanel}
-          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} revision={revision} rollsRevision={combatRollRevision} />
+          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} {revision} {combatRevision} rollsRevision={combatRollRevision} />
         {:else if combatImportError}
           <p role="alert" class="campaign-problem">Impossibile aprire il combattimento.</p>
           <button type="button" class="campaign-retry" onclick={loadCombatPanel}>Riprova</button>

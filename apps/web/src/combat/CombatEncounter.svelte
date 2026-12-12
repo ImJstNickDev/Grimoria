@@ -17,8 +17,9 @@
     type CombatMode, type CreatureSeed, type Encounter, type InitiativeRow, type Visibility } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, encounter, session, people, compendiumAvailable, revision, rollsRevision }: {
-    campaignId: string; encounter: Encounter; session: CombatSession; people: Person[]; compendiumAvailable: boolean; revision: number; rollsRevision: number;
+  let { campaignId, encounter, session, people, compendiumAvailable, revision, combatRevision, rollsRevision }: {
+    campaignId: string; encounter: Encounter; session: CombatSession; people: Person[]; compendiumAvailable: boolean;
+    revision: number; combatRevision: number; rollsRevision: number;
   } = $props();
 
   type Operation = 'initiative' | 'requestInitiative' | 'cancelInitiative' | 'reorder' | 'correctRound' | 'skipTurn'
@@ -175,7 +176,7 @@
         <Icon name={encounter.mode === 'hidden' ? 'eye-off' : 'eye'} size={18} /> {combatModes[encounter.mode]}
       </button>
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('reinforce')}><Icon name="plus" size={18} /> Rinforzi</button>
-      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} />{/if}
+      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} {combatRevision} />{/if}
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>
   </header>

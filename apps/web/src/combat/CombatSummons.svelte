@@ -8,7 +8,9 @@
   import type { Encounter } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, encounter, session }: { campaignId: string; encounter?: Encounter; session: CombatSession } = $props();
+  let { campaignId, encounter, session, combatRevision }: {
+    campaignId: string; encounter?: Encounter; session: CombatSession; combatRevision: number;
+  } = $props();
   let open = $state(false);
   let sources = $state.raw<{ items: SummonItem[]; casts: SummonCast[]; parked?: ParkedSummon[] }>();
   let error = $state('');
@@ -31,10 +33,20 @@
 
   $effect(() => {
     if (!open) return;
+    void combatRevision;
     const revision = encounter?.revision;
     const request = new AbortController();
     void readSummons(campaignId, request.signal).then(result => {
-      if (!request.signal.aborted) { sources = result; loadedRevision = revision; error = ''; }
+      if (request.signal.aborted) return;
+      if (selected && !result.items.some(item => item.itemId === selected)
+        && !result.casts.some(cast => cast.castId === selected)
+        && !result.parked?.some(summon => summon.summonId === selected)) {
+        selected = '';
+        resetPlacement();
+      }
+      sources = result;
+      loadedRevision = revision;
+      error = '';
     }).catch(reason => {
       if (!request.signal.aborted) error = combatError(reason, 'Impossibile leggere le fonti di evocazione.');
     });

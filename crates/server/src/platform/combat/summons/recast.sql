@@ -17,6 +17,8 @@ WITH replacement AS (
       AND previous_entry.pack_key = next_cast.pack_key AND previous_entry.entry_id = next_cast.entry_id
       AND previous.selection #>> '{spell,entryId}' = previous_entry.entry_id
       AND previous_entry.entry #> '{data,summon}' IS NOT NULL
+      AND previous_entry.entry #>> '{data,summon,concentrationEnd}' IS NULL
+      AND previous.preview #>> '{option,concentration}' IS DISTINCT FROM 'true'
       AND previous.summon_superseded_by IS NULL AND previous.status IN ('confirmed', 'resolved')
       AND previous.selection->>'reactionId' IS NULL AND NOT previous.preview ? 'sentientCasting'
       AND NOT EXISTS (
@@ -28,5 +30,7 @@ WITH replacement AS (
     RETURNING previous.id
 )
 SELECT summon.id, summon.parked_at IS NOT NULL
-FROM grimoria.combat_summons summon JOIN superseded ON superseded.id = summon.cast_id
-WHERE summon.campaign_id = $1 AND summon.ended_at IS NULL
+FROM replacement
+LEFT JOIN superseded ON true
+LEFT JOIN grimoria.combat_summons summon ON summon.cast_id = superseded.id
+    AND summon.campaign_id = $1 AND summon.ended_at IS NULL

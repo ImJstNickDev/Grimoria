@@ -14,8 +14,9 @@
   import type { CombatSession } from './session.svelte';
   import './combat.css';
 
-  let { campaignId, session, people, compendiumAvailable, revision, rollsRevision }: {
-    campaignId: string; session: CombatSession; people: Person[]; compendiumAvailable: boolean; revision: number; rollsRevision: number;
+  let { campaignId, session, people, compendiumAvailable, revision, combatRevision, rollsRevision }: {
+    campaignId: string; session: CombatSession; people: Person[]; compendiumAvailable: boolean; revision: number;
+    combatRevision: number; rollsRevision: number;
   } = $props();
 
   let historical = $state.raw<Encounter>();
@@ -57,7 +58,7 @@
       <p class="shell-alert" role="status">Meccaniche sospese durante la verifica delle origini nel Compendium.</p>
     {/if}
     {#if session.view && !session.view.active && !session.view.mechanicsSuspended && compendiumAvailable}
-      <CombatSummons {campaignId} {session} />
+      <CombatSummons {campaignId} {session} {combatRevision} />
     {/if}
     {#if session.view && !session.view.mechanicsSuspended && compendiumAvailable}
       {#key campaignId}<EnvironmentalSuppression {campaignId} {revision} onchanged={() => session.refresh(true)} />{/key}
@@ -81,7 +82,7 @@
       {/if}
     {:else if session.view?.active}
       {#key session.view.active.id}
-        <CombatEncounter {campaignId} encounter={session.view.active} {session} {people} {compendiumAvailable} {revision} {rollsRevision} />
+        <CombatEncounter {campaignId} encounter={session.view.active} {session} {people} {compendiumAvailable} {revision} {combatRevision} {rollsRevision} />
       {/key}
     {:else if !session.view?.mechanicsSuspended}
       <div class="cb-empty">

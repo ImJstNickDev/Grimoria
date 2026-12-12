@@ -440,20 +440,33 @@ pub(super) async fn create(
         )
         .await?;
     }
-    if let Some(maximum) = profile.max_active {
+    if profile.max_active.is_some() || source.cast.is_some() {
         let property = profile
             .item_activation
             .as_ref()
             .filter(|a| a.limit_per_creator)
             .and_then(|a| a.instance_property.as_deref());
-        let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM grimoria.combat_summons WHERE campaign_id=$1 AND ended_at IS NULL AND CASE
-                WHEN $7::text IS NOT NULL THEN creator_id=$3 AND profile#>>'{itemActivation,instanceProperty}'=$7
-                WHEN $2::uuid IS NOT NULL THEN item_id=$2
-                ELSE item_id IS NULL AND creator_id=$3 AND source_release_id=$4 AND source_entry_id=$5 AND source_revision=$6 END",
+        let (active, replacement_conflict): (i64, bool) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE CASE
+                WHEN $7::text IS NOT NULL THEN s.creator_id=$3 AND s.profile#>>'{itemActivation,instanceProperty}'=$7
+                WHEN $2::uuid IS NOT NULL THEN s.item_id=$2
+                ELSE s.item_id IS NULL AND s.creator_id=$3 AND s.source_release_id=$4
+                 AND s.source_entry_id=$5 AND s.source_revision=$6 END),
+              COALESCE(bool_or($8 OR s.profile->>'recast'='replaceActive') FILTER (WHERE
+                $2::uuid IS NULL AND s.cast_id IS NOT NULL AND s.transformed_item_id IS NULL
+                AND s.creator_id=$3 AND s.source_entry_id=$5 AND p.pack_key=current_pack.pack_key),false)
+              FROM grimoria.combat_summons s
+              JOIN grimoria.catalog_releases p ON p.id=s.source_release_id
+              JOIN grimoria.catalog_releases current_pack ON current_pack.id=$4
+              WHERE s.campaign_id=$1 AND s.ended_at IS NULL",
         ).bind(scope.campaign).bind(source.item.as_ref().map(|item| item.id)).bind(source.caster)
-            .bind(source.release).bind(&source.reference.entry_id).bind(source.reference.revision).bind(property).fetch_one(&mut **tx).await?;
-        if active >= i64::from(maximum) {
+            .bind(source.release).bind(&source.reference.entry_id).bind(source.reference.revision).bind(property)
+            .bind(profile.recast.is_some()).fetch_one(&mut **tx).await?;
+        if replacement_conflict
+            || profile
+                .max_active
+                .is_some_and(|maximum| active >= i64::from(maximum))
+        {
             return Err(unavailable());
         }
     }
@@ -1206,23 +1219,27 @@ pub(in crate::platform) async fn confirm_recast(
     cast: Uuid,
     command: Uuid,
 ) -> Result<()> {
-    let replaced: Vec<(Uuid, bool)> = sqlx::query_as(include_str!("summons/recast.sql"))
+    let replaced: Vec<(Option<Uuid>, bool)> = sqlx::query_as(include_str!("summons/recast.sql"))
         .bind(campaign)
         .bind(cast)
         .fetch_all(&mut **tx)
         .await?;
+    if replaced.is_empty() {
+        return Ok(());
+    }
     let scope = Scope {
         campaign,
         actor,
         cmd: Some(command),
     };
-    let mut parked_changed = false;
     let mut active = Vec::new();
-    for (id, is_parked) in replaced {
+    for (id, is_parked) in replaced
+        .into_iter()
+        .filter_map(|(id, parked)| Some((id?, parked)))
+    {
         if is_parked {
             let saved = parked(tx, campaign, id).await?;
             retire_parked(tx, &scope, &saved, id, "replaced").await?;
-            parked_changed = true;
         } else {
             active.push(id);
         }
@@ -1238,8 +1255,8 @@ pub(in crate::platform) async fn confirm_recast(
         grapples::reconcile(tx, &scope, &mut stored).await?;
         stored.persist(tx).await?;
         projection::notify(tx, campaign, Some(&before), Some(&stored)).await?;
-    } else if parked_changed {
-        events::changed_for_dms(tx, campaign, "combat.changed").await?;
+    } else {
+        events::changed_for_dms(tx, campaign, "combat.summons").await?;
     }
     Ok(())
 }

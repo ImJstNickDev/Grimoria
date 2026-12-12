@@ -10,7 +10,13 @@ fn reference(entry: &str, version: &str, revision: i32) -> Value {
     json!({"entryId":entry,"packId":"official.phb-2024","packVersion":version,"revision":revision})
 }
 
-async fn definitions(db: &PgPool, catalog: &Catalog, version: &str, revision: i32) {
+async fn definitions(
+    db: &PgPool,
+    catalog: &Catalog,
+    version: &str,
+    revision: i32,
+    concentrated_mount: bool,
+) {
     catalog
         .entry(
             db,
@@ -40,7 +46,14 @@ async fn definitions(db: &PgPool, catalog: &Catalog, version: &str, revision: i3
         let mut profile = json!({"version":1,"initiative":"withController","rangeFeet":30,
             "maxActive":1,"endsAtZero":true,"persistsBetweenEncounters":true,
             "statBlock":reference(BLOCK,version,revision)});
-        if spell == MOUNT {
+        let concentrated = spell == MOUNT && concentrated_mount;
+        let duration = if concentrated {
+            profile["concentrationEnd"] = json!("dismiss");
+            json!({"kind":"timed","amount":1,"unit":"hour"})
+        } else {
+            json!({"kind":"instantaneous"})
+        };
+        if spell == MOUNT && !concentrated {
             profile["recast"] = json!("replaceActive");
         }
         catalog
@@ -51,7 +64,7 @@ async fn definitions(db: &PgPool, catalog: &Catalog, version: &str, revision: i3
                 revision,
                 json!({"level":2,
                 "range":{"kind":"distance","feet":30},"castingTime":{"amount":1,"unit":"action"},
-                "duration":{"kind":"instantaneous"},"concentration":false,
+                "duration":duration,"concentration":concentrated,
                 "components":{"verbal":true},"summon":profile}),
                 true,
             )
@@ -128,24 +141,68 @@ impl Caster<'_> {
     }
 
     async fn confirm(&self, command: &Value, expected: u16) -> Value {
+        self.cast_step(command, expected, "confirmed").await
+    }
+
+    async fn cast_step(&self, command: &Value, expected: u16, result: &str) -> Value {
         let path = format!("/characters/{}/magic/commands", self.character);
+        let step = &command["operation"]["kind"];
         let (status, receipt) = self
             .table
             .request(self.actor, Method::POST, &path, Some(command))
             .await;
-        assert_eq!(status, expected, "confirm: {receipt}");
+        assert_eq!(status, expected, "{step}: {receipt}");
         if expected == 200 {
-            assert_eq!(receipt["status"], "confirmed");
+            assert_eq!(receipt["status"], result);
             assert_eq!(
                 self.table
                     .request(self.actor, Method::POST, &path, Some(command))
                     .await,
                 (status, receipt.clone()),
-                "confirm replay"
+                "{step} replay"
             );
         }
         receipt
     }
+}
+
+async fn provision<'a>(
+    db: &PgPool,
+    table: &'a Table,
+    catalog: &Catalog,
+    actor: &'a Actor,
+) -> Caster<'a> {
+    let character = table.character(db, actor, 18).await;
+    let slot = Uuid::new_v4();
+    pin_spell_access(db, table, catalog, character, "1.3.0", 1).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
+        .bind(character)
+        .bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":2,"maximum":8,"current":8}]}))
+        .execute(db).await.unwrap();
+    Caster {
+        table,
+        actor,
+        character,
+        slot,
+    }
+}
+
+async fn combat_view(table: &Table, actor: &Actor) -> Value {
+    let (status, view) = table.request(actor, Method::GET, "/combat", None).await;
+    assert_eq!(status, 200, "combat: {view}");
+    view
+}
+
+async fn combat_command(table: &Table, kind: &str, payload: Value, expected: u16) -> Value {
+    let view = combat_view(table, &table.dm).await;
+    let body = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"kind":kind,"payload":payload,
+        "encounterId":view["active"]["id"],"expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),
+        "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]});
+    let (status, result) = table
+        .request(&table.dm, Method::POST, "/combat/commands", Some(&body))
+        .await;
+    assert_eq!(status, expected, "{kind}: {result}");
+    result
 }
 
 fn placement(cast: &Value, unoccupied: bool) -> Value {
@@ -157,52 +214,35 @@ fn participants(view: &Value) -> &[Value] {
     view["active"]["participants"].as_array().unwrap()
 }
 
+async fn turn_members(db: &PgPool, encounter: &Value) -> Vec<Value> {
+    let members: Value = sqlx::query_scalar(
+        "SELECT state->'turnMembers' FROM grimoria.combat_encounters WHERE id=$1",
+    )
+    .bind(id(encounter))
+    .fetch_one(db)
+    .await
+    .unwrap();
+    members.as_array().unwrap().clone()
+}
+
+fn id(raw: &Value) -> Uuid {
+    Uuid::parse_str(raw.as_str().unwrap()).unwrap()
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pending_placements(
     db: PgPool,
 ) {
     let table = Table::new(&db).await;
-    let characters = [
-        table.character(&db, &table.player, 18).await,
-        table.character(&db, &table.other, 18).await,
-    ];
-    let slots = [Uuid::new_v4(), Uuid::new_v4()];
     let catalog = Catalog::install(&db, &table).await;
-    definitions(&db, &catalog, "1.3.0", 1).await;
-    for (character, slot) in characters.into_iter().zip(slots) {
-        pin_spell_access(&db, &table, &catalog, character, "1.3.0", 1).await;
-        sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
-            .bind(character).bind(json!({"resources":[{"id":slot,"kind":"spellSlot","slotLevel":2,"maximum":8,"current":8}]}))
-            .execute(&db).await.unwrap();
-    }
-    let caster = Caster {
-        table: &table,
-        actor: &table.player,
-        character: characters[0],
-        slot: slots[0],
-    };
-    let other = Caster {
-        table: &table,
-        actor: &table.other,
-        character: characters[1],
-        slot: slots[1],
-    };
-    let combat = async |actor: &Actor| -> Value {
-        let (status, view) = table.request(actor, Method::GET, "/combat", None).await;
-        assert_eq!(status, 200, "combat: {view}");
-        view
-    };
-    let command = async |kind: &str, payload: Value, expected: u16| -> Value {
-        let view = combat(&table.dm).await;
-        let body = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"kind":kind,"payload":payload,
-            "encounterId":view["active"]["id"],"expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),
-            "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]});
-        let (status, result) = table
-            .request(&table.dm, Method::POST, "/combat/commands", Some(&body))
-            .await;
-        assert_eq!(status, expected, "{kind}: {result}");
-        result
+    definitions(&db, &catalog, "1.3.0", 1, false).await;
+    let caster = provision(&db, &table, &catalog, &table.player).await;
+    let other = provision(&db, &table, &catalog, &table.other).await;
+    let characters = [caster.character, other.character];
+    let combat = async |actor: &Actor| combat_view(&table, actor).await;
+    let command = async |kind: &str, payload: Value, expected: u16| {
+        combat_command(&table, kind, payload, expected).await
     };
     let initial = caster
         .confirm(&caster.prepare(MOUNT, "1.3.0", 1, false).await, 200)
@@ -232,10 +272,10 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
         )
         .await;
     }
-    command("startTurns", json!({}), 200).await;
     for cast in [&initial, &ordinary, &independent] {
         command("summon", placement(cast, true), 200).await;
     }
+    command("startTurns", json!({}), 200).await;
     let original = combat(&table.dm).await;
     let ids: Vec<_> = participants(&original)
         .iter()
@@ -244,6 +284,9 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
         .collect();
     assert_eq!(ids.len(), 3);
     let first = &ids[0];
+    let encounter = &original["active"]["id"];
+    let actor_row = &original["active"]["currentRow"];
+    assert!(turn_members(&db, encounter).await.contains(first));
     let waiting = caster.prepare(MOUNT, "1.3.0", 1, true).await;
     let mut stale = waiting.clone();
     stale["commandId"] = json!(Uuid::new_v4());
@@ -257,6 +300,8 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
     let replacement = caster.confirm(&waiting, 200).await;
     let view = combat(&table.dm).await;
     assert!(!participants(&view).iter().any(|p| &p["id"] == first));
+    assert!(!turn_members(&db, encounter).await.contains(first));
+    assert_eq!(&view["active"]["currentRow"], actor_row);
     for id in &ids[1..] {
         assert!(participants(&view).iter().any(|p| &p["id"] == id));
     }
@@ -279,17 +324,50 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
         .find(|p| p["kind"] == "summon" && !ids.contains(&p["id"]))
         .unwrap();
     let parked_id = current["id"].clone();
+    command("nextTurn", json!({}), 200).await;
+    let advanced = combat(&table.dm).await;
+    assert_ne!(&advanced["active"]["currentRow"], actor_row);
+    assert!(turn_members(&db, encounter).await.contains(&ids[2]));
     command("conclude", json!({}), 200).await;
 
     let catalog = catalog.successor(&db, &table).await;
-    definitions(&db, &catalog, "1.4.0", 2).await;
+    definitions(&db, &catalog, "1.4.0", 2, false).await;
     pin_spell_access(&db, &table, &catalog, caster.character, "1.4.0", 2).await;
     let pending = caster
         .confirm(&caster.prepare(MOUNT, "1.4.0", 2, false).await, 200)
         .await;
-    let latest = caster
-        .confirm(&caster.prepare(MOUNT, "1.4.0", 2, false).await, 200)
-        .await;
+    let mut latest = caster.prepare(MOUNT, "1.4.0", 2, false).await;
+    latest["operation"]["kind"] = json!("announce");
+    let announced = caster.cast_step(&latest, 200, "announced").await;
+    let superseded: Option<Uuid> =
+        sqlx::query_scalar("SELECT summon_superseded_by FROM grimoria.magic_casts WHERE id=$1")
+            .bind(id(&pending["intentId"]))
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(superseded, None);
+    let changes_before: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(sequence),0) FROM grimoria.outbox_events WHERE campaign_id=$1",
+    )
+    .bind(table.campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    latest["commandId"] = json!(Uuid::new_v4());
+    latest["expectedRevision"] = announced["revision"].clone();
+    latest["operation"] = json!({"kind":"confirm","intentId":announced["intentId"],
+        "intentRevision":announced["intentRevision"]});
+    let latest = caster.confirm(&latest, 200).await;
+    let recipients: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT recipient_id FROM grimoria.outbox_events WHERE campaign_id=$1
+         AND sequence>$2 AND kind='combat.summons'",
+    )
+    .bind(table.campaign)
+    .bind(changes_before)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(recipients, vec![table.dm.id]);
     let (status, options) = table
         .request(&table.dm, Method::GET, "/combat/summons", None)
         .await;
@@ -300,7 +378,6 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
     for id in &ids[1..] {
         assert!(parked.iter().any(|p| &p["summonId"] == id));
     }
-    let identity = |raw: &Value| Uuid::parse_str(raw.as_str().unwrap()).unwrap();
     for (former, replacing) in [
         (&initial, &replacement),
         (&replacement, &pending),
@@ -308,15 +385,15 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
     ] {
         let linked: Uuid =
             sqlx::query_scalar("SELECT summon_superseded_by FROM grimoria.magic_casts WHERE id=$1")
-                .bind(identity(&former["intentId"]))
+                .bind(id(&former["intentId"]))
                 .fetch_one(&db)
                 .await
                 .unwrap();
-        assert_eq!(linked, identity(&replacing["intentId"]));
+        assert_eq!(linked, id(&replacing["intentId"]));
     }
     let reason: String =
         sqlx::query_scalar("SELECT end_reason FROM grimoria.combat_summons WHERE id=$1")
-            .bind(identity(&parked_id))
+            .bind(id(&parked_id))
             .fetch_one(&db)
             .await
             .unwrap();
@@ -348,4 +425,69 @@ async fn confirmed_recast_retires_active_and_parked_summons_and_supersedes_pendi
     );
     assert_eq!(finished["hp"], 25);
     assert_eq!(finished["armorClass"], 12);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn recast_keeps_older_concentration_casts_and_blocks_cross_release_duplicates(db: PgPool) {
+    let table = Table::new(&db).await;
+    let catalog = Catalog::install(&db, &table).await;
+    definitions(&db, &catalog, "1.3.0", 1, true).await;
+    let first = provision(&db, &table, &catalog, &table.player).await;
+    let second = provision(&db, &table, &catalog, &table.other).await;
+    let characters = [first.character, second.character];
+    let old_active = first
+        .confirm(&first.prepare(MOUNT, "1.3.0", 1, false).await, 200)
+        .await;
+    let old_pending = second
+        .confirm(&second.prepare(MOUNT, "1.3.0", 1, false).await, 200)
+        .await;
+    let start = async |title: &str| {
+        combat_command(
+            &table,
+            "startEncounter",
+            json!({"title":title,"mode":"hidden","characters":characters}),
+            200,
+        )
+        .await
+    };
+    start("Prima release").await;
+    combat_command(&table, "summon", placement(&old_active, true), 200).await;
+    combat_command(&table, "conclude", json!({}), 200).await;
+
+    let catalog = catalog.successor(&db, &table).await;
+    definitions(&db, &catalog, "1.4.0", 2, false).await;
+    for character in characters {
+        pin_spell_access(&db, &table, &catalog, character, "1.4.0", 2).await;
+    }
+    let fresh_first = first
+        .confirm(&first.prepare(MOUNT, "1.4.0", 2, false).await, 200)
+        .await;
+    let fresh_second = second
+        .confirm(&second.prepare(MOUNT, "1.4.0", 2, false).await, 200)
+        .await;
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.magic_casts WHERE id=ANY($1) AND summon_superseded_by IS NULL",
+    ).bind(vec![id(&old_active["intentId"]), id(&old_pending["intentId"])]).fetch_one(&db).await.unwrap();
+    assert_eq!(remaining, 2);
+    let still_parked: bool = sqlx::query_scalar(
+        "SELECT parked_at IS NOT NULL AND ended_at IS NULL FROM grimoria.combat_summons WHERE cast_id=$1",
+    ).bind(id(&old_active["intentId"])).fetch_one(&db).await.unwrap();
+    assert!(still_parked);
+
+    start("Release successiva").await;
+    let (status, options) = table
+        .request(&table.dm, Method::GET, "/combat/summons", None)
+        .await;
+    assert_eq!(status, 200, "options after upgrade: {options}");
+    assert!(
+        options["casts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["castId"] == old_pending["intentId"])
+    );
+    combat_command(&table, "summon", placement(&fresh_first, true), 409).await;
+    combat_command(&table, "summon", placement(&fresh_second, true), 200).await;
+    combat_command(&table, "summon", placement(&old_pending, true), 409).await;
 }

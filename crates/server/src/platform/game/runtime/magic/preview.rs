@@ -99,7 +99,7 @@ pub(super) async fn evaluate(
         missing.push("Risorsa insufficiente.");
     }
     if crate::platform::game::effects::suppression::blocks_casting(&sheet.state)? {
-        missing.push("Una zona di soppressione magica impedisce il lancio.");
+        missing.push(checks::CAST_BLOCKED);
     }
     use crate::platform::game::transformation::CastingForm;
     if crate::platform::game::effects::activation_incapacitated(&sheet.state)?
