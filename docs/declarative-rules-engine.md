@@ -147,6 +147,7 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 | `slotRecovery`, `restSong` | Rest propone la scelta dopo aver verificato acquisizione, livello di classe e condizioni del riposo. |
 | `restReduction` | Effects conserva la riduzione per istanza. Rest verifica la condizione della fonte e termina le istanze ammesse. `minimumAmount` e `maximumAmount` delimitano l’importo fisico attestato. `minimum` fissa il pavimento della statistica dopo la riduzione. |
 | `resourceRecovery` | Resources risolve il riferimento alla riserva acquisita. La conversione confermata di uno slot aggiorna i due saldi nella stessa transazione. |
+| `resourceConversions` | Resources autorizza la scelta dalla fonte acquisita e risolve entrambi i saldi. Rest può riservare le risorse coinvolte fino alla scelta o al salto. |
 | `knownRepertoire`, `spellbookStudy` | Builder verifica le scelte per livello di classe. Inventory e Rest registrano lo studio e la sostituzione a carico del grimorio effettivamente utilizzato. |
 | `spellbookStudy.recording` | Il libro dichiara la classe e le tariffe per cerchia. La trascrizione registra magia, autore e provenienza sull’esemplare di destinazione. L’autore determina l’accesso alla tariffa di copia di riserva. |
 | `spellbookRecordingModifier` | Una concessione acquisita può ridurre tempo e costo di trascrizione per una scuola. Il preventivo verifica la revisione della classe, la scuola della magia e la possibilità di rappresentare esattamente il risultato. |
@@ -168,6 +169,14 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)
 
 `data.typedHitFeat` dichiara `version: 1`, un `damageType` e almeno una conseguenza fra `onHit` e `onCritical`. Il beneficio `onHit` è facoltativo e ciascuna concessione può usarlo una volta per turno effettivo, durante il turno di qualsiasi partecipante. Il gruppo facoltativo `exclusiveGroup` condivide questo limite fra concessioni equivalenti e permette di usare una sola fonte del gruppo per colpo. L’eventuale `onCritical` segue il risultato registrato per lo stesso colpo. Le durate fino al turno seguente si ancorano all’inizio effettivo del turno dell’attaccante. Combat conserva sia le attestazioni sia il consumo con il comando che applica il danno. [Colpi fisici e talenti](combat-encounters.md#colpi-fisici-e-talenti)
+
+### Conversione di risorse acquisite
+
+Ogni opzione in `feature.data.resourceConversions` v1 dichiara un costo `spend` e un guadagno `grant`. Il Compendium risolve una riserva `resource` o `feature` nella release esatta. Il selettore di slot distingue ordinari, Patto o entrambi, con una cerchia facoltativa. Il giocatore seleziona i saldi effettivi dall’offerta. La richiesta include fonte, opzione e identità dei due saldi. Il server rivaluta acquisizione, saldi e permessi prima di scrivere.
+
+`grant.capacity: "recover"` usa la capienza recuperabile. L’opzione può richiedere che la riserva di arrivo sia a zero. `grant.capacity: "extraSlot"` indica uno slot ordinario aggiuntivo della cerchia dichiarata, disponibile finché viene speso. Gli slot aggiuntivi spesi non vengono riottenuti dai recuperi. Quelli ancora disponibili restano tali al riposo lungo.
+
+Le conversioni v1 non spendono Azione né Azione Bonus. `frequency` distingue impiego senza limite aggiuntivo, una volta durante ogni proprio turno e una volta tra due riposi lunghi. Un turno osservato richiede il segnale di Combat, valido nel turno corrente del personaggio. Nel gioco fisico il personaggio conferma la circostanza al tavolo. `rest: "beforeRecovery"` offre la conversione anche come scelta facoltativa prima del recupero delle risorse interessate. Una scelta ancora aperta riserva quei saldi. `rest: "unavailable"` lascia l’opzione alla pagina Risorse. La cadenza al riposo lungo significa che il riposo completato rende disponibile un nuovo uso.
 
 ## Profili di trasformazione
 

@@ -460,6 +460,12 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/resourceRecovery",
       "owner": "Resources"
     },
+    "resourceConversions": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/resourceConversions",
+      "owner": "Resources and Rest",
+      "documentation": "../../docs/declarative-rules-engine.md#conversione-di-risorse-acquisite"
+    },
     "spellbookStudy": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy",

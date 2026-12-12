@@ -385,6 +385,58 @@ fn study_and_recovery_profiles_require_their_authoritative_sources() {
 }
 
 #[test]
+fn acquired_resource_conversions_require_distinct_options_and_exact_pool_targets() {
+    let data = json!({"resourceConversions":{"version":1,"options":[
+        {"id":"turn-crystal", "spend":{"pool":{"kind":"spellSlot","kindFilter":"either"},"amount":1},
+         "grant":{"pool":{"kind":"acquiredResource","target":"resource.lantern.crystal"},"amount":1,"capacity":"recover"},
+         "requires":{"destination":"empty"},"frequency":"onceOnOwnTurn","rest":"beforeRecovery"},
+        {"id":"long-slot", "spend":{"pool":{"kind":"acquiredResource","target":"resource.lantern.crystal"},"amount":1},
+         "grant":{"pool":{"kind":"spellSlot","kindFilter":"standard","level":1},"amount":1,"capacity":"extraSlot","expires":"whenSpent"},
+         "frequency":"oncePerLongRest","rest":"unavailable"}
+    ]}});
+    assert!(validate_data("feature", &data, "/data").is_empty());
+    assert_eq!(
+        crate::domain_schema::references(&data),
+        [
+            (
+                "/resourceConversions/options/0/grant/pool/target".to_owned(),
+                "resource.lantern.crystal".to_owned()
+            ),
+            (
+                "/resourceConversions/options/1/spend/pool/target".to_owned(),
+                "resource.lantern.crystal".to_owned()
+            ),
+        ]
+    );
+    for (path, value) in [
+        ("/options/1/id", json!("turn-crystal")),
+        ("/options/0/spend/amount", json!(0)),
+        (
+            "/options/0/grant/pool/target",
+            json!("item.lantern.crystal"),
+        ),
+        ("/options/1/grant/pool/kindFilter", json!("pact")),
+        ("/options/1/grant/expires", Value::Null),
+        ("/options/0/frequency", json!("dawn")),
+    ] {
+        let mut bad = data.clone();
+        *bad["resourceConversions"].pointer_mut(path).unwrap() = value;
+        invalid("feature", &bad);
+    }
+    let mut duplicate = data.clone();
+    let mut option = duplicate["resourceConversions"]["options"][0].clone();
+    option["id"] = json!("renamed-crystal");
+    duplicate["resourceConversions"]["options"]
+        .as_array_mut()
+        .unwrap()
+        .push(option);
+    invalid("feature", &duplicate);
+    let mut mixed = data;
+    mixed["resourceRecovery"] = json!({"version":1,"trigger":"spendSpellSlot","resource":{"target":"resource.lantern.crystal"}});
+    invalid("feature", &mixed);
+}
+
+#[test]
 fn rest_reduction_accepts_independent_physical_amount_bounds() {
     let mut profile = json!({"restReduction":{
         "version":1,"stat":"hpMaximum","restoration":"long","minimum":10,"maximumAmount":24

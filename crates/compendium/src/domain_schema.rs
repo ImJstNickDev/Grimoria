@@ -668,6 +668,7 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
         );
     }
     operational::charges(&data["charges"], root, &mut report);
+    operational::resource_conversions(data, root, &mut report);
     operational::action_economy(&data["statBlock"], root, &mut report);
     let stats = &data["statBlock"];
     if let Some(cone) = stats.get("magicSuppressionCone") {

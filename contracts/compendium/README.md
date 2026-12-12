@@ -119,6 +119,8 @@ La [qualifica sintetica dei contratti dei manuali](manual-verification.md) elenc
 
 Le proprietà opzionali dei domini permettono di definire categorie locali, composizioni di regole, risorse recuperabili e opportunità al riposo. Il validatore verifica il tipo della voce, i limiti delle formule, la coerenza delle classificazioni e i riferimenti nelle dipendenze fissate. [Schema dei domini](domains/data.schema.json) · [Tag semantici](../../docs/semantic-tags.md) · [Comandi e contributi](../../docs/declarative-rules-engine.md)
 
+Un privilegio acquisito può dichiarare `resourceConversions` v1. Ogni opzione ha un’identità stabile, due saldi distinti, importi, un limite d’uso e la disponibilità come scelta prima del recupero. Il Compendium risolve i bersagli delle riserve nella release esatta. [Conversione di risorse acquisite](../../docs/declarative-rules-engine.md#conversione-di-risorse-acquisite)
+
 ## Rami operativi delle scene
 
 `lore.data.encounterScenes` contiene le scene dichiarate dal custode. Ogni chiave designa una scena e reca `version: 1` e la mappa `branches`. Un ramo `kind: "introduceCreature"` dichiara `statBlock.target` e può fissare `quantity` da 1 a 100 e `disposition`. La quantità predefinita è uno. Il Dungeon Master sceglie la disposizione quando la fonte la lascia aperta. Compendium crea l’arco meccanico al percorso `/encounterScenes/<scena>/branches/<ramo>/statBlock/target` nella release selezionata.

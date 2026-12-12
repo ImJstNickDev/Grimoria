@@ -2,6 +2,65 @@
 use serde_json::Value;
 use std::collections::HashSet;
 
+pub(super) fn resource_conversions(
+    data: &Value,
+    root: &str,
+    report: &mut impl FnMut(String, &str),
+) {
+    let Some(options) = data["resourceConversions"]["options"].as_array() else {
+        return;
+    };
+    let mut ids = HashSet::new();
+    for (index, option) in options.iter().enumerate() {
+        let path = format!("{root}/resourceConversions/options/{index}");
+        if !ids.insert(option["id"].as_str()) {
+            report(
+                format!("{path}/id"),
+                "Identificatore di conversione duplicato.",
+            );
+        }
+        let spend = &option["spend"]["pool"];
+        let grant = &option["grant"];
+        let gain = &grant["pool"];
+        if spend == gain {
+            report(
+                format!("{path}/grant/pool"),
+                "Il costo e la destinazione richiedono riserve diverse.",
+            );
+        }
+        if grant["capacity"] == "extraSlot"
+            && (gain["kind"] != "spellSlot"
+                || gain["kindFilter"] != "standard"
+                || gain.get("level").is_none()
+                || grant["expires"] != "whenSpent")
+            || grant["capacity"] == "recover" && grant.get("expires").is_some()
+        {
+            report(
+                format!("{path}/grant"),
+                "Uno slot aggiuntivo richiede una cerchia ordinaria e termina quando viene speso.",
+            );
+        }
+        let previous = &data["resourceRecovery"];
+        if previous["trigger"] == "spendSpellSlot"
+            && spend["kind"] == "spellSlot"
+            && gain["kind"] == "acquiredResource"
+            && gain["target"] == previous["resource"]["target"]
+        {
+            report(
+                format!("{path}/grant/pool"),
+                "La stessa conversione è già dichiarata in resourceRecovery.",
+            );
+        }
+        if options[..index].iter().any(|other| {
+            ["spend", "grant", "requires", "frequency", "rest"]
+                .iter()
+                .all(|&key| other[key] == option[key])
+        }) {
+            report(path, "Opzione equivalente già presente nella stessa fonte.");
+        }
+    }
+}
+
 pub(super) fn charges(charges: &Value, root: &str, report: &mut impl FnMut(String, &str)) {
     for path in [
         "/recoveryRoll",
