@@ -692,7 +692,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let roller = if ending == "objectCharacter" {
         let body = read_dm(&table, &format!("/characters/{recipient}/sheet")).await;
         let body_armor = body["runtimeStatistics"]["values"]["armor.class"].clone();
-        assert_eq!(body_armor["value"], 12);
+        assert_eq!(body_armor["value"].as_f64(), Some(12.0));
         let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
             "recipients":[recipient],"label":"Tiro sospeso dalla forma","kind":"save","stat":"wis","mode":"normal"});
         let (status, request) = table
@@ -782,7 +782,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         let sheet = format!("/characters/{recipient}/sheet");
         let armor = |sheet: Value| sheet["runtimeStatistics"]["values"]["armor.class"].clone();
         let object_armor = armor(read_dm(&table, &sheet).await);
-        assert_eq!(object_armor["value"], 17);
+        assert_eq!(object_armor["value"].as_f64(), Some(17.0));
         let (source, _) = field.as_ref().unwrap();
         let suppress = |enabled| {
             json!({"kind":"setSuppression","sourceId":source,
