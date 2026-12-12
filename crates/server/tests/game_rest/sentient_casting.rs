@@ -50,6 +50,25 @@ async fn cast_view(table: &Table, actor: &Actor, route: &str) -> Value {
     projection
 }
 
+async fn assert_dedicated_intent(table: &Table, view: &Value, cast: &Value, wielder: Uuid) {
+    assert_eq!(cast["caster"]["kind"], "item");
+    assert_eq!(cast["wielderId"], json!(wielder));
+    let id = cast["id"].as_str().unwrap();
+    let effects = format!("/magic/{id}/effects");
+    let saves = format!("/magic/{id}/saving-throw-receipts?targetIndex=0");
+    for path in [&effects, &saves] {
+        let (status, body) = table.request(&table.dm, Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+    let application = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":view["membershipEpoch"],"expectedSessionId":view["sessionId"],
+        "expectedRevision":view["revision"],"castRevision":cast["castRevision"],"characterId":wielder});
+    let (status, body) = table
+        .request(&table.dm, Method::POST, &effects, Some(&application))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{effects}: {body}");
+}
+
 async fn combat(table: &Table, kind: &str, payload: Value) -> Value {
     let panel = cast_view(table, &table.dm, "/combat").await;
     let request = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
@@ -127,6 +146,7 @@ async fn sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_
         .await;
     assert_eq!(status, StatusCode::OK, "{queued}");
     assert_eq!(queued["result"]["state"], "scheduled");
+    assert_dedicated_intent(&table, &view, &queued["result"], wielder).await;
     assert_eq!(
         table
             .request(&table.dm, Method::POST, &route, Some(&request))
@@ -147,6 +167,7 @@ async fn sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_
     let active = cast_view(&table, &table.dm, &route).await;
     let current = &active["casts"][0];
     assert_eq!(current["state"], "active");
+    assert_dedicated_intent(&table, &active, current, wielder).await;
     assert_eq!(current["caster"]["id"], json!(instance));
     assert_eq!(current["duration"]["amount"], 1);
     assert_eq!(current["concentration"], false);
@@ -344,6 +365,21 @@ async fn sentient_item_followup_is_separate_from_wielder_payment_and_private_at_
     assert_eq!(cast["state"], "pendingSave");
     assert_eq!(cast["parentCastId"], paid["intentId"]);
     assert_eq!(cast["saveDc"], 18);
+    assert_dedicated_intent(&table, &dm, cast, wielder).await;
+    let ordinary_intent = paid["intentId"].as_str().unwrap();
+    cast_view(
+        &table,
+        &table.dm,
+        &format!("/magic/{ordinary_intent}/effects"),
+    )
+    .await;
+    assert_eq!(
+        table
+            .request(&table.other, Method::GET, &route, None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(
         cast_view(&table, &table.player, &route).await["casts"],
         json!([])
@@ -563,6 +599,7 @@ async fn sentient_item_control_requires_its_own_charm_and_holds_its_own_focus(db
             .all(|effect| effect["concentrationId"].is_null())
     );
     let cast = events.iter().find(|row| row["state"] == "active").unwrap();
+    assert_dedicated_intent(&table, &active, cast, wielder).await;
     assert_eq!(cast["clock"]["status"], "suspended");
     let elapsed = command(
         &active,

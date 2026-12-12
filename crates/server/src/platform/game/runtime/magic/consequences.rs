@@ -102,7 +102,8 @@ pub(super) async fn read(
             LEFT JOIN grimoria.catalog_entry_details e ON e.release_id=v.spell_release_id
                 AND (e.pack_id,e.version,e.entry_id,e.revision::text)=(v.selection#>>'{spell,packId}',
                     v.selection#>>'{spell,packVersion}',v.selection#>>'{spell,entryId}',v.selection#>>'{spell,revision}')
-            WHERE v.campaign_id=$1 AND v.id=$2 AND v.session_id=$3 AND c.status='active' AND m.revoked_at IS NULL")
+            WHERE v.campaign_id=$1 AND v.id=$2 AND v.session_id=$3 AND c.status='active' AND m.revoked_at IS NULL
+                AND NOT v.preview ? 'sentientCasting'")
         .bind(campaign).bind(cast).bind(session).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?;
     if membership_epoch(campaign, row.owner, row.joined) != row.epoch {
         return Err(Problem::missing());
