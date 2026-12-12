@@ -309,6 +309,9 @@ async fn bound_creature_calls_preserve_identity_and_the_original_turn_when_place
     assert_eq!(outcome["state"], "awaitingPlacement");
     assert!(outcome["arrivalVisit"].is_number());
     assert!(member(&boundary, &c.individual).is_none());
+    let player_boundary = projected_call(&snapshot(f, &f.players[0]).await);
+    assert_eq!(player_boundary["state"], "awaitingPlacement");
+    assert!(player_boundary.get("arrivalVisit").is_none());
     apply(f, &f.dm, "nextTurn", json!({})).await;
     let cmd = command(
         &snapshot(f, &f.dm).await,

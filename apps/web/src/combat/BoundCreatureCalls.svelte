@@ -81,7 +81,7 @@
       {/each}
       {#each calls as source (source.itemId)}
         <li class="cb-actions">
-          <span>{source.itemName}{source.creatureName ? ' · ' + source.creatureName : ''} · {labels[source.state]}</span>
+          <span>{source.itemName}{source.creatureName ? ' · ' + source.creatureName : ''} · {participant && source.state === 'bound' ? 'Richiamo non disponibile' : labels[source.state]}</span>
           {#if participant && source.canSchedule}
             <button type="button" class="shell-button"
               disabled={busy || !participant.economy?.pools?.some(pool => pool.id === 'action' && pool.available)}

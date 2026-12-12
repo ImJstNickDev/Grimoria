@@ -263,13 +263,14 @@ async fn notify_bearer(
     tx: &mut Tx<'_>,
     scope: &Scope<'_>,
     s: &Stored,
-    bearer_id: Uuid,
+    binding: &Binding,
 ) -> Result<()> {
     if let Some(account) = s
         .enc
-        .participant(bearer_id)
+        .participant(binding.bearer_id)
         .ok()
         .and_then(|row| uid(row, "account"))
+        && admitted_item(tx, scope, s, binding, None).await?.is_some()
     {
         events::changed_for(tx, scope.campaign, account, "combat.changed").await?;
     }
@@ -318,7 +319,8 @@ async fn bind(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Bind) -> Re
             "L’esemplare o la creatura ha già un’associazione.",
         ));
     }
-    notify_bearer(tx, scope, s, input.participant_id).await?;
+    let active = binding(tx, scope, s, item.id).await?;
+    notify_bearer(tx, scope, s, &active).await?;
     Ok(json!({"itemId":item.id,"creatureId":input.creature_id,"pins":pins}))
 }
 
@@ -490,7 +492,7 @@ async fn locate(
         turns::join_current(tx, scope, s, binding.bearer_id, binding.creature_id).await?;
     }
     persist_call(tx, s, binding.item_id, &update).await?;
-    notify_bearer(tx, scope, s, binding.bearer_id).await?;
+    notify_bearer(tx, scope, s, &binding).await?;
     Ok(json!({"itemId":input.item_id,"callId":update.id,"state":update.state}))
 }
 
@@ -506,7 +508,7 @@ async fn detach(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Detach) -
     .bind(binding.item_id)
     .execute(&mut **tx)
     .await?;
-    notify_bearer(tx, scope, s, binding.bearer_id).await?;
+    notify_bearer(tx, scope, s, &binding).await?;
     Ok(json!({"itemId":input.item_id}))
 }
 
@@ -545,13 +547,14 @@ pub(super) async fn record_absence(
               attached=attached AND NOT ($4 AND creature_id=$2),
               call_state=CASE WHEN bearer_id=$2 AND call_state->>'state' IN ('scheduled','awaitingPlacement')
                         THEN jsonb_set(call_state,'{state}','\"unavailable\"') ELSE call_state END
-         WHERE encounter_id=$1 AND (creature_id=$2 OR bearer_id=$2) RETURNING bearer_id",
+         WHERE encounter_id=$1 AND (creature_id=$2 OR bearer_id=$2) RETURNING item_id",
     )
     .bind(s.enc.id).bind(participant)
     .bind((!despawn).then_some(row)).bind(despawn)
     .fetch_all(&mut **tx).await?;
-    for bearer in change {
-        notify_bearer(tx, scope, s, bearer).await?;
+    for item in change {
+        let current = binding(tx, scope, s, item).await?;
+        notify_bearer(tx, scope, s, &current).await?;
     }
     Ok(())
 }
@@ -633,7 +636,7 @@ pub(super) async fn on_start(
         scope.log(tx, s, "combat.boundCreature.boundary", json!({
             "itemId":binding.item_id,"callId":call.id,"arrivalVisit":call.arrival_visit,"state":call.state
         })).await?;
-        notify_bearer(tx, scope, s, binding.bearer_id).await?;
+        notify_bearer(tx, scope, s, &binding).await?;
     }
     Ok(())
 }
@@ -698,9 +701,9 @@ pub(super) async fn projection(
             "itemId":binding.item_id,"itemRevision":item.as_ref().map(|item| item.revision),
             "itemName":item_view["name"],"participantId":binding.bearer_id,"state":state,
             "callId":binding.call.as_ref().map(|call| call.id),
-            "arrivalVisit":binding.call.as_ref().and_then(|call| call.arrival_visit),
         });
         if viewer.is_none() {
+            view["arrivalVisit"] = json!(binding.call.as_ref().and_then(|call| call.arrival_visit));
             view["creatureId"] = json!(binding.creature_id);
             view["rangeFeet"] = json!(binding.pins.range_feet);
             view["creatureName"] = s

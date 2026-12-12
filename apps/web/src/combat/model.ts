@@ -282,7 +282,7 @@ export type ItemConditionCleansing = {
 export type BoundCallState = 'bound' | 'absent' | 'scheduled' | 'awaitingPlacement' | 'arrived' | 'unavailable' | 'detached';
 export type BoundCreatureCall = {
   itemId: string; itemRevision: number | null; itemName: string; participantId: string;
-  state: BoundCallState; callId: string | null; arrivalVisit: number | null; canSchedule?: boolean;
+  state: BoundCallState; callId: string | null; arrivalVisit?: number | null; canSchedule?: boolean;
   creatureId?: string; creatureName?: string; rangeFeet?: number;
   placement?: { position: string; distanceFeet: number; unoccupied: boolean } | null;
 };
