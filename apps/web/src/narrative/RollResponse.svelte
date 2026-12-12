@@ -8,8 +8,8 @@
   import D20Substitution from './D20Substitution.svelte';
   import { resolveSpellRecognition } from '../game/magic/api';
   import { newCommandId } from '../game/command';
+  import SpellFacts from '../game/magic/SpellFacts.svelte';
   import { readEntry, type CatalogDetail } from '../catalog/api';
-  import EntryFacts from '../catalog/EntryFacts.svelte';
   import { api } from '../ui/api';
   import { observeReading } from './reading';
   import { commandWriter, message, narrativePath } from './api';
@@ -174,7 +174,11 @@
   {#if roll.spellRecognition?.spellName}
     <details bind:open={spellOpen}>
       <summary>Incantesimo identificato · {roll.spellRecognition.spellName}</summary>
-      {#if spellDetail}<EntryFacts data={spellDetail.data} language={spellDetail.language} />{/if}
+      {#if spellDetail}
+        <p class="n-meta">{spellDetail.sourceName}</p>
+        {#if spellDetail.description}<p class="n-prose n-plain" lang={spellDetail.language}>{spellDetail.description}</p>{/if}
+        <SpellFacts data={spellDetail.data} />
+      {/if}
     </details>
   {:else if isDm && roll.spellRecognition?.success != null}
     <p>{roll.spellRecognition.success ? 'Incantesimo identificato' : 'Incantesimo non identificato'}</p>
