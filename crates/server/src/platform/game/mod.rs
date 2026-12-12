@@ -19,6 +19,7 @@ mod policy;
 mod receipt;
 mod runtime;
 pub(in crate::platform) use runtime::d20_substitution;
+pub(in crate::platform) use runtime::spell_recognition;
 pub(in crate::platform) mod transformation;
 pub(in crate::platform) use runtime::{CastResultLink, HealthDecision, HealthRecipient};
 pub(in crate::platform) use runtime::{ItemTurn, sentient_suspend, sentient_turn};

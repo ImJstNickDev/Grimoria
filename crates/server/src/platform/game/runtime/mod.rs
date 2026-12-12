@@ -35,6 +35,7 @@ pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
 pub(in crate::platform::game) use magic::sentient::prevents_voluntary_detuning;
 pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
+pub(in crate::platform) use magic::recognition as spell_recognition;
 mod offense;
 mod resource_recovery;
 mod resources;

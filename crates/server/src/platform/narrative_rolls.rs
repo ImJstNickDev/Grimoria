@@ -694,6 +694,45 @@ pub(in crate::platform) async fn request_grapple_check(
     serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
 }
 
+pub(in crate::platform) async fn request_spell_recognition(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    character: Uuid,
+    stat: &str,
+    dc: i32,
+    class_advantage: bool,
+) -> Result<Uuid> {
+    let response = create_tx(
+        tx,
+        campaign,
+        actor,
+        NewRoll {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+            expected_membership_epoch: actor.membership_epoch,
+            recipients: vec![character],
+            kind: "skill".to_owned(),
+            stat: Some(stat.to_owned()),
+            label: "Identificazione di un incantesimo".to_owned(),
+            instructions: "Tira fisicamente e registra il totale della prova.".to_owned(),
+            mode: if class_advantage { "advantage" } else { "normal" }.to_owned(),
+            dc: Some(dc),
+            help_context: None,
+            attack_context: None,
+            end_effect_id: None,
+            effect_save_window_id: None,
+            expected_session_id: None,
+            public_dc: false,
+            adjustment: 0,
+            deadline: None,
+            notice: NoticePolicy::default(),
+        },
+    )
+    .await?;
+    serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
+}
+
 pub(in crate::platform) async fn answered_item_save_total(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -1009,6 +1048,7 @@ async fn projected(
         project_help(item, campaign, actor.is_dm, help.as_ref());
     }
     physical_save_dice::project(tx, campaign, &mut items).await?;
+    game::spell_recognition::project(tx, campaign, actor, &mut items).await?;
     let next = if items.len() > limit as usize {
         items.pop();
         items.last().map(|r| r["id"].clone())
@@ -1279,6 +1319,12 @@ async fn change(
         "resolveAttack" if actor.is_dm && input.total.is_none() && input.attack_hit.is_some() => (),
         "substituteD20" if actor.is_dm => (),
         _ => return Err(Problem::forbidden()),
+    }
+    if roll_stat.as_deref() == Some("skill.arcana")
+        && matches!(input.action.as_str(), "correct" | "cancel" | "substituteD20")
+        && game::spell_recognition::settled(&mut tx, campaign, character, id).await?
+    {
+        return Err(Problem::conflict("La prova di identificazione è già risolta."));
     }
     if input.expected_help_id.is_some() && !matches!(input.action.as_str(), "answer" | "correct") {
         return Err(Problem::bad(

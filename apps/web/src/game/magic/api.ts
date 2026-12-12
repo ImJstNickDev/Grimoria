@@ -428,3 +428,42 @@ export function applyCastHealth(campaign: string, context: PreparedOperation, ta
 export function castHealthOperation(kind: CastHealthResult['kind'], amount: number): HitPointOperation {
   return kind === 'healing' ? {kind: 'heal', amount} : {kind: 'damage', basis: 'final', parts: [{type: 'generic', amount}]};
 }
+
+export type RecognitionPhase = 'duringCasting' | 'afterEffect';
+export type RecognitionOrigin =
+  | {kind: 'tracked'; castId: string; revision: number}
+  | {kind: 'table'; spell: EntryRef; level: number; castingClass: EntryRef | null;
+      otherCaster: boolean; perceivedComponent: 'verbal' | 'somatic' | 'material' | null};
+export type RecognitionContext = {
+  sources: {name: string; reference: EntryRef}[];
+  sessionId: string | null;
+  membershipEpoch: string;
+  sheetRevision: number;
+  recordedCombat: boolean;
+  encounter: [string, number] | null;
+};
+
+export function readSpellRecognition(campaign: string, character: string, signal: AbortSignal) {
+  return api<RecognitionContext>(magicPath(campaign, character) + '/spell-recognition', {signal});
+}
+
+export function openSpellRecognition(campaign: string, character: string, context: RecognitionContext,
+    action: EntryRef, phase: RecognitionPhase, origin: RecognitionOrigin, tableCostAvailable: boolean,
+    commandId: string) {
+  return api<{rollId: string}>(magicPath(campaign, character) + '/spell-recognition', {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, expectedSheetRevision: context.sheetRevision,
+      expectedEncounter: context.encounter, action, phase, origin, observedCasting: phase === 'duringCasting',
+      observedEffect: phase === 'afterEffect', tableCostAvailable},
+  });
+}
+
+export function resolveSpellRecognition(campaign: string, character: string, roll: string,
+    epoch: string, session: string, revision: number, commandId: string) {
+  return api<{success: boolean}>(magicPath(campaign, character) + '/spell-recognition/' + encodeURIComponent(roll), {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: session,
+      expectedMembershipEpoch: epoch, expectedRevision: revision},
+  });
+}

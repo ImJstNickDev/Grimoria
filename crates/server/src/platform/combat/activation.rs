@@ -280,17 +280,19 @@ impl AbilityCombat {
         campaign: Uuid,
         actor: &game::GameActor,
     ) -> Result<()> {
-        self.pay(
-            tx,
-            campaign,
-            actor,
-            "action",
-            None,
-            true,
-            rules::PaymentPurpose::Ability,
-        )
-        .await?;
+        self.pay_ability(tx, campaign, actor, "action", true).await?;
         Ok(())
+    }
+
+    pub(in crate::platform) async fn pay_ability(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        actor: &game::GameActor,
+        pool: &str,
+        spend: bool,
+    ) -> Result<Value> {
+        self.pay(tx, campaign, actor, pool, None, spend, rules::PaymentPurpose::Ability).await
     }
 
     pub(in crate::platform) async fn attack_action_payment(

@@ -64,6 +64,14 @@ Una scheda con metamagia acquisita vede le opzioni compatibili nella preparazion
 
 Quando è in corso il combattimento puoi associare un’azione già registrata al cast. Per il regolamento 2014 i vincoli del lancio con azione bonus considerano anche gli altri lanci del turno. Nel 2024 il controllo sullo slot riguarda gli slot effettivamente consumati durante quel turno. Per una reazione giocata al tavolo, attesta l’evento e la disponibilità della reazione anche quando il combattimento è registrato. Grimoria verifica la riserva della reazione prima di confermare. Il Dungeon Master e il giocatore possono continuare a risolvere al tavolo gli attacchi, le distanze e le circostanze non rappresentate digitalmente.
 
+### Identificare un incantesimo
+
+Una fonte di campagna con la capacità `spellRecognition` abilita **Identifica un incantesimo** in Magia sulla scheda dell’osservatore. Il Dungeon Master attesta ciò che l’osservatore ha percepito e invia una prova privata di Intelligenza (Arcana) in RTDungeon. Durante un lancio percepibile la richiesta usa la Reazione dell’osservatore. Dopo che l’osservatore ha percepito l’effetto, la richiesta usa l’Azione nel suo turno. Questa seconda finestra vale anche per gli effetti percepibili di un lancio senza componenti. Fuori da un incontro registrato Il Dungeon Master conferma la disponibilità al tavolo.
+
+Il lancio registrato fornisce il livello effettivo, le componenti rimaste in uso e la fonte del lancio. Per un lancio dichiarato al tavolo Il Dungeon Master seleziona l’incantesimo dal Compendium e indica livello effettivo, componente percepita durante il lancio ed eventuale classe a cui è attribuito. La CD somma il livello effettivo alla base della fonte. Il vantaggio di questa regola richiede che il lancio sia avvenuto come incantesimo di una classe posseduta dall’osservatore.
+
+L’osservatore riceve la modalità del tiro e comunica il totale fisico. Il Dungeon Master conferma l’esito. In caso di successo l’osservatore riceve la carta se i permessi correnti del Compendium consentono di consultarla. I dettagli del lancio e la CD restano nella vista del Dungeon Master.
+
 ## Lanci decisi dagli oggetti
 
 Il Dungeon Master apre **Lanci degli oggetti** in Magia per consultare gli esemplari qualificati del personaggio. La singola istanza conserva la propria disponibilità. Il Dungeon Master attesta l’alba quando la fonte ricarica un uso. La sezione conserva l’origine del lancio, il portatore che lo riceve e la durata prevista. La concentrazione dell’oggetto ha un legame distinto da quella del personaggio. Quando l’oggetto inizia un nuovo lancio a concentrazione, la concentrazione precedente termina anche se il destinatario supera il nuovo tiro salvezza.
