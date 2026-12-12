@@ -532,6 +532,79 @@ mod tests {
     }
 
     #[test]
+    fn a_bonus_dash_depends_on_a_grant_and_not_its_display_label() {
+        let tags = Tags::default();
+        let attack_option = [BonusActionOption {
+            label: "Attacco al tavolo · Lama dello Scatto".into(),
+            capabilities: &[BonusActionCapability::Attack],
+        }];
+        let window = Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            revised_movement: false,
+            speed: 30,
+            speed_without_effects: 30,
+            movement_speeds: None,
+            can_hover: false,
+            movement_has_notes: false,
+            tags: &tags,
+            surge: None,
+            bonus_options: &attack_option,
+        };
+        let bonus = |view: &Value| {
+            view["pools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "bonusAction")
+                .unwrap()
+                .clone()
+        };
+        let spend = || Movement {
+            participant_id: Uuid::nil(),
+            pool_id: "bonusAction".into(),
+            operation: Operation::Spend,
+            amount: 1,
+            reason: None,
+            confirm: false,
+            choice: Some("dash".into()),
+            movement_mode: None,
+            dash_mode: None,
+        };
+        let mut economy = Economy::default();
+        let before = economy.view(&window);
+        assert_eq!(bonus(&before)["canDash"], false);
+        assert_eq!(bonus(&before)["options"], json!([attack_option[0].label]));
+        assert!(economy.apply(spend(), &window, false).is_err());
+        assert_eq!(economy.view(&window), before);
+
+        let report = json!({"grants":[{"benefit":{"kind":"entry","entry":{
+            "packId":"official.phb-2024","packVersion":"1.3.0","revision":3,
+            "entryId":"feature.phb-2024.classfeature-rogue-xphb-2-cunning-action"
+        }}}]});
+        let (_, _, mut granted) = crate::platform::game::combat_action_sources(Some(&report), &[]);
+        granted[0].label = "Movimento rapido".into();
+        let window = Window {
+            bonus_options: &granted,
+            ..window
+        };
+        let action = bonus(&economy.view(&window));
+        assert_eq!(action["canDash"], true);
+        assert_eq!(action["options"], json!(["Movimento rapido"]));
+        economy.apply(spend(), &window, false).unwrap();
+        let after = economy.view(&window);
+        assert_eq!(bonus(&after)["used"], 1);
+        let movement = after["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "movement")
+            .unwrap();
+        assert_eq!(movement["maximum"], 60);
+    }
+
+    #[test]
     fn revised_dash_choices_keep_known_and_attested_quotas_separate() {
         let speeds = BTreeMap::from([
             (
@@ -557,7 +630,10 @@ mod tests {
             ),
         ]);
         let tags = Tags::default();
-        let options = ["Scatto".to_owned()];
+        let options = [BonusActionOption {
+            label: "Movimento rapido".into(),
+            capabilities: &[BonusActionCapability::Dash],
+        }];
         let window = Window {
             running: true,
             own_turn: true,
@@ -668,7 +744,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{Problem, Result, game::effects::combat::Tags};
+use crate::platform::{
+    Problem, Result,
+    game::{BonusActionCapability, BonusActionOption, effects::combat::Tags},
+};
 
 use super::super::creature_movement::{Mode as MovementMode, Speed};
 
@@ -841,7 +920,7 @@ pub(super) struct Window<'a> {
     pub movement_has_notes: bool,
     pub tags: &'a Tags,
     pub surge: Option<&'a Surge>,
-    pub bonus_options: &'a [String],
+    pub bonus_options: &'a [BonusActionOption],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1108,6 +1187,20 @@ impl Economy {
             && used < pool.maximum
     }
 
+    fn can_record_dash(&self, kind: Kind, window: &Window<'_>) -> bool {
+        match kind {
+            Kind::Action => true,
+            Kind::BonusAction => {
+                self.mode != Mode::Automatic
+                    || window
+                        .bonus_options
+                        .iter()
+                        .any(|option| option.capabilities.contains(&BonusActionCapability::Dash))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn record_payment(&mut self, pool: &str, command: Option<Uuid>, frontier: i32) {
         self.recorded_payments.remove(pool);
         if let Some(command) = command {
@@ -1291,8 +1384,12 @@ impl Economy {
                     self.can_spend(pool, window),
                     self.pools.iter().any(|custom| custom.id == pool.id),
                 );
+                if matches!(pool.kind, Kind::Action | Kind::BonusAction) {
+                    row["canDash"] = json!(self.can_record_dash(pool.kind, window));
+                }
                 if pool.id == "bonusAction" && !window.bonus_options.is_empty() {
-                    row["options"] = json!(window.bonus_options);
+                    let labels: Vec<_> = window.bonus_options.iter().map(|option| &option.label).collect();
+                    row["options"] = json!(labels);
                 }
                 if pool.id == "movement" && let Some(speeds) = window.movement_speeds {
                     let used = self.used.get("movement").copied().unwrap_or_default();
@@ -1526,13 +1623,7 @@ impl Economy {
             {
                 return Err(Problem::bad("Scelta di tracciamento non valida."));
             }
-            if pool.kind == Kind::BonusAction
-                && window
-                    .bonus_options
-                    .iter()
-                    .all(|option| !option.contains("Scatto"))
-                && self.mode == Mode::Automatic
-            {
+            if !self.can_record_dash(pool.kind, window) {
                 return Err(Problem::conflict(
                     "Conferma al tavolo una fonte per Scatto come azione bonus.",
                 ));

@@ -88,6 +88,7 @@ export type EconomyPool = {
   source?: string;
   restrictions?: string[];
   options?: string[];
+  canDash?: boolean;
   movementModes?: MovementBudget[];
   available: boolean;
   reset?: 'startTurn' | 'encounter' | 'manual';

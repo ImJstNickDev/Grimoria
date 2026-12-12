@@ -17,10 +17,23 @@ const FIGHTER: [(&str, &str, &str); 2] = [
     ),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::platform) enum BonusActionCapability {
+    Attack,
+    Dash,
+    Disengage,
+    Hide,
+}
+
+pub(in crate::platform) struct BonusActionOption {
+    pub label: String,
+    pub capabilities: &'static [BonusActionCapability],
+}
+
 pub(in crate::platform) fn combat_action_sources(
     report: Option<&Value>,
     pins: &[SheetReference],
-) -> (Option<(String, bool)>, u32, Vec<String>) {
+) -> (Option<(String, bool)>, u32, Vec<BonusActionOption>) {
     let Some(report) = report else {
         return (None, 0, Vec::new());
     };
@@ -68,7 +81,14 @@ pub(in crate::platform) fn combat_action_sources(
     ] {
         if let Some(source) = qualified(pack, id) {
             let name = label(source).unwrap_or_else(|| "Privilegio riservato".into());
-            bonus_options.push(format!("Scatto, Disimpegno o Nascondersi · {name}"));
+            bonus_options.push(BonusActionOption {
+                label: format!("Scatto, Disimpegno o Nascondersi · {name}"),
+                capabilities: &[
+                    BonusActionCapability::Dash,
+                    BonusActionCapability::Disengage,
+                    BonusActionCapability::Hide,
+                ],
+            });
             break;
         }
     }

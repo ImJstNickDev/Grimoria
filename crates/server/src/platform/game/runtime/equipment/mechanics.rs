@@ -14,7 +14,7 @@ use crate::platform::{
     builder::storage::SheetReference,
     equipment_errata::EquipmentRule,
     game::{
-        GameActor, Tx,
+        BonusActionCapability, BonusActionOption, GameActor, Tx,
         inventory::{self, Field},
     },
 };
@@ -256,7 +256,7 @@ pub(in crate::platform) async fn combat_items(
     Ok((initialized, owned))
 }
 
-pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<String> {
+pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<BonusActionOption> {
     gear.iter()
         .filter(|item| {
             item.active()
@@ -266,14 +266,48 @@ pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<Stri
                         && reference.entry_id == "magic-item.dmg.scimitar-of-speed"
                 })
         })
-        .map(|item| {
-            if item.visible {
+        .map(|item| BonusActionOption {
+            label: if item.visible {
                 format!("Attacco al tavolo · {}", item.name)
             } else {
                 "Opzione da equipaggiamento riservato".to_owned()
-            }
+            },
+            capabilities: &[BonusActionCapability::Attack],
         })
         .collect()
+}
+
+#[cfg(test)]
+mod bonus_action_tests {
+    use super::*;
+
+    #[test]
+    fn an_equipped_scimitar_with_dash_in_its_name_still_grants_only_an_attack() {
+        let item = CombatItem {
+            id: Uuid::nil(),
+            canonical: true,
+            definition: json!({"reference": {
+                "packId": "official.dmg",
+                "packVersion": "1.3.0",
+                "entryId": "magic-item.dmg.scimitar-of-speed",
+                "revision": 3,
+            }}),
+            equipped: true,
+            attuned: true,
+            magically_suppressed: false,
+            visible: true,
+            visible_reference: true,
+            name: "Lama dello Scatto".into(),
+            allocation: None,
+        };
+        let choices = bonus_action_options(&[item]);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].label, "Attacco al tavolo · Lama dello Scatto");
+        assert!(matches!(
+            choices[0].capabilities,
+            [BonusActionCapability::Attack]
+        ));
+    }
 }
 
 fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i32> {

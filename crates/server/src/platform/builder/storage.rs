@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::{catalog::ResolvedEntry, lifecycle, projection};
 use crate::platform::{
-    Problem, Result, auth::authenticate_in, campaigns::role_in, options::require_module_tx,
+    Problem, Result, auth::authenticate_in, campaigns::role_in, game::BonusActionOption,
+    options::require_module_tx,
 };
 
 pub(super) struct Viewer {
@@ -416,7 +417,7 @@ pub(in crate::platform) struct CombatRuntime {
     pub state: Value,
     pub report: Option<Value>,
     pub references: Vec<SheetReference>,
-    pub bonus_options: Vec<String>,
+    pub bonus_options: Vec<BonusActionOption>,
     pub movement_without_effects: Option<f64>,
     pub revision: i32,
     pub playable: bool,

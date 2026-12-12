@@ -32,8 +32,7 @@
   const livePool = $derived(participant.economy?.pools.find(pool => pool.id === selected?.id));
   const movement = $derived(selected?.kind === 'movement');
   const creatureMovement = $derived(livePool?.movementModes !== undefined);
-  const canRecordDash = $derived(livePool?.kind === 'action' || livePool?.kind === 'bonusAction' &&
-    (participant.economy?.mode !== 'automatic' || livePool.options?.some(option => option.includes('Scatto'))));
+  const canRecordDash = $derived(livePool?.canDash === true);
   const dashOptions = $derived(participant.economy?.dashModes);
   const selectedDash = $derived(canRecordDash && dash);
   const liveDashMode = $derived(selectedDash ? dashOptions?.find(option => option.mode === dashMode) : undefined);

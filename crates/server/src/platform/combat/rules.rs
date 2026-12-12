@@ -1405,7 +1405,7 @@ struct Mechanics {
     sheet: Option<CombatRuntime>,
     surge: Option<Surge>,
     playable: bool,
-    bonus_options: Vec<String>,
+    bonus_options: Vec<game::BonusActionOption>,
 }
 
 impl Mechanics {
@@ -1548,7 +1548,7 @@ async fn action_sources(
     tx: &mut Tx<'_>,
     character: Uuid,
     sheet: &CombatRuntime,
-) -> Result<(Option<Surge>, Vec<String>)> {
+) -> Result<(Option<Surge>, Vec<game::BonusActionOption>)> {
     let (feature, maximum, bonus) =
         game::combat_action_sources(sheet.report.as_ref(), &sheet.references);
     let surge = if let Some((source, restrict_magic)) = feature {
