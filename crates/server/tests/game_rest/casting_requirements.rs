@@ -210,6 +210,7 @@ async fn long_cast_uses_the_previewed_surge_and_an_associated_finish_action(db: 
         "2014",
         json!({
             "level":3, "castingTime":{"amount":2,"unit":"action"}, "range":{"kind":"self"},
+            "castingAlternatives":[{"amount":1,"unit":"minute"}],
             "components":{"verbal":true,"somatic":true},"duration":{"kind":"instantaneous"}
         }),
     )
@@ -365,6 +366,48 @@ async fn long_cast_uses_the_previewed_surge_and_an_associated_finish_action(db: 
     assert_eq!(send(&finish).await.1, done);
     assert_eq!(pool_used(&encounter().await, "action"), 1);
     assert_eq!(caster.remaining(&db).await, 1);
+
+    let mut retrospective = caster.choice();
+    retrospective["castingTimeVariant"] = json!(0);
+    retrospective["attestations"]["castingTime"] = json!(true);
+    let (status, blocked) = preview(retrospective.clone()).await;
+    assert_eq!(status, 200, "{blocked}");
+    assert_eq!(blocked["ready"], false, "{blocked}");
+    assert_eq!(blocked["payment"]["available"], false);
+    for _ in 0..2 {
+        combat(&table, "nextTurn", json!({})).await;
+    }
+    retrospective["recordedAction"] = json!(spend().await);
+    let (status, ready) = preview(retrospective.clone()).await;
+    assert_eq!(status, 200, "{ready}");
+    assert_eq!(ready["ready"], true, "{ready}");
+    assert_eq!(
+        ready["payment"]["recorded"],
+        retrospective["recordedAction"]
+    );
+    let current = options().await;
+    let (status, draft) = send(&envelope(
+        &current,
+        &current["revision"],
+        json!({
+            "kind":"prepare","selection":retrospective,"expectedTurn":ready["expectedTurn"],
+            "expectedConcentrationId":ready["concentrationId"]
+        }),
+    ))
+    .await;
+    assert_eq!(status, 200, "{draft}");
+    let confirm = envelope(
+        &current,
+        &current["revision"],
+        json!({
+            "kind":"confirm","intentId":draft["intentId"],"intentRevision":draft["intentRevision"]
+        }),
+    );
+    let (status, done) = send(&confirm).await;
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(done["status"], "confirmed");
+    assert_eq!(pool_used(&encounter().await, "action"), 1);
+    assert_eq!(caster.remaining(&db).await, 0);
 }
 
 #[sqlx::test(migrations = false)]
