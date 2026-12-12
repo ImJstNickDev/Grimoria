@@ -579,16 +579,25 @@ impl FeatChoice {
         rows(level, "featChoices").filter_map(|rule| serde_json::from_value(rule.clone()).ok())
     }
 
-    fn options(
+    fn candidates<'a>(
         &self,
-        catalog: &Catalog<'_>,
+        catalog: &Catalog<'a>,
         owner: &CatalogEntry,
-        available: impl Fn(&CatalogEntry) -> bool,
-    ) -> Vec<Value> {
+        printing_overrides: Option<&BTreeSet<EntryRef>>,
+    ) -> Vec<&'a CatalogEntry> {
         let explicit: BTreeSet<_> = self
             .entries
             .iter()
-            .filter_map(|reference| catalog.target(&owner.reference, &reference.target))
+            .filter_map(|reference| {
+                catalog
+                    .target(&owner.reference, &reference.target)
+                    .or_else(|| {
+                        let allowed = printing_overrides?;
+                        catalog.target_matching(owner, &reference.target, |row| {
+                            allowed.contains(&row.reference)
+                        })
+                    })
+            })
             .map(|entry| &entry.reference)
             .collect();
         catalog
@@ -600,15 +609,15 @@ impl FeatChoice {
                         || entry.data["category"]
                             .as_str()
                             .is_some_and(|category| self.categories.contains(category)))
-                    && available(entry)
-            })
-            .map(|entry| {
-                let mut choice = option(entry);
-                choice["excludeOwned"] = json!(entry.data["repeatable"] != true);
-                choice
             })
             .collect()
     }
+}
+
+fn feat_option(entry: &CatalogEntry) -> Value {
+    let mut choice = option(entry);
+    choice["excludeOwned"] = json!(entry.data["repeatable"] != true);
+    choice
 }
 
 pub(super) fn with_legacy_feat_alternatives(
@@ -618,6 +627,7 @@ pub(super) fn with_legacy_feat_alternatives(
     group: &Value,
     allow_fresh: bool,
     confirmed: &[String],
+    printing_overrides: &BTreeSet<EntryRef>,
 ) -> Option<Value> {
     if owner.edition != "2014"
         || (!allow_fresh && confirmed.is_empty())
@@ -636,12 +646,28 @@ pub(super) fn with_legacy_feat_alternatives(
     if matching.next().is_some() {
         return None;
     }
-    let candidates = rule.options(catalog, owner, |entry| {
-        // The legacy option covers the source edition, including its Homebrew publications.
-        // Any mixed-edition extension belongs here, independently of native feat groups.
-        entry.edition == "2014"
-            && ((allow_fresh && entry.selectable) || confirmed.contains(&entry.reference.key()))
-    });
+    let candidates = rule.candidates(catalog, owner, Some(printing_overrides));
+    let preferred: BTreeSet<_> = candidates
+        .iter()
+        .filter(|entry| entry.selectable && entry.edition == "2024")
+        .map(|entry| catalog.feat_identity(&entry.reference))
+        .collect();
+    let candidates: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|entry| {
+            if confirmed.contains(&entry.reference.key()) {
+                return true;
+            }
+            let compatible = matches!(entry.edition.as_str(), "2014" | "2024") || entry.homebrew;
+            let superseded = entry.edition != "2024"
+                && preferred.contains(catalog.feat_identity(&entry.reference));
+            let authorized_printing =
+                entry.edition != "2024" && printing_overrides.contains(&entry.reference);
+            allow_fresh && compatible && (authorized_printing || entry.selectable && !superseded)
+        })
+        .map(feat_option)
+        .collect();
     if candidates.is_empty() {
         return None;
     }
@@ -666,7 +692,10 @@ pub(crate) fn class_choices(
                         &format!("feat-{}", rule.id),
                         "Talento",
                         rule.count.unwrap_or(1),
-                        rule.options(catalog, owner, |_| true),
+                        rule.candidates(catalog, owner, None)
+                            .into_iter()
+                            .map(feat_option)
+                            .collect(),
                     )
                 }),
         );

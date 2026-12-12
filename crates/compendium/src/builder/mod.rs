@@ -140,11 +140,19 @@ impl<'a> Catalog<'a> {
 
     pub(crate) fn target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
         let source = self.get(source)?;
-        let rows = self.by_id.get(id)?;
-        let allowed = |row: &&CatalogEntry| {
+        self.target_matching(source, id, |row| {
             row.selectable || !source.selectable || self.historical.contains(&row.reference)
-        };
-        if let Some(local) = rows.iter().copied().filter(allowed).find(|row| {
+        })
+    }
+
+    fn target_matching(
+        &self,
+        source: &CatalogEntry,
+        id: &str,
+        allowed: impl Fn(&&CatalogEntry) -> bool,
+    ) -> Option<&'a CatalogEntry> {
+        let rows = self.by_id.get(id)?;
+        if let Some(local) = rows.iter().copied().filter(&allowed).find(|row| {
             row.reference.pack_id == source.reference.pack_id
                 && row.reference.pack_version == source.reference.pack_version
         }) {
@@ -178,10 +186,14 @@ impl<'a> Catalog<'a> {
                 if !matches!(edge.kind.as_str(), "revisionOf" | "equivalentTo") {
                     continue;
                 }
-                if let Some(other) = self
-                    .target(&row.reference, &edge.target)
-                    .filter(|other| other.kind == row.kind)
-                {
+                let target = self.target(&row.reference, &edge.target).or_else(|| {
+                    // A DM-authorized older feat may be loaded solely for this sheet.
+                    // Its exact dependency still identifies a reprint for acquisition.
+                    (row.kind == "feat")
+                        .then(|| self.target_matching(row, &edge.target, |_| true))
+                        .flatten()
+                });
+                if let Some(other) = target.filter(|other| other.kind == row.kind) {
                     connect(&row.reference, &other.reference);
                 }
             }
@@ -201,13 +213,11 @@ impl<'a> Catalog<'a> {
         canonical
     }
 
-    fn share_feat_acquisition(&self, left: &EntryRef, right: &EntryRef) -> bool {
-        let groups = self
-            .feat_equivalents
-            .get_or_init(|| self.equivalents(|kind| kind == "feat"));
-        groups
-            .get(left)
-            .is_some_and(|group| groups.get(right) == Some(group))
+    fn feat_identity<'r>(&'r self, reference: &'r EntryRef) -> &'r EntryRef {
+        self.feat_equivalents
+            .get_or_init(|| self.equivalents(|kind| kind == "feat"))
+            .get(reference)
+            .unwrap_or(reference)
     }
 }
 
@@ -278,6 +288,9 @@ pub struct BuilderInput {
     /// Only the campaign policy can open fresh legacy feat choices.
     #[serde(skip)]
     pub legacy_asi_feats: bool,
+    /// Exact older printings authorized by Il Dungeon Master for fresh optional feat choices.
+    #[serde(skip)]
+    pub legacy_feat_printing_overrides: BTreeSet<EntryRef>,
     /// Choices supplied by the server from the already confirmed sheet.
     #[serde(skip)]
     pub confirmed_legacy_asi_choices: BTreeMap<String, Vec<String>>,
