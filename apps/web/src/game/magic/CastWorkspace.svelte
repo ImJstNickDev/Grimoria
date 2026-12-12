@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
+  import { rollRevisionContext } from '../../narrative/rolls';
   import { referenceKey, type EntryRef } from '../../builder/api';
   import { formatCoins } from '../../catalog/money';
   import { readRuntime, type RuntimeView } from '../runtime-api';
@@ -9,21 +10,22 @@
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
   import {
-    castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
+    castCommand, previewCast, readCastOptions, readMagicSheet, readSavingThrowReceipts, requestCastSavingThrow, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
-    type CastSelection, type CastTarget, type MaterialPartSelection,
+    type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection, type SavingThrowReceipt,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
   } from './presentation';
   import CastMaterialParts from './CastMaterialParts.svelte';
+  import CastDamageFields from './CastDamageFields.svelte';
   import CastSummary from './CastSummary.svelte';
   import MetamagicReroll from './MetamagicReroll.svelte';
   import PhysicalDice from './PhysicalDice.svelte';
 
-  let {campaignId, characterId, spell, runtime, existing, reactionId, onExit, onCommitted, busy = $bindable(false)}: {
+  let {campaignId, characterId, spell, runtime, existing, reactionId, isDm = false, onExit, onCommitted, busy = $bindable(false)}: {
     campaignId: string; characterId: string; spell: EntryRef; runtime: RuntimeView | null;
-    existing?: CastRecord; reactionId?: string; onExit: () => void; onCommitted: () => void; busy?: boolean;
+    existing?: CastRecord; reactionId?: string; isDm?: boolean; onExit: () => void; onCommitted: () => void; busy?: boolean;
   } = $props();
 
   let options = $state<CastOptions | null>(null);
@@ -38,7 +40,18 @@
   let distribute = $state(false);
   let allocations = $state<Record<string, number | undefined>>({});
   let resultKind = $state<CastResultKind | ''>('');
+  let damageComponents = $state<CastDamageComponent[] | undefined>();
+  let damageScalingComponent = $state<number | undefined>();
+  let summonVariant = $state<string | undefined>();
+  let variantSpell = '';
   let resultTarget = $state('');
+  let savingThrowReceipts = $state<SavingThrowReceipt[]>([]);
+  let selectedSavingThrow = $state('');
+  let savingThrowReceiptError = $state('');
+  let savingThrowReload = $state(0);
+  let savingThrowPending = $state(false);
+  let canRequestSavingThrow = $state(false);
+  const rollRevision = getContext<(() => number) | undefined>(rollRevisionContext);
   let moreResults = $state(false);
   let metamagic = $state('');
   let chosenMetaTargets = $state<string[]>([]);
@@ -77,11 +90,13 @@
 
   const sourceRows = $derived([...new Map((options?.options ?? []).map(row => [castSourceKey(row), row])).values()]);
   const rows = $derived((options?.options ?? []).filter(row => castSourceKey(row) === source));
+  const hasAlternativeTimes = $derived(rows.some(row => row.castingTimeVariant != null));
   const chosen = $derived(rows.find(row => castOptionKey(row) === option));
   const fixedSelfTarget = $derived(chosen?.targetScope === 'self');
   const metamagicOptions = $derived(options?.metamagic.filter(row =>
     (chosen?.compatibleMetamagic ?? []).some(ref => referenceKey(ref) === referenceKey(row.reference))) ?? []);
   const meta = $derived(metamagicOptions.find(row => referenceKey(row.reference) === metamagic));
+  const damageUpcast = $derived((meta?.kind === 'twinned' ? preview?.option.damageUpcast : undefined) ?? chosen?.damageUpcast);
   const components = $derived((readingPreview ? chosen?.components : preview?.option.components) ?? chosen?.components);
   const material = $derived(components?.material);
   const usesMaterialParts = $derived(Boolean(chosen?.components.material?.parts?.length));
@@ -91,7 +106,8 @@
   const requiredFocuses = $derived(requiredFocus ? chosen?.focuses ?? [] : []);
   const selectedFocus = $derived(requiredFocuses.find(row => row.id === requiredFocusId));
   const exceptions = $derived(activeOption?.componentExceptions ?? []);
-  const canWildShape = $derived(exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
+  const canWildShape = $derived(!options?.inBeastForm
+    && exceptions.some(kind => kind === 'beastCasting2014' || kind === 'beastCasting2024'));
   const occupiedHands = $derived(components?.somatic && !material && exceptions.includes('somaticWithOccupiedHands'));
   const consumesMaterial = $derived(material?.optionalConsumption ? consumeOptionalMaterial : Boolean(material?.consumed));
   const requiresMaterial = $derived(Boolean(material && !material.parts?.length
@@ -100,13 +116,23 @@
     ? chosen?.focuses ?? [] : []);
   const materials = $derived(requiresMaterial ? options?.materials ?? [] : []);
   const selectedMaterial = $derived(materials.find(row => component === 'material/' + row.id));
-  const movement = $derived(preview?.option.castingTime.unit ?? chosen?.castingTime.unit);
+  const movement = $derived(activeOption?.castingTime.unit);
+  const actionPayment = $derived(movement === 'action' || chosen?.mode === 'ritual'
+    || movement === 'round' || movement === 'minute' || movement === 'hour' || movement === 'day');
   const castingTimeLabel = $derived([castTime(activeOption?.castingTime), activeOption?.additionalCastingMinutes
     ? `${activeOption.additionalCastingMinutes} min` : ''].filter(Boolean).join(' + '));
   const attestCastingTime = $derived(activeOption?.requiresCastingTimeAttestation);
   const attestArmorTraining = $derived(activeOption?.armorTraining === null);
   const attestNoCastingAbility = $derived(chosen?.requiresNoCastingAbilityAttestation === true);
-  const targetRows = $derived(options?.targets ?? []);
+  const limitedTarget = $derived(Boolean(chosen?.targetUsage));
+  const targetRows = $derived((options?.targets ?? []).filter(row => limitedTarget ? row.kind === 'creature' : !row.tracked));
+  const trackedTarget = $derived(limitedTarget && markedTargets.some(target => target.kind === 'creature'
+    && targetRows.some(row => row.tracked && row.id === target.id)));
+  function targetLabel(row: (typeof targetRows)[number]) {
+    const sameName = targetRows.filter(target => target.name === row.name && target.encounterName === row.encounterName);
+    const disambiguator = sameName.length > 1 ? ` · ${sameName.indexOf(row) + 1}` : '';
+    return `${[row.name, row.creatureType, row.encounterName].filter(Boolean).join(' · ')}${disambiguator}`;
+  }
   const castingCheck = $derived(preview?.castingCheck);
   const castingCheckReady = $derived(!castingCheck || (Number.isInteger(castingDie) && castingDie! >= 1 && castingDie! <= castingCheck.sides));
   const mightReplaceConcentration = $derived(Boolean(preview?.replacesConcentration
@@ -114,6 +140,9 @@
   const longReplacementConfirmed = $derived(mightReplaceConcentration ? replaceConcentration : replaceForLongCast);
   const selectedTargets = $derived.by<CastTarget[]>(() => {
     if (fixedSelfTarget) return [{kind: 'self'}];
+    if (limitedTarget) return markedTargets.filter(target => target.kind === 'creature').slice(-1);
+    const object = markedTargets.find(target => target.kind === 'object');
+    if (object) return [object];
     const kind = targetSelector === 'description' || targetSelector === 'area' ? targetSelector : undefined;
     const value = described.trim();
     return kind && value ? [...markedTargets, {kind, text: value}] : [...markedTargets];
@@ -126,7 +155,40 @@
     target.kind !== 'area' && chosenMetaTargets.includes(targetIdentity(target)) ? [index] : []));
   const eligibleDamage = $derived(elements.filter(type => chosen?.metaProfile?.damageTypes.includes(type)));
   const damageOrigin = $derived(fromDamage || eligibleDamage[0]);
-  const activeResultKind = $derived(resultKind || record?.preview.option.formula?.kind || 'quantity');
+  const damageProfile = $derived(record?.preview.option.damageProfile ?? []);
+  const reportedDamage = $derived(record?.result?.entries?.some(entry => entry.kind === 'damage') ?? false);
+  const sharedDamageReported = $derived(damageProfile.length > 0 && reportedDamage);
+  const independentSavePending = $derived(record?.preview.option.savingThrow?.success === 'unchanged'
+    && !record?.result?.entries?.some(entry => entry.kind === 'saveTotal'));
+  const defaultResultKind = $derived(independentSavePending && reportedDamage ? 'saveTotal'
+    : record?.preview.option.formula?.kind ?? (damageProfile.length ? sharedDamageReported ? 'saveTotal' : 'damage' : 'quantity'));
+  const activeResultKind = $derived(resultKind || defaultResultKind);
+  const saveTargetIndex = $derived(activeResultKind !== 'saveTotal' ? undefined
+    : resultTarget === '' ? record?.preview.targets.length === 1 ? 0 : undefined : Number(resultTarget));
+  const savingThrowReceipt = $derived(savingThrowReceipts.find(row => row.rollId === selectedSavingThrow));
+  $effect(() => {
+    const current = record, campaign = campaignId, index = saveTargetIndex;
+    rollRevision?.();
+    void savingThrowReload;
+    selectedSavingThrow = '';
+    savingThrowReceipts = [];
+    savingThrowPending = false;
+    canRequestSavingThrow = false;
+    savingThrowReceiptError = '';
+    if (!isDm || current?.status !== 'confirmed' || index == null) return;
+    const pending = new AbortController();
+    void readSavingThrowReceipts(campaign, current.id, index, pending.signal).then(reply => {
+      if (!pending.signal.aborted) {
+        savingThrowReceipts = reply.choices;
+        savingThrowPending = reply.pending;
+        canRequestSavingThrow = reply.canRequest;
+      }
+    }).catch(cause => {
+      if (!pending.signal.aborted) savingThrowReceiptError = detail(cause, 'Impossibile leggere i tiri registrati.');
+    });
+    return () => pending.abort();
+  });
+  const reportingComponents = $derived(damageProfile.length > 0 && activeResultKind === 'damage' && !sharedDamageReported);
   const postRollOptions = $derived(record?.preview.postRollOptions ?? []);
   const mayRecordDice = $derived(postRollOptions.some(option =>
     (option.kind === 'seeking' && activeResultKind === 'attackTotal') || (option.kind === 'empowered' && activeResultKind === 'damage')));
@@ -147,6 +209,8 @@
     return {
       spell: spellReference(spell), source: chosen.source, mode: chosen.mode, level: chosen.level,
       resourceId: chosen.resourceId, itemId: chosen.itemId, grantChoiceId: chosen.grantChoiceId ?? undefined, targets: selectedTargets,
+      castingTimeVariant: chosen.castingTimeVariant,
+      damageScalingComponent, summonVariant,
       allocations: distribute && targets?.kind === 'projectiles' && !missingAllocation
         ? selectedTargets.map(target => allocations[targetIdentity(target)]!) : undefined,
       attestations: {
@@ -160,6 +224,7 @@
         armorTraining: attestations.armorTraining || undefined,
         sequenceComplete: attestations.sequenceComplete || undefined,
         noCastingAbility: attestNoCastingAbility ? attestations.noCastingAbility || undefined : undefined,
+        trackedCreaturePresent: trackedTarget ? attestations.trackedCreaturePresent || undefined : undefined,
       },
       focusId: requiredFocusId || (component.startsWith('focus/') ? component.slice(6) : undefined),
       materialId: !usesMaterialParts && component.startsWith('material/') ? component.slice(9) : undefined,
@@ -173,6 +238,7 @@
 
   function selectSource(key: string) {
     source = key;
+    damageScalingComponent = undefined;
     metamagic = '';
     chosenMetaTargets = [];
     fromDamage = ''; toDamage = '';
@@ -183,7 +249,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -194,6 +260,7 @@
 
   function selectMode(key: string) {
     option = key;
+    damageScalingComponent = undefined;
     distribute = false;
     allocations = {};
     metamagic = '';
@@ -203,7 +270,7 @@
     materialParts = [];
     requiredFocusId = '';
     attestations = {...attestations, toolProficiency: false, ownFocusWork: false, wildShape: false,
-      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false};
+      occupiedByWeaponOrShield: false, castingTime: false, ritualTime: false, sequenceComplete: false, noCastingAbility: false, trackedCreaturePresent: false};
     recordedAction = undefined;
     turnPool = undefined;
     consumeOptionalMaterial = false;
@@ -215,6 +282,8 @@
   function restore(config: CastSelection) {
     selectSource(castSourceKey(config));
     option = castOptionKey(config);
+    damageScalingComponent = config.damageScalingComponent;
+    summonVariant = config.summonVariant;
     distribute = Boolean(config.allocations?.length);
     allocations = Object.fromEntries(config.targets.map((target, index) => [targetIdentity(target), config.allocations?.[index]]));
     const storedOption = options?.options.find(row => castOptionKey(row) === option);
@@ -260,6 +329,9 @@
     loading = true;
     void readCastOptions(campaign, character, reference, request.signal).then(projected => {
       if (request.signal.aborted) return;
+      const currentSpell = referenceKey(reference);
+      if (currentSpell !== variantSpell) summonVariant = undefined;
+      variantSpell = currentSpell;
       options = projected;
       if (loadNumber === 0 && existing?.status === 'prepared') restore(existing.selection);
       else if (!projected.options.some(row => castOptionKey(row) === option)) {
@@ -326,13 +398,15 @@
 
   function changeTarget(value: string) {
     targetSelector = value;
+    if (value) markedTargets = markedTargets.filter(target => target.kind !== 'object');
     if (value === 'description' || value === 'area' || !value) return;
     if (value === 'self') {
       if (!markedTargets.some(target => target.kind === 'self')) markedTargets = [...markedTargets, {kind: 'self'}];
     } else {
       const row = targetRows.find(target => `${target.kind}/${target.id}` === value);
       if (row && !markedTargets.some(target => 'id' in target && target.id === row.id)) {
-        markedTargets = [...markedTargets, {kind: row.kind, id: row.id}];
+        markedTargets = [...(limitedTarget || row.kind === 'object' ? [] : markedTargets), {kind: row.kind, id: row.id}];
+        attestations.trackedCreaturePresent = false;
       }
     }
     targetSelector = '';
@@ -340,15 +414,17 @@
 
   function targetCaption(target: CastTarget) {
     if ('text' in target) return target.text;
-    return 'id' in target ? targetRows.find(row => row.id === target.id)?.name ?? 'Bersaglio selezionato' : 'Sé stesso';
+    if (!('id' in target)) return 'Sé stesso';
+    const row = targetRows.find(row => row.id === target.id);
+    return row ? targetLabel(row) : 'Bersaglio selezionato';
   }
 
   function sameSelection(stored: CastSelection, chosen: CastSelection) {
     const normalize = (value: CastSelection) =>
-      JSON.stringify([castOptionKey(value), value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
+      JSON.stringify([castOptionKey(value), value.summonVariant ?? null, value.targets, value.allocations?.length ? value.allocations : null, value.focusId ?? null, value.materialId ?? null,
         Boolean(value.consumeOptionalMaterial), (value.materialParts ?? []).map(part => [part.index, part.itemId ?? null, Boolean(part.attested)]),
         (['voice', 'hands', 'material', 'ritualTime', 'tableTurn', 'wildShape', 'occupiedByWeaponOrShield', 'toolProficiency', 'ownFocusWork',
-          'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility'] as const)
+          'castingTime', 'armorTraining', 'sequenceComplete', 'noCastingAbility', 'trackedCreaturePresent'] as const)
           .map(key => Boolean(value.attestations[key])),
         value.metamagic.map(referenceKey), value.metaChoices?.targetIndices ?? [],
         value.metaChoices?.fromDamage ?? null, value.metaChoices?.toDamage ?? null,
@@ -505,29 +581,53 @@
     }
   }
 
+  async function requestSavingThrow() {
+    const current = record, context = options ?? runtime, index = saveTargetIndex;
+    if (busy || !current || !context?.sessionId || index == null || !canRequestSavingThrow) return;
+    busy = true;
+    savingThrowReceiptError = '';
+    try {
+      await requestCastSavingThrow(campaignId, current, context, index, newCommandId());
+      savingThrowReload++;
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) savingThrowReload++;
+      error = detail(cause, 'Impossibile richiedere il tiro salvezza.');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function report() {
     const previous = record;
     const context = options ?? runtime;
-    const total = result;
-    if (busy || !previous || previous.status !== 'confirmed' || !context || !validDice || !validResult(total, previous.preview)) return;
+    const components = reportingComponents ? damageComponents : undefined;
+    const linked = savingThrowReceipt;
+    const total = reportingComponents ? components?.reduce((sum, part) => sum + part.total, 0) : linked?.total ?? result;
+    if (busy || !previous || previous.status !== 'confirmed' || !context
+      || (!reportingComponents && !validDice) || !validResult(total, previous.preview)) return;
     busy = true;
     error = '';
     try {
-      const targetIndex = resultTarget === '' ? undefined : Number(resultTarget);
+      const targetIndex = linked ? saveTargetIndex
+        : reportingComponents || resultTarget === '' ? undefined : Number(resultTarget);
       const kind = activeResultKind;
-      const dice = mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
+      const firstIndependentDamage = kind === 'damage' && independentSavePending && !reportedDamage;
+      const dice = !reportingComponents && mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
       const missed = dice && kind === 'attackTotal' ? attackMissed : undefined;
       const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
-        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed} as const;
+        targetIndex, resultKind: kind, finalResult: !moreResults && !firstIndependentDamage, dice, missed, damageComponents: components,
+        saveReceipt: linked ? {rollId: linked.rollId, revision: linked.revision} : undefined} as const;
       const receipt = await send(operation, context.revision);
-      const entry = {kind, total, targetIndex, dice, missed};
+      const entry = {kind, total, targetIndex, dice, missed, linkedPhysicalSave: Boolean(linked)};
       const recorded = receipt.result ?? {...entry, entries: [...(previous.result?.entries ?? []), entry]};
       record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
         result: recorded};
       result = undefined;
+      if (components || firstIndependentDamage) { damageComponents = undefined; resultKind = ''; }
       includeDice = false; rollDice = []; attackMissed = false;
       onCommitted();
     } catch (cause) {
+      if (linked && cause instanceof ApiError && cause.status === 409) savingThrowReload++;
       error = detail(cause, 'Impossibile comunicare il risultato.');
     } finally {
       busy = false;
@@ -581,7 +681,7 @@
 
   function validResult(total: number | undefined, current: CastPreview): total is number {
     const formula = current.option.formula;
-    const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null);
+    const [minimum, maximum] = rollBounds(activeResultKind === formula?.kind ? formula : null);
     return total != null && Number.isInteger(total) && total >= minimum && total <= maximum;
   }
 
@@ -653,8 +753,11 @@
       </div>
     {:else if record.status === 'confirmed'}
       {@const formula = record.preview.option.formula}
-      {@const [minimum, maximum] = rollBounds(!resultKind || resultKind === formula?.kind ? formula : null)}
+      {@const [minimum, maximum] = rollBounds(activeResultKind === formula?.kind ? formula : null)}
       <form class="cast-result" onsubmit={event => {event.preventDefault(); void report();}}>
+        {#if reportingComponents}
+          {#key record.id}<CastDamageFields profile={damageProfile} {busy} bind:results={damageComponents} />{/key}
+        {:else}
         <div class="result-fields">
           {#if record.preview.targets.length > 1}
             <label>Bersaglio del risultato
@@ -666,28 +769,51 @@
               </select>
             </label>
           {/if}
-          <label>Risultato del tiro fisico
-            <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
-          </label>
+          {#if savingThrowReceipts.length}
+            <label>Tiro salvezza già registrato
+              <select bind:value={selectedSavingThrow}>
+                <option value="">Trascrivi un totale</option>
+                {#each savingThrowReceipts as receipt (receipt.rollId)}
+                  <option value={receipt.rollId}>{receipt.label} · totale {receipt.total}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if canRequestSavingThrow}
+            <button type="button" class="shell-button" disabled={busy} onclick={requestSavingThrow}>
+              Richiedi tiro salvezza in RTDungeon
+            </button>
+          {:else if savingThrowPending}
+            <p role="status">In attesa del tiro salvezza richiesto in RTDungeon.</p>
+          {/if}
+          {#if savingThrowReceiptError}<p class="campaign-problem" role="alert">{savingThrowReceiptError}</p>{/if}
+          {#if !savingThrowReceipt}
+            <label>Risultato del tiro fisico
+              <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
+            </label>
+          {/if}
         </div>
+        {/if}
         <details class="cast-window">
           <summary>Tipo di risultato e altre comunicazioni</summary>
           <label>Tipo di risultato
             <select aria-label="Tipo di risultato" bind:value={resultKind}
-              onchange={() => { includeDice = false; rollDice = []; attackMissed = false; }}>
-              <option value="">{formula ? resultKinds[formula.kind] : 'Risultato fisico'}</option>
+              onchange={() => { includeDice = false; rollDice = []; attackMissed = false; damageComponents = undefined; }}>
+              <option value="">{defaultResultKind === 'quantity' ? 'Risultato fisico' : resultKinds[defaultResultKind]}</option>
               {#each Object.entries(resultKinds) as [kind, caption] (kind)}
-                {#if formula?.kind !== kind}<option value={kind}>{caption}</option>{/if}
+                {#if defaultResultKind !== kind && (!sharedDamageReported || kind !== 'damage')}<option value={kind}>{caption}</option>{/if}
               {/each}
             </select>
           </label>
           <label class="check"><input type="checkbox" bind:checked={moreResults} /> Tieni aperta la risoluzione per altri risultati.</label>
         </details>
-        {#if mayRecordDice}
+        {#if mayRecordDice && !reportingComponents}
           <PhysicalDice sides={activeResultKind === 'attackTotal' ? 20 : formula?.sides ?? 6}
             bind:dice={rollDice} bind:enabled={includeDice} bind:missed={attackMissed} mayMiss={activeResultKind === 'attackTotal'} {busy} />
         {/if}
-        <button type="submit" class="shell-button shell-primary" disabled={busy || !validDice || !validResult(result, record.preview)}>Comunica al Dungeon Master</button>
+        <button type="submit" class="shell-button shell-primary" disabled={busy || (reportingComponents
+          ? !damageComponents : !validDice || !validResult(savingThrowReceipt?.total ?? result, record.preview))}>
+          {savingThrowReceipt ? 'Collega tiro salvezza' : 'Comunica al Dungeon Master'}</button>
       </form>
     {/if}
     {#if record.result?.entries?.length && postRollOptions.length}
@@ -727,10 +853,34 @@
           <label>Modalità e livello
             <select aria-label="Modalità e livello" value={option} onchange={event => selectMode(event.currentTarget.value)}>
               {#each rows as row (castOptionKey(row))}
-                <option value={castOptionKey(row)}>{castOptionLabel(row)}{currentlyEnough(row)}</option>
+                <option value={castOptionKey(row)}>{castOptionLabel(row)}{hasAlternativeTimes ? ` · ${castTime(row.castingTime)}` : ''}{currentlyEnough(row)}</option>
               {/each}
             </select>
           </label>
+        {/if}
+        {#if damageUpcast}
+          <label>Componente con {damageUpcast.additionalDice} {damageUpcast.additionalDice === 1 ? 'dado aggiuntivo' : 'dadi aggiuntivi'}
+            <select bind:value={damageScalingComponent}>
+              <option value={undefined}>Scegli la componente</option>
+              {#each damageUpcast.components as index (index)}
+                <option value={index}>{chosen.damageProfile?.[index].types.map(type => damageTypes[type]).join(' / ')}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+        {#if options?.summonVariants}
+          {#if options.summonVariants.length}
+            <label>Variante evocata
+              <select bind:value={summonVariant}>
+                <option value={undefined}>Scegli una variante</option>
+                {#each options.summonVariants as variant (variant.id)}
+                  <option value={variant.id}>{variant.name}</option>
+                {/each}
+              </select>
+            </label>
+          {:else}
+            <p class="support">Nessuna variante disponibile per questa fonte.</p>
+          {/if}
         {/if}
         {#if chosen.mode === 'dmException'}
           <label>Motivazione dell’uso gratuito
@@ -740,24 +890,28 @@
         {#if fixedSelfTarget}
           <p class="support">Bersaglio · <strong>Te stesso</strong></p>
         {:else}
-          <label><span>{perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'} <span class="optional">(facoltativi)</span></span>
+          <label><span>{limitedTarget ? 'Creatura bersaglio' : perRecipientMaterial ? 'Bersagli aggiuntivi' : 'Bersagli'}
+            {#if !limitedTarget}<span class="optional">(facoltativi)</span>{/if}</span>
             <select aria-label="Bersagli" bind:this={targetControl} value={targetSelector} onchange={event => changeTarget(event.currentTarget.value)}>
-              <option value="">Seleziona o descrivi</option>
-              {#if !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
+              <option value="">{limitedTarget ? 'Scegli una creatura' : 'Seleziona o descrivi'}</option>
+              {#if !limitedTarget && !perRecipientMaterial}<option value="self">Sé stesso</option>{/if}
               {#each targetRows as target (target.kind + target.id)}
-                <option value={target.kind + '/' + target.id}>{target.name}</option>
+                <option value={target.kind + '/' + target.id}>{targetLabel(target)}</option>
               {/each}
-              <option value="description">Descrivi un bersaglio</option>
-              {#if !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
+              {#if !limitedTarget}<option value="description">Descrivi un bersaglio</option>{/if}
+              {#if !limitedTarget && !perRecipientMaterial}<option value="area">Descrivi un punto o un’area</option>{/if}
             </select>
           </label>
           {#if perRecipientMaterial}<p class="support">Il lanciatore è già incluso fra i destinatari.</p>{/if}
-          {#if targetSelector === 'description' || targetSelector === 'area'}
+          {#if trackedTarget}
+            <label class="check"><input type="checkbox" bind:checked={attestations.trackedCreaturePresent} /> Confermo che questa creatura è presente nella scena.</label>
+          {/if}
+          {#if !limitedTarget && (targetSelector === 'description' || targetSelector === 'area')}
             <label>{targetSelector === 'area' ? 'Punto o area' : 'Bersaglio descritto'}
               <input type="text" maxlength="500" bind:value={described} placeholder={targetSelector === 'area' ? 'Per esempio, davanti al portone' : 'Per esempio, l’alleata sulla soglia'} />
             </label>
           {/if}
-          {#if (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
+          {#if !limitedTarget && (targetSelector === 'description' || targetSelector === 'area') && described.trim()}
             {@const candidate = {kind:targetSelector, text:described.trim()} as CastTarget}
             <button type="button" class="shell-button shell-plain target-add"
               onclick={() => {
@@ -795,7 +949,7 @@
           <label><span>Metamagia <span class="optional">facoltativo</span></span>
             <select aria-label="Metamagia" bind:value={metamagic} onchange={() => {
               component = ''; materialParts = []; recordedAction = undefined; turnPool = undefined;
-              chosenMetaTargets = []; fromDamage = ''; toDamage = '';
+              chosenMetaTargets = []; fromDamage = ''; toDamage = ''; damageScalingComponent = undefined;
             }}>
               <option value="">Nessuna</option>
               {#each metamagicOptions as row (referenceKey(row.reference))}
@@ -923,7 +1077,8 @@
               <p class="support">Tempo di lancio · {castingTimeLabel}</p>
               <label class="check"><input type="checkbox" bind:checked={attestations.castingTime} /> Confermo che è trascorso il tempo di lancio richiesto.</label>
             {/if}
-            {#if movement === 'reaction' && !options.expectedTurn && !reactionId}
+            {#if movement === 'reaction' && !reactionId}
+              {#if activeOption?.castingTime.trigger}<p class="support">{activeOption.castingTime.trigger}</p>{/if}
               <label class="check"><input type="checkbox" bind:checked={attestations.tableTurn} /> Il tavolo conferma l’evento e la disponibilità della reazione.</label>
             {/if}
           </section>
@@ -933,7 +1088,7 @@
             onchange={event => { recordedAction = event.currentTarget.checked ? preview?.payment?.recorded ?? undefined : undefined; }} />
             Associa l’azione già registrata a questo lancio.</label>
         {/if}
-        {#if options.expectedTurn && movement === 'action' && runtime}
+        {#if options.expectedTurn && actionPayment && runtime}
           <details bind:open={advanced}>
             <summary>Disponibilità del turno</summary>
             <label>Disponibilità da usare

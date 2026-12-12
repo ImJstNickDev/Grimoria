@@ -150,6 +150,7 @@ impl Plan {
         let source:Option<(Value,Option<Uuid>)>=sqlx::query_as(
             "SELECT e.entry,r.campaign_id FROM grimoria.catalog_entries e JOIN grimoria.catalog_releases r ON r.id=e.release_id
              WHERE e.release_id=$1 AND e.entry_id=$2 AND (r.campaign_id IS NULL OR r.campaign_id=$3)
+             AND NOT e.operational
              AND ($4 OR EXISTS (SELECT FROM grimoria.campaign_catalog_entries v
                  WHERE v.campaign_id=$3 AND v.release_id=e.release_id AND v.entry_id=e.entry_id))",
         ).bind(origin.release_id).bind(&origin.entry_id).bind(self.campaign).bind(self.committed_retry)

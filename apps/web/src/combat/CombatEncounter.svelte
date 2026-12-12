@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { type Person } from '../campaigns/api';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import NumberKeypad from '../game/runtime/NumberKeypad.svelte';
@@ -10,14 +10,18 @@
   import CombatDetails from './CombatDetails.svelte';
   import CombatLog from './CombatLog.svelte';
   import CombatRolls from './CombatRolls.svelte';
+  import CombatSummons from './CombatSummons.svelte';
+  import CombatVehicles from './CombatVehicles.svelte';
+  import BoundCreatureCalls from './BoundCreatureCalls.svelte';
   import CreatureFields from './CreatureFields.svelte';
   import CreaturePicker from './CreaturePicker.svelte';
   import { combatModes, combatPhases, creatureKinds, defaultVisibility, visibilityLabels,
     type CombatMode, type CreatureSeed, type Encounter, type InitiativeRow, type Visibility } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, encounter, session, people, compendiumAvailable, revision, rollsRevision }: {
-    campaignId: string; encounter: Encounter; session: CombatSession; people: Person[]; compendiumAvailable: boolean; revision: number; rollsRevision: number;
+  let { campaignId, encounter, session, people, compendiumAvailable, revision, combatRevision, rollsRevision }: {
+    campaignId: string; encounter: Encounter; session: CombatSession; people: Person[]; compendiumAvailable: boolean;
+    revision: number; combatRevision: number; rollsRevision: number;
   } = $props();
 
   type Operation = 'initiative' | 'requestInitiative' | 'cancelInitiative' | 'reorder' | 'correctRound' | 'skipTurn'
@@ -67,8 +71,8 @@
   const selected = $derived((selectedId && participants.get(selectedId))
     || (activeRow?.members[0] && participants.get(activeRow.members[0])) || encounter.participants[0]);
   const target = $derived(targetId ? participants.get(targetId) : undefined);
-  const gatheredCreatures = $derived(returning?.participants.filter(participant => participant.kind !== 'character'
-    && !participants.has(participant.id)) ?? []);
+  const gatheredCreatures = $derived([...(returning?.participants ?? []), ...(returning?.suspendedCreatures ?? [])].filter(participant => participant.kind !== 'character'
+    && !participant.summonId && !participants.has(participant.id)));
   const running = $derived(encounter.phase === 'running');
   const rollId = $derived(encounter.rollId);
   const writing = $derived(session.busy || session.uncertain);
@@ -77,6 +81,15 @@
     && !encounter.participants.some(participant => participant.characterId === person.activeCharacterId)));
   const controllers = $derived(encounter.participants.filter(participant => !!participant.characterId));
   const canRequest = $derived(!running && encounter.participants.some(participant => !!participant.characterId));
+
+  $effect(() => {
+    void rollsRevision;
+    untrack(() => {
+      if (encounter.participants.some(row => row.creatureActions?.retaliationCanUseMeleeHit)) {
+        void session.refresh(true);
+      }
+    });
+  });
 
   $effect(() => {
     const source = sourceEncounterId;
@@ -165,9 +178,13 @@
         <Icon name={encounter.mode === 'hidden' ? 'eye-off' : 'eye'} size={18} /> {combatModes[encounter.mode]}
       </button>
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('reinforce')}><Icon name="plus" size={18} /> Rinforzi</button>
+      {#if compendiumAvailable}<CombatSummons {campaignId} {encounter} {session} {combatRevision} />{/if}
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>
   </header>
+
+  <BoundCreatureCalls {encounter} {session} />
+  <CombatVehicles {encounter} {session} />
 
   {#if !running}
     <div class="cb-preparation">
@@ -184,6 +201,33 @@
     </div>
   {/if}
 
+  {#if encounter.legendaryWindow}
+    {@const window = encounter.legendaryWindow}
+    <section class="cb-preparation" aria-label="Finestra leggendaria">
+      <div>
+        <strong>Azioni leggendarie</strong>
+        {#if window.name}<p class="shell-hint">Fine del turno di {window.name}</p>{/if}
+      </div>
+      <div class="cb-actions">
+        {#each encounter.participants.filter(p => p.creatureActions?.legendary?.actions.some(a => a.canUse)) as creature (creature.id)}
+          <button type="button" class="shell-button" onclick={() => selectParticipant(creature.id)}>{creature.name}</button>
+        {/each}
+        <button type="button" class="shell-button" disabled={writing}
+          onclick={() => session.command('closeLegendaryWindow', { windowId: window.id })}>Chiudi finestra</button>
+      </div>
+    </section>
+  {:else if encounter.legendaryEnds?.length}
+    <section class="cb-preparation" aria-label="Fine turno e azioni leggendarie">
+      <strong>Azioni leggendarie a fine turno</strong>
+      <div class="cb-actions">
+        {#each encounter.legendaryEnds as member (member.id)}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={() => session.command('openLegendaryWindow', { participantId: member.id })}>Termina il turno di {member.name}</button>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
   <div class="cb-mobile-tabs" aria-label="Pannelli dell’incontro">
     <button type="button" class="shell-button" aria-pressed={tab === 'initiative'} onclick={() => tab = 'initiative'}>Iniziativa</button>
     <button type="button" class="shell-button" aria-pressed={tab === 'participant'} onclick={() => tab = 'participant'}>Dettaglio</button>
@@ -197,7 +241,7 @@
         <button class="shell-button shell-plain" type="button" disabled={writing || encounter.rows.length < 2}
           onclick={() => open('reorder')}>Ordina</button>
       </div>
-      {#if activeRow && selected && !activeRow.members.includes(selected.id)}
+      {#if activeRow?.members.length && selected && !activeRow.members.includes(selected.id)}
         <button type="button" class="shell-button cb-to-current" onclick={() => selectParticipant(activeRow!.members[0])}>Vai al turno corrente</button>
       {/if}
       <ol class="cb-list cb-order-list">
@@ -253,10 +297,12 @@
               <button class="shell-button" type="button" disabled={writing} onclick={() => open('visibility')}>Visibilità</button>
               {#if selected.kind !== 'character'}
                 <button class="shell-button" type="button" disabled={writing} onclick={() => open('rename')}>Rinomina</button>
-                <button class="shell-button" type="button" disabled={writing} onclick={() => open('control')}>Controllore</button>
+                {#if !selected.summonControlLost}<button class="shell-button" type="button" disabled={writing} onclick={() => open('control')}>Controllore</button>{/if}
               {/if}
-              {#if selected.kind !== 'character'}<button class="shell-button" type="button" disabled={writing} onclick={() => open('regroup')}>Modifica gruppo</button>{/if}
-              <button class="shell-button" type="button" disabled={writing} onclick={() => open('remove')}>Rimuovi dall’incontro</button>
+              {#if !selected.summonId}
+                {#if selected.kind !== 'character'}<button class="shell-button" type="button" disabled={writing} onclick={() => open('regroup')}>Modifica gruppo</button>{/if}
+                <button class="shell-button" type="button" disabled={writing} onclick={() => open('remove')}>Rimuovi dall’incontro</button>
+              {/if}
             </div>
           </details>
         </div>
@@ -402,8 +448,8 @@
         </label>
       {:else if dialog === 'control'}
         <p class="cb-dialog-context">{target?.name}</p>
-        {@render chooseController()}
-        <p class="shell-hint">Per condividere il turno con il controllore, usa Modifica gruppo.</p>
+        {@render chooseController(target?.summoner)}
+        {#if !target?.summonId}<p class="shell-hint">Per condividere il turno con il controllore, usa Modifica gruppo.</p>{/if}
       {:else if dialog === 'rename'}
         <label class="shell-field">Nome <input required maxlength="140" bind:value={name} /></label>
       {:else if dialog === 'remove'}
@@ -427,11 +473,13 @@
 {/if}
 
 
-{#snippet chooseController()}
+{#snippet chooseController(summoner?: string)}
   <label class="shell-field">Controllore
     <select bind:value={controllerId}>
       <option value="">Il Dungeon Master</option>
-      {#each controllers as actor (actor.id)}<option value={actor.characterId}>{actor.name}</option>{/each}
+      {#each controllers.filter(actor => !summoner || actor.characterId === summoner) as actor (actor.id)}
+        <option value={actor.characterId}>{actor.name}</option>
+      {/each}
     </select>
   </label>
 {/snippet}

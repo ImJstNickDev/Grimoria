@@ -24,6 +24,8 @@ Gli archivi contengono voci di consultazione, dati meccanici e relazioni. L’in
 
 La ricognizione comprende due pack candidati distinti, **Ravenloft: The Horrors Within** e **Van Richten’s Guide to Ravenloft**. La prima importazione usa il testo inglese e i dati strutturati della fotografia privata, con dipendenze fissate alla selezione di prova. Le illustrazioni e le traduzioni richiedono un passaggio di acquisizione dedicato. L’inventario dei manuali e la qualifica del comportamento al tavolo hanno riscontri distinti. [The Horrors Within #450](https://github.com/ImJstNickDev/Grimoria/issues/450) · [Van Richten #451](https://github.com/ImJstNickDev/Grimoria/issues/451)
 
+Una voce operativa che documenta lo stesso obbligo già censito da una fonte canonica si registra come `reviewed` con `representedBy`. Ogni relazione indica l’ID dell’obbligo, il digest della sua definizione e la revisione canonica con i digest della voce e del relativo archivio. Il riesame della voce rappresentata richiede un’attestazione `represented-source-review` con i digest dei suoi passaggi pertinenti. L’audit controlla che la fonte canonica sia riesaminata e riferisca direttamente l’obbligo. La dashboard consente di aprire la voce canonica e l’obbligo mantenendo il perimetro delle prove associato alla fonte originale.
+
 | Famiglia | Lacuna da qualificare |
 | --- | --- |
 | Condizioni e riposo | Livelli di Esaurimento e recupero secondo l’edizione. [#420](https://github.com/ImJstNickDev/Grimoria/issues/420) |
@@ -34,6 +36,8 @@ La ricognizione comprende due pack candidati distinti, **Ravenloft: The Horrors 
 | Riarmi | Disponibilità della capacità e saldo dei dadi psionici di Tasha. [#425](https://github.com/ImJstNickDev/Grimoria/issues/425) |
 
 La ricognizione ha inoltre rilevato ricariche e azioni leggendarie da tracciare per creatura, reazioni contestuali da applicare prima dell’aggiornamento dei PF, benefici a un altro partecipante da consumare una sola volta e ricariche variabili con ultimo uso dell’istanza. Le relative issue della Development Pool descrivono i casi da qualificare. [Ricariche delle creature #453](https://github.com/ImJstNickDev/Grimoria/issues/453) · [Riduzione del danno #454](https://github.com/ImJstNickDev/Grimoria/issues/454) · [Aiutare un partecipante #455](https://github.com/ImJstNickDev/Grimoria/issues/455) · [Ricarica e ultimo uso #456](https://github.com/ImJstNickDev/Grimoria/issues/456)
+
+Per le riserve che dichiarano `charges.spendPresence: worn`, il personaggio deve indossare l’esemplare prima di spendere cariche da Inventario, Risorse o Magia. La sintonia, quando richiesta, resta un requisito indipendente. Il recupero e la correzione seguono le proprie regole. Per Ring of the Ram il pagamento è un obbligo distinto dall’attacco a distanza contro una creatura e dal tentativo di rompere un oggetto. [Ricariche degli esemplari #456](https://github.com/ImJstNickDev/Grimoria/issues/456)
 
 ## Esito della selezione v0.5.9
 
@@ -57,7 +61,27 @@ Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha
 
 Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs) · [Test del tiro fisico](../crates/server/tests/narrative_program/physical_attack.rs)
 
+## Compatibilità degli adattatori Rules Parity
+
+La release `1.6.0-alpha.10.consolidated.1` usa tabelle proprie per gli adattatori storici e le correzioni dell’equipaggiamento. Il confronto con il lock misto `alpha.9` ammette una corrispondenza quando la definizione, il pacchetto sorgente e le definizioni dei riferimenti risultano equivalenti negli archivi verificati. Il resolver richiede l’identità della fonte, la versione esatta del pacchetto e la revisione registrata nella tabella. [Adattatori storici](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.10.consolidated.1.json) · [Correzioni dell’equipaggiamento](../contracts/rules/equipment-errata.v1-1.6.0-alpha.10.consolidated.1.json)
+
+La release `1.6.0-alpha.11.consolidated.1` ripete il confronto sulle corrispondenze ammesse della release precedente. Ogni nuova emissione con versioni dei pacchetti diverse richiede le tabelle rigenerate sulle fonti verificate prima di compilare il binario di qualifica. [Adattatori storici alpha.11](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.11.consolidated.1.json) · [Correzioni dell’equipaggiamento alpha.11](../contracts/rules/equipment-errata.v1-1.6.0-alpha.11.consolidated.1.json)
+
+Il recupero di Ispirazione Bardica, Fonte d’Ispirazione e Rinascita Selvaggia usa una tabella dedicata ai riposi. Il confronto verifica l’intera definizione di ogni privilegio e conferma che le sole differenze nelle classi di appartenenza esprimono in oro lo stesso valore delle dotazioni iniziali. I recuperi continuano a richiedere i privilegi acquisiti sulla scheda e i pin della campagna. [Corrispondenze dei privilegi di riposo](../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.11.consolidated.1.json)
+
+Sul lock `1.6.0-alpha.12.consolidated.1` il confronto delle definizioni e dei riferimenti conserva 138 corrispondenze [generali](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.12.consolidated.1.json) e 19 [correzioni degli oggetti](../contracts/rules/equipment-errata.v1-1.6.0-alpha.12.consolidated.1.json). Per i tre privilegi del riposo la revisione 16 mantiene la semantica già verificata. Il nuovo profilo di addestramento delle classi collegate riguarda CA e uso dell’equipaggiamento. Il Builder legge quel profilo dalle definizioni delle 12 classi. [Corrispondenze dei riposi](../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.12.consolidated.1.json)
+
+Rinascita Selvaggia consente di spendere uno slot per recuperare un uso di Forma Selvatica quando la riserva è a zero. Se l’incontro osserva il personaggio, la conversione richiede il suo turno effettivo e conserva un unico utilizzo tra Risorse e Riposi. Al tavolo fisico il giocatore conferma il limite. La conversione inversa mantiene la propria cadenza al riposo lungo. [Scenario di regressione](../crates/server/tests/game_rest/wild_resurgence.rs)
+
+Per Velocità 2024 r16 il servizio degli effetti riconosce separatamente la revisione acquisita. La verifica riguarda i modificatori, le azioni consentite e la conseguenza di fine effetto. L’accesso tramite una classe e i costi della fonte di lancio richiedono le rispettive verifiche. La qualifica del comportamento sul nuovo lock richiede un’esecuzione con le revisioni importate.
+
+La corrispondenza consente l’uso dell’adattatore per la revisione verificata. La qualifica del comportamento richiede prove eseguite sui digest del lock selezionato.
+
 ## Riprodurre l’audit
+
+Per una PR di release interna con etichetta `area: release`, il job «Rust e PostgreSQL» conserva per tre giorni l’artefatto Linux `native-qualification-<commit>`. Contiene il server e il validatore Compendium compilati con le funzionalità predefinite, il commit esatto della PR, l’albero Git e la versione del compilatore. L’operatore può così ripetere sul portatile le prove del corpus privato usando i binari prodotti dal runner.
+
+Scaricare l’artefatto del workflow riuscito, controllare che `commit` e `tree` corrispondano al checkout da qualificare, eseguire `sha256sum -c SHA256SUMS` nella directory estratta e rendere eseguibili i due programmi. Per la ricevuta locale registrare il run CI, i digest dei binari e il lock esatto usato dal replay.
 
 Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. `--artifact-root` indica la radice locale degli artefatti di qualifica e dell’inventario legacy. I file sono risolti sotto questa radice e verificati col digest del manifest. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)
 
@@ -77,6 +101,8 @@ python scripts/rules_coverage.py \
 Ometti `--history` per aprire un’unica fotografia. L’opzione è ripetibile. Il comando usa il rapporto verificato come fonte. Il percorso di audit completo continua a verificare archivi e prove quando rigenera il rapporto.
 
 La panoramica mostra la parità qualificata se il rapporto conosce il numero degli obblighi applicabili nel corpus. «Da determinare» corrisponde a un denominatore assente. «Non applicabile» corrisponde a un perimetro verificato con zero obblighi applicabili. La qualifica del sottoinsieme censito si legge separatamente. Per esempio, nella v0.5.9 due obblighi L4 su ventuno applicabili censiti corrispondono al 9,52% del sottoinsieme censito. La parità del corpus in quella fotografia è indeterminata.
+
+La sezione «Lotti di riesame» compare quando la fotografia contiene il riepilogo verificato della sua coda operativa. Riporta lotti assegnati, ricevute accettate, lotti parziali e voci in attesa all’interno di quella coda. La selezione di una fotografia storica mostra i dati registrati allora, se disponibili.
 
 Le barre di riesame contano le voci attribuite a un esito. Lo stato consultivo conta come riesaminato nel riepilogo. La distribuzione della maturità conta ogni obbligo censito una volta nel livello più alto raggiunto. I livelli cumulativi contano anche gli obblighi che hanno superato la soglia selezionata. Le modalità di esecuzione hanno una distribuzione distinta. Le barre delle primitive contano le dipendenze dichiarate dagli obblighi e usano una scala comune. Le occorrenze candidate dallo screening si trovano nelle lacune dei Content Pack.
 
@@ -119,3 +145,22 @@ CHROMIUM=/usr/bin/chromium node tests/builder/rules-coverage-dashboard.mjs
 ```
 
 Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, completo e non applicabile. Usa la fixture pubblica per navigare offline. Per rigenerare un HTML sintetico autonomo, eseguire `python scripts/tests/rules_coverage_dashboard_fixture.py dashboard.synthetic.html`. L’opzione `--scale` produce due fotografie sintetiche grandi per ripetere una prova di carico.
+
+Quando la fotografia confronta il lavoro con le fonti operative del censimento precedente, la panoramica mostra quante revisioni sono state riesaminate per tutti i domini, quante sono parziali e quante attendono il controllo. Una voce con una prova pregressa può quindi avere ancora un riesame trasversale aperto. I livelli degli obblighi si leggono separatamente.
+
+La fotografia Rules Parity distingue le 5.746 voci operative Z8 già esaminate per Magia e Condizioni dal loro successivo riesame sull’intero regolamento. La proiezione pubblica di parità riporta soltanto i conteggi della coda storica. Il gate della v0.5.11 verifica il completamento di quel riesame insieme a revisioni, obblighi applicabili e prove sul candidato.
+
+
+### Identità degli archivi e dell’indice
+
+Il campo `lockSha256` dell’aggregato pubblico identifica la selezione degli archivi. `scripts/rules_coverage.py` ordina le release per `id` e `version`, conserva per ciascuna `id`, `version` e `sha256` e calcola il digest del loro array JSON. La serializzazione usa UTF-8, chiavi ordinate, indentazione di due spazi e un LF finale. Il release gate confronta questo digest con quelli dichiarati dall’audit e dalla qualifica.
+
+Le prove di esecuzione conservano anche `lockIndex.sha256`, calcolato sui byte del file indice effettivamente aperto dal runner. Quel file include percorsi locali e dipendenze. Per verificare la provenienza di una prova si controllano il suo indice, i digest degli ZIP e l’identità della selezione pubblica ricavata dagli stessi archivi.
+
+### Citazioni esterne al lock
+
+Il tavolo autorizza l’inclusione nei quattordici pack privati delle schede o clausole necessarie a eseguire una regola del corpus. La stessa autorizzazione comprende le dipendenze transitive indispensabili e i rami facoltativi previsti dalle fonti. Per ogni collegamento il riesame conserva la voce che lo richiede, la stampa richiamata, l’edizione, l’identità canonica, la revisione e la provenienza. Prima di aggiungere una voce si verifica se il lock contiene già quella stampa e quegli obblighi. Le restanti parti del manuale citato conservano il loro stato esterno al corpus.
+
+Il profilo importato a questo titolo serve alla regola che lo richiama. La selezione ordinaria nel Builder e nel Compendium richiede una propria fonte autorizzata. Per un’alternativa facoltativa, Il Dungeon Master sceglie il ramo nell’evento pertinente. La qualifica verifica sia l’esecuzione della scelta sia il decorso della scena quando il ramo resta inattivo. Il tracker conserva il lavoro di codifica, collegamento e prova ancora necessario dopo l’autorizzazione.
+
+Il riesame di una citazione registra l’edizione, la voce del pack che la richiama e il motivo della decisione. Nella vista Provenienza si possono consultare le citazioni di contesto, le operazioni facoltative, le dipendenze operative e le ristampe individuate. Le operazioni facoltative e le ristampe conservano una verifica aperta finché il comportamento richiamato richiede lavoro. Le decisioni di solo contesto e di assenza di citazioni entranti valgono per la fotografia esaminata. Un archivio diverso o una prova mancante riportano in sospeso le fonti originarie. Il riepilogo pubblico contiene soltanto i conteggi per decisione.

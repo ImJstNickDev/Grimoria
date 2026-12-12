@@ -1,10 +1,13 @@
-use grimoria_compendium::{builder::Ability, magic::Edition};
+use grimoria_compendium::{
+    builder::Ability, hit_points::DamageType, magic::Edition, rests::RestKind,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    Condition, Effect, Problem, Result, Tx, decode_effects,
+    Condition, Effect, Modifier, Problem, Result, Tx, decode_effects,
     timing::{Anchor, Duration},
 };
 
@@ -18,12 +21,20 @@ pub(super) struct Lifecycle {
     casting_restriction: Option<CastingRestriction>,
     recovery_restriction: Option<RecoveryRestriction>,
     whole_target_inside: Option<AreaConsequences>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tracks_effect_state: bool,
     pub(super) condition: Option<GrantedCondition>,
     pub(super) end_on_save: Option<SaveEnd>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) end_on_rest: Option<RestBoundary>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) end_on_damage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) prevent_healing: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    damage_resistances: Vec<DamageType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saving_throw_advantages: Vec<Ability>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -31,6 +42,38 @@ pub(super) struct Lifecycle {
 pub(super) struct GrantedCondition {
     pub(super) kind: Condition,
     pub(super) edition: Edition,
+}
+
+impl Lifecycle {
+    pub(super) fn condition_only(&self) -> bool {
+        self.condition.is_some()
+            && self.armor_class.is_none()
+            && self.on_end.is_none()
+            && self.physical_roll_bonus.is_none()
+            && self.casting_restriction.is_none()
+            && self.recovery_restriction.is_none()
+            && self.whole_target_inside.is_none()
+            && !self.tracks_effect_state
+            && !self.prevent_healing
+            && !self.has_defenses()
+    }
+
+    pub(super) fn has_defenses(&self) -> bool {
+        !self.damage_resistances.is_empty() || !self.saving_throw_advantages.is_empty()
+    }
+
+    pub(super) fn defense_modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
+        self.damage_resistances
+            .iter()
+            .map(|&damage_type| Modifier::Resistance {
+                damage_type: Some(damage_type),
+            })
+            .chain(
+                self.saving_throw_advantages
+                    .iter()
+                    .map(|&ability| Modifier::SavingThrowAdvantage { ability }),
+            )
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -44,6 +87,26 @@ pub(super) struct SaveEnd {
 #[serde(rename_all = "camelCase")]
 enum SaveBoundary {
     EndOfTargetTurn,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum RestBoundary {
+    ShortOrLong,
+    Long,
+}
+
+pub(super) fn ends_at_rest(effect: &Effect, kind: RestKind) -> bool {
+    effect.operational
+        && effect.concentration_id.is_none()
+        && effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(|lifecycle| match lifecycle.end_on_rest {
+                Some(RestBoundary::ShortOrLong) => true,
+                Some(RestBoundary::Long) => kind == RestKind::Long,
+                None => false,
+            })
 }
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -97,6 +160,7 @@ pub(in crate::platform) fn casting_restrictions(state: &Value) -> Result<Casting
     let mut restrictions = CastingRestrictions::default();
     for rule in effects
         .iter()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| effect.lifecycle.as_ref()?.casting_restriction)
     {
         match rule.kind {
@@ -113,6 +177,7 @@ pub(in crate::platform) fn recovery_restrictions(state: &Value) -> Result<Recove
     let mut restrictions = RecoveryRestrictions::default();
     for rule in effects
         .iter()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| effect.lifecycle.as_ref()?.recovery_restriction)
     {
         match rule.kind {
@@ -188,6 +253,14 @@ struct PhysicalBonus {
     sides: u8,
     #[serde(default)]
     sign: DieSign,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consume: Option<Consumption>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Consumption {
+    NextEligibleRoll,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, Debug)]
@@ -210,6 +283,8 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
     let bad = || Problem::bad("Regola degli effetti non valida.");
     let definition: Lifecycle = serde_json::from_value(data).map_err(|_| bad())?;
     if definition.version != 1
+        || definition.end_on_rest.is_some()
+            && (definition.condition.is_none() || definition.on_end.is_some())
         || (definition.armor_class.is_none()
             && definition.on_end.is_none()
             && definition.physical_roll_bonus.is_none()
@@ -218,8 +293,12 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.whole_target_inside.is_none()
             && definition.condition.is_none()
             && definition.end_on_save.is_none()
+            && !definition.tracks_effect_state
             && !definition.prevent_healing
-            && !definition.end_on_damage)
+            && !definition.end_on_damage
+            && !definition.has_defenses())
+        || repeated(&definition.damage_resistances)
+        || repeated(&definition.saving_throw_advantages)
         || definition
             .armor_class
             .as_ref()
@@ -231,6 +310,11 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
                     .iter()
                     .enumerate()
                     .any(|(index, scope)| dice.scopes[..index].contains(scope))
+                || dice.consume.is_some()
+                    && (dice.scopes.iter().any(|scope| {
+                        !matches!(scope, CheckScope::Save | CheckScope::Concentration)
+                    }) || !(1..=10).contains(&dice.count)
+                        || dice.sides == 100)
                 || !(1..=20).contains(&dice.count)
                 || !matches!(dice.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
         })
@@ -238,6 +322,13 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
         return Err(bad());
     }
     Ok(definition)
+}
+
+fn repeated<T: PartialEq>(values: &[T]) -> bool {
+    values
+        .iter()
+        .enumerate()
+        .any(|(index, value)| values[..index].contains(value))
 }
 
 impl Lifecycle {
@@ -248,6 +339,18 @@ impl Lifecycle {
     pub(super) fn exhaustion_floor_one(&self) -> bool {
         self.recovery_restriction
             .is_some_and(|rule| matches!(rule.kind, RecoveryRestrictionKind::ExhaustionFloorOne))
+    }
+
+    pub(super) fn has_next_physical_bonus(&self) -> bool {
+        self.physical_roll_bonus
+            .as_ref()
+            .is_some_and(|rule| rule.consume.is_some())
+    }
+
+    pub(super) fn has_next_general_save_bonus(&self) -> bool {
+        self.physical_roll_bonus
+            .as_ref()
+            .is_some_and(|rule| rule.consume.is_some() && rule.scopes.contains(&CheckScope::Save))
     }
 
     pub(super) fn requires_unarmored(&self) -> bool {
@@ -265,6 +368,9 @@ pub(in crate::platform) fn armor_formulas(state: &Value) -> Vec<(Uuid, String, i
     effects
         .into_iter()
         .filter_map(|effect| {
+            if effect.suppressed() {
+                return None;
+            }
             let formula = effect.lifecycle?.armor_class?;
             if !counted.insert(effect.reference?) {
                 return None;
@@ -308,10 +414,12 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
     let mut dice: Vec<_> = effects
         .iter()
         .rev()
+        .filter(|effect| !effect.suppressed())
         .filter_map(|effect| {
             let dice = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
             let reference = effect.reference.as_ref()?;
-            if !dice.scopes.iter().any(|&declared| scope.includes(declared))
+            if dice.consume.is_some()
+                || !dice.scopes.iter().any(|&declared| scope.includes(declared))
                 || !counted.insert((&reference.pack_id, &reference.entry_id))
             {
                 return None;
@@ -327,8 +435,124 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
     Ok(dice)
 }
 
+#[derive(Serialize)]
+pub(in crate::platform) struct NextPhysicalDice {
+    pub token: String,
+    pub dice: Vec<BonusDie>,
+}
+
+fn select_next_dice(
+    effects: &[Effect],
+    scope: CheckScope,
+    roll: Uuid,
+) -> (Option<NextPhysicalDice>, Vec<usize>) {
+    let mut counted = std::collections::BTreeSet::new();
+    let mut applicable = Vec::new();
+    let mut hash = Sha256::new();
+    hash.update(b"grimoria.physical-save.v1");
+    hash.update(roll.as_bytes());
+    let mut dice = Vec::new();
+    for (index, effect) in effects.iter().enumerate().rev() {
+        if !effect.operational || effect.suppressed() {
+            continue;
+        }
+        let (Some(nonce), Some(bonus), Some(reference)) = (
+            effect.physical_bonus_nonce,
+            effect
+                .lifecycle
+                .as_ref()
+                .and_then(|rule| rule.physical_roll_bonus.as_ref()),
+            effect.reference.as_ref(),
+        ) else {
+            continue;
+        };
+        if bonus.consume.is_none()
+            || !bonus
+                .scopes
+                .iter()
+                .any(|&declared| scope.includes(declared))
+        {
+            continue;
+        }
+        applicable.push(index);
+        hash.update(nonce.as_bytes());
+        hash.update([
+            bonus.count,
+            bonus.sides,
+            u8::from(bonus.sign == DieSign::Subtract),
+        ]);
+        // Reapplications of the same source contribute once to this roll.
+        if counted.insert((&reference.pack_id, &reference.entry_id)) {
+            dice.push(BonusDie {
+                count: bonus.count,
+                sides: bonus.sides,
+                sign: bonus.sign,
+            });
+        }
+    }
+    dice.reverse();
+    for die in &dice {
+        hash.update([
+            die.count,
+            die.sides,
+            u8::from(die.sign == DieSign::Subtract),
+        ]);
+    }
+    let offer = (!dice.is_empty()).then(|| NextPhysicalDice {
+        token: format!("{:x}", hash.finalize()),
+        dice,
+    });
+    (offer, applicable)
+}
+
+pub(in crate::platform) fn next_physical_dice(
+    effects: Option<&Value>,
+    scope: CheckScope,
+    roll: Uuid,
+) -> Result<Option<NextPhysicalDice>> {
+    Ok(select_next_dice(&decode_effects(effects)?, scope, roll).0)
+}
+
+pub(in crate::platform) fn verify_physical_dice(
+    offer: Option<&NextPhysicalDice>,
+    expected_token: Option<&str>,
+) -> Result<()> {
+    if offer.map(|offer| offer.token.as_str()) != expected_token {
+        return Err(Problem::new(
+            axum::http::StatusCode::CONFLICT,
+            "physical_dice_changed",
+            "I dadi fisici per questo tiro sono cambiati. Verificali e inserisci di nuovo il totale.",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::platform) fn consume_next_physical_dice(
+    state: &mut Value,
+    scope: CheckScope,
+    roll: Uuid,
+    expected_token: Option<&str>,
+) -> Result<Vec<BonusDie>> {
+    let mut effects = decode_effects(state.get("effects"))?;
+    let (offer, applicable) = select_next_dice(&effects, scope, roll);
+    verify_physical_dice(offer.as_ref(), expected_token)?;
+    let Some(offer) = offer else {
+        return Ok(Vec::new());
+    };
+    for index in applicable {
+        effects[index].physical_bonus_nonce = None;
+    }
+    state["effects"] = json!(effects);
+    Ok(offer.dice)
+}
+
 pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effect> {
-    let rule = previous.lifecycle.as_ref()?.on_end.as_ref()?;
+    let rule = (!previous.suppressed())
+        .then_some(previous)?
+        .lifecycle
+        .as_ref()?
+        .on_end
+        .as_ref()?;
     Some(Effect {
         id: Uuid::new_v4(),
         name: "Recupero dall’effetto".into(),
@@ -339,15 +563,29 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         concentration: false,
         concentration_id: None,
         declared_modifiers: Vec::new(),
+        summon_resistance: None,
         condition: None,
         duration: Some(duration),
+        item_control: None,
+        timed_item: None,
         definition: None,
         exhaustion: None,
         lifecycle: None,
+        physical_bonus_nonce: None,
+        item_curse: None,
         restrict_movement_and_actions: true,
         forced_incapacitation: matches!(rule.kind, EndKind::IncapacitatedAndZeroSpeed),
         whole_target_inside: false,
+        suppressed_by: Default::default(),
+        suppression_source: false,
+        antimagic_area_immune: false,
+        cast_origin: None,
     })
+}
+
+pub(super) struct EndOutcome {
+    pub(super) breaks_concentration: bool,
+    pub(super) linked_reductions: Vec<Uuid>,
 }
 
 /// Transforms an ended instance into its qualified consequence. A creature
@@ -359,7 +597,7 @@ pub(super) async fn on_end(
     effects: &mut Vec<Effect>,
     ended: Vec<&Effect>,
     at_boundary: bool,
-) -> Result<bool> {
+) -> Result<EndOutcome> {
     let mut breaks_concentration = false;
     for previous in ended {
         if previous
@@ -398,10 +636,16 @@ pub(super) async fn on_end(
             effects.push(after);
         }
     }
-    Ok(breaks_concentration)
+    Ok(EndOutcome {
+        breaks_concentration,
+        linked_reductions: super::rest_reduction::remove_without_cause(effects),
+    })
 }
 
 pub(super) fn display_dice(effect: &Effect) -> Option<Value> {
+    if effect.suppressed() {
+        return None;
+    }
     let bonus = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
-    Some(json!({"scopes":bonus.scopes,"count":bonus.count,"sides":bonus.sides,"sign":bonus.sign}))
+    (bonus.consume.is_none() || effect.physical_bonus_nonce.is_some()).then(|| json!(bonus))
 }

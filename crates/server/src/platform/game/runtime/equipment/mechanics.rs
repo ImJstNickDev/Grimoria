@@ -1,22 +1,25 @@
 use std::collections::BTreeSet;
 
 use grimoria_compendium::builder::{
-    Contribution, DerivedValue, EntryRef, ModifierOperation, RuntimeStatistics,
+    ArmorTraining, Contribution, DerivedValue, EntryRef, ModifierOperation, RuntimeStatistics,
 };
+use grimoria_compendium::rules::AttackMode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{SheetItems, attunement_required, seed};
+use super::{SheetItems, attunement_required, charges, seed, weapon_allocation};
 use crate::platform::game::runtime::resources::{read_reference, rows};
 use crate::platform::{
     Result,
     builder::storage::SheetReference,
     equipment_errata::EquipmentRule,
     game::{
-        GameActor, Tx,
+        BonusActionCapability, BonusActionOption, GameActor, Tx,
         inventory::{self, Field},
     },
 };
+
+pub(in crate::platform::game::runtime) mod passive;
 
 pub(in crate::platform::game::runtime) fn kind(definition: &Value) -> Option<&str> {
     if EquipmentRule::for_item(definition).is_some_and(EquipmentRule::catalog_only) {
@@ -40,7 +43,9 @@ pub(super) fn can_equip(definition: &Value) -> bool {
         }
     }
     matches!(kind(definition), Some("weapon" | "armor" | "shield"))
+        || charges::spend_requires_wearing(definition)
         || grimoria_compendium::semantic::casting_implement(&definition["mechanics"])
+        || definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive"
         || rows(&definition["mechanics"]["data"]["itemCasting"])
             .any(|row| row["requiresEquipped"] == true)
         || rows(&definition["mechanics"]["data"]["modifiers"])
@@ -53,9 +58,11 @@ pub(in crate::platform) struct CombatItem {
     pub(in crate::platform::game::runtime) definition: Value,
     pub(in crate::platform::game::runtime) equipped: bool,
     pub(super) attuned: bool,
+    pub(in crate::platform::game::runtime) magically_suppressed: bool,
     pub(in crate::platform::game::runtime) visible: bool,
     pub(in crate::platform::game::runtime) visible_reference: bool,
     pub(in crate::platform::game::runtime) name: String,
+    pub(super) allocation: Option<(u8, bool)>,
 }
 
 impl CombatItem {
@@ -68,34 +75,57 @@ impl CombatItem {
     }
 
     pub(in crate::platform::game::runtime) fn active(&self) -> bool {
-        self.equipped && (!attunement_required(&self.definition) || self.attuned)
+        self.equipped && self.magic_available()
+    }
+
+    pub(in crate::platform::game::runtime) fn magic_available(&self) -> bool {
+        !self.magically_suppressed && (!attunement_required(&self.definition) || self.attuned)
     }
 
     pub(in crate::platform::game::runtime) fn reference(&self) -> Option<EntryRef> {
         read_reference(&self.definition["reference"])
     }
 
-    pub(in crate::platform::game::runtime) fn weapon_adjustment(
-        &self,
-        statistic: &str,
-        at_half_hp: bool,
-    ) -> i32 {
-        if !self.active() {
-            return 0;
-        }
-        let bonus = if at_half_hp
-            && self.rule() == Some(EquipmentRule::BloodrageGreataxe)
-            && matches!(statistic, "attack" | "damage")
-        {
-            2
+    pub(in crate::platform::game::runtime) fn weapon_adjustment(&self, statistic: &str) -> i32 {
+        if self.active() {
+            let bonus = weapon_allocation::definition(&self.definition)
+                .and_then(|rule| {
+                    let armor = self.allocation.map_or(0, |(armor, _)| armor);
+                    match statistic {
+                        "attack" => rule.remaining(armor),
+                        "damage" => rule.damage(armor),
+                        _ => None,
+                    }
+                })
+                .unwrap_or_default();
+            modifiers(&self.definition, statistic).fold(i32::from(bonus), i32::saturating_add)
         } else {
             0
-        };
-        modifiers(&self.definition, statistic).fold(bonus, i32::saturating_add)
+        }
     }
 
     pub(in crate::platform::game::runtime) fn rule(&self) -> Option<EquipmentRule> {
         EquipmentRule::for_item(&self.definition)
+    }
+
+    pub(in crate::platform::game::runtime) fn allocation_view(&self) -> Option<Value> {
+        let rule = weapon_allocation::definition(&self.definition)?;
+        if !self.active() {
+            return None;
+        }
+        Some(json!({
+            "total": rule.total,
+            "trigger": rule.trigger,
+            "armor": self.allocation.map(|(armor, _)| armor),
+            "held": self.allocation.is_some_and(|(_, held)| held),
+        }))
+    }
+
+    fn allocated_armor(&self) -> Option<u8> {
+        let (armor, held) = self.allocation?;
+        let rule = weapon_allocation::definition(&self.definition)?;
+        (armor > 0 && self.magic_available() && (!rule.requires_held() || (self.equipped && held)))
+            .then_some(armor)
     }
 }
 
@@ -109,12 +139,30 @@ pub(in crate::platform) async fn combat_items(
     pins: &[SheetReference],
     inventory: &SheetItems,
 ) -> Result<(bool, Vec<CombatItem>)> {
+    if crate::platform::game::transformation::melds_equipment(state)? {
+        return Ok((true, Vec::new()));
+    }
     let seeded = &inventory.seeded;
+    let allocations = if inventory
+        .owned
+        .iter()
+        .any(|item| weapon_allocation::definition(&item.definition).is_some())
+    {
+        weapon_allocation::active(tx, campaign, character).await?
+    } else {
+        Vec::new()
+    };
     let mut owned = Vec::new();
     for item in inventory.owned.iter().filter(|item| {
-        item.runtime["equipped"] == true
+        (item.runtime["equipped"] == true
+            || item.definition["mechanics"]["data"]["rules"]["trigger"] == "itemPassive"
+            || weapon_allocation::definition(&item.definition)
+                .is_some_and(|rule| !rule.requires_held()))
             && !EquipmentRule::for_item(&item.definition).is_some_and(EquipmentRule::catalog_only)
     }) {
+        if !crate::platform::game::transformation::equipment_available(state, Some(item.id))? {
+            continue;
+        }
         let public = inventory::definition_visible(tx, campaign, actor, item).await?;
         let visible = public
             && inventory::has_property_access(tx, campaign, actor, item, Field::Mechanics).await?;
@@ -138,8 +186,17 @@ pub(in crate::platform) async fn combat_items(
             id: item.id,
             canonical: true,
             name,
+            allocation: allocations
+                .iter()
+                .find(|allocation| allocation.item_id == item.id && allocation.matches(&definition))
+                .map(|allocation| (allocation.armor(), allocation.held(item.revision))),
             definition,
             equipped: item.runtime["equipped"] == true,
+            magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
+                state,
+                item.id,
+                &item.definition,
+            )?,
             attuned: item.runtime["attuned"] == true
                 && super::attunement::meets_stored_requirement(tx, campaign, actor, item).await?,
             visible,
@@ -156,7 +213,10 @@ pub(in crate::platform) async fn combat_items(
     {
         let legacy = seed::legacy_definitions(tx, campaign, character, state).await?;
         for (index, item) in rows(&state["items"]).enumerate() {
-            if seeded.contains(&seed::legacy_id(character, index, item)) {
+            let id = seed::legacy_id(character, index, item);
+            if seeded.contains(&id)
+                || !crate::platform::game::transformation::equipment_available(state, Some(id))?
+            {
                 continue;
             }
             let Some(reference) =
@@ -175,7 +235,12 @@ pub(in crate::platform) async fn combat_items(
                 .iter()
                 .any(|pin| super::super::resources::same_reference(pin, &reference));
             owned.push(CombatItem {
-                id: seed::legacy_id(character, index, item),
+                id,
+                magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(
+                    state,
+                    id,
+                    &definition,
+                )?,
                 canonical: false,
                 name: name.clone(),
                 definition,
@@ -183,6 +248,7 @@ pub(in crate::platform) async fn combat_items(
                 attuned: false,
                 visible,
                 visible_reference: visible,
+                allocation: None,
             });
         }
     }
@@ -190,7 +256,7 @@ pub(in crate::platform) async fn combat_items(
     Ok((initialized, owned))
 }
 
-pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<String> {
+pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<BonusActionOption> {
     gear.iter()
         .filter(|item| {
             item.active()
@@ -200,14 +266,48 @@ pub(in crate::platform) fn bonus_action_options(gear: &[CombatItem]) -> Vec<Stri
                         && reference.entry_id == "magic-item.dmg.scimitar-of-speed"
                 })
         })
-        .map(|item| {
-            if item.visible {
+        .map(|item| BonusActionOption {
+            label: if item.visible {
                 format!("Attacco al tavolo · {}", item.name)
             } else {
                 "Opzione da equipaggiamento riservato".to_owned()
-            }
+            },
+            capabilities: vec![BonusActionCapability::Attack],
         })
         .collect()
+}
+
+#[cfg(test)]
+mod bonus_action_tests {
+    use super::*;
+
+    #[test]
+    fn an_equipped_scimitar_with_dash_in_its_name_still_grants_only_an_attack() {
+        let item = CombatItem {
+            id: Uuid::nil(),
+            canonical: true,
+            definition: json!({"reference": {
+                "packId": "official.dmg",
+                "packVersion": "1.3.0",
+                "entryId": "magic-item.dmg.scimitar-of-speed",
+                "revision": 3,
+            }}),
+            equipped: true,
+            attuned: true,
+            magically_suppressed: false,
+            visible: true,
+            visible_reference: true,
+            name: "Lama dello Scatto".into(),
+            allocation: None,
+        };
+        let choices = bonus_action_options(&[item]);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].label, "Attacco al tavolo · Lama dello Scatto");
+        assert!(matches!(
+            choices[0].capabilities.as_slice(),
+            [BonusActionCapability::Attack]
+        ));
+    }
 }
 
 fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i32> {
@@ -216,6 +316,7 @@ fn modifiers<'a>(definition: &'a Value, stat: &'a str) -> impl Iterator<Item = i
         .filter(move |m| {
             m["stat"] == stat
                 && m["operation"] == "add"
+                && m.get("condition").is_none()
                 && !rule.is_some_and(|rule| rule.suppresses(m))
         })
         .filter_map(|m| m["value"].as_i64().and_then(|n| i32::try_from(n).ok()))
@@ -241,6 +342,47 @@ fn add(
     if item.is_some_and(|item| !item.visible) {
         stat.contributions.pop();
     }
+}
+
+pub(in crate::platform) fn apply_attack_defense(
+    stats: &mut RuntimeStatistics,
+    items: &[CombatItem],
+    mode: AttackMode,
+    shield_held: Option<bool>,
+    report: Option<&Value>,
+    build: &Value,
+    state: &Value,
+) -> Option<i32> {
+    let ac = stats.values.get("armor.class")?;
+    if ac.override_value.is_some() {
+        return None;
+    }
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
+    let bonuses = passive::defense_bonuses(
+        items,
+        mode,
+        shield_held,
+        report.unwrap_or(&Value::Null),
+        build,
+        hit_points,
+        stats,
+    );
+    if bonuses.is_empty() {
+        return None;
+    }
+    let ac = stats.values.get_mut("armor.class")?;
+    let mut total = 0i32;
+    for (item, amount) in bonuses {
+        add(
+            ac,
+            Some(item),
+            f64::from(amount),
+            "Bonus alla CA contro l’attacco",
+            ModifierOperation::Add,
+        );
+        total = total.saturating_add(amount);
+    }
+    Some(total)
 }
 
 struct AlternativeArmor {
@@ -388,15 +530,18 @@ pub(in crate::platform::game::runtime) fn armor_training(
     build: &Value,
 ) -> Option<bool> {
     let source = read_reference(&build["classes"][0])?;
-    if source.pack_id != "official.phb-2024" || source.legacy_revision().is_none() {
+    let kind = kind(definition)?;
+    let category = base_data(definition)["category"].as_str();
+    if let Some(profile) = report.get("armorTraining") {
+        let training: ArmorTraining = serde::Deserialize::deserialize(profile).ok()?;
+        return training.trained(&source, kind, category);
+    }
+    if !source.uses_revised_armor_training() {
         return None;
     }
-    let proficiency = match kind(definition)? {
+    let proficiency = match kind {
         "shield" => "shield.phb-2024.shield".to_owned(),
-        "armor" => format!(
-            "proficiency.phb-2024.{}-armor",
-            base_data(definition)["category"].as_str()?
-        ),
+        "armor" => format!("proficiency.phb-2024.{}-armor", category?),
         _ => return None,
     };
     Some(
@@ -494,9 +639,26 @@ pub(in crate::platform) fn apply_statistics(
                 },
             );
         }
-        let alternative = unarmored
+        let mut alternative = unarmored
             .then(|| alternative_armor(stats, state, pins, dexterity))
             .flatten();
+        if unarmored
+            && state.get("transformation").is_some()
+            && let Some(natural) = stats.values.get("armor.class")
+            && alternative
+                .as_ref()
+                .is_none_or(|formula| natural.base >= formula.base + formula.modifier)
+        {
+            alternative = Some(AlternativeArmor {
+                base: natural.base,
+                modifier: 0.0,
+                name: "Profilo della forma".into(),
+                source: natural
+                    .contributions
+                    .first()
+                    .and_then(|row| row.source.clone()),
+            });
+        }
         if let Some(stat) = stats.values.get_mut("armor.class") {
             armor_stat(stat, dexterity, armor, shield, alternative.as_ref());
             if armor.is_some()
@@ -527,6 +689,8 @@ pub(in crate::platform) fn apply_statistics(
     }) {
         apply_sentinel_shield(stats, sentinel);
     }
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
+    let armor_bonuses = passive::armor_bonuses(items, hit_points, stats);
     for (key, stat) in &mut stats.values {
         if let Some(armor) = untrained_armor.filter(|item| item.visible)
             && matches!(
@@ -605,20 +769,27 @@ pub(in crate::platform) fn apply_statistics(
             _ => None,
         };
         if let Some(statistic) = statistic {
-            if statistic == "armorClass"
-                && unarmored
-                && equipped_shield.is_none()
-                && let Some(bracers) = items.iter().find(|item| {
-                    item.active() && item.rule() == Some(EquipmentRule::BracersOfDefense)
-                })
-            {
-                add(
-                    stat,
-                    Some(bracers),
-                    2.0,
-                    "Bonus dell’equipaggiamento",
-                    ModifierOperation::Add,
-                );
+            if statistic == "armorClass" {
+                for (item, amount) in &armor_bonuses {
+                    add(
+                        stat,
+                        Some(item),
+                        f64::from(*amount),
+                        "Bonus dell’equipaggiamento",
+                        ModifierOperation::Add,
+                    );
+                }
+                for item in items {
+                    if let Some(armor) = item.allocated_armor() {
+                        add(
+                            stat,
+                            Some(item),
+                            f64::from(armor),
+                            "Ripartizione dell’arma",
+                            ModifierOperation::Add,
+                        );
+                    }
+                }
             }
             for item in items.iter().filter(|item| item.active()) {
                 for amount in modifiers(&item.definition, statistic) {

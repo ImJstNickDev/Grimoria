@@ -5,8 +5,9 @@
     JOIN grimoria.catalog_entries t ON (t.release_id,t.entry_id)=(a.release_id,a.entry_id)
     -- Historical pins resolve only when reading a historical entry. They cannot
     -- restore an excluded book to an active option or to a builder list.
-    WHERE NOT c.is_current OR EXISTS (SELECT FROM visible v
-        WHERE (v.release_id,v.entry_id)=(t.release_id,t.entry_id))
+    WHERE rel.kind NOT LIKE '/encounterScenes/%'
+      AND (NOT c.is_current OR EXISTS (SELECT FROM visible v
+        WHERE (v.release_id,v.entry_id)=(t.release_id,t.entry_id)))
 )
 , price_currencies AS (
     SELECT a.release_id,a.entry_id,e.entry
@@ -24,6 +25,21 @@ SELECT v.release_id, l.summary, l.description, v.entry,
         FROM grimoria.catalog_localized_entry(price.currency_release,price.currency_entry,$7) currency
     ) END) AS price,
     ARRAY(SELECT DISTINCT target_entry_id FROM edges) AS allowed_targets,
+    ARRAY(
+        SELECT DISTINCT t.entry_id FROM grimoria.catalog_relations rel
+        JOIN grimoria.catalog_entries t ON (t.release_id,t.entry_id)=(rel.target_release_id,rel.target_entry_id)
+        JOIN grimoria.catalog_releases r ON r.id=t.release_id
+        WHERE v.kind='table' AND (rel.release_id,rel.entry_id)=(v.release_id,v.entry_id)
+          AND rel.kind LIKE '/rows/%'
+          AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+          AND NOT t.operational
+          AND grimoria.catalog_entry_visible($1,$2,$3,t.release_id,t.entry_id,t.visibility)
+          AND NOT EXISTS (
+              SELECT FROM grimoria.campaign_catalog_entries current
+              WHERE current.campaign_id=$1 AND current.entry_id=t.entry_id
+                AND NOT EXISTS (SELECT FROM visible visible_target WHERE visible_target.entry_id=current.entry_id)
+          )
+    ) AS readable_table_targets,
     to_jsonb(ARRAY(
         SELECT jsonb_build_object('kind',kind,'target',target_entry_id,
                                   'releaseId',target_release_id,'revision',revision,

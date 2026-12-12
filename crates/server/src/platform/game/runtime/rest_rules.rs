@@ -13,26 +13,30 @@ use uuid::Uuid;
 use super::{
     InspirationGrant, InspirationOrigin, LockedSheet, PrivateState,
     resources::{
-        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, WILD_RESURGENCE,
-        acquired, active_capability, entry_reference, pack_reference, read_reference, rows,
-        same_reference,
+        self, BalanceChange, Conversion, ConversionId, Pool, RESOURCEFUL, SlotToWildShapeTurn,
+        WILD_RESURGENCE, acquired, active_capability, entry_reference, pack_reference,
+        read_reference, rows, same_reference,
     },
 };
 use crate::platform::{
     Problem, Result,
     builder::{runtime_statistics, storage::SheetReference},
-    game::effects::exhaustion,
+    combat::AbilityTurn,
+    game::effects::{exhaustion, rest_reduction},
 };
 
 pub(super) use grimoria_compendium::rests::{RestEdition, RestKind};
 
+pub(super) mod feature_data;
 mod preparation;
 pub(in crate::platform::game) mod rest_choice;
+pub(super) mod rest_song;
+pub(super) mod slot_recovery;
 mod sorcery;
-mod traits;
+pub(super) mod traits;
 pub(super) use preparation::{
-    PreparedSpells, prepared_spells, refresh_preparation_choice, tracked_spells,
-    validate_preparation,
+    PreparedSpells, Spell as StudySpell, prepared_spells, refresh_preparation_choice,
+    replace_from_spellbook, study_preparation, study_sources, tracked_spells, validate_preparation,
 };
 pub(super) use traits::portent_count;
 
@@ -45,7 +49,8 @@ pub(super) async fn prepare_choices(
     outcome: &mut Outcome,
 ) -> Result<()> {
     preparation::prepare_choices(tx, campaign, kind, sheet, references, outcome).await?;
-    rest_choice::prepare(tx, campaign, kind, sheet, references, outcome).await
+    rest_choice::prepare(tx, campaign, kind, sheet, references, outcome).await?;
+    super::d20_substitution::rest_choices(tx, kind, sheet, references, &mut outcome.pending).await
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -58,6 +63,11 @@ pub(super) enum Choice {
     SpendHitDice {
         constitution_modifier: i32,
         dice: Vec<DiePool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        song_faces: Option<u8>,
+    },
+    RestSong {
+        faces: u8,
     },
     RecoverHitDice {
         limit: u64,
@@ -77,9 +87,17 @@ pub(super) enum Choice {
         resource_id: Uuid,
         limit: u32,
     },
+    RecoverSpellSlots {
+        plan: slot_recovery::Plan,
+    },
     RecordPortent {
         count: usize,
         source: EntryRef,
+    },
+    RecordD20Substitution {
+        count: usize,
+        source: EntryRef,
+        name: String,
     },
     GrantResourceful {
         source: EntryRef,
@@ -92,6 +110,9 @@ pub(super) enum Choice {
     },
     RestChoice {
         plan: rest_choice::Plan,
+    },
+    ReplaceRestProficiency {
+        plan: rest_choice::proficiency::Plan,
     },
 }
 
@@ -121,7 +142,9 @@ impl Choice {
             Self::ConvertWildShape { .. }
                 | Self::RecoverHitDice { .. }
                 | Self::SpendHitDice { .. }
+                | Self::RestSong { .. }
                 | Self::RecoverSorceryPoints { .. }
+                | Self::RecoverSpellSlots { .. }
                 | Self::MeditateForKi { .. }
         )
     }
@@ -138,6 +161,7 @@ impl Choice {
                 !conversions.is_empty()
             }
             Self::RecordPortent { source, .. }
+            | Self::RecordD20Substitution { source, .. }
             | Self::GrantResourceful { source }
             | Self::RecoverSorceryPoints { source, .. }
             | Self::MeditateForKi { source, .. } => visible(source),
@@ -146,6 +170,8 @@ impl Choice {
                 !classes.is_empty()
             }
             Self::RestChoice { plan } => visible(&plan.source) && visible(&plan.feature),
+            Self::ReplaceRestProficiency { plan } => visible(&plan.source),
+            Self::RecoverSpellSlots { plan } => visible(&plan.source),
             Self::AcknowledgePreparation { sources } => {
                 sources.retain(|source| visible(&source.reference));
                 !sources.is_empty()
@@ -184,6 +210,9 @@ pub(super) enum Resolution {
     SpendHitDice {
         rolls: Vec<DieRoll>,
     },
+    RestSong {
+        result: u8,
+    },
     RecoverHitDice {
         allocations: Vec<DieAllocation>,
     },
@@ -193,11 +222,21 @@ pub(super) enum Resolution {
         from_resource_id: Uuid,
         #[serde(default)]
         confirm_turn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_turn: Option<AbilityTurn>,
     },
     RecoverSorceryPoints {
         amount: u32,
     },
+    RecoverSpellSlots {
+        allocations: Vec<DieAllocation>,
+        #[serde(default)]
+        confirmed: bool,
+    },
     RecordPortent {
+        results: Vec<u8>,
+    },
+    RecordD20Substitution {
         results: Vec<u8>,
     },
     GrantResourceful,
@@ -209,6 +248,9 @@ pub(super) enum Resolution {
         confirmed: bool,
         option: Option<String>,
         proficiencies: Vec<EntryRef>,
+    },
+    ReplaceRestProficiency {
+        selected: EntryRef,
     },
 }
 
@@ -304,6 +346,25 @@ fn dice(pools: &[Pool]) -> impl Iterator<Item = DiePool> {
     })
 }
 
+pub(super) fn short_hit_dice_choice(
+    sheet: &LockedSheet,
+    references: &[SheetReference],
+    pools: &[Pool],
+) -> Result<Option<Choice>> {
+    if !rest_song::can_heal(sheet)? {
+        return Ok(None);
+    }
+    let dice: Vec<_> = dice(pools).filter(|pool| pool.current > 0).collect();
+    let Some(constitution_modifier) = constitution(sheet, references) else {
+        return Ok(None);
+    };
+    Ok((!dice.is_empty()).then_some(Choice::SpendHitDice {
+        constitution_modifier,
+        dice,
+        song_faces: None,
+    }))
+}
+
 fn recover(state: &mut Value, pools: &[Pool], pool: &Pool, amount: u64) -> Result<()> {
     if amount > 0 {
         let amount = u32::try_from(amount).map_err(|_| Problem::internal())?;
@@ -376,6 +437,8 @@ struct Snapshot {
     inspiration: Value,
     portent: Vec<u8>,
     rest_choices: Vec<rest_choice::Summary>,
+    rest_reductions: Vec<rest_reduction::Summary>,
+    used_recoveries: BTreeSet<EntryRef>,
 }
 
 impl Snapshot {
@@ -391,6 +454,8 @@ impl Snapshot {
             inspiration: private.inspiration_history(),
             portent: private.portent.clone(),
             rest_choices: rest_choice::summarize(&sheet.state),
+            rest_reductions: rest_reduction::summaries(&sheet.state)?,
+            used_recoveries: private.resource_recovery_used.clone(),
         })
     }
 
@@ -424,6 +489,12 @@ impl Snapshot {
         if self.rest_choices != other.rest_choices {
             summary["restChoices"] = json!(self.rest_choices);
         }
+        if self.rest_reductions != other.rest_reductions {
+            summary["restReductions"] = json!(self.rest_reductions);
+        }
+        if self.used_recoveries != other.used_recoveries {
+            summary["usedResourceRecoveries"] = json!(self.used_recoveries);
+        }
         summary
     }
 
@@ -443,7 +514,15 @@ pub(super) fn begin(
     private: &mut PrivateState,
     references: &[SheetReference],
 ) -> Result<Outcome> {
-    begin_attested(kind, edition, sheet, private, references, false)
+    begin_attested(
+        kind,
+        edition,
+        sheet,
+        private,
+        references,
+        false,
+        &BTreeSet::new(),
+    )
 }
 
 pub(super) fn begin_attested(
@@ -453,6 +532,7 @@ pub(super) fn begin_attested(
     private: &mut PrivateState,
     references: &[SheetReference],
     sustenance_confirmed: bool,
+    confirmed_reductions: &BTreeSet<Uuid>,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
@@ -485,24 +565,17 @@ pub(super) fn begin_attested(
     {
         pending.push(choice);
     }
+    rest_reduction::recover(kind, &mut sheet.state, confirmed_reductions)?;
+    private.resource_recovery_used.clear();
     let prevents_healing =
         crate::platform::game::effects::prevents_healing(sheet.state.get("effects"))?;
     match kind {
-        RestKind::Short if before.points.current < before.points.maximum && !prevents_healing => {
-            let dice: Vec<_> = dice(&pools).filter(|pool| pool.current > 0).collect();
-            if !dice.is_empty()
-                && let Some(constitution_modifier) = constitution(sheet, references)
-            {
-                pending.push(Choice::SpendHitDice {
-                    constitution_modifier,
-                    dice,
-                });
-            }
-        }
-        RestKind::Short => {}
+        RestKind::Short => pending.extend(short_hit_dice_choice(sheet, references, &pools)?),
         RestKind::Long => {
             rest_choice::expire(&mut sheet.state);
             private.sorcerous_restoration_used = false;
+            private.slot_recovery_uses.long_rest();
+            private.target_cast_uses.clear();
             let recovery = crate::platform::game::effects::recovery_restrictions(&sheet.state)?;
             let healing_blocked = prevents_healing
                 || (recovery.no_long_rest_healing_or_exhaustion && before.exhaustion.is_some());
@@ -512,6 +585,7 @@ pub(super) fn begin_attested(
                 sheet.state["hitPoints"]["current"] = json!(recovered.current);
             }
             sheet.state["hitPoints"]["temporary"] = json!(recovered.temporary);
+            crate::platform::game::transformation::reconcile_recovery(&mut sheet.state)?;
             if let Some(choice) = long_rest_dice(edition, sheet, &pools)? {
                 pending.push(choice);
             }
@@ -522,6 +596,7 @@ pub(super) fn begin_attested(
                 });
             }
             private.portent.clear();
+            private.d20_substitution.clear();
             if let Some(source) = active_capability(&sheet.report, references, RESOURCEFUL) {
                 let source = entry_reference(source);
                 if private.inspiration.is_some() && private.excess_inspiration.is_some() {
@@ -574,10 +649,16 @@ pub(super) fn preview(
         inspiration: private.inspiration.clone(),
         excess_inspiration: private.excess_inspiration.clone(),
         wild_shape_to_slot_used: private.wild_shape_to_slot_used,
+        slot_to_wild_shape_visit: private.slot_to_wild_shape_visit,
         sorcerous_restoration_used: private.sorcerous_restoration_used,
+        slot_recovery_uses: private.slot_recovery_uses.clone(),
+        resource_recovery_used: private.resource_recovery_used.clone(),
         portent: private.portent.clone(),
+        d20_substitution: private.d20_substitution.clone(),
+        d20_substitution_turns: private.d20_substitution_turns.clone(),
         favorites: Default::default(),
         action_surge_used: private.action_surge_used,
+        target_cast_uses: Default::default(),
     };
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
@@ -594,12 +675,14 @@ pub(super) fn preview(
             references,
             choice,
             Resolution::Skip,
+            SlotToWildShapeTurn::Physical,
         )?;
     }
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     kind: RestKind,
     edition: RestEdition,
@@ -608,9 +691,11 @@ pub(super) fn resolve(
     references: &[SheetReference],
     choice: &Choice,
     resolution: Resolution,
+    slot_turn: SlotToWildShapeTurn,
 ) -> Result<Outcome> {
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
     let before = Snapshot::new(sheet, private, &pools)?;
+    let mut pending = Vec::new();
     match (choice, resolution) {
         (Choice::ConvertWildShape { deferred, .. }, Resolution::Skip) => {
             if kind == RestKind::Long {
@@ -627,13 +712,14 @@ pub(super) fn resolve(
                 conversion_id,
                 from_resource_id,
                 confirm_turn,
+                expected_turn,
             },
         ) => {
-            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
-                return Err(Problem::bad(
-                    "Conferma il limite di una conversione in questo turno.",
-                ));
-            }
+            let visit = if conversion_id == ConversionId::SlotToWildShape {
+                slot_turn.claim(expected_turn, confirm_turn)?
+            } else {
+                None
+            };
             let source = active_capability(&sheet.report, references, WILD_RESURGENCE)
                 .ok_or_else(Problem::missing)?;
             let allowed = conversions
@@ -650,12 +736,20 @@ pub(super) fn resolve(
             if conversion_id == ConversionId::WildShapeToSlot {
                 private.wild_shape_to_slot_used = true;
             }
+            if visit.is_some() {
+                private.slot_to_wild_shape_visit = visit;
+            }
             if kind == RestKind::Long {
                 finish_long_conversion(sheet, private);
             }
             refresh(kind, sheet, references, |id| deferred.contains(&id))?;
         }
-        (Choice::SpendHitDice { dice, .. }, Resolution::SpendHitDice { rolls }) => {
+        (
+            Choice::SpendHitDice {
+                dice, song_faces, ..
+            },
+            Resolution::SpendHitDice { rolls },
+        ) => {
             spend_dice(
                 edition,
                 sheet,
@@ -665,6 +759,17 @@ pub(super) fn resolve(
                 rolls,
                 before.points,
             )?;
+            if let Some(faces) = song_faces
+                && hit_points(&sheet.state)?.current > before.points.current
+                && rest_song::can_heal(sheet)?
+            {
+                pending.push(Choice::RestSong { faces: *faces });
+            }
+        }
+        (Choice::RestSong { faces }, Resolution::RestSong { result })
+            if kind == RestKind::Short =>
+        {
+            rest_song::heal(sheet, *faces, result)?;
         }
         (Choice::RecoverHitDice { limit, dice }, Resolution::RecoverHitDice { allocations }) => {
             allocate_dice(sheet, &pools, dice, *limit, allocations)?;
@@ -701,6 +806,15 @@ pub(super) fn resolve(
                 amount,
             )?;
         }
+        (
+            Choice::RecoverSpellSlots { plan },
+            Resolution::RecoverSpellSlots {
+                allocations,
+                confirmed,
+            },
+        ) if kind == RestKind::Short => {
+            slot_recovery::apply(plan, &allocations, confirmed, sheet, private, &pools)?;
+        }
         (Choice::RecordPortent { count, source }, Resolution::RecordPortent { results }) => {
             let qualified =
                 traits::portent(sheet, references).is_some_and(|(current_count, pin)| {
@@ -715,6 +829,12 @@ pub(super) fn resolve(
                 ));
             }
             private.portent = results;
+        }
+        (
+            Choice::RecordD20Substitution { count, source, .. },
+            Resolution::RecordD20Substitution { results },
+        ) if kind == RestKind::Long => {
+            super::d20_substitution::record(private, source.clone(), *count, results)?;
         }
         (Choice::GrantResourceful { source }, Resolution::GrantResourceful)
             if kind == RestKind::Long =>
@@ -739,7 +859,7 @@ pub(super) fn resolve(
         }
     }
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
-    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, Vec::new()))
+    Ok(before.outcome(Snapshot::new(sheet, private, &pools)?, pending))
 }
 
 fn spend_dice(

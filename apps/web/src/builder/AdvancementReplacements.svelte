@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChoiceReplacement, ReplacementView } from './api';
   import { diagnosticLabel } from './labels';
+  import { replacementOptions } from './steps/spell-picker';
 
   let {rule, value, disabled, pending = false, onChange}: {
     rule: ReplacementView;
@@ -16,10 +17,7 @@
   const candidateKey = (choiceId: string, oldOption: string) => JSON.stringify([choiceId, oldOption]);
   const selected = $derived(candidates.find(({choice, option}) =>
     original === candidateKey(choice.id, option.id)));
-  const alternatives = $derived(rule.options.filter(option =>
-    option.id !== selected?.option.id &&
-    (!option.entry || !selected?.option.entry || option.entry.entryId !== selected.option.entry.entryId ||
-      option.entry.packId !== selected.option.entry.packId)));
+  const alternatives = $derived(selected ? replacementOptions(rule, selected.choice.id, selected.option) : []);
 
   $effect(() => {
     if (value) original = candidateKey(value.choiceId, value.oldOption);

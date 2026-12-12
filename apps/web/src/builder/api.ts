@@ -58,6 +58,7 @@ export type BuildInput = {
 export type Diagnostic = {code: string; path: string; message: string; count?: number};
 export type ChoiceBenefit = Benefit & {name?: string; coin?: Coin; proficiencyCategory?: string};
 export type SpellPurpose = 'cantrips' | 'book' | 'prepared' | 'known';
+export type SpellSchoolChoice = 'restricted' | 'unrestricted';
 export type ChoiceOption = {
   id: string; entry?: EntryRef | null; name: string; label?: string; available: boolean; issues: Diagnostic[]; spellLevel?: number;
   thumbnailUrl?: string;
@@ -67,12 +68,14 @@ export type ChoiceOption = {
 export type ChoiceView = {
   id: string; label: string; level: number; source: EntryRef; sourceName?: string; min: number; max: number; options: ChoiceOption[];
   spellPurpose?: SpellPurpose;
+  spellSchoolChoice?: SpellSchoolChoice;
   lineage?: boolean;
   step: ChoiceStep; subclass?: boolean; selectionTrack?: string; equipment?: boolean; equipmentNote?: string; parentChoiceId?: string; parentOptionId?: string;
 };
 export type ReplacementView = {
   id: string; level: number; source: EntryRef; sourceName?: string; kind: 'feat' | 'spell'; options: ChoiceOption[]; candidates: ChoiceView[];
   selectionTrack?: string;
+  schoolRestriction?: {eligibleOptions: string[]; unrestrictedCandidates: Record<string, string[]>};
 };
 export type AppliedReplacement = {id: string; level: number; source: EntryRef; removed: EntryRef; acquired: EntryRef};
 export type DerivedContribution = {source: EntryRef | null; level: number | null; operation: string; amount: number; description: string; applied: boolean};
@@ -154,6 +157,7 @@ export type Sheet = {
   id: string; accountId: string; name: string; status: Character['status']; mode: DraftMode;
   revision: number; build: BuildInput; state: SheetState; evaluation?: Evaluation | null; references: SheetReference[];
   runtimeStatistics?: RuntimeStatistics;
+  effectiveProficiencies?: DerivedProficiency[];
   history: {revision: number; actorId: string; action: string; details: Record<string, unknown>; createdAt: string}[];
   lifecycle?: SheetLifecycle;
   spellcasting?: SheetSpellcasting[];

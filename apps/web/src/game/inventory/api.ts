@@ -79,13 +79,17 @@ export type Weapon = {
   mastery: { name: string; reference: EntryRef; description?: string } | null;
   rangeFeet: number | null;
   longRangeFeet: number | null;
+  allocation?: { total: number; armor: number | null; held: boolean; trigger: 'firstAttackOnOwnTurn' | 'attackAction' } | null;
 };
 export type Gear = {
   weapon?: Weapon;
+  attackRedirection?: boolean;
   chargeReconciliationRequired?: boolean;
+  magicallySuppressed?: boolean;
   kind?: string;
   equipped?: boolean;
   attuned?: boolean;
+  canAttestItemCurse?: boolean;
   canEquip?: boolean;
   requiresAttunement?: boolean;
   charges?: Charge;
@@ -97,7 +101,71 @@ export type Gear = {
   attunementEligible?: boolean;
   requiresConfirmation?: boolean;
   recharge?: string;
+  timedItemEffect?: {
+    timing: 'action' | 'bonusAction';
+    presence: 'touch' | 'held' | 'worn';
+    durationRounds: 1 | 10;
+    available: boolean;
+    canDismiss: boolean;
+    activeEffectId: string | null;
+    pendingDawn: boolean;
+    dawnOccurrence: number;
+    expectedTurn: { encounterId: string; participantId: string; actionRevision: number } | null;
+  };
+  rechargeEvent?: {
+    event: 'dawn' | 'daily';
+    lastOccurrence: number;
+    available: boolean;
+  } & (
+    | { roll: { count: number; sides: number; bonus: number }; minimum: number; maximum: number }
+    | { amount: number }
+  );
+  lastChargeResolution?: {
+    sides: number | null;
+    table: boolean;
+    tableRollTrigger: number | null;
+    recovery?: { roll: { count: number; sides: number; bonus: number }; trigger: number; minimum: number; maximum: number };
+  };
+  chargesDisabled?: boolean;
+  spellbookStudy?: {
+    class: EntryRef;
+    className: string;
+    removals: StudySpell[];
+    candidates: StudySpell[];
+  }[];
+  spellbookRecording?: SpellbookRecording | null;
   warnings?: string[];
+};
+type StudySpell = { reference: EntryRef; name: string; spellLevel: number };
+export type SpellbookCopyMode = 'copy' | 'backup';
+export type SpellbookCopyOption = Omit<StudySpell, 'reference'> & {
+  sourceItemId: string;
+  sourceItemRevision: number;
+  sourceName: string;
+  spell: EntryRef;
+  mode: SpellbookCopyMode;
+  minutes: number;
+  cost: Wallet;
+  walletAffordable: boolean;
+};
+export type SpellbookRecording = {
+  class: EntryRef;
+  canCopy: boolean;
+  copiedSpells: StudySpell[];
+  options: SpellbookCopyOption[];
+};
+export type SpellbookCopyPayment = { kind: 'wallet' } | { kind: 'attestedMaterials'; reason: string };
+export type SpellbookCopyOperation = {
+  kind: 'copySpellbookSpell';
+  itemId: string;
+  expectedItemRevision: number;
+  sourceItemId: string;
+  expectedSourceItemRevision: number;
+  class: EntryRef;
+  spell: EntryRef;
+  completedMinutes: number;
+  confirmed: true;
+  payment: SpellbookCopyPayment;
 };
 export type Item = {
   details?: {
@@ -158,6 +226,23 @@ export type Preview = {
   before?: Wallet;
   after?: Wallet;
   allocations?: { recipientId: string; name?: string; reward: Reward }[];
+  changes?: { kind: string; after: ItemChange }[];
+};
+export type ItemChange = {
+  charges?: Charge & { lastCharge?: string };
+  lastCharge?: string;
+  itemId?: string;
+  copyQuote?: SpellbookCopyDetails;
+  _dmDetails?: Omit<ItemChange, '_dmDetails'>;
+};
+export type SpellbookCopyDetails = {
+  sourceItemId: string;
+  spell: EntryRef;
+  mode: SpellbookCopyMode;
+  minutes: number;
+  completedMinutes: number;
+  cost: Wallet;
+  payment: SpellbookCopyPayment['kind'];
 };
 export type Result = {
   commandId: string;

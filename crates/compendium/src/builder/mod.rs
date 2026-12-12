@@ -1,4 +1,5 @@
 //! Deterministic Character Builder over an already authorized, versioned catalog.
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,7 @@ use serde_json::Value;
 
 use crate::Relation;
 
+pub(crate) mod armor_training;
 mod choices;
 mod dynamic_choices;
 mod mechanics;
@@ -13,19 +15,26 @@ mod origin;
 mod origin_abilities;
 mod profile;
 mod progression;
+mod rest_proficiency;
 mod shop;
 mod stats;
 
+pub use armor_training::ArmorTraining;
+pub use choices::proficiency_equivalences;
 pub use dynamic_choices::{
-    PreparationOptions, preparation_options, preparation_options_with_modifier,
+    PreparationOptions, legacy_asi_printing_options, preparation_options,
+    preparation_options_with_modifier, preparation_rank,
 };
-pub use mechanics::{Ability, Modifier, ModifierOperation, Prerequisite, Target};
+pub use mechanics::{Ability, CastingFeature, Modifier, ModifierOperation, Prerequisite, Target};
 pub use origin::guided_background_issue;
 pub use origin_abilities::{
     INVALID_ALLOCATION, OriginAbilityAllocation, OriginAbilityCombination, OriginAbilityPlan,
 };
 pub use profile::{CharacterProfile, ProfileAlignment, ProfileMeasure, ProfileValue};
 pub use progression::{LevelStep, ReplacementInput};
+pub use rest_proficiency::{
+    RestProficiencyOption, RestProficiencyOptions, rest_proficiency_profile,
+};
 pub use shop::{Coin, PurchaseInput, Shop};
 pub use stats::runtime::{
     ProficiencyRank, QualifiedDefense, RuntimeSources, RuntimeStatistics,
@@ -67,12 +76,39 @@ pub struct CatalogEntry {
     pub relations: Vec<Relation>,
     pub dependencies: BTreeMap<String, String>,
     pub selectable: bool,
+    pub operational: OperationalBindings,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OperationalBindings {
+    pub provider: bool,
+    pub grants: BTreeMap<String, EntryRef>,
+}
+
+/// Classify a candidate from the already authorized catalog. Callers must also
+/// enforce the campaign lock and availability of its exact revision.
+pub fn is_skill_or_tool_proficiency(kind: &str, data: &Value) -> bool {
+    kind == "skill"
+        || kind == "equipment"
+            && (matches!(data["category"].as_str(), Some("tool" | "gaming-set"))
+                || mechanics::values(data, "tags").iter().any(|tag| tag == "t")
+                || mechanics::values(data, "semanticTags").iter().any(|tag| {
+                    matches!(
+                        tag.as_str(),
+                        Some(
+                            "grimoria:focus/artisan-tool"
+                                | "grimoria:focus/instrument"
+                                | "grimoria:focus/thieves-tools"
+                        )
+                    )
+                }))
 }
 
 pub(crate) struct Catalog<'a> {
     entries: BTreeMap<&'a EntryRef, &'a CatalogEntry>,
     by_id: BTreeMap<&'a str, Vec<&'a CatalogEntry>>,
     historical: BTreeSet<EntryRef>,
+    feat_equivalents: OnceCell<BTreeMap<EntryRef, EntryRef>>,
 }
 
 impl<'a> Catalog<'a> {
@@ -89,6 +125,7 @@ impl<'a> Catalog<'a> {
             entries,
             by_id,
             historical: BTreeSet::new(),
+            feat_equivalents: OnceCell::new(),
         }
     }
 
@@ -101,7 +138,8 @@ impl<'a> Catalog<'a> {
     }
 
     pub(crate) fn is_selectable(&self, reference: &EntryRef) -> bool {
-        self.get(reference).is_some_and(|entry| entry.selectable)
+        self.get(reference)
+            .is_some_and(|entry| entry.selectable && !entry.operational.provider)
     }
 
     fn with_history(mut self, references: &BTreeSet<EntryRef>) -> Self {
@@ -111,11 +149,31 @@ impl<'a> Catalog<'a> {
 
     pub(crate) fn target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
         let source = self.get(source)?;
+        self.target_matching(source, id, |row| {
+            !row.operational.provider
+                && (row.selectable
+                    || !source.selectable && !source.operational.provider
+                    || self.historical.contains(&row.reference))
+        })
+    }
+
+    pub(crate) fn grant_target(&self, source: &EntryRef, id: &str) -> Option<&'a CatalogEntry> {
+        let owner = self.get(source)?;
+        match owner.operational.grants.get(id) {
+            Some(reference) => self.get(reference),
+            None if owner.operational.provider => None,
+            None => self.target(source, id),
+        }
+    }
+
+    fn target_matching(
+        &self,
+        source: &CatalogEntry,
+        id: &str,
+        allowed: impl Fn(&&CatalogEntry) -> bool,
+    ) -> Option<&'a CatalogEntry> {
         let rows = self.by_id.get(id)?;
-        let allowed = |row: &&CatalogEntry| {
-            row.selectable || !source.selectable || self.historical.contains(&row.reference)
-        };
-        if let Some(local) = rows.iter().copied().filter(allowed).find(|row| {
+        if let Some(local) = rows.iter().copied().filter(&allowed).find(|row| {
             row.reference.pack_id == source.reference.pack_id
                 && row.reference.pack_version == source.reference.pack_version
         }) {
@@ -127,6 +185,60 @@ impl<'a> Catalog<'a> {
         });
         let choice = dependencies.next()?;
         dependencies.next().is_none().then_some(choice)
+    }
+
+    /// Alternate identities share an acquisition rule while benefits keep their pinned refs.
+    fn equivalents(&self, includes: fn(&str) -> bool) -> BTreeMap<EntryRef, EntryRef> {
+        let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut connect = |left, right| {
+            groups.entry(left).or_default().insert(right);
+            groups.entry(right).or_default().insert(left);
+        };
+        for revisions in self.by_id.values().filter(|rows| rows.len() > 1) {
+            let mut releases = BTreeMap::new();
+            for row in revisions.iter().filter(|row| includes(&row.kind)) {
+                if let Some(previous) = releases.insert(&row.reference.pack_id, &row.reference) {
+                    connect(previous, &row.reference);
+                }
+            }
+        }
+        for row in self.entries().filter(|row| includes(&row.kind)) {
+            for edge in &row.relations {
+                if !matches!(edge.kind.as_str(), "revisionOf" | "equivalentTo") {
+                    continue;
+                }
+                let target = self.target(&row.reference, &edge.target).or_else(|| {
+                    // A DM-authorized older feat may be loaded solely for this sheet.
+                    // Its exact dependency still identifies a reprint for acquisition.
+                    (row.kind == "feat")
+                        .then(|| self.target_matching(row, &edge.target, |_| true))
+                        .flatten()
+                });
+                if let Some(other) = target.filter(|other| other.kind == row.kind) {
+                    connect(&row.reference, &other.reference);
+                }
+            }
+        }
+        let mut canonical = BTreeMap::new();
+        for root in groups.keys().copied() {
+            let mut pending = vec![root];
+            while let Some(member) = pending.pop() {
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    canonical.entry(member.clone())
+                {
+                    slot.insert(root.clone());
+                    pending.extend(groups[member].iter().copied());
+                }
+            }
+        }
+        canonical
+    }
+
+    fn feat_identity<'r>(&'r self, reference: &'r EntryRef) -> &'r EntryRef {
+        self.feat_equivalents
+            .get_or_init(|| self.equivalents(|kind| kind == "feat"))
+            .get(reference)
+            .unwrap_or(reference)
     }
 }
 
@@ -144,6 +256,34 @@ pub enum OriginAbilityToken {
     A,
     B,
     C,
+}
+
+/// Ranks recorded on a transcribed sheet at its original level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TranscribedProficiencies {
+    pub ranks: BTreeMap<String, ProficiencyRank>,
+    pub level: u8,
+}
+
+impl TranscribedProficiencies {
+    pub fn skill_rank(&self, entry: &EntryRef) -> Option<ProficiencyRank> {
+        let slug = stats::runtime::skill_key(&entry.entry_id)?;
+        let key = format!("skill.{slug}");
+        self.ranks
+            .get(&key)
+            .copied()
+            .filter(|rank| rank.valid_for(&key))
+    }
+}
+
+/// A recorded rest proficiency applied only while evaluating a particular advancement level.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvancementProficiency {
+    pub source: EntryRef,
+    pub choice_id: String,
+    pub initial: EntryRef,
+    pub selected: EntryRef,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -166,12 +306,26 @@ pub struct BuilderInput {
     pub replacements: BTreeMap<String, ReplacementInput>,
     #[serde(skip)]
     pub origin_rules: OriginRules,
+    /// Only the campaign policy can open fresh legacy feat choices.
+    #[serde(skip)]
+    pub legacy_asi_feats: bool,
+    /// Exact older printings authorized by Il Dungeon Master for fresh optional feat choices.
+    #[serde(skip)]
+    pub legacy_feat_printing_overrides: BTreeSet<EntryRef>,
+    /// Choices supplied by the server from the already confirmed sheet.
+    #[serde(skip)]
+    pub confirmed_legacy_asi_choices: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<CharacterProfile>,
     #[serde(skip)]
     pub historical_references: BTreeSet<EntryRef>,
     #[serde(skip)]
     pub transcribed_scores: BTreeMap<String, i32>,
+    #[serde(skip)]
+    pub transcribed_proficiencies: Option<TranscribedProficiencies>,
+    /// Server-attested choices at confirmed levels, plus the active choices for a preview.
+    #[serde(skip)]
+    pub advancement_proficiencies: BTreeMap<u8, Vec<AdvancementProficiency>>,
     #[serde(skip)]
     pub overrides: BTreeMap<String, f64>,
     #[serde(skip)]
@@ -267,6 +421,13 @@ pub enum SpellPurpose {
     Known,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpellSchoolChoice {
+    Restricted,
+    Unrestricted,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceView {
@@ -281,6 +442,8 @@ pub struct ChoiceView {
     pub subclass: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lineage: bool,
+    #[serde(skip)]
+    pub skill_or_tool_proficiency: bool,
     pub equipment: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub equipment_note: Option<String>,
@@ -292,6 +455,8 @@ pub struct ChoiceView {
     pub selection_track: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spell_purpose: Option<SpellPurpose>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spell_school_choice: Option<SpellSchoolChoice>,
     pub min: usize,
     pub max: usize,
     pub options: Vec<ChoiceOptionView>,
@@ -301,6 +466,8 @@ pub struct ChoiceView {
 #[serde(rename_all = "camelCase")]
 pub struct ChoiceOptionView {
     pub id: String,
+    #[serde(skip)]
+    pub authorized_printing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -373,8 +540,17 @@ pub struct ReplacementView {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selection_track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub school_restriction: Option<ReplacementSchoolRestriction>,
     pub options: Vec<ChoiceOptionView>,
     pub candidates: Vec<ChoiceView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacementSchoolRestriction {
+    pub eligible_options: BTreeSet<String>,
+    pub unrestricted_candidates: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -414,6 +590,8 @@ pub struct GrantedSpell {
 #[serde(rename_all = "camelCase")]
 pub struct BuilderResult {
     pub origin_rules: OriginRules,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armor_training: Option<ArmorTraining>,
     pub origin_choices_need_review: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_ability_plan: Option<OriginAbilityPlan>,

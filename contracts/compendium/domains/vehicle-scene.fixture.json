@@ -1,0 +1,46 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "synthetic.paper-tides",
+    "name": "Paper Tides",
+    "version": "1.0.0",
+    "sources": [{"id": "paper-tides", "name": "Paper Tides", "edition": "2014", "family": "test"}],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "damage-type.paper-tides.damagetype-piercing",
+      "kind": "damage-type", "source": "paper-tides", "revision": 1, "visibility": "public",
+      "translations": {"en": {"name": "Piercing", "description": "A typed fixture damage category."}},
+      "data": {}, "relations": []
+    },
+    {
+      "id": "vehicle.paper-tides.paper-ferry",
+      "kind": "vehicle", "source": "paper-tides", "revision": 2, "visibility": "dm", "availability": "operational",
+      "translations": {"en": {"name": "Paper Ferry", "description": "A synthetic vehicle profile."}},
+      "data": {
+        "crewComplement": 4,
+        "hull": {"armorClass": 14, "hitPoints": 70, "damageThreshold": 12},
+        "siegeWeapons": {
+          "deck-bolt": {
+            "crew": 2, "armorClass": 13, "hitPoints": 9, "actionCycle": "loadAimFire",
+            "attack": {"modifier": 3, "normalRangeFeet": 40, "longRangeFeet": 80, "averageDamage": 9,
+              "damage": [{"type": {"target": "damage-type.paper-tides.damagetype-piercing"}, "dice": {"count": 2, "sides": 8}}]}
+          }
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "lore.paper-tides.ferry-crossing",
+      "kind": "lore", "source": "paper-tides", "revision": 3, "visibility": "public",
+      "translations": {"en": {"name": "Ferry Crossing", "description": "Two optional tactical choices."}},
+      "data": {"encounterScenes": {
+        "south-berth": {"version": 1, "branches": {"introduce": {"kind": "introduceVehicle", "vehicle": {"target": "vehicle.paper-tides.paper-ferry"}}}},
+        "north-berth": {"version": 1, "branches": {"introduce": {"kind": "introduceVehicle", "vehicle": {"target": "vehicle.paper-tides.paper-ferry"}, "disposition": "enemy"}}}
+      }},
+      "relations": []
+    }
+  ]
+}

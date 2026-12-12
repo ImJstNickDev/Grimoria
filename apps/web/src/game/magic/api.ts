@@ -3,15 +3,15 @@ import { campaignPath } from '../../campaigns/api';
 import { postCombat } from '../../combat/api';
 import { api } from '../../ui/api';
 import { applyHitPoints } from '../hp-api';
-import type { CastResultLink, HitPointContext, HitPointOperation, PreparedOperation } from '../hp-model';
+import type { CastResultLink, DamageType, HitPointContext, HitPointOperation, PreparedOperation, SpellSaveOutcome } from '../hp-model';
 
 export type CastMode = 'cantrip' | 'ritual' | 'slot' | 'pact' | 'resource' | 'item' | 'dmException';
 export type CastTarget =
   | {kind: 'self'}
-  | {kind: 'person' | 'creature'; id: string}
+  | {kind: 'person' | 'creature' | 'object'; id: string}
   | {kind: 'description' | 'area'; text: string};
 
-export type VisibleTarget = {kind: 'person' | 'creature'; id: string; name: string};
+export type VisibleTarget = {kind: 'person' | 'creature' | 'object'; id: string; name: string; tracked?: boolean; encounterName?: string; creatureType?: string};
 type ResultTarget = {kind: CastTarget['kind']; id?: string; name: string};
 type Turn = {encounterId: string; participantId: string; actionRevision: number};
 export type MaterialTiming = 'effectEnd' | 'laterUse' | 'sequenceCompletion';
@@ -36,15 +36,30 @@ type Component = {
 
 export type SpellComponents = {verbal?: boolean; somatic?: boolean; material?: Component | null};
 export type MagicRoll = {kind: 'damage' | 'healing'; count: number; sides: number; bonus: number};
-export type MagicTime = {amount?: number; unit?: string; kind?: string};
+export type DamageRoll = Omit<MagicRoll, 'kind'> & {types: Exclude<DamageType, 'generic'>[]};
+export type CastDamageComponent = {type: Exclude<DamageType, 'generic'>; total: number; dice?: PhysicalDie[]};
+export type MagicTime = {amount?: number; unit?: string; kind?: string; trigger?: string};
+export type SavingThrow = {
+  ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; success: 'negates' | 'half' | 'unchanged' | 'custom';
+};
+export type SaveDamage = Omit<SavingThrow, 'success'> & {
+  success: Exclude<SavingThrow['success'], 'custom'>; edition: '2014' | '2024'; type: Exclude<DamageType, 'generic'>;
+  failed: number; succeeded: number;
+};
 
 export type CastOption = {
   spell: EntryRef; spellName: string; source: EntryRef; sourceName: string; mode: CastMode; level: number;
   edition: '2014' | '2024'; resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
+  castingTimeVariant?: number;
   requiresNoCastingAbilityAttestation?: boolean;
   cost: number; consumeItem: boolean; remaining: number | null; available: boolean;
+  additionalCosts?: {resourceId: string; name: string; cost: number; remaining: number}[];
+  targetUsage?: {creatureTypes: string[]};
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
+  damageProfile?: DamageRoll[];
+  savingThrow?: SavingThrow;
+  damageUpcast?: {components: number[]; additionalDice: number};
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
   attackMode?: 'normal' | 'advantage' | 'disadvantage';
   metaProfile?: {requiresSave: boolean; damageDice: boolean; attackRoll: boolean; singleCreature: boolean;
@@ -72,13 +87,16 @@ export type Attestations = {
   voice: boolean; hands: boolean; material: boolean; ritualTime: boolean; tableTurn: boolean;
   wildShape?: boolean; occupiedByWeaponOrShield?: boolean; toolProficiency?: boolean; ownFocusWork?: boolean;
   castingTime?: boolean; armorTraining?: boolean; sequenceComplete?: boolean;
-  noCastingAbility?: boolean;
+  noCastingAbility?: boolean; trackedCreaturePresent?: boolean;
 };
 
 export type CastSelection = {
   spell: EntryRef; source: EntryRef; mode: CastMode; level: number;
   resourceId: string | null; itemId: string | null;
   grantChoiceId?: string;
+  castingTimeVariant?: number;
+  damageScalingComponent?: number;
+  summonVariant?: string;
   metaChoices?: {targetIndices?: number[]; fromDamage?: string; toDamage?: string};
   targets: CastTarget[]; allocations?: number[]; focusId?: string; materialId?: string; consumeOptionalMaterial?: boolean;
   materialParts?: MaterialPartSelection[];
@@ -90,15 +108,20 @@ export type CastContext = HitPointContext & {
   concentrationId: string | null;
 };
 
+type SummonVariant = {id: string; name: string};
+
 export type CastOptions = CastContext & {
   canCast: boolean; options: CastOption[]; targets: VisibleTarget[];
+  inBeastForm?: boolean;
   materials: CastMaterial[]; metamagic: Metamagic[];
   materialPartItems?: CastMaterial[][];
+  summonVariants?: SummonVariant[];
   requiresInventoryMaterial?: boolean;
 };
 
 export type CastPreview = {
   option: CastOption;
+  summonVariant?: SummonVariant;
   targets: ResultTarget[];
   allocations?: number[];
   metamagic: Metamagic | null;
@@ -127,10 +150,28 @@ export type CastResultEntry = {
   reroll?: {kind: PostRollOption['kind']; originalTotal: number; originalDice: PhysicalDie[]} | null;
   success?: boolean;
   noSaveDamage?: boolean;
-  rollMode?: 'disadvantage';
+  linkedPhysicalSave?: boolean;
+  rollMode?: 'normal' | 'advantage' | 'disadvantage';
   damageSubstitution?: {from: string; to: string};
+  damageComponents?: CastDamageComponent[];
 
 };
+export type SavingThrowReceipt = {rollId: string; revision: number; label: string; total: number};
+
+export function readSavingThrowReceipts(campaign: string, cast: string, targetIndex: number, signal: AbortSignal) {
+  return api<{choices: SavingThrowReceipt[]; canRequest: boolean; pending: boolean}>(campaignPath(campaign) +
+    '/magic/' + cast + '/saving-throw-receipts?targetIndex=' + targetIndex, {signal});
+}
+
+export function requestCastSavingThrow(campaign: string, cast: CastRecord,
+    context: HitPointContext, targetIndex: number, commandId: string) {
+  return api<{rollId: string}>(campaignPath(campaign) + '/magic/' + cast.id + '/saving-throw-receipts', {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, castRevision: cast.intentRevision, targetIndex},
+  });
+}
+
 export type CastResult = CastResultEntry & {entries?: CastResultEntry[]};
 
 export type CastRecord = {
@@ -139,6 +180,7 @@ export type CastRecord = {
   characterId: string;
   characterName: string;
   castAt?: string | null;
+  targetDisposition?: 'eligible' | 'invalid' | 'spent';
   status: 'prepared' | 'casting' | 'delayed' | 'announced' | 'confirmed' | 'resolved' | 'cancelled' | 'interrupted';
   selection: CastSelection;
   preview: CastPreview;
@@ -163,7 +205,8 @@ export type CastOperation =
     nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}
   | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number;
-    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean}
+    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean; damageComponents?: CastDamageComponent[];
+    saveReceipt?: Pick<SavingThrowReceipt, 'rollId' | 'revision'>}
   | {kind: 'reroll'; intentId: string; intentRevision: number; resultIndex: number; metamagic: EntryRef;
     replacements: {index: number; value: number}[]; finalResult?: boolean};
 
@@ -228,12 +271,36 @@ export function spellReactionCommand(campaign: string, character: string, contex
   }});
 }
 
-export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean};
-export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean};
+type ActiveCastForm = {effectId: string; form?: EntryRef; object?: CreatureObjectSelection["object"]};
+export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm};
+export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
+export type CastForm = {name: string; challenge: number; form: EntryRef};
+export type ObjectSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+type AvailableObjectForm = {objectId: string; objectRevision: number; name: string;
+  encounterId: string; encounterRevision: number; available: true};
+export type CastFormGear = {worn?: string[]; dropped?: {itemId: string; revision: number}[]};
+export type CreatureObjectSelection = {
+  object: {name: string; size: ObjectSize; armorClass: number; hitPoints: number};
+  targetSize: ObjectSize; visibleTarget: boolean; nonmagicalWholeObject: boolean;
+  targetIsShapechanger?: false; distanceFeet: number;
+};
+export type CastFormSelection = CastFormGear & {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean};
+export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
+export type CastRestoration = {effectId: string; targetTouched: boolean; equivalenceNote?: string};
 export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   castRevision: number; available: boolean; targets: CastEffectTarget[]; creatures?: CastEffectCreature[];
-  requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | null;
+  requiresWholeTargetInside?: boolean; requiredOutcome?: 'attackHit' | 'failedSave' | 'willing' | null;
+  requiresForm?: boolean; permitsWilling?: boolean;
+  requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
+  requiresSeenForm?: boolean;
+  objectForm?: AvailableObjectForm | {objectId: string; available: false; applied?: boolean};
+  creatureToObject?: {excludesShapechangers: boolean; rangeFeet: number};
+  gearChoices?: 'chosen' | 'adapted' | null;
+  formReselection?: {casterId: string; expectedTurn: Turn | null; rule: {targets: 'caster' | 'affected'}} | null;
+  requiresCurseTargetTouched?: boolean;
+  restoresReduction?: boolean;
+  restorableReductions?: Record<string, CastReduction[]>;
 };
 
 function castEffectsPath(campaign: string, cast: string) {
@@ -244,28 +311,105 @@ export function readCastEffectOptions(campaign: string, cast: string, signal?: A
   return api<CastEffectOptions>(castEffectsPath(campaign, cast), {signal});
 }
 
+export function readObjectCastForms(campaign: string, cast: string, size: ObjectSize, q: string, signal: AbortSignal) {
+  const query = new URLSearchParams({size,q});
+  return api<{forms: CastForm[]}>(`${castEffectsPath(campaign,cast)}/object-form?${query}`,{signal});
+}
+
+export function applyObjectCastForm(campaign: string, cast: string, options: CastEffectOptions,
+    target: AvailableObjectForm, choice: {form: EntryRef; size: ObjectSize; distanceFeet: number}, commandId: string) {
+  return api<{participantId: string}>(`${castEffectsPath(campaign,cast)}/object-form`,{method:'POST',body:{
+    protocolVersion:1,commandId,expectedMembershipEpoch:options.membershipEpoch,expectedSessionId:options.sessionId,
+    castRevision:options.castRevision,objectId:target.objectId,objectRevision:target.objectRevision,
+    encounterId:target.encounterId,encounterRevision:target.encounterRevision,confirmedAtTable:true,...choice,
+  }});
+}
+
+export function readCastForms(campaign: string, cast: string, target: CastEffectRecipient, q: string, signal: AbortSignal) {
+  const query = new URLSearchParams({q});
+  if ('characterId' in target) query.set('characterId', target.characterId);
+  else {
+    query.set('encounterId', target.encounterId);
+    query.set('participantId', target.participantId);
+  }
+  return api<{forms: CastForm[]}>(`${castEffectsPath(campaign, cast)}/forms?${query}`, {signal});
+}
+
+export function reselectCastForms(campaign: string, cast: string, options: CastEffectOptions,
+    commandId: string, confirmedAtTable: boolean, choices: {target: CastEffectRecipient; transformation: CastFormSelection}[]) {
+  const forms = choices.map(({target, transformation}) => ({
+    recipient: 'characterId' in target
+      ? {kind: 'character', characterId: target.characterId, expectedRevision: target.revision}
+      : {kind: 'creature', encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision},
+    effectId: target.activeForm?.effectId,
+    expectedForm: target.activeForm?.form,
+    transformation,
+  }));
+  return api<{castRevision: number}>(`${castEffectsPath(campaign, cast)}/forms`, {method: 'POST', body: {
+    protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
+    expectedSessionId: options.sessionId, castRevision: options.castRevision,
+    expectedTurn: options.formReselection?.expectedTurn ?? null, confirmedAtTable, forms,
+  }});
+}
+
+export type CastAttackDefenseOptions = {
+  sessionId: string; membershipEpoch: string; castRevision: number;
+  targets: ({index: number; name: string; redirected: boolean} &
+    ({kind: 'character'; characterId: string} | {kind: 'creature'; id: string} | {kind: 'description'}))[];
+  candidates: {characterId: string; name: string}[];
+  creatures: {id: string; name: string}[];
+};
+export type AttestedCastTarget = {kind: 'character' | 'creature'; id: string; withinRange: boolean};
+
+function castAttackDefensePath(campaign: string, cast: string) {
+  return `${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/attack-defense`;
+}
+
+export function readCastAttackDefense(campaign: string, cast: string, signal: AbortSignal) {
+  return api<CastAttackDefenseOptions>(castAttackDefensePath(campaign, cast), {signal});
+}
+
+export function applyCastAttackDefense(campaign: string, cast: string, options: CastAttackDefenseOptions,
+    targetIndex: number, attackMode: 'melee' | 'ranged', targetShieldHeld?: boolean,
+    redirect?: import('../../narrative/rolls').AttackRedirect, attestedTarget?: AttestedCastTarget) {
+  return api<{castRevision: number; target: {name: string} &
+    ({kind: 'character'; characterId: string} | {kind: 'creature'; id: string});
+    contextualArmorClass?: {value: number; bonus: number}}>(
+    castAttackDefensePath(campaign, cast), {method:'POST', body:{
+      protocolVersion:1, commandId:crypto.randomUUID(), expectedMembershipEpoch:options.membershipEpoch,
+      expectedSessionId:options.sessionId, castRevision:options.castRevision,
+      targetIndex, attackMode, targetShieldHeld, redirect, attestedTarget,
+    }});
+}
+
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
     target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
-    attestedOutcome?: CastEffectOptions['requiredOutcome']) {
+    attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection, curseTargetTouched?: boolean,
+    restoration?: CastRestoration, creatureToObject?: CreatureObjectSelection) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
-      expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome, ...scope,
+      expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome,
+      transformation, creatureToObject, curseTargetTouched, restoration, ...scope,
     },
   });
 }
 
 export type CastHealthTarget = {
   id: string; name: string; revision: number;
-  settled?: {amount: number; commandId: string; effectiveAmount?: number} | null;
+  manualDamage?: boolean;
+  settled?: {amount: number; commandId: string; effectiveAmount?: number; saveOutcome?: SpellSaveOutcome} | null;
   damageProtection?: 'pending' | 'prevented' | null;
+  antimagicProtected?: boolean;
 } & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
 export type CastHealthResult = {
   resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];
+  damageComponents?: CastDamageComponent[];
+  saveDamage?: SaveDamage;
 };
-export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {results: CastHealthResult[]};
+export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {castRevision: number; results: CastHealthResult[]};
 
 export function readCastHealthOptions(campaign: string, cast: string, signal?: AbortSignal) {
   return api<CastHealthOptions>(`${campaignPath(campaign)}/magic/${encodeURIComponent(cast)}/health`, {signal});
@@ -283,4 +427,43 @@ export function applyCastHealth(campaign: string, context: PreparedOperation, ta
 
 export function castHealthOperation(kind: CastHealthResult['kind'], amount: number): HitPointOperation {
   return kind === 'healing' ? {kind: 'heal', amount} : {kind: 'damage', basis: 'final', parts: [{type: 'generic', amount}]};
+}
+
+export type RecognitionPhase = 'duringCasting' | 'afterEffect';
+export type RecognitionOrigin =
+  | {kind: 'tracked'; castId: string; revision: number}
+  | {kind: 'table'; spell: EntryRef; level: number; castingClass: EntryRef | null;
+      otherCaster: boolean; perceivedComponent: 'verbal' | 'somatic' | 'material' | null};
+export type RecognitionContext = {
+  sources: {name: string; reference: EntryRef}[];
+  sessionId: string | null;
+  membershipEpoch: string;
+  sheetRevision: number;
+  recordedCombat: boolean;
+  encounter: [string, number] | null;
+};
+
+export function readSpellRecognition(campaign: string, character: string, signal: AbortSignal) {
+  return api<RecognitionContext>(magicPath(campaign, character) + '/spell-recognition', {signal});
+}
+
+export function openSpellRecognition(campaign: string, character: string, context: RecognitionContext,
+    action: EntryRef, phase: RecognitionPhase, origin: RecognitionOrigin, tableCostAvailable: boolean,
+    commandId: string) {
+  return api<{rollId: string}>(magicPath(campaign, character) + '/spell-recognition', {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, expectedSheetRevision: context.sheetRevision,
+      expectedEncounter: context.encounter, action, phase, origin, observedCasting: phase === 'duringCasting',
+      observedEffect: phase === 'afterEffect', tableCostAvailable},
+  });
+}
+
+export function resolveSpellRecognition(campaign: string, character: string, roll: string,
+    epoch: string, session: string, revision: number, commandId: string) {
+  return api<{success: boolean}>(magicPath(campaign, character) + '/spell-recognition/' + encodeURIComponent(roll), {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: session,
+      expectedMembershipEpoch: epoch, expectedRevision: revision},
+  });
 }

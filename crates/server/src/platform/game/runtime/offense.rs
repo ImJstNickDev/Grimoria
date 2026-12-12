@@ -1,7 +1,10 @@
 //! Read-only combat references. Ownership is independent of permission to browse a catalog entry.
 use std::collections::{BTreeMap, BTreeSet};
 
-use grimoria_compendium::builder::{EntryRef, RuntimeStatistics};
+use grimoria_compendium::{
+    builder::{EntryRef, RuntimeStatistics},
+    hit_points::HitPoints,
+};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -14,7 +17,6 @@ use super::{
 use crate::platform::{
     Result,
     builder::{runtime_statistics, storage::SheetReference},
-    equipment_errata::EquipmentRule,
     game::{GameActor, Tx},
 };
 
@@ -161,42 +163,35 @@ struct WeaponLoadout {
     shield: bool,
     attack: i32,
     damage: i32,
-    bow_training: bool,
+    item_proficiency: bool,
 }
 
 fn weapon_loadout(
     items: &[mechanics::CombatItem],
     item_id: Uuid,
-    at_half_hp: bool,
+    legacy_bow: bool,
+    hit_points: Option<HitPoints>,
+    stats: &RuntimeStatistics,
 ) -> WeaponLoadout {
     let mut loadout = WeaponLoadout {
         other_weapons: false,
         shield: false,
         attack: 0,
         damage: 0,
-        bow_training: false,
+        item_proficiency: false,
     };
-    for item in items {
+    for item in items.iter().filter(|item| item.equipped) {
         if item.id == item_id {
-            loadout.attack = item.weapon_adjustment("attack", at_half_hp);
-            loadout.damage = item.weapon_adjustment("damage", at_half_hp);
-            loadout.bow_training = item.equipped
-                && weapon_base(&item.definition).is_some_and(|(_, id)| {
-                    matches!(
-                        id,
-                        "weapon.phb-2014.longbow"
-                            | "weapon.phb-2014.shortbow"
-                            | "weapon.phb-2024.longbow"
-                            | "weapon.phb-2024.shortbow"
-                    )
-                })
-                && items.iter().any(|gear| {
-                    gear.active() && gear.rule() == Some(EquipmentRule::BracersOfArchery)
-                });
-            if loadout.bow_training {
-                loadout.damage = loadout.damage.saturating_add(2);
-            }
-        } else if item.equipped {
+            let bonuses =
+                mechanics::passive::weapon_bonuses(items, item, legacy_bow, hit_points, stats);
+            loadout.attack = item
+                .weapon_adjustment("attack")
+                .saturating_add(bonuses.attack);
+            loadout.damage = item
+                .weapon_adjustment("damage")
+                .saturating_add(bonuses.damage);
+            loadout.item_proficiency = bonuses.proficiency;
+        } else {
             match mechanics::kind(&item.definition) {
                 Some("weapon") => loadout.other_weapons = true,
                 Some("shield") => loadout.shield = true,
@@ -207,14 +202,9 @@ fn weapon_loadout(
     loadout
 }
 
-fn at_half_hp(state: &Value) -> bool {
-    crate::platform::game::effects::exhaustion::hit_points(state)
-        .is_ok_and(|points| points.current <= points.maximum / 2)
-}
-
 fn weapon_options(
     data: &Value,
-    names: &Value,
+    [primary_names, alternate_names]: [&Value; 2],
     stats: &RuntimeStatistics,
     proficient: Option<bool>,
     styles: &Styles,
@@ -242,14 +232,23 @@ fn weapon_options(
             mode,
             "normal",
             &data["damage"],
+            primary_names,
             if dueling { 2 } else { 0 },
             !property(data, "two-handed") || two_hands,
         ),
-        ("melee", "twoHands", &data["alternateDamage"], 0, two_hands),
+        (
+            "melee",
+            "twoHands",
+            &data["alternateDamage"],
+            alternate_names,
+            0,
+            two_hands,
+        ),
         (
             "thrown",
             "normal",
             &data["damage"],
+            primary_names,
             if styles.thrown { 2 } else { 0 },
             true,
         ),
@@ -261,7 +260,9 @@ fn weapon_options(
         };
         let attack_bonus = extra_proficiency
             .and_then(|bonus| modifier.checked_add(bonus)?.checked_add(attack_adjustment));
-        for (index, (attack_mode, grip, parts, style, available)) in variants.iter().enumerate() {
+        for (index, (attack_mode, grip, parts, names, style, available)) in
+            variants.iter().enumerate()
+        {
             let relevant = match index {
                 0 => true,
                 1 => {
@@ -303,7 +304,7 @@ fn best_weapon_option(options: &[WeaponOption]) -> Option<&WeaponOption> {
 fn weapon_proficiency(
     data: &Value,
     reference: Option<&EntryRef>,
-    base: Option<(Uuid, &str)>,
+    base: Option<&Mechanics>,
     trained: &BTreeSet<EntryRef>,
     categories: &BTreeSet<impl std::borrow::Borrow<str> + Ord>,
     mode: &str,
@@ -313,7 +314,7 @@ fn weapon_proficiency(
         || data["category"]
             .as_str()
             .is_some_and(|category| categories.contains(category))
-        || base.is_some_and(|(_, id)| trained.iter().any(|entry| entry.entry_id == id));
+        || base.is_some_and(|row| trained.contains(&row.reference()));
     if known {
         Some(true)
     } else if mode != "transcription" && report["stats"]["proficiencies"].is_array() {
@@ -326,9 +327,36 @@ fn weapon_proficiency(
 #[derive(sqlx::FromRow)]
 struct Mechanics {
     release_id: Uuid,
+    pack_id: String,
+    pack_version: String,
+    revision: i32,
     entry_id: String,
     data: Value,
     damage_names: Value,
+}
+
+impl Mechanics {
+    fn reference(&self) -> EntryRef {
+        EntryRef {
+            pack_id: self.pack_id.clone(),
+            pack_version: self.pack_version.clone(),
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+
+    fn is_legacy_bow(&self) -> bool {
+        matches!(
+            (self.pack_id.as_str(), self.entry_id.as_str()),
+            (
+                "official.phb-2014",
+                "weapon.phb-2014.longbow" | "weapon.phb-2014.shortbow"
+            ) | (
+                "official.phb-2024",
+                "weapon.phb-2024.longbow" | "weapon.phb-2024.shortbow"
+            )
+        )
+    }
 }
 
 pub(super) async fn candidates(
@@ -371,7 +399,7 @@ pub(super) async fn candidates(
         .collect();
     let inventory_keys: Vec<_> = weapons
         .iter()
-        .filter_map(|item| weapon_base(&item.definition))
+        .flat_map(|item| weapon_pins(&item.definition))
         .collect();
     keys.extend(inventory_keys.iter().copied());
     if keys.is_empty() && weapons.is_empty() {
@@ -402,6 +430,7 @@ pub(super) async fn candidates(
         Some(report),
         references,
     );
+    crate::platform::game::transformation::apply_statistics(&mut stats, state)?;
     if active_inventory {
         equipment::apply_statistics(
             &mut stats,
@@ -431,11 +460,12 @@ pub(super) async fn candidates(
         .filter(|i| i["quantity"].as_u64().unwrap_or(0) > 0)
         .filter_map(|i| reference(&i["reference"]))
         .collect();
-    let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(report)
-        .chain(super::rest_rules::rest_choice::temporary_training(
-            state, report, references,
-        ))
-        .collect();
+    let trained: BTreeSet<_> =
+        super::rest_rules::rest_choice::permanent_training(state, report, references)
+            .chain(super::rest_rules::rest_choice::temporary_training(
+                state, report, references,
+            ))
+            .collect();
     let categories: BTreeSet<_> = pins
         .iter()
         .filter(|p| p.kind == "proficiency" && trained.contains(&key(p)))
@@ -548,21 +578,28 @@ pub(super) async fn candidates(
         });
     }
     let styles = Styles::from_report(report);
-    let at_half_hp = at_half_hp(state);
+    let hit_points = crate::platform::game::effects::exhaustion::hit_points(state).ok();
     for item in weapons {
-        let base = mechanics::base_data(&item.definition);
-        let base_key = weapon_base(&item.definition);
+        let weapon = WeaponProjection::new(&item.definition, item.magic_available());
+        let base = weapon.data;
         let reference = item.reference().filter(|_| item.visible_reference);
-        let pinned = base_key.and_then(|key| data.get(&key));
-        let names = pinned.map(|row| &row.damage_names).unwrap_or(&Value::Null);
-        let loadout = weapon_loadout(&items, item.id, at_half_hp);
-        let proficiency = if loadout.bow_training {
+        let names = ["damage", "alternateDamage"].map(|field| {
+            weapon
+                .origin(field)
+                .and_then(|pin| data.get(&pin))
+                .map(|row| &row.damage_names)
+                .unwrap_or(&Value::Null)
+        });
+        let base_source = weapon.base.and_then(|pin| data.get(&pin).copied());
+        let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
+        let loadout = weapon_loadout(&items, item.id, legacy_bow, hit_points, &stats);
+        let proficiency = if loadout.item_proficiency {
             Some(true)
         } else {
             weapon_proficiency(
                 base,
                 reference.as_ref(),
-                base_key,
+                base_source,
                 &trained,
                 &categories,
                 &sheet.mode,
@@ -574,7 +611,7 @@ pub(super) async fn candidates(
         let attack_bonus = best.and_then(|row| row.attack_bonus);
         let damage = best
             .map(|row| row.damage.clone())
-            .unwrap_or_else(|| base_damage(base, names));
+            .unwrap_or_else(|| base_damage(base, names[0]));
         let id = if item.canonical {
             format!("weapon:{}", item.id)
         } else {
@@ -652,6 +689,72 @@ mod tests {
     }
 
     #[test]
+    fn inherited_weapon_training_uses_the_exact_catalog_reference() {
+        let base = Mechanics {
+            release_id: Uuid::new_v4(),
+            pack_id: "homebrew.atelier".into(),
+            pack_version: "1.1.0".into(),
+            entry_id: "weapon.atelier.bow".into(),
+            revision: 2,
+            data: Value::Null,
+            damage_names: Value::Null,
+        };
+        let report = json!({"stats":{"proficiencies":[]}});
+        let trained = |reference| {
+            weapon_proficiency(
+                &base.data,
+                None,
+                Some(&base),
+                &BTreeSet::from([reference]),
+                &BTreeSet::<String>::new(),
+                "guided",
+                &report,
+            )
+        };
+        assert_eq!(trained(base.reference()), Some(true));
+        for other in [
+            EntryRef {
+                pack_id: "homebrew.sister-pack".into(),
+                ..base.reference()
+            },
+            EntryRef {
+                pack_version: "1.0.0".into(),
+                ..base.reference()
+            },
+            EntryRef {
+                revision: 1,
+                ..base.reference()
+            },
+        ] {
+            assert_eq!(trained(other), Some(false));
+        }
+    }
+
+    #[test]
+    fn legacy_bow_fallback_is_scoped_to_the_pinned_base_pack() {
+        for (pack, id, expected) in [
+            ("official.phb-2014", "weapon.phb-2014.longbow", true),
+            ("official.phb-2014", "weapon.phb-2014.shortbow", true),
+            ("official.phb-2024", "weapon.phb-2024.longbow", true),
+            ("official.phb-2024", "weapon.phb-2024.shortbow", true),
+            ("official.phb-2024", "weapon.phb-2024.light-crossbow", false),
+            ("official.phb-2014", "weapon.phb-2024.longbow", false),
+            ("homebrew.atelier", "weapon.phb-2024.longbow", false),
+        ] {
+            let base = Mechanics {
+                release_id: Uuid::new_v4(),
+                pack_id: pack.into(),
+                pack_version: "1.0.0".into(),
+                revision: 1,
+                entry_id: id.into(),
+                data: Value::Null,
+                damage_names: Value::Null,
+            };
+            assert_eq!(base.is_legacy_bow(), expected, "{pack}/{id}");
+        }
+    }
+
+    #[test]
     fn finesse_versatile_and_style_damage_use_the_selected_ability_and_grip() {
         let mut stats = RuntimeStatistics::default();
         for (key, value) in [
@@ -684,16 +787,10 @@ mod tests {
             damage: 1,
             other_weapons: false,
             shield: true,
-            bow_training: false,
+            item_proficiency: false,
         };
-        let results = weapon_options(
-            &data,
-            &json!({"cut":"Tagliente"}),
-            &stats,
-            Some(true),
-            &styles,
-            loadout,
-        );
+        let names = json!({"cut":"Tagliente"});
+        let results = weapon_options(&data, [&names; 2], &stats, Some(true), &styles, loadout);
         let find = |ability, mode, grip| {
             results
                 .iter()
@@ -717,7 +814,7 @@ pub(super) struct WeaponContext {
     pins: Vec<SheetReference>,
     stats: RuntimeStatistics,
     items: Vec<mechanics::CombatItem>,
-    at_half_hp: bool,
+    hit_points: Option<HitPoints>,
     trained: BTreeSet<EntryRef>,
     trained_categories: BTreeSet<String>,
     dependencies: Vec<Mechanics>,
@@ -762,6 +859,65 @@ fn weapon_base(definition: &Value) -> Option<(Uuid, &str)> {
     Some((release, entry))
 }
 
+fn weapon_source(definition: &Value) -> Option<(Uuid, &str)> {
+    let release = definition
+        .pointer("/mechanics/releaseId")?
+        .as_str()?
+        .parse()
+        .ok()?;
+    let entry = definition.pointer("/reference/entryId")?.as_str()?;
+    Some((release, entry))
+}
+
+fn weapon_pins(definition: &Value) -> impl Iterator<Item = (Uuid, &str)> {
+    let base = weapon_base(definition);
+    let overlay = definition["mechanics"]["weaponData"]
+        .is_object()
+        .then(|| weapon_source(definition))
+        .flatten()
+        .filter(|origin| Some(*origin) != base);
+    [base, overlay].into_iter().flatten()
+}
+
+struct WeaponProjection<'a> {
+    definition: &'a Value,
+    data: &'a Value,
+    base: Option<(Uuid, &'a str)>,
+    overlay: bool,
+}
+
+impl<'a> WeaponProjection<'a> {
+    fn new(definition: &'a Value, magic_available: bool) -> Self {
+        let mechanics = &definition["mechanics"];
+        let has_overlay = mechanics["weaponData"].is_object();
+        let overlay = has_overlay && (mechanics["kind"] != "magic-item" || magic_available);
+        let data = if has_overlay && !overlay {
+            // An intrinsic magic profile may have no qualified mundane weapon.
+            &mechanics["baseData"]
+        } else {
+            mechanics::base_data(definition)
+        };
+        Self {
+            definition,
+            data,
+            base: weapon_base(definition),
+            overlay,
+        }
+    }
+
+    fn origin(&self, field: &str) -> Option<(Uuid, &'a str)> {
+        if self.overlay
+            && self.definition["mechanics"]["data"]["weaponProfile"]
+                .get(field)
+                .is_some()
+        {
+            weapon_source(self.definition)
+        } else {
+            self.base
+        }
+    }
+}
+
 pub(super) async fn inventory_weapon_context(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -797,6 +953,7 @@ pub(super) async fn inventory_weapon_context(
         Some(&sheet.report),
         &pins,
     );
+    crate::platform::game::transformation::apply_statistics(&mut stats, &sheet.state)?;
     if active {
         equipment::apply_statistics(
             &mut stats,
@@ -808,13 +965,14 @@ pub(super) async fn inventory_weapon_context(
         );
     }
     crate::platform::game::effects::apply_statistics(&mut stats, &sheet.state, &pins)?;
-    let trained: BTreeSet<_> = super::rest_rules::rest_choice::permanent_training(&sheet.report)
-        .chain(super::rest_rules::rest_choice::temporary_training(
-            &sheet.state,
-            &sheet.report,
-            &pins,
-        ))
-        .collect();
+    let trained: BTreeSet<_> =
+        super::rest_rules::rest_choice::permanent_training(&sheet.state, &sheet.report, &pins)
+            .chain(super::rest_rules::rest_choice::temporary_training(
+                &sheet.state,
+                &sheet.report,
+                &pins,
+            ))
+            .collect();
     let categories: Vec<_> = pins
         .iter()
         .filter(|pin| {
@@ -826,7 +984,7 @@ pub(super) async fn inventory_weapon_context(
     let owned_keys: Vec<_> = weapons
         .iter()
         .filter(|item| mechanics::kind(&item.definition) == Some("weapon"))
-        .filter_map(|item| weapon_base(&item.definition))
+        .flat_map(|item| weapon_pins(&item.definition))
         .collect();
     let own_releases: Vec<_> = owned_keys.iter().map(|(release, _)| *release).collect();
     let own_entries: Vec<_> = owned_keys.iter().map(|(_, entry)| *entry).collect();
@@ -868,7 +1026,7 @@ pub(super) async fn inventory_weapon_context(
         pins,
         stats,
         items,
-        at_half_hp: at_half_hp(&sheet.state),
+        hit_points: crate::platform::game::effects::exhaustion::hit_points(&sheet.state).ok(),
         trained,
         trained_categories,
         dependencies,
@@ -885,34 +1043,52 @@ pub(super) fn inventory_weapon_details(
         pins,
         stats,
         items,
-        at_half_hp,
+        hit_points,
         trained,
         trained_categories,
         dependencies,
         details,
     } = context;
-    let data = mechanics::base_data(&item.definition);
-    let base = weapon_base(&item.definition);
+    let active = items
+        .iter()
+        .find(|row| row.id == item.id)
+        .is_some_and(mechanics::CombatItem::active);
+    let weapon = WeaponProjection::new(&item.definition, active);
+    let data = weapon.data;
+    let base = weapon.base;
     let reference = reference(&item.definition["reference"]);
-    let loadout = weapon_loadout(items, item.id, *at_half_hp);
-    let proficiency = if loadout.bow_training {
+    let dependency = |pin| {
+        dependencies
+            .iter()
+            .find(|row| (row.release_id, row.entry_id.as_str()) == pin)
+    };
+    let base_source = base.and_then(dependency);
+    let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
+    let loadout = weapon_loadout(items, item.id, legacy_bow, *hit_points, stats);
+    let allocation = items
+        .iter()
+        .find(|row| row.id == item.id)
+        .and_then(mechanics::CombatItem::allocation_view);
+    let proficiency = if loadout.item_proficiency {
         Some(true)
     } else {
         weapon_proficiency(
             data,
             reference.as_ref(),
-            base,
+            base_source,
             trained,
             trained_categories,
             &sheet.mode,
             &sheet.report,
         )
     };
-    let names = dependencies
-        .iter()
-        .find(|row| Some((row.release_id, row.entry_id.as_str())) == base)
-        .map(|row| &row.damage_names)
-        .unwrap_or(&Value::Null);
+    let names = ["damage", "alternateDamage"].map(|field| {
+        weapon
+            .origin(field)
+            .and_then(dependency)
+            .map(|row| &row.damage_names)
+            .unwrap_or(&Value::Null)
+    });
     let options = weapon_options(
         data,
         names,
@@ -925,13 +1101,9 @@ pub(super) fn inventory_weapon_details(
     let attack_bonus = best.and_then(|row| row.attack_bonus);
     let damage = best
         .map(|row| row.damage.clone())
-        .unwrap_or_else(|| base_damage(data, names));
+        .unwrap_or_else(|| base_damage(data, names[0]));
     let reach_feet =
         (weapon_mode(data) == Some("melee")).then(|| if property(data, "reach") { 10 } else { 5 });
-    let details = base
-        .and_then(|(release, entry)| details.get(&(release, entry.to_owned())))
-        .map(Vec::as_slice)
-        .unwrap_or_default();
     let mastery = rows(&sheet.report["stats"]["weaponMasteries"])
         .find(|row| {
             self::reference(&row["entry"]).is_some_and(|r| {
@@ -942,13 +1114,16 @@ pub(super) fn inventory_weapon_details(
         .and_then(|r| pins.iter().find(|pin| key(pin) == r));
     let mastery=mastery.map(|pin| {
         let reference=key(pin);
-        let detail=details.iter().find(|row| row.reference()==reference);
+        let detail=base.and_then(|(release, entry)| details.get(&(release,entry.to_owned())))
+            .and_then(|rows| rows.iter().find(|row| row.reference()==reference));
         serde_json::json!({"name":pin.name,"reference":reference,"description":detail.map(|row|row.description.as_str())})
     });
     let property_ids: BTreeSet<_> = rows(&data["properties"])
         .filter_map(|row| row["target"].as_str())
         .collect();
-    let properties:Vec<_>=details.iter().filter(|row|property_ids.contains(row.entry_id.as_str())).map(|row| {
+    let properties:Vec<_>=weapon.origin("properties")
+        .and_then(|(release, entry)| details.get(&(release, entry.to_owned())))
+        .into_iter().flatten().filter(|row|property_ids.contains(row.entry_id.as_str())).map(|row| {
         serde_json::json!({"name":row.name,"description":row.description,"reference":row.reference()})
     }).collect();
     serde_json::json!({
@@ -956,5 +1131,6 @@ pub(super) fn inventory_weapon_details(
         "attackBonus":attack_bonus,"damage":damage,"properties":properties,
         "mastery":mastery,"reachFeet":reach_feet,"options":options,
         "rangeFeet":data["rangeFeet"],"longRangeFeet":data["longRangeFeet"],
+        "allocation":allocation,
     })
 }

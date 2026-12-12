@@ -1,8 +1,10 @@
 //! Casting coordinates existing domain commands. A draft holds no resource locks.
 mod alternatives;
+mod attack_defense;
 mod checks;
 mod components;
 mod consequences;
+mod damage;
 mod health;
 pub(in crate::platform) use health::{CastResultLink, HealthDecision, HealthRecipient};
 mod long_cast;
@@ -13,8 +15,13 @@ mod model;
 mod payment;
 mod preview;
 mod reactions;
+mod recipients;
 mod reports;
+mod saving_throw;
+pub(super) mod sentient;
 mod sources;
+pub(in crate::platform) mod recognition;
+mod target_usage;
 pub(super) use sources::has_nonitem_spell;
 
 use super::*;
@@ -44,8 +51,12 @@ pub(super) fn routes() -> Router<PgPool> {
             post(command),
         )
         .merge(reactions::routes())
+        .merge(recognition::routes())
         .merge(consequences::routes())
         .merge(health::routes())
+        .merge(sentient::routes())
+        .merge(attack_defense::routes())
+        .merge(reports::routes())
         .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
 }
 
@@ -91,9 +102,13 @@ async fn options(
     )
     .await?;
     let current = concentration::current(&mut tx, campaign, character).await?;
-    let view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
+    let mut view = json!({"revision":sheet.revision,"sessionId":rights.session_id,"membershipEpoch":actor.membership_epoch,
         "expectedTurn":combat.as_ref().map(AbilityCombat::turn),"concentrationId":current,
+        "inBeastForm":matches!(opts.form, crate::platform::game::transformation::CastingForm::AcquiredBeast(_)),
         "options":opts.rows,"targets":opts.targets,"materials":opts.materials,"materialPartItems":opts.material_part_items,"requiresInventoryMaterial":opts.materials_required,"metamagic":opts.metamagic,"canCast":rights.runtime[&RuntimeAction::ActivateAbility]});
+    if let Some(variants) = opts.summon_variants {
+        view["summonVariants"] = json!(variants);
+    }
     tx.commit().await?;
     Ok(Json(view))
 }
@@ -185,6 +200,8 @@ enum CastCommand {
         recorded_action: Option<Uuid>,
     },
     Report {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        save_receipt: Option<reports::SaveReceipt>,
         target_index: Option<usize>,
         result_kind: Option<String>,
         final_result: Option<bool>,
@@ -193,6 +210,8 @@ enum CastCommand {
         total: i32,
         #[serde(default)]
         dice: Vec<grimoria_compendium::magic::PhysicalDie>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        damage_components: Vec<damage::ComponentResult>,
         #[serde(default)]
         missed: bool,
     },
@@ -260,6 +279,18 @@ async fn command(
             | CastCommand::FinishLongCast { .. }
             | CastCommand::FinishDelayed { .. }
     ) {
+        concentration::lock(&mut tx, campaign).await?;
+        inventory::lock_campaign(&mut tx, campaign, false).await?;
+    }
+    if actor.is_dm
+        && matches!(
+            input.operation,
+            CastCommand::Report {
+                save_receipt: Some(_),
+                ..
+            }
+        )
+    {
         concentration::lock(&mut tx, campaign).await?;
     }
     let mut combat = AbilityCombat::read(
@@ -373,7 +404,7 @@ async fn command(
             intent_revision,
             ..
         } => {
-            let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 FOR UPDATE")
+            let row:Draft=sqlx::query_as("SELECT status,revision,selection,preview,session_id,membership_epoch,result,encounter_id,turn_number FROM grimoria.magic_casts WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND NOT preview ? 'sentientCasting' FOR UPDATE")
                 .bind(campaign).bind(character).bind(intent_id).fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
             if (row.session_id != session
                 && !matches!(input.operation, CastCommand::SettleMaterial { .. }))
@@ -444,6 +475,7 @@ async fn command(
                         combat.as_mut(),
                         session,
                         meta.command_id,
+                        *intent_id,
                         &row.selection,
                         *elapsed_attested,
                         *abandon,
@@ -456,6 +488,12 @@ async fn command(
                 }
                 CastCommand::Cancel { .. } if row.status == "prepared" => "cancelled",
                 CastCommand::Confirm { .. } if row.status == "announced" => {
+                    // Automatic projectiles are already released by Announce.
+                    if updated.pointer("/option/metaProfile/automaticProjectiles")
+                        != Some(&Value::Bool(true))
+                    {
+                        checks::validate_completion(&sheet.state)?;
+                    }
                     reactions::allow_completion(&mut tx, *intent_id).await?;
                     "confirmed"
                 }
@@ -521,7 +559,7 @@ async fn command(
                             r["id"] == id.to_string() && r["extraUnspent"].as_u64().unwrap_or(0) > 0
                         })
                     });
-                    let paid = payment::apply(
+                    let (paid, private) = payment::apply(
                         &mut tx,
                         campaign,
                         &actor,
@@ -531,8 +569,15 @@ async fn command(
                         &plan,
                     )
                     .await?;
-                    sheet.revision =
-                        save(&mut tx, campaign, character, Some(&sheet.state), None).await?;
+                    target_usage::record(&mut tx, *intent_id, plan.target_check.as_ref()).await?;
+                    sheet.revision = save(
+                        &mut tx,
+                        campaign,
+                        character,
+                        Some(&sheet.state),
+                        private.as_ref(),
+                    )
+                    .await?;
                     let focus_started = if starts_concentration {
                         concentration::replace(
                             &mut tx,
@@ -675,7 +720,7 @@ async fn command(
                         &mut tx,
                         &actor,
                         campaign,
-                        character,
+                        &sheet,
                         session,
                         meta.command_id,
                         &mut updated,
@@ -694,11 +739,13 @@ async fn command(
                     status
                 }
                 CastCommand::Report {
+                    save_receipt,
                     total,
                     target_index,
                     result_kind,
                     final_result,
                     dice,
+                    damage_components,
                     missed,
                     ..
                 } if row.status == "confirmed" => {
@@ -711,9 +758,26 @@ async fn command(
                             target_index: *target_index,
                             result_kind: result_kind.clone(),
                             dice: dice.clone(),
+                            damage_components: damage_components.clone(),
                             missed: *missed,
                         },
                     )?;
+                    if let Some(receipt) = save_receipt {
+                        reports::link_save(
+                            &mut tx,
+                            &actor,
+                            reports::SaveLink {
+                                campaign,
+                                cast: *intent_id,
+                                session,
+                                command: meta.command_id,
+                                target_index: *target_index,
+                                receipt,
+                            },
+                            &mut result,
+                        )
+                        .await?;
+                    }
                     if final_result.unwrap_or(true) {
                         "resolved"
                     } else {
@@ -810,12 +874,45 @@ async fn command(
                 }
                 _ => return Err(stale()),
             };
-            // Capture existing wards once, when the projectiles are actually released.
-            if matches!(status, "announced" | "confirmed")
+            let newly_confirmed = status == "confirmed"
+                && matches!(
+                    row.status.as_str(),
+                    "prepared" | "announced" | "delayed" | "casting"
+                );
+            let releasing_projectiles = matches!(status, "announced" | "confirmed")
                 && matches!(row.status.as_str(), "prepared" | "delayed" | "casting")
                 && updated.pointer("/option/metaProfile/automaticProjectiles")
-                    == Some(&Value::Bool(true))
+                    == Some(&Value::Bool(true));
+            if newly_confirmed || releasing_projectiles {
+                let item = (row.selection.mode == Mode::Item)
+                    .then_some(row.selection.item_id)
+                    .flatten();
+                crate::platform::game::effects::suppression::capture_cast(
+                    &mut tx, campaign, character, *intent_id, item,
+                )
+                .await?;
+            }
+            if newly_confirmed
+                && updated["option"]["concentration"] == true
+                && target_usage::can_affect(&mut tx, *intent_id).await?
+                && let Some(focus) = updated["concentrationAfter"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                && let Some(revision) =
+                    crate::platform::game::effects::suppression::activate_center(
+                        &mut tx,
+                        campaign,
+                        character,
+                        *intent_id,
+                        &row.selection.spell,
+                        focus,
+                    )
+                    .await?
             {
+                sheet.revision = revision;
+            }
+            // Capture existing wards once, when the projectiles are actually released.
+            if releasing_projectiles {
                 sqlx::query("UPDATE grimoria.magic_casts SET projectiles_at=now() WHERE id=$1")
                     .bind(intent_id)
                     .execute(&mut *tx)
@@ -831,6 +928,39 @@ async fn command(
                 encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
                 .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
+            if newly_confirmed {
+                crate::platform::combat::confirm_recast(
+                    &mut tx,
+                    &actor,
+                    campaign,
+                    *intent_id,
+                    meta.command_id,
+                )
+                .await?;
+            }
+            if newly_confirmed && row.selection.mode == Mode::Item {
+                if sentient::after_wielder_cast(
+                    &mut tx,
+                    &actor,
+                    *intent_id,
+                    campaign,
+                    &sheet,
+                    epoch,
+                    session,
+                    combat.as_ref().and_then(AbilityCombat::casting_boundary),
+                    meta.command_id,
+                    &row.selection,
+                )
+                .await?
+                {
+                    sheet.revision = sqlx::query_scalar(
+                        "SELECT revision FROM grimoria.character_sheets WHERE character_id=$1",
+                    )
+                    .bind(character)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                }
+            }
             (*intent_id, next, status)
         }
     };

@@ -143,7 +143,7 @@ impl Context for Facts<'_> {
     }
 }
 
-fn incapacitated(state: &Value) -> Result<Truth> {
+pub(super) fn incapacitated(state: &Value) -> Result<Truth> {
     if effects::activation_incapacitated(state)? {
         return Ok(Truth::True);
     }
@@ -241,7 +241,7 @@ pub(super) async fn view(
         references,
         inventory_active,
         &gear,
-    );
+    )?;
     let facts = Facts {
         gear: Some(&gear),
         equipment_complete: sheet.mode != "transcription",
@@ -389,7 +389,7 @@ pub(super) async fn activate(
         references,
         inventory_active,
         &gear,
-    );
+    )?;
     let facts = Facts {
         gear: Some(&gear),
         equipment_complete: sheet.mode != "transcription",
@@ -517,7 +517,7 @@ fn end_invalid(state: &mut Value, facts: &Facts<'_>) -> Result<usize> {
 }
 
 pub(in crate::platform::game) fn end_on_incapacitation(state: &mut Value) -> Result<usize> {
-    end_invalid(
+    let ended = end_invalid(
         state,
         &Facts {
             gear: None,
@@ -525,7 +525,8 @@ pub(in crate::platform::game) fn end_on_incapacitation(state: &mut Value) -> Res
             incapacitated: Truth::True,
             statistics: None,
         },
-    )
+    )?;
+    Ok(ended + effects::timed_items::end_incapacitated(state)?)
 }
 
 pub(in crate::platform::game) async fn end_on_equipment_change(
@@ -534,25 +535,46 @@ pub(in crate::platform::game) async fn end_on_equipment_change(
     actor: &GameActor,
     sheet: &mut super::super::inventory::Sheet,
 ) -> Result<usize> {
-    let formulas = effects::armor_formulas(&sheet.state);
-    if formulas.is_empty() && effects::active_activations(&sheet.state)?.is_empty() {
+    prune_equipment_activations(
+        tx,
+        campaign,
+        actor,
+        sheet.id,
+        &sheet.mode,
+        &sheet.build,
+        &mut sheet.state,
+    )
+    .await
+}
+
+pub(super) async fn prune_equipment_activations(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    character: Uuid,
+    mode: &str,
+    build: &Value,
+    state: &mut Value,
+) -> Result<usize> {
+    let formulas = effects::armor_formulas(state);
+    if formulas.is_empty() && effects::active_activations(state)?.is_empty() {
         return Ok(0);
     }
-    let inventory = equipment::sheet_items(tx, campaign, sheet.id).await?;
+    let inventory = equipment::sheet_items(tx, campaign, character).await?;
     // Inventory authority can read each item's classification regardless of
     // its presentation grants. Legacy entries get their pinned mechanics too.
     let (_, gear) = equipment::combat_items(
         tx,
         campaign,
         actor,
-        sheet.id,
-        &sheet.state,
-        &sheet.build,
+        character,
+        state,
+        build,
         &[],
         &inventory,
     )
     .await?;
-    let incapacity = incapacitated(&sheet.state)?;
+    let incapacity = incapacitated(state)?;
     let removed = if !formulas.is_empty()
         && gear.iter().any(|i| {
             i.equipped
@@ -561,15 +583,15 @@ pub(in crate::platform::game) async fn end_on_equipment_change(
                     grimoria_compendium::semantic::ARMOR,
                 )
         }) {
-        effects::remove_unarmored_formulas(&mut sheet.state)?.len()
+        effects::remove_unarmored_formulas(state)?.len()
     } else {
         0
     };
     let activations = end_invalid(
-        &mut sheet.state,
+        state,
         &Facts {
             gear: Some(&gear),
-            equipment_complete: sheet.mode != "transcription",
+            equipment_complete: mode != "transcription",
             incapacitated: incapacity,
             statistics: None,
         },

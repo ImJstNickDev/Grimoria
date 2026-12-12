@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { reductionRangeJourney } from './effects-reduction-range.mjs';
 
 const { chromium } = await import(process.env.GRIMORIA_PLAYWRIGHT
   ? pathToFileURL(process.env.GRIMORIA_PLAYWRIGHT).href : '../builder/node_modules/playwright-core/index.mjs');
 
 const root = fileURLToPath(new URL('../../apps/web/', import.meta.url));
+const range = process.argv.includes('--physical-reduction-range');
+const cacheDir = range ? await mkdtemp(join(tmpdir(), 'grimoria-effects-panel-')) : undefined;
 const harness = {
   name: 'effects-panel-test',
   configureServer(server) {
     server.middlewares.use('/panel', (_req, res) => {
       res.setHeader('content-type', 'text/html');
-      res.end('<link rel="stylesheet" href="/design-tokens.css"><button data-effects-trigger>Effetti attivi</button><main></main><script type="module" src="/effects-panel-test.js"></script>');
+      res.end(`<!doctype html><html lang="it"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="stylesheet" href="/design-tokens.css"></head><body><button data-effects-trigger>Effetti attivi</button>
+        <main></main><script type="module" src="/effects-panel-test.js"></script></body></html>`);
     });
   },
   resolveId(id) { if (id === '/effects-panel-test.js') return id; },
@@ -21,6 +29,14 @@ const harness = {
     return `
       import {mount, unmount} from 'svelte';
       import SheetEffects from '/src/game/runtime/SheetEffects.svelte';
+      ${range ? `
+        import '@fontsource-variable/dm-sans/wght.css';
+        import '@fontsource-variable/dm-sans/wght-italic.css';
+        import '@fontsource/marcellus/400.css';
+        import '/src/newsreader.css';
+        import '/src/app.css';
+        document.documentElement.dataset.theme = localStorage.getItem('grimoria.theme') ?? 'dark';
+      ` : ''}
       const trigger = document.querySelector('button');
       trigger.onclick = () => {
         trigger.focus();
@@ -34,29 +50,30 @@ const harness = {
   },
 };
 const vite = await createServer({root, configFile: false, plugins: [harness, svelte()],
+  ...(range ? {cacheDir, optimizeDeps: {noDiscovery: true, include: []}} : {}),
   server: {port: 0, host: '127.0.0.1'}, logLevel: 'error'});
-let browser;
-try {
-  await vite.listen();
-  browser = await chromium.launch({executablePath: process.env.GRIMORIA_QA_CHROMIUM});
-  const page = await browser.newPage({viewport: {width: 1024, height: 768}});
-  page.setDefaultTimeout(9000);
+async function effectsFixture(page, profile) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const owner = {id: 'independent', name: 'Velo', description: 'Effetto narrativo', source: null,
     reference: null, qualified: false, concentration: false, modifiers: [], declaredModifiers: []};
-  const reference = {packId: 'fixture', packVersion: '1.0', entryId: 'spell.fixture', revision: 2};
-  let view = {revision: 1, sessionId: null, membershipEpoch: 'epoch', canManage: true, effects: [owner]};
+  const reference = {packId: 'fixture', packVersion: '1.0',
+    entryId: profile ? 'effect.fixture.physical-reduction' : 'spell.fixture', revision: 2};
+  const name = profile ? 'Riduzione di prova' : 'Guardia';
+  const kind = profile ? 'effect' : 'spell';
+  const view = {revision: 1, sessionId: null, membershipEpoch: 'epoch', canManage: true, effects: [owner]};
   const posts = [];
-  let uncertain = false;
+  const fixture = {view, posts, errors, reference, uncertain: false};
   const receipts = new Map();
-  await page.route('**/builder/catalog?**', route => route.fulfill({json: {entries: [
-    {reference, name: 'Guardia', sourceName: 'Manuale del tavolo', kind: 'spell'},
-  ], nextOffset: null}}));
-  await page.route('**/catalog/entries/spell.fixture?**', route => {
+  await page.route('**/builder/catalog?**', route => route.fulfill({json: {
+    entries: !profile || new URL(route.request().url()).searchParams.get('kind') === kind
+      ? [{reference, name, sourceName: 'Manuale del tavolo', kind}] : [], nextOffset: null,
+  }}));
+  await page.route(`**/catalog/entries/${reference.entryId}?**`, route => {
     assert.equal(new URL(route.request().url()).searchParams.get('revision'), '2');
-    return route.fulfill({json: {name: 'Guardia', id: reference.entryId, packId: reference.packId,
-      version: reference.packVersion, revision: 2, language: 'it', description: 'Testo della fonte versionata.', data: {}}});
+    return route.fulfill({json: {name, id: reference.entryId, packId: reference.packId,
+      version: reference.packVersion, revision: 2, language: 'it', description: 'Testo della fonte versionata.',
+      data: profile ? {restReduction: profile} : {}}});
   });
   await page.route('**/characters/character/effects', async route => {
     if (route.request().method() === 'GET') return route.fulfill({json: view});
@@ -70,22 +87,32 @@ try {
     if (op.kind === 'end') view.effects = view.effects.filter(e => e.id !== op.effectId);
     else {
       const qualified = !!op.effect.reference;
+      const declaredModifiers = op.effect.modifiers.map(modifier => profile && modifier.kind === 'restReduction'
+        ? {...modifier, profile} : modifier);
+      const modifiers = qualified && !profile ? [...declaredModifiers, {kind: 'armorClass', amount: 5}] : declaredModifiers;
       const row = {...owner, ...op.effect, id: op.effectId ?? (qualified ? 'guard' : 'custom-' + view.revision),
-        qualified, source: qualified ? 'Manuale del tavolo · 1.0' : null, declaredModifiers: op.effect.modifiers,
-        modifiers: qualified ? [...op.effect.modifiers, {kind: 'armorClass', amount: 5}] : op.effect.modifiers};
+        qualified, source: qualified ? 'Manuale del tavolo · 1.0' : null, declaredModifiers, modifiers};
       view.effects = [...view.effects.filter(e => e.id !== row.id), row];
     }
     view.revision++;
     const receipt = {revision: view.revision, eventId: 'event', commandId: body.commandId};
     receipts.set(body.commandId, receipt);
-    if (uncertain) {
-      uncertain = false;
+    if (fixture.uncertain) {
+      fixture.uncertain = false;
       return route.abort('connectionreset');
     }
     await route.fulfill({json: receipt});
   });
+  return fixture;
+}
+
+async function existingJourney(browser, baseURL) {
+  const page = await browser.newPage({viewport: {width: 1024, height: 768}});
+  page.setDefaultTimeout(9000);
+  const fixture = await effectsFixture(page);
+  const {view, posts, errors, reference} = fixture;
   const button = name => page.getByRole('button', {name, exact: true});
-  await page.goto(vite.resolvedUrls.local[0] + 'panel');
+  await page.goto(baseURL + 'panel');
   const trigger = page.locator('[data-effects-trigger][data-ready]');
   await trigger.click();
   await button('Applica effetto').click();
@@ -96,7 +123,7 @@ try {
   await page.getByRole('combobox', {name: 'Tipo di modificatore', exact: true}).selectOption('initiative');
   await page.getByLabel('Variazione', {exact: true}).fill('2');
   await button('Inserisci modificatore').click();
-  uncertain = true;
+  fixture.uncertain = true;
   await button('Conferma applicazione').click();
   await page.getByRole('alert').waitFor();
   await button('Conferma applicazione').click();
@@ -127,7 +154,7 @@ try {
   assert.deepEqual(view.effects.map(e => e.id), ['independent']);
   await button('Applica effetto').click();
   await page.getByLabel('Nome dell’effetto').fill('Benedizione');
-  uncertain = true;
+  fixture.uncertain = true;
   await button('Conferma applicazione').click();
   await page.getByRole('alert').filter({hasText: 'Esito non confermato'}).waitFor();
   const abandoned = posts.at(-1);
@@ -170,7 +197,17 @@ try {
   await page.getByRole('dialog').waitFor({state: 'detached'});
   assert.deepEqual(errors, []);
   console.log('Effetti · applicazione con fonte, retry idempotente, correzione, conflitto, termine indipendente, ultimo round, sospensione, player, gesture e focus verificati in Chromium.');
+}
+
+let browser;
+try {
+  await vite.listen();
+  browser = await chromium.launch({executablePath: process.env.GRIMORIA_QA_CHROMIUM});
+  const baseURL = vite.resolvedUrls.local[0];
+  if (range) await reductionRangeJourney(browser, baseURL, effectsFixture);
+  else await existingJourney(browser, baseURL);
 } finally {
   await browser?.close();
   await vite.close();
+  if (cacheDir) await rm(cacheDir, {recursive: true, force: true});
 }

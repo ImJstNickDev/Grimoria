@@ -16,10 +16,12 @@ use crate::platform::{
 };
 
 mod checks;
+mod completion;
 pub(in crate::platform) use checks::{
     ConcentrationDamage, Decision, Environment, RollResult, after_hit_points, apply_roll,
-    lock_roll, request_environment, restrict_pending,
+    damage_dc, lock_roll, request_environment, restrict_pending,
 };
+pub(super) use completion::{complete_form, form_completion};
 
 /// Lock before taking encounter, sheet or concentration-roll locks. Ending
 /// concentration can update dependent effects on multiple sheets.
@@ -55,7 +57,11 @@ pub(in crate::platform) async fn set_duration(
     save_advantage: Option<bool>,
 ) -> Result<()> {
     let updated = sqlx::query(
-        "UPDATE grimoria.character_concentrations SET duration=$4,save_advantage=COALESCE($5,save_advantage)
+        "UPDATE grimoria.character_concentrations f SET
+         duration=CASE WHEN EXISTS (SELECT FROM grimoria.catalog_entries e
+           WHERE (e.release_id,e.entry_id,e.revision)=(f.release_id,f.entry_id,f.source_revision)
+             AND e.entry#>>'{data,transformation,concentrationCompletion}'='untilDispelled')
+           THEN NULL ELSE $4 END,save_advantage=COALESCE($5,save_advantage)
          WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
     )
     .bind(campaign)
@@ -137,6 +143,11 @@ pub(in crate::platform) async fn replace(
         cast.source,
     )
     .await?;
+    let duration = if completion::requires_attestation(tx, cast.release, cast.source).await? {
+        None
+    } else {
+        cast.duration
+    };
     sqlx::query(
         "INSERT INTO grimoria.character_concentrations
          (campaign_id,character_id,id,release_id,entry_id,source_revision,edition,save_advantage,duration)
@@ -153,7 +164,7 @@ pub(in crate::platform) async fn replace(
         Edition::Revised => "2024",
     })
     .bind(cast.save_advantage)
-    .bind(cast.duration.map(DbJson))
+    .bind(duration.map(DbJson))
     .execute(&mut **tx)
     .await?;
     record_event(
@@ -253,18 +264,21 @@ pub(in crate::platform) async fn finish(
     actor: &GameActor,
     end: End,
 ) -> Result<Option<Uuid>> {
-    let ended = sqlx::query(
-        "UPDATE grimoria.character_concentrations SET ended_at=clock_timestamp()
-         WHERE campaign_id=$1 AND character_id=$2 AND id=$3 AND ended_at IS NULL",
+    let ended: Option<bool> = sqlx::query_scalar(
+        "UPDATE grimoria.character_concentrations f SET ended_at=clock_timestamp()
+         WHERE f.campaign_id=$1 AND f.character_id=$2 AND f.id=$3 AND f.ended_at IS NULL
+         RETURNING EXISTS(SELECT FROM grimoria.catalog_entries e
+                          WHERE (e.release_id,e.entry_id,e.revision)=(f.release_id,f.entry_id,f.source_revision)
+                          AND e.entry#>'{data,magicSuppression}' IS NOT NULL)",
     )
     .bind(end.campaign)
     .bind(end.character)
     .bind(end.id)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    if ended.rows_affected() == 0 {
+    let Some(was_suppression) = ended else {
         return Ok(None);
-    }
+    };
 
     super::runtime::interrupt_casting_for_focus(
         tx,
@@ -281,15 +295,13 @@ pub(in crate::platform) async fn finish(
         end.id,
         end.bump_caster,
         end.reason == "expired",
+        was_suppression,
     )
     .await?;
-    crate::platform::combat::retire_concentration(
-        tx,
-        end.campaign,
-        end.id,
-        end.reason == "expired",
-    )
-    .await?;
+    crate::platform::combat::retire_concentration(tx, actor, &end).await?;
+    if was_suppression {
+        crate::platform::combat::suppression::retire(tx, actor, &end).await?;
+    }
     let owner: Uuid = sqlx::query_scalar(
         "SELECT account_id FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
     )
@@ -369,22 +381,7 @@ pub(in crate::platform) async fn finish(
     Ok(Some(event))
 }
 
-pub(in crate::platform) fn rounds(duration: &Value) -> Option<u32> {
-    if duration["kind"] != "timed" {
-        return None;
-    }
-    let count = u32::try_from(duration["amount"].as_u64()?).ok()?;
-    let unit = match duration["unit"].as_str()? {
-        "round" => 1,
-        "minute" => 10,
-        "hour" => 600,
-        "day" => 14_400,
-        "week" => 100_800,
-        // A turn is a boundary-relative duration, and calendar years vary.
-        _ => return None,
-    };
-    (count > 0).then(|| count.checked_mul(unit)).flatten()
-}
+pub(in crate::platform) use grimoria_compendium::magic::timed_duration_rounds as rounds;
 
 #[derive(sqlx::FromRow)]
 struct TimedConcentration {
@@ -497,6 +494,60 @@ pub(in crate::platform) async fn suspend(
         }
     }
     Ok(())
+}
+
+pub(in crate::platform) async fn bind_summon_duration(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    id: Uuid,
+    encounter: Uuid,
+    participant: Uuid,
+    caster_turn: bool,
+    elapsed_minutes: u32,
+) -> Result<()> {
+    let mut row: TimedConcentration = sqlx::query_as(
+        "SELECT f.id,f.character_id,s.account_id,f.duration
+         FROM grimoria.character_concentrations f
+         JOIN grimoria.character_sheets s USING(campaign_id,character_id)
+         WHERE f.campaign_id=$1 AND f.character_id=$2 AND f.id=$3 AND f.ended_at IS NULL
+           AND f.duration IS NOT NULL",
+    )
+    .bind(campaign)
+    .bind(character)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(stale)?;
+    if row.duration.0.counting() && row.duration.0.encounter_id != encounter {
+        return Err(stale());
+    }
+    let elapsed = elapsed_minutes.saturating_mul(10);
+    let remaining = row.duration.0.rounds_remaining.saturating_sub(elapsed);
+    if remaining == 0 {
+        return Err(stale());
+    }
+    if row.duration.0.counting() {
+        if elapsed == 0 {
+            return Ok(());
+        }
+        row.duration.0.rounds_remaining = remaining;
+    } else {
+        use super::effects::timing::Anchor;
+        let next = Duration::new(
+            encounter,
+            participant,
+            Some(character),
+            Anchor::ActivatorReturn,
+            remaining,
+        );
+        row.duration.0 = if caster_turn {
+            next
+        } else {
+            next.after_current_start()
+        };
+    }
+    store_duration(tx, campaign, row).await
 }
 
 pub(super) async fn resume(

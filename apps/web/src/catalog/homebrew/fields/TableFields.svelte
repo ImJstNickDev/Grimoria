@@ -14,6 +14,7 @@
   let rows = $derived(Array.isArray(data.rows) ? data.rows : []);
   let rowSchema = $derived(schema.properties?.rows?.items);
   let rowProperties = $derived(rowSchema ? resolveSchema(rowSchema).properties : undefined);
+  let physicalLookup = $derived(record(data.physicalLookup).version === 1);
 
   function text(value: unknown) {
     return typeof value === 'string' ? value : '';
@@ -47,7 +48,23 @@
   function updateCell(index: number, column: number, value: string) {
     updateRow(index, 'cells', columns.map((_, current) => current === column ? value : cell(rows[index], current)));
   }
+
+  function updateBound(index: number, side: 'min' | 'max', value: number) {
+    let bounds = updateProperty(record(record(rows[index]).bounds), side, Number.isNaN(value) ? undefined : value);
+    if (Number.isNaN(value)) bounds = updateProperty(bounds, `${side}Exclusive`, undefined);
+    updateRow(index, 'bounds', Object.keys(bounds).length ? bounds : undefined);
+  }
+
+  function exclusive(index: number, bound: 'minExclusive' | 'maxExclusive', value: boolean) {
+    updateRow(index, 'bounds', updateProperty(record(record(rows[index]).bounds), bound, value ? true : undefined));
+  }
 </script>
+
+{#if schema.properties?.physicalLookup}
+  <label class="inline"><input type="checkbox" checked={physicalLookup}
+    onchange={(event) => onChange(updateProperty(data, 'physicalLookup', event.currentTarget.checked ? {version:1} : undefined))} />
+    Consulta per totale fisico</label>
+{/if}
 
 <fieldset>
   <legend>Colonne</legend>
@@ -68,6 +85,7 @@
 <fieldset>
   <legend>Righe</legend>
   {#each rows as row, index}
+    {@const bounds = record(record(row).bounds)}
     <div class="row">
       <div class="row-controls">
         <strong>Riga {index + 1}</strong>
@@ -89,7 +107,22 @@
           </label>
         {/each}
       </div>
-      {#if rowProperties?.roll}
+      {#if physicalLookup}
+        <div class="columns">
+          <div class="column">
+            <label>Totale minimo <input type="number" step="1" min="-2147483648" max="2147483647"
+              value={typeof bounds.min === 'number' ? bounds.min : ''} oninput={(event) => updateBound(index, 'min', event.currentTarget.valueAsNumber)} /></label>
+            <label class="inline"><input type="checkbox" checked={bounds.minExclusive === true} disabled={bounds.min === undefined}
+              onchange={(event) => exclusive(index, 'minExclusive', event.currentTarget.checked)} />Escludi il minimo</label>
+          </div>
+          <div class="column">
+            <label>Totale massimo <input type="number" step="1" min="-2147483648" max="2147483647"
+              value={typeof bounds.max === 'number' ? bounds.max : ''} oninput={(event) => updateBound(index, 'max', event.currentTarget.valueAsNumber)} /></label>
+            <label class="inline"><input type="checkbox" checked={bounds.maxExclusive === true} disabled={bounds.max === undefined}
+              onchange={(event) => exclusive(index, 'maxExclusive', event.currentTarget.checked)} />Escludi il massimo</label>
+          </div>
+        </div>
+      {:else if rowProperties?.roll}
         <Field field="roll" schema={rowProperties.roll} value={record(row).roll} {references}
           onChange={(value) => updateRow(index, 'roll', value)} />
       {/if}
@@ -106,6 +139,10 @@
 {#if schema.properties?.dice}
   <Field field="dice" schema={schema.properties.dice} value={data.dice} {references}
     onChange={(value) => onChange(updateProperty(data, 'dice', value))} />
+{/if}
+{#if schema.properties?.notes}
+  <Field field="notes" schema={schema.properties.notes} value={data.notes} {references}
+    onChange={(value) => onChange(updateProperty(data, 'notes', value))} />
 {/if}
 
 {#if columns.length && rows.length}
@@ -145,8 +182,9 @@
   }
   .column { display: grid; gap: .35rem; }
   label { display: grid; gap: .35rem; min-width: 0; }
+  .inline { display: flex; align-items: center; gap: .4rem; }
   input, textarea, button { border: 1px solid var(--border); border-radius: .35rem; background: var(--bg); color: var(--ink); }
-  input, textarea { width: 100%; min-width: 0; padding: .45rem .6rem; font: 1rem/1.4 var(--sans); }
+  input:not([type=checkbox]), textarea { width: 100%; min-width: 0; padding: .45rem .6rem; font: 1rem/1.4 var(--sans); }
   textarea { resize: vertical; }
   button { width: fit-content; min-height: 2rem; padding: .25rem .55rem; cursor: pointer; font-size: .86rem; }
   button:disabled { opacity: .48; cursor: default; }

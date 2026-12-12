@@ -7,8 +7,8 @@ use axum::{
     routing::{get, post},
 };
 use grimoria_compendium::hit_points::{
-    Action, Applicability, DamageBasis, DamagePart, DamageType, Defense, DefenseKind, Error,
-    HitPoints, Mode, Resolution, TemporaryChoice,
+    Action, Applicability, AttackSource, DamageBasis, DamagePart, DamageType, Defense, DefenseKind,
+    Error, HitPoints, Mode, Resolution, TemporaryChoice,
     life::{self, Life},
     resolve,
 };
@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::{
     CommandMeta, GameActor, GameEvent, begin_mechanics, changed_for_character, complete,
+    effects::{self, CheckScope, NextPhysicalDice},
     policy::{self, CharacterAccess, HitPointAction},
     record_event, require_enrollment, reserve,
 };
@@ -26,6 +27,8 @@ use crate::platform::{Problem, Result, options::require_module_tx};
 
 mod reaction;
 mod resurrection;
+
+use super::transformation::{self, Active, HealthChange};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -67,7 +70,11 @@ struct View {
     mode: Mode,
     capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
+    death_save_physical_dice: Option<NextPhysicalDice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     defenses: Option<Vec<DefenseInput>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ranged_weapon_shields: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resurrection: Option<resurrection::Capacity>,
 }
@@ -93,6 +100,8 @@ struct CommandInput {
     expected_membership_epoch: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     cast_result: Option<super::CastResultLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    creature_action_result_id: Option<Uuid>,
     operation: Operation,
 }
 
@@ -138,6 +147,8 @@ pub(in crate::platform) enum Operation {
     Damage {
         basis: DamageBasis,
         parts: Vec<PartInput>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provenance: Option<DamageProvenance>,
         #[serde(default)]
         confirm_assisted: bool,
         override_final: Option<Vec<u32>>,
@@ -152,6 +163,8 @@ pub(in crate::platform) enum Operation {
     DeathSave {
         natural: u8,
         total: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_physical_dice: Option<String>,
     },
     CorrectDeathSaves {
         successes: u8,
@@ -164,12 +177,101 @@ pub(in crate::platform) enum Operation {
     },
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::platform) struct DamageProvenance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) attack_source: Option<AttackSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    magical: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    silvered: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adamantine: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_light: Option<TargetLight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) held_shield: Option<ShieldAttestation>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum TargetLight {
+    Bright,
+    Dim,
+    Darkness,
+}
+
+impl DamageProvenance {
+    pub(in crate::platform) fn applies_to(&self, qualifier: &str) -> Option<bool> {
+        let nonmagical = match self.attack_source {
+            Some(AttackSource::SpellAttack) => Some(false),
+            _ => self.magical.map(|magical| !magical),
+        };
+        let attack = self
+            .attack_source
+            .map(|source| source != AttackSource::NotAttack);
+        let nonmagical_attack = both(nonmagical, attack);
+        let dim_or_dark = self
+            .target_light
+            .map(|light| matches!(light, TargetLight::Dim | TargetLight::Darkness));
+        match qualifier {
+            "nonmagical" => nonmagical,
+            "nonmagicalAttack" => nonmagical_attack,
+            "nonmagicalAttackWithoutSilver" => {
+                both(nonmagical_attack, self.silvered.map(|value| !value))
+            }
+            "nonmagicalAttackWithoutAdamantine" => {
+                both(nonmagical_attack, self.adamantine.map(|value| !value))
+            }
+            "targetInDimLightOrDarkness" => dim_or_dark,
+            "nonmagicalAttackInDimLightOrDarkness" => both(nonmagical_attack, dim_or_dark),
+            _ => None,
+        }
+    }
+}
+
+fn both(first: Option<bool>, second: Option<bool>) -> Option<bool> {
+    match (first, second) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ShieldAttestation {
+    pub(super) item_id: Uuid,
+    pub(super) item_revision: i32,
+    pub(super) held: bool,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::platform) struct PartInput {
     #[serde(rename = "type")]
     damage_type: PartType,
     amount: u32,
+}
+
+impl PartInput {
+    pub(in crate::platform) fn set_rolled_damage(&mut self, signed_amount: i64) -> Result<()> {
+        self.amount = u32::try_from(signed_amount.max(0))
+            .map_err(|_| Problem::bad("Il totale del dado attestato non è valido."))?;
+        Ok(())
+    }
+
+    pub(in crate::platform) fn damage_part(&self) -> DamagePart {
+        DamagePart {
+            amount: self.amount,
+            damage_type: self.damage_type.typed(),
+        }
+    }
+
+    pub(in crate::platform) fn typed_amount(&self) -> Option<(DamageType, u32)> {
+        Some((self.damage_type.typed()?, self.amount))
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -274,8 +376,10 @@ struct HpContext<'a> {
     revision: i32,
     hit_points: HitPoints,
     base_maximum: u32,
-    effect_rows: Option<Value>,
+    state: Value,
+    transformation: Option<Active>,
     life: Life,
+    object_body_life: Option<Life>,
     rules: Rules,
 }
 
@@ -307,10 +411,11 @@ impl<'a> HpContext<'a> {
         } else {
             "FOR SHARE OF c, s"
         };
-        let (account_id, active, revision, DbJson(mut hit_points), effect_rows): (
-            Uuid, bool, i32, DbJson<HitPoints>, Option<Value>,
+        let (account_id, active, revision, DbJson(hit_points), state): (
+            Uuid, bool, i32, DbJson<HitPoints>, Value,
         ) = sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints', s.state -> 'effects'
+                "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints',
+                        s.state
                  FROM grimoria.characters c
                  JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
                  WHERE c.campaign_id = $1 AND c.id = $2 AND ($3 OR c.account_id = $4)
@@ -345,10 +450,15 @@ impl<'a> HpContext<'a> {
         .fetch_one(&mut *tx)
         .await?;
         let base_maximum = hit_points.maximum;
-        hit_points.maximum =
-            super::effects::exhaustion::maximum(base_maximum, effect_rows.as_ref())?;
-        hit_points.current = hit_points.current.min(hit_points.maximum);
-        let life = Life::from_status(hit_points, &status, stable, successes as u8, failures as u8);
+        let hit_points = super::effects::exhaustion::hit_points(&state)?;
+        let transformation = Active::read(state.get("transformation"))?;
+        let read_life =
+            |points| Life::from_status(points, &status, stable, successes as u8, failures as u8);
+        let life = read_life(hit_points);
+        let object_body_life = transformation
+            .as_ref()
+            .and_then(Active::object_original_points)
+            .map(read_life);
         Ok(Self {
             tx,
             actor,
@@ -362,8 +472,10 @@ impl<'a> HpContext<'a> {
             revision,
             hit_points,
             base_maximum,
-            effect_rows,
+            transformation,
+            state,
             life,
+            object_body_life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
     }
@@ -403,15 +515,45 @@ impl<'a> HpContext<'a> {
         Ok(())
     }
 
-    async fn resolve(&mut self, operation: &Operation) -> Result<(Option<Resolution>, Life)> {
+    async fn resolve(
+        &mut self,
+        operation: &Operation,
+    ) -> Result<(Option<Resolution>, Life, HealthChange)> {
         if !self.character.alive {
             return Err(Problem::forbidden());
         }
-        let resolution = match operation {
-            Operation::DeathSave { natural, total } => {
+        if transformation::object::is_effective(&self.state) {
+            if !matches!(operation, Operation::Damage { .. }) {
+                return Err(Problem::conflict(
+                    "Registra il danno al profilo dell’oggetto.",
+                ));
+            }
+            let rules = transformation::object::damage_rules(self.rules.mode);
+            let mut resolution = operation.resolve(self.hit_points, &rules, &[], false)?;
+            let form = if let Some(result) = resolution.as_mut() {
+                transformation::after_health(
+                    self.transformation.as_ref(),
+                    self.state.get("effects"),
+                    result,
+                    false,
+                    self.life,
+                    false,
+                )?
+            } else {
+                HealthChange::default()
+            };
+            let life = if form.ended {
+                self.object_body_life.unwrap_or(self.life)
+            } else {
+                self.life
+            };
+            return Ok((resolution, life, form));
+        }
+        let mut resolution = match operation {
+            Operation::DeathSave { natural, total, .. } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
                 let blocked =
-                    recovers && super::effects::prevents_healing(self.effect_rows.as_ref())?;
+                    recovers && super::effects::prevents_healing(self.state.get("effects"))?;
                 let resolution = if recovers {
                     Operation::Heal { amount: 1 }.resolve(
                         self.hit_points,
@@ -422,7 +564,11 @@ impl<'a> HpContext<'a> {
                 } else {
                     None
                 };
-                return Ok((resolution, if blocked { self.life } else { life }));
+                return Ok((
+                    resolution,
+                    if blocked { self.life } else { life },
+                    HealthChange::default(),
+                ));
             }
             Operation::CorrectDeathSaves {
                 successes,
@@ -433,11 +579,11 @@ impl<'a> HpContext<'a> {
                     .life
                     .correct(*successes, *failures, *stable)
                     .map_err(life_problem)?;
-                return Ok((None, life));
+                return Ok((None, life, HealthChange::default()));
             }
             Operation::SetMaximum { maximum } if *maximum > 0 => {
                 let effective =
-                    super::effects::exhaustion::maximum(*maximum, self.effect_rows.as_ref())?;
+                    super::effects::exhaustion::maximum(*maximum, self.state.get("effects"))?;
                 Operation::SetMaximum { maximum: effective }.resolve(
                     self.hit_points,
                     &self.rules,
@@ -455,32 +601,78 @@ impl<'a> HpContext<'a> {
                     }
                 ) && self.rules.mode != Mode::Manual
                 {
-                    let (species, grants, effects): (Option<Value>, Option<Value>, Option<Value>) = sqlx::query_as(
-                        "SELECT build->'species', evaluation->'grants', state->'effects'
+                    let (species, grants): (Option<Value>, Option<Value>) = sqlx::query_as(
+                        "SELECT build->'species', evaluation->'grants'
                          FROM grimoria.character_sheets WHERE campaign_id = $1 AND character_id = $2",
                     )
                     .bind(self.campaign)
                     .bind(self.character.id)
                     .fetch_one(&mut *self.tx)
                     .await?;
-                    let mut qualified =
-                        crate::platform::builder::runtime_statistics::damage_defenses(
-                            species, grants,
+                    let mut qualified = self
+                        .transformation
+                        .as_ref()
+                        .filter(|form| !form.suspended())
+                        .map_or_else(
+                            || {
+                                crate::platform::builder::runtime_statistics::damage_defenses(
+                                    species, grants,
+                                )
+                            },
+                            Active::defenses,
                         );
-                    qualified.extend(super::effects::damage_defenses(effects.as_ref())?);
+                    qualified.extend(super::effects::damage_defenses_for_sheet(&self.state)?);
+                    let Operation::Damage { provenance, .. } = operation else {
+                        unreachable!()
+                    };
+                    qualified.extend(
+                        super::equipment::damage_defense::defenses(
+                            &mut self.tx,
+                            self.campaign,
+                            &self.actor,
+                            self.character.id,
+                            &self.state,
+                            provenance.as_ref(),
+                        )
+                        .await?,
+                    );
                     qualified
                 } else {
                     Vec::new()
                 };
                 let blocked = matches!(operation, Operation::Heal { .. })
-                    && super::effects::prevents_healing(self.effect_rows.as_ref())?;
+                    && super::effects::prevents_healing(self.state.get("effects"))?;
                 operation.resolve(self.hit_points, &self.rules, &defenses, blocked)?
             }
         };
-        let life = resolution.as_ref().map_or(self.life, |result| {
-            self.life.after_hit_points(result, operation.critical())
-        });
-        Ok((resolution, life))
+        let form = if let Some(result) = &mut resolution {
+            transformation::after_health(
+                self.transformation.as_ref(),
+                self.state.get("effects"),
+                result,
+                operation.replaces_temporary(),
+                self.life,
+                operation.critical(),
+            )?
+        } else {
+            HealthChange::default()
+        };
+        let life = form
+            .life_resolution
+            .as_ref()
+            .or(resolution.as_ref())
+            .map_or(self.life, |result| {
+                self.life.after_hit_points(result, operation.critical())
+            });
+        Ok((resolution, life, form))
+    }
+
+    fn death_save_physical_dice(&self) -> Result<Option<NextPhysicalDice>> {
+        effects::next_physical_dice(
+            self.state.get("effects"),
+            CheckScope::Save,
+            self.character.id,
+        )
     }
 
     async fn save(
@@ -488,14 +680,18 @@ impl<'a> HpContext<'a> {
         operation: &Operation,
         resolution: Option<&Resolution>,
         life: Life,
-    ) -> Result<(i32, usize, usize, bool)> {
+        form: &HealthChange,
+        physical_dice_consumed: bool,
+    ) -> Result<(i32, usize, usize, bool, bool)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
         let pending = life.state == life::State::Pending;
-        if pending
-            || stable != previous_stable
-            || life.successes != self.life.successes
-            || life.failures != self.life.failures
+        let object_active = transformation::object::is_effective(&self.state);
+        if !object_active
+            && (pending
+                || stable != previous_stable
+                || life.successes != self.life.successes
+                || life.failures != self.life.failures)
         {
             sqlx::query(
                 "INSERT INTO grimoria.character_sheet_lifecycle
@@ -535,14 +731,20 @@ impl<'a> HpContext<'a> {
             )
             .await?;
         }
-        let incapacitated = self.life.state == life::State::Healthy
+        let incapacitated = !object_active
+            && self.life.state == life::State::Healthy
             && matches!(life.state, life::State::Dying | life::State::Pending);
-        let damaged = resolution.is_some_and(|value| value.total_damage > 0);
-        let (effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
-            &self.effect_rows
-            && (incapacitated || damaged)
+        let damaged = !object_active && resolution.is_some_and(|value| value.total_damage > 0);
+        let (mut effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
+            self.state.get("effects")
+            && (incapacitated || damaged || form.ended)
         {
             let mut state = json!({"effects":rows});
+            if form.ended
+                && let Some(active) = &self.transformation
+            {
+                transformation::remove_form_effect(&mut state["effects"], active)?;
+            }
             let (damage_ended, consequence_incapacitated) = if damaged {
                 super::effects::end_on_damage(
                     &mut self.tx,
@@ -560,7 +762,7 @@ impl<'a> HpContext<'a> {
                 0
             };
             (
-                (ended > 0 || damage_ended > 0).then(|| state["effects"].clone()),
+                (ended > 0 || damage_ended > 0 || form.ended).then(|| state["effects"].clone()),
                 ended,
                 damage_ended,
                 consequence_incapacitated,
@@ -568,20 +770,47 @@ impl<'a> HpContext<'a> {
         } else {
             (None, 0, 0, false)
         };
-        let stored_points = resolution.map(|value| HitPoints {
-            maximum: match operation {
+        if effects.is_none() && physical_dice_consumed {
+            effects = self.state.get("effects").cloned();
+        }
+        let mut stored_points = resolution.map(|value| HitPoints {
+            maximum: form.stored_maximum.unwrap_or(match operation {
                 Operation::SetMaximum { maximum } => *maximum,
                 _ => self.base_maximum,
-            },
+            }),
             ..value.after
         });
+        let mut form_ended = form.ended;
+        if pending
+            && !form_ended
+            && self
+                .transformation
+                .as_ref()
+                .is_some_and(Active::ends_on_death)
+        {
+            let mut state = self.state.clone();
+            if let Some(points) = stored_points {
+                state["hitPoints"] = json!(points);
+            }
+            if let Some(rows) = effects {
+                state["effects"] = rows;
+            }
+            form_ended = transformation::end_on_death(&mut state)?;
+            effects = Some(std::mem::take(&mut state["effects"]));
+            stored_points = Some(
+                serde_json::from_value(std::mem::take(&mut state["hitPoints"]))
+                    .map_err(|_| Problem::internal())?,
+            );
+        }
         let revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets
-             SET state = state
+             SET state = (CASE WHEN $5 THEN state - 'transformation' ELSE state END)
                  || CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb
                     ELSE jsonb_build_object('hitPoints', (state -> 'hitPoints') || $3) END
                  || CASE WHEN $4::jsonb IS NULL THEN '{}'::jsonb
-                    ELSE jsonb_build_object('effects', $4) END,
+                    ELSE jsonb_build_object('effects', $4) END
+                 || CASE WHEN $6::jsonb IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('transformation', $6) END,
                  revision = revision + 1, updated_at = clock_timestamp()
              WHERE campaign_id = $1 AND character_id = $2
              RETURNING revision",
@@ -590,9 +819,17 @@ impl<'a> HpContext<'a> {
         .bind(self.character.id)
         .bind(stored_points.map(DbJson))
         .bind(effects)
+        .bind(form_ended)
+        .bind(form.active.as_ref().filter(|_| !form_ended))
         .fetch_one(&mut *self.tx)
         .await?;
-        Ok((revision, ended, damage_ended, consequence_incapacitated))
+        Ok((
+            revision,
+            ended,
+            damage_ended,
+            consequence_incapacitated,
+            form_ended,
+        ))
     }
 }
 
@@ -612,6 +849,26 @@ async fn view(
     let permission = effective.hit_points;
     let manage_hp = permission.set_current && context.actor.is_dm;
     let resurrection = resurrection::capacity(&context)?;
+    let ranged_weapon_shields = if manage_hp {
+        super::equipment::damage_defense::shields(
+            &mut context.tx,
+            campaign,
+            &context.actor,
+            character,
+            &context.state,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+    let object_body = transformation::object::is_effective(&context.state);
+    let record_death_save =
+        !object_body && permission.death_save && context.life.state == life::State::Dying;
+    let death_save_physical_dice = if record_death_save {
+        context.death_save_physical_dice()?
+    } else {
+        None
+    };
     let view = View {
         revision: context.revision,
         membership_epoch: context.actor.membership_epoch,
@@ -619,20 +876,29 @@ async fn view(
         hit_points: context.hit_points,
         life: context.life,
         mode: context.rules.mode,
+        death_save_physical_dice,
         capabilities: Capabilities {
-            edit_current: permission.set_current,
-            apply_healing: permission.heal,
+            edit_current: !object_body && permission.set_current,
+            apply_healing: !object_body && permission.heal,
             apply_damage: permission.damage,
-            edit_maximum: manage_hp,
-            edit_temporary: manage_hp,
-            grant_temporary: manage_hp,
-            configure_rules: manage_hp,
+            edit_maximum: !object_body && manage_hp,
+            edit_temporary: !object_body && manage_hp,
+            grant_temporary: !object_body && manage_hp,
+            configure_rules: !object_body && manage_hp,
             override_damage: manage_hp,
-            record_death_save: permission.death_save && context.life.state == life::State::Dying,
-            correct_death_saves: manage_hp
+            record_death_save,
+            correct_death_saves: !object_body
+                && manage_hp
                 && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
-        defenses: context.actor.is_dm.then_some(context.rules.defenses),
+        defenses: context.actor.is_dm.then(|| {
+            if object_body {
+                transformation::object::damage_rules(context.rules.mode).defenses
+            } else {
+                context.rules.defenses
+            }
+        }),
+        ranged_weapon_shields,
         resurrection,
     };
     context.tx.commit().await?;
@@ -652,7 +918,17 @@ async fn preview(
         .await?;
     require_enrollment(&context.actor, input.expected_membership_epoch)?;
     context.require_revision(input.expected_revision)?;
-    let (resolution, life) = context.resolve(&input.operation).await?;
+    let (resolution, life, _) = context.resolve(&input.operation).await?;
+    if let Operation::DeathSave {
+        expected_physical_dice,
+        ..
+    } = &input.operation
+    {
+        effects::verify_physical_dice(
+            context.death_save_physical_dice()?.as_ref(),
+            expected_physical_dice.as_deref(),
+        )?;
+    }
     let result = Preview {
         revision: context.revision,
         requires_confirmation: input.operation.needs_confirmation(context.rules.mode),
@@ -669,7 +945,7 @@ async fn command(
     headers: HeaderMap,
     input: std::result::Result<Json<CommandInput>, JsonRejection>,
 ) -> Result<Json<Value>> {
-    let Json(input) = input.map_err(|_| Problem::bad("Controlla i dati del comando PF."))?;
+    let Json(mut input) = input.map_err(|_| Problem::bad("Controlla i dati del comando PF."))?;
     super::super::runtime_timing::command("received", input.command_id, None);
     let mut context = HpContext::open(&pool, &headers, campaign, character, true).await?;
     let session_id = context
@@ -695,8 +971,26 @@ async fn command(
         return Ok(Json(result));
     }
     context.require_revision(input.expected_revision)?;
-    if input.cast_result.is_some() && !context.actor.is_dm {
+    if (input.cast_result.is_some() || input.creature_action_result_id.is_some())
+        && !context.actor.is_dm
+    {
         return Err(Problem::forbidden());
+    }
+    if let Some(result_id) = input.creature_action_result_id {
+        if input.cast_result.is_some() {
+            return Err(Problem::bad("Collega una sola fonte del danno."));
+        }
+        crate::platform::combat::register_creature_action_damage(
+            &mut context.tx,
+            campaign,
+            session_id,
+            &context.actor,
+            result_id,
+            crate::platform::combat::CreatureActionRecipient::Character(character),
+            &mut input.operation,
+            meta.command_id,
+        )
+        .await?;
     }
     let result = apply(
         &mut context,
@@ -762,34 +1056,72 @@ async fn apply(
     let campaign = context.campaign;
     let character = context.character.id;
     let kind = operation.kind();
-    let (resolution, life) = context.resolve(operation).await?;
+    let (resolution, life, form) = context.resolve(operation).await?;
     if operation.needs_confirmation(context.rules.mode) && !operation.confirmed() {
         return Err(conflict(
             "confirmation_required",
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
-    let (revision, abilities_ended, damage_ended, consequence_incapacitated) =
-        context.save(operation, resolution.as_ref(), life).await?;
-    super::concentration::after_hit_points(
-        &mut context.tx,
-        &context.actor,
-        super::concentration::ConcentrationDamage {
-            campaign,
+    let physical_dice = if let Operation::DeathSave {
+        expected_physical_dice,
+        ..
+    } = operation
+    {
+        effects::consume_next_physical_dice(
+            &mut context.state,
+            CheckScope::Save,
             character,
-            session: session_id,
-            command: command_id,
-            total: resolution.as_ref().map_or(0, |result| result.total_damage),
-            incapacitated: consequence_incapacitated
-                || matches!(
-                    life.state,
-                    life::State::Dying | life::State::Stable | life::State::Pending
-                ),
-            mode: context.rules.mode,
-        },
-    )
-    .await?;
+            expected_physical_dice.as_deref(),
+        )?
+    } else {
+        Vec::new()
+    };
+    let (revision, abilities_ended, damage_ended, consequence_incapacitated, form_ended) = context
+        .save(
+            operation,
+            resolution.as_ref(),
+            life,
+            &form,
+            !physical_dice.is_empty(),
+        )
+        .await?;
+    if transformation::object::is_effective(&context.state) {
+        if form_ended {
+            crate::platform::combat::notify_character_object_transition(
+                &mut context.tx,
+                campaign,
+                character,
+                true,
+                false,
+            )
+            .await?;
+        }
+    } else {
+        super::concentration::after_hit_points(
+            &mut context.tx,
+            &context.actor,
+            super::concentration::ConcentrationDamage {
+                campaign,
+                character,
+                session: session_id,
+                command: command_id,
+                total: resolution.as_ref().map_or(0, |result| result.total_damage),
+                incapacitated: consequence_incapacitated
+                    || matches!(
+                        life.state,
+                        life::State::Dying | life::State::Stable | life::State::Pending
+                    ),
+                mode: context.rules.mode,
+            },
+        )
+        .await?;
+    }
+
     let (mut before, mut after) = operation.history(context.rules.mode, resolution.as_ref());
+    if !physical_dice.is_empty() {
+        after["physicalDice"] = json!(physical_dice);
+    }
     if let Some(reaction) = reaction {
         after["damageReaction"] = reaction;
     }
@@ -802,6 +1134,9 @@ async fn apply(
     }
     if damage_ended > 0 {
         after["effectsEndedOnDamage"] = json!(damage_ended);
+    }
+    if form_ended {
+        after["transformationEnded"] = json!(true);
     }
     let event_id = record_event(
         &mut context.tx,
@@ -830,6 +1165,31 @@ async fn apply(
 }
 
 impl Operation {
+    pub(in crate::platform) fn attack_source(&self) -> Option<AttackSource> {
+        match self {
+            Self::Damage {
+                provenance: Some(provenance),
+                ..
+            } => provenance.attack_source,
+            _ => None,
+        }
+    }
+
+    pub(in crate::platform) fn record_attack_source(&mut self, source: AttackSource) {
+        if let Self::Damage { provenance, .. } = self {
+            provenance
+                .get_or_insert_with(DamageProvenance::default)
+                .attack_source = Some(source);
+        }
+    }
+
+    pub(in crate::platform) fn replaces_temporary(&self) -> bool {
+        matches!(
+            self,
+            Self::GrantTemporary { replace: true, .. } | Self::SetTemporary { .. }
+        )
+    }
+
     pub(in crate::platform) fn cast_decision(
         &self,
         before: &Value,
@@ -848,9 +1208,10 @@ impl Operation {
                 amount: *amount,
                 effective: amount_of(&after["current"])?
                     .saturating_sub(amount_of(&before["current"])?),
+                damage: None,
             }),
             Self::Damage {
-                basis: DamageBasis::Final,
+                basis,
                 parts,
                 override_final: None,
                 ..
@@ -863,6 +1224,7 @@ impl Operation {
                     kind: "damage",
                     amount,
                     effective: amount_of(damage)?,
+                    damage: Some((*basis, parts.iter().map(PartInput::damage_part).collect())),
                 })
             }
             _ => Err(Problem::bad(
@@ -904,6 +1266,7 @@ impl Operation {
                 | Self::DeathSave { .. }
                 | Self::Damage {
                     override_final: None,
+                    provenance: None,
                     ..
                 }
         )
@@ -933,6 +1296,18 @@ impl Operation {
                 ..
             }
         )
+    }
+
+    pub(in crate::platform) fn defense_provenance(&self) -> Option<&DamageProvenance> {
+        match self {
+            Self::Damage {
+                basis: DamageBasis::Original,
+                override_final: None,
+                provenance,
+                ..
+            } => provenance.as_ref(),
+            _ => None,
+        }
     }
 
     pub(in crate::platform) fn resolve(
@@ -965,8 +1340,15 @@ impl Operation {
                 basis,
                 parts,
                 override_final,
+                provenance,
                 ..
             } => {
+                if provenance.as_ref().is_some_and(|source| {
+                    source.attack_source == Some(AttackSource::SpellAttack)
+                        && source.magical == Some(false)
+                }) {
+                    return Err(Problem::bad("Un attacco con incantesimo è magico."));
+                }
                 return damage(
                     before,
                     rules,
@@ -1004,7 +1386,9 @@ impl Operation {
             return (
                 json!({}),
                 match self {
-                    Self::DeathSave { natural, total } => json!({"natural":natural,"total":total}),
+                    Self::DeathSave { natural, total, .. } => {
+                        json!({"natural":natural,"total":total})
+                    }
                     _ => json!({}),
                 },
             );
@@ -1018,6 +1402,7 @@ impl Operation {
             Self::Damage {
                 basis,
                 override_final,
+                provenance,
                 ..
             } => {
                 after["basis"] = json!(basis);
@@ -1027,8 +1412,25 @@ impl Operation {
                 after["excessDamage"] = json!(resolution.excess_damage);
                 after["overridden"] = json!(override_final.is_some());
                 after["critical"] = json!(self.critical());
+                if *basis == DamageBasis::Original
+                    && override_final.is_none()
+                    && let Some(source) = provenance
+                {
+                    let mut attested =
+                        json!({"attackSource":source.attack_source,"magical":source.magical});
+                    if let Some(silvered) = source.silvered {
+                        attested["silvered"] = json!(silvered);
+                    }
+                    if let Some(adamantine) = source.adamantine {
+                        attested["adamantine"] = json!(adamantine);
+                    }
+                    if let Some(target_light) = source.target_light {
+                        attested["targetLight"] = json!(target_light);
+                    }
+                    after["_damageProvenance"] = attested;
+                }
             }
-            Self::DeathSave { natural, total } => {
+            Self::DeathSave { natural, total, .. } => {
                 after["natural"] = json!(natural);
                 after["total"] = json!(total);
             }
@@ -1062,27 +1464,21 @@ fn damage(
     // parts before applying defenses, preserving order of first appearance.
     let mut subtotals: Vec<(DamagePart, u32)> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {
-        let damage_type = input.damage_type.typed();
-        let amount = override_final.map_or(input.amount, |amounts| amounts[index]);
+        let mut next = input.damage_part();
+        next.amount = override_final.map_or(next.amount, |amounts| amounts[index]);
         if let Some((part, original)) = subtotals
             .iter_mut()
-            .find(|(part, _)| part.damage_type == damage_type)
+            .find(|(part, _)| part.damage_type == next.damage_type)
         {
             part.amount = part
                 .amount
-                .checked_add(amount)
+                .checked_add(next.amount)
                 .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
             *original = original
                 .checked_add(input.amount)
                 .ok_or_else(|| rule_problem(Error::DamageOverflow))?;
         } else {
-            subtotals.push((
-                DamagePart {
-                    amount,
-                    damage_type,
-                },
-                input.amount,
-            ));
+            subtotals.push((next, input.amount));
         }
     }
     let parts = subtotals.iter().map(|(part, _)| *part).collect();
@@ -1181,6 +1577,11 @@ pub(super) async fn apply_item_healing(
     state: &mut Value,
     amount: u32,
 ) -> Result<(Value, Value, bool)> {
+    if transformation::object::is_effective(state) {
+        return Err(Problem::conflict(
+            "L’oggetto richiede un intervento di riparazione.",
+        ));
+    }
     let before = super::effects::exhaustion::hit_points(state)?;
     let rules: Option<DbJson<Rules>> = sqlx::query_scalar(
         "SELECT configuration FROM grimoria.character_hp_rules WHERE campaign_id=$1 AND character_id=$2",

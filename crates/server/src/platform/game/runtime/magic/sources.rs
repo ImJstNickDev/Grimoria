@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::game::transformation::{CastingForm, casting_form};
 use grimoria_compendium::magic::{CastPolicy, Edition, Formula, Ritual};
 
 fn armor_allows_casting(training: &[(&str, Option<bool>)], edition: Edition) -> Option<bool> {
@@ -20,7 +21,7 @@ fn armor_allows_casting(training: &[(&str, Option<bool>)], edition: Edition) -> 
 /// overrides only the initial preparation of its own class.
 fn spell_access(
     sheet: &LockedSheet,
-    pins: &[SheetReference],
+    prepared_spells: &[rest_rules::PreparedSpells],
     source: &EntryRef,
     spell: &EntryRef,
 ) -> Access {
@@ -32,7 +33,7 @@ fn spell_access(
         resources::read_reference(&row["class"]).as_ref() == Some(source)
             && resources::read_reference(&row["entry"]).as_ref() == Some(spell)
     });
-    let prepared = rest_rules::prepared_spells(sheet, pins)
+    let prepared = prepared_spells
         .iter()
         .find(|saved| &saved.class == source)
         .map_or_else(
@@ -52,7 +53,10 @@ fn spell_access(
 
 fn selected_known(report: &Value, source: &EntryRef, spell: &EntryRef) -> bool {
     resources::rows(&report["choices"]).any(|choice| {
+        // A tracked choice is historical after a replacement. Only its current
+        // track can authorize the spell. Older untracked lists use this fallback.
         if !matches!(choice["spellPurpose"].as_str(), Some("cantrips" | "known"))
+            || choice["selectionTrack"].is_string()
             || resources::read_reference(&choice["source"]).as_ref() != Some(source)
         {
             return false;
@@ -66,6 +70,39 @@ fn selected_known(report: &Value, source: &EntryRef, spell: &EntryRef) -> bool {
                     .any(|selected| selected == &option["id"])
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_choice_is_only_a_fallback_for_untracked_known_spells() {
+        let reference = |entry_id: &str| EntryRef {
+            entry_id: entry_id.to_owned(),
+            pack_id: "demo".to_owned(),
+            pack_version: "1.0.0".to_owned(),
+            revision: 1,
+        };
+        let source = reference("subclass.demo.indexer");
+        let spell = reference("spell.demo.lantern");
+        let mut report = json!({
+            "choices": [{
+                "id": "early-spells",
+                "spellPurpose": "known",
+                "source": source,
+                "selectionTrack": format!("{}/spells-known", source.key()),
+                "options": [{"id": "lantern", "entry": spell}]
+            }],
+            "retainedChoices": {"early-spells": ["lantern"]}
+        });
+        assert!(!selected_known(&report, &source, &spell));
+        report["choices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("selectionTrack");
+        assert!(selected_known(&report, &source, &spell));
+    }
 }
 
 struct Access {
@@ -126,6 +163,14 @@ pub(super) async fn nonitem_casting(
     pools: &[resources::Pool],
 ) -> Result<NonItemCasting> {
     let mut result = NonItemCasting::default();
+    let attuned_books = if rest_rules::study_sources(sheet).is_empty() {
+        BTreeSet::new()
+    } else {
+        let inventory = equipment::sheet_items(tx, campaign, sheet.character_id).await?;
+        equipment::spellbooks::attuned_sources(tx, campaign, actor, sheet, inventory.owned())
+            .await?
+    };
+    let prepared = rest_rules::prepared_spells(sheet, pins, &attuned_books);
     let sources = casting_sources(sheet, pins);
     for row in casting_policies(tx, &sources).await? {
         let Some(pin) = sources
@@ -139,7 +184,12 @@ pub(super) async fn nonitem_casting(
             continue;
         };
         for spell in pins.iter().filter(|pin| pin.kind == "spell") {
-            let access = spell_access(sheet, pins, &source, &resources::entry_reference(spell));
+            let access = spell_access(
+                sheet,
+                &prepared,
+                &source,
+                &resources::entry_reference(spell),
+            );
             if (access.known || access.prepared)
                 && spell.spell_level.is_some_and(|level| {
                     level == 0
@@ -201,8 +251,11 @@ pub(in super::super) async fn has_nonitem_spell(
 }
 
 pub(super) struct Options {
+    pub form: CastingForm,
     pub rows: Vec<OptionView>,
     pub targets: Vec<Value>,
+    pub tracked_targets: Vec<crate::platform::combat::TrackedCastingTarget>,
+    pub summon_variants: Option<Vec<Value>>,
     pub metamagic: Vec<alternatives::Meta>,
     pub materials: Vec<Value>,
     pub materials_required: bool,
@@ -229,6 +282,10 @@ pub(super) async fn options(
     )
     .await?;
     let inventory = equipment::sheet_items(tx, campaign, sheet.character_id).await?;
+    let attuned_books =
+        equipment::spellbooks::attuned_sources(tx, campaign, actor, sheet, inventory.owned())
+            .await?;
+    let prepared = rest_rules::prepared_spells(sheet, &pins, &attuned_books);
     let pools = resources::visible_pools(&sheet.state, &sheet.report, &pins);
     let alternative =
         alternatives::available(tx, campaign, actor, sheet, &pins, &inventory, &pools).await?;
@@ -244,6 +301,29 @@ pub(super) async fn options(
     };
     let data: Value = sqlx::query_scalar("SELECT entry->'data' FROM grimoria.catalog_entry_details WHERE release_id=$1 AND entry_id=$2 AND revision=$3")
         .bind(release).bind(&spell.entry_id).bind(spell.revision).fetch_one(&mut **tx).await?;
+    let summon = data
+        .get("summon")
+        .map(|value| {
+            serde_json::from_value::<grimoria_compendium::summons::Definition>(value.clone())
+                .map_err(|_| Problem::internal())
+        })
+        .transpose()?;
+    let summon_variants = if let Some(profile) =
+        summon.filter(|profile| !profile.variants.is_empty())
+    {
+        let authorized =
+            crate::platform::combat::available_variant_ids(tx, campaign, release, &profile).await?;
+        Some(
+            profile
+                .variants
+                .into_iter()
+                .filter(|row| authorized.contains(&row.id))
+                .map(|row| json!({"id":row.id,"name":row.name}))
+                .collect(),
+        )
+    } else {
+        None
+    };
     let level = data["level"]
         .as_u64()
         .and_then(|n| u8::try_from(n).ok())
@@ -269,7 +349,7 @@ pub(super) async fn options(
         &pins,
         active,
         &gear,
-    );
+    )?;
     use grimoria_compendium::builder::{DerivedValue, ModifierOperation};
     stats
         .values
@@ -320,14 +400,22 @@ pub(super) async fn options(
         .map(serde_json::from_value)
         .transpose()
         .map_err(|_| Problem::conflict("La formula acquisita non è valida."))?;
+    let damage_profile: Option<grimoria_compendium::magic::DamageProfile> = data
+        .get("castDamageProfile")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| Problem::conflict("Il profilo dei danni acquisito non è valido."))?;
     let exceptions = components::acquired(tx, &pins, &sheet.report).await?;
-    let trained: BTreeSet<_> = rest_rules::rest_choice::permanent_training(&sheet.report)
-        .chain(rest_rules::rest_choice::temporary_training(
-            &sheet.state,
-            &sheet.report,
-            &pins,
-        ))
-        .collect();
+    let form = casting_form(&sheet.state)?;
+    let trained: BTreeSet<_> =
+        rest_rules::rest_choice::permanent_training(&sheet.state, &sheet.report, &pins)
+            .chain(rest_rules::rest_choice::temporary_training(
+                &sheet.state,
+                &sheet.report,
+                &pins,
+            ))
+            .collect();
     let mut rows = Vec::new();
     for row in policies {
         let src = sources
@@ -337,7 +425,7 @@ pub(super) async fn options(
         let policy: CastPolicy = serde_json::from_value(row.policy)
             .map_err(|_| Problem::conflict("Le modalità della fonte non sono interpretabili."))?;
         let source = resources::entry_reference(src);
-        let access = spell_access(sheet, &pins, &source, spell);
+        let access = spell_access(sheet, &prepared, &source, spell);
         if !access.known && !access.book && !access.prepared {
             continue;
         }
@@ -366,7 +454,7 @@ pub(super) async fn options(
             components::focuses(&gear, &policy.focus_tags, required_focus.as_ref(), &trained);
         let mut add = |mode: Mode, rank: u8, pool: Option<&Pool>| {
             let (duration, concentration) = grimoria_compendium::magic::duration_at(&data, rank);
-            rows.push(OptionView {
+            let option = OptionView {
                 spell: spell.clone(),
                 spell_name: name.clone(),
                 source: source.clone(),
@@ -377,10 +465,12 @@ pub(super) async fn options(
                 resource_id: pool.map(|p| p.id),
                 item_id: None,
                 grant_choice_id: None,
+                casting_time_variant: None,
                 consume_item: false,
                 cost: u32::from(pool.is_some()),
                 remaining: pool.map(|p| p.current),
                 available: pool.is_none_or(|p| p.current > 0),
+                additional_costs: Vec::new(),
                 meta_profile: Default::default(),
                 effective_level: rank,
                 applies_effect: false,
@@ -391,10 +481,13 @@ pub(super) async fn options(
                 attack_bonus_dice: vec![],
                 ability: src.casting_ability.clone(),
                 save_dc: bonus.map(|b| 8 + b),
+                saving_throw: None,
                 attack_bonus: bonus,
                 formula: formula
                     .as_ref()
                     .and_then(|f| f.resolve(rank, char_level, modifier)),
+                damage_profile: Vec::new(),
+                damage_upcast: None,
                 casting_time: data["castingTime"].clone(),
                 components: data["components"].clone(),
                 range: data["range"].clone(),
@@ -406,8 +499,10 @@ pub(super) async fn options(
                 target_limit: None,
                 requires_no_casting_ability_attestation: false,
                 target_scope: None,
+                target_usage: None,
                 compatible_metamagic: Vec::new(),
-            });
+            };
+            rows.extend(option.with_casting_times(&data["castingAlternatives"]));
         };
         if access.known || access.prepared {
             if level == 0 {
@@ -493,7 +588,16 @@ pub(super) async fn options(
         &sheet.state,
         crate::platform::game::effects::CheckScope::Attack,
     )?;
+    let saving_throw = saving_throw::declaration(&data);
     for option in &mut rows {
+        option.saving_throw = saving_throw;
+        option.damage_profile = damage_profile
+            .as_ref()
+            .and_then(|profile| profile.resolve(option.level))
+            .unwrap_or_default();
+        option.damage_upcast = damage_profile
+            .as_ref()
+            .and_then(|profile| profile.upcast(option.level, level));
         option.armor_training =
             armor_allows_casting(&training, core_edition(&sheet.report, option.edition));
         option.additional_casting_minutes = if option.mode == Mode::Ritual { 10 } else { 0 };
@@ -512,8 +616,8 @@ pub(super) async fn options(
         }
         option.component_exceptions = exceptions
             .iter()
-            .filter(|(class, _)| class.as_ref().is_none_or(|r| r == &option.source))
-            .map(|(_, kind)| kind.clone())
+            .filter(|rule| rule.applicable(&option.source, &form))
+            .map(|rule| rule.kind.clone())
             .collect();
         option.meta_profile = grimoria_compendium::magic::SpellTraits::read(
             &data,
@@ -522,7 +626,8 @@ pub(super) async fn options(
             value("ability.cha.modifier"),
         );
         option.applies_effect =
-            crate::platform::game::effects::cast_source_operational(spell, &data);
+            crate::platform::game::effects::cast_source_operational(spell, &data)
+                || super::consequences::restores_reduction(&data);
         option.attack_bonus = option
             .attack_bonus
             .map(|base| base.saturating_add(attack.value as i32));
@@ -562,6 +667,24 @@ pub(super) async fn options(
     if let Some(window) = combat {
         targets.extend(window.casting_targets(actor, sheet.character_id));
     }
+    if combat.is_some() && data.get("objectToCreature").is_some() {
+        targets.extend(
+            crate::platform::game::inventory::object_form::targets(
+                tx,
+                campaign,
+                actor,
+                sheet.character_id,
+            )
+            .await?,
+        );
+    }
+    let tracked_targets =
+        if combat.is_none() && actor.is_dm && rows.iter().any(|row| row.target_usage.is_some()) {
+            crate::platform::combat::tracked_casting_targets(tx, campaign).await?
+        } else {
+            Vec::new()
+        };
+    targets.extend(tracked_targets.iter().map(|row| row.projection()));
     let material = &data["components"]["material"];
     let materials_required = material.get("item").is_some();
     let mut parts = materials::InventoryMaterials {
@@ -584,8 +707,11 @@ pub(super) async fn options(
         }
     }
     Ok(Options {
+        form,
         rows,
         targets,
+        tracked_targets,
+        summon_variants,
         materials,
         metamagic,
         materials_required,

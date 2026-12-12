@@ -3,12 +3,13 @@ import { getContext } from 'svelte';
 import type { Content, NoticePolicy, Subtab, Target } from './model';
 import type { RollKind, AttackCircumstances, AttackTarget, advantages } from './rolls';
 import type { Graph } from './engine/graph';
+import type { ToolOption } from './ToolReference.svelte';
 
 export interface Drafts {
   tab?: Subtab;
   returnPoint?: ReturnPoint;
   chatText: Map<string, string>;
-  totals: Map<string, { active: string; value?: number }>;
+  totals: Map<string, { active: string; value?: number; helpId?: string; physicalDiceToken?: string }>;
   engineAnswers: Map<string, { value: unknown; signature: string }>;
   composer?: {
     content: Content;
@@ -32,6 +33,10 @@ export interface Drafts {
     publicDc: boolean;
     deadline: string;
     adjustment: number;
+    helpCheck?: 'task' | 'tool';
+    helpTask?: string;
+    helpTool?: string;
+    selectedTool?: ToolOption;
     attackTarget?: AttackTarget;
     attackCircumstances?: AttackCircumstances;
     notice: NoticePolicy;

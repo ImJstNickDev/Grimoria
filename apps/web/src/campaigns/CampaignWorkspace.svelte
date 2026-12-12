@@ -2,6 +2,7 @@
   import { onMount, setContext, tick, untrack } from 'svelte';
   import CombatPlayer from '../combat/CombatPlayer.svelte';
   import { createCombatSession } from '../combat/session.svelte';
+  import type { CombatSceneContext } from '../combat/api';
   import type CombatWorkspace from '../combat/CombatWorkspace.svelte';
   import CampaignCatalog from '../catalog/CampaignCatalog.svelte';
   import RulePolicy from '../builder/RulePolicy.svelte';
@@ -9,6 +10,7 @@
   import Assets from '../assets/Assets.svelte';
   import { getInstallContext } from '../install-context';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
+  import {rollRevisionContext} from '../narrative/rolls';
   import {createNarrativeSession, narrativeSessionKey} from '../narrative/drafts';
   import NarrativeWorkspace from '../narrative/NarrativeWorkspace.svelte';
   import NotificationInbox from '../live/NotificationInbox.svelte';
@@ -63,6 +65,7 @@
   let narrativeDisplaying = $state(false);
   let CombatPanel = $state<typeof CombatWorkspace>();
   let combatImportError = $state(false);
+  let combatScene = $state.raw<{campaignId: string; context: CombatSceneContext}>();
   const combat = createCombatSession(() => campaignId);
   let combatScope = $derived(campaign && people && (campaign.role === 'dm' ? currentPage === 'combat' : !!campaign.liveSession)
     ? [campaignId, campaign.role, campaign.liveSession?.id, people.viewerAccountId, people.activeCharacterId].join('/')
@@ -97,6 +100,7 @@
   let openingCheckpoint: LiveCheckpoint | undefined;
   const narrativeSession = createNarrativeSession();
   setContext(narrativeSessionKey, narrativeSession);
+  setContext(rollRevisionContext, () => combatRollRevision);
   const requests = latestRequest();
   const profileDrafts = createProfileDraftStore(() => campaign?.role === 'player' && people?.activeCharacterId
     ? {campaignId, accountId: people.viewerAccountId, characterId: people.activeCharacterId}
@@ -147,6 +151,11 @@
 
   $effect(() => {
     if (currentPage === 'combat' && !CombatPanel) untrack(() => void loadCombatPanel());
+  });
+
+  $effect(() => {
+    if (currentPage !== 'combat' || campaign?.role !== 'dm'
+      || !campaign.liveSession || !compendiumAvailable || combatScene?.campaignId !== campaignId) combatScene = undefined;
   });
 
   function clearProjection(preserveProfileDraft = false) {
@@ -296,6 +305,15 @@
     currentPage = 'characters';
   }
 
+  async function openSceneFromCatalog(context: CombatSceneContext) {
+    if (campaign?.role !== 'dm' || !campaign.liveSession) return;
+    const id = campaignId;
+    await navigate('combat');
+    if (campaignId === id && currentPage === 'combat' && campaign?.role === 'dm' && campaign.liveSession) {
+      combatScene = {campaignId: id, context};
+    }
+  }
+
   async function showEndConfirmation(open: boolean) {
     confirmingEnd = open;
     await tick();
@@ -353,11 +371,11 @@
         openingCheckpoint = undefined;
         return;
       }
-      if (invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
-      if (invalidation.kinds.includes('narrative.rolls')) untrack(() => combatRollRevision++);
+      const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
+      if (sheetChanges || invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
+      if (sheetChanges || invalidation.kinds.includes('narrative.rolls')) untrack(() => combatRollRevision++);
       if (invalidation.kinds.includes('combat.library')) untrack(() => combatLibraryRevision++);
       const combatChanges = invalidation.kinds.some(kind => kind.startsWith('combat.'));
-      const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
       if (combatChanges || (sheetChanges && untrack(() => Boolean(combat.view?.active)))) {
         untrack(() => combatRevision++);
       }
@@ -548,10 +566,13 @@
         <CampaignInvites bind:draft={inviteDraft} {campaign} {revision} onUpdate={updated} />
       {:else if currentPage === 'compendium'}
         <CampaignCatalog {campaignId} canManage={campaign.role === 'dm'} {canPublishInstance} {revision}
-          onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined} />
+          onOpenCharacter={builderAvailable ? openCharacterFromCatalog : undefined}
+          sceneRevision={combatRevision}
+          onOpenCombatScene={campaign.role === 'dm' && campaign.liveSession ? openSceneFromCatalog : undefined} />
       {:else if currentPage === 'combat' && campaign.role === 'dm' && people}
         {#if CombatPanel}
-          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} revision={revision} rollsRevision={combatRollRevision} />
+          <CombatPanel {campaignId} session={combat} people={people.people} {compendiumAvailable} {revision} {combatRevision}
+            rollsRevision={combatRollRevision} scene={combatScene?.context} onSceneClose={() => combatScene = undefined} />
         {:else if combatImportError}
           <p role="alert" class="campaign-problem">Impossibile aprire il combattimento.</p>
           <button type="button" class="campaign-retry" onclick={loadCombatPanel}>Riprova</button>

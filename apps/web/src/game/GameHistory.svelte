@@ -17,7 +17,7 @@
     restKind?: RestKind;
     pendingChoices?: number;
     overrideReason?: string;
-    resolution?: {kind: keyof typeof choiceName | 'skip'; classesChanged?:number; results?:number[]; rolls?:{result:number}[]};
+    resolution?: {kind: keyof typeof choiceName | 'skip'; classesChanged?:number; result?:number; results?:number[]; rolls?:{result:number}[]};
 
     mode?: RuleMode;
     field?: string;
@@ -95,6 +95,8 @@
     'character.resource_corrected': 'Risorsa corretta',
     'character.resource_converted': 'Conversione di risorse',
     'character.resource_conversion_recovered': 'Conversione recuperata',
+    'character.resource_ability_used': 'Risorsa recuperata tramite capacità',
+    'character.resource_ability_rearmed': 'Uso della capacità ripristinato',
     'character.inspiration_granted': 'Ispirazione eroica concessa',
     'character.inspiration_spent': 'Ispirazione eroica utilizzata',
     'character.inspiration_assigned': 'Ispirazione in eccedenza assegnata',
@@ -103,6 +105,10 @@
     'character.effect_applied': 'Effetto applicato',
     'character.effect_corrected': 'Effetto corretto',
     'character.effect_ended': 'Effetto terminato',
+    'character.item_curse_lifted': 'Maledizione rimossa',
+    'character.item_curses_lifted': 'Maledizioni rimosse dal lancio',
+    'combat.attack_attracted': 'Bersaglio imposto dalla maledizione',
+    'inventory.item_curse_attested': 'Maledizione attestata',
     'character.favorite_changed': 'Preferito offensivo aggiornato',
     'character.ability_activated': 'Capacità attivata',
     'character.ability_ended': 'Capacità terminata',
@@ -259,9 +265,10 @@
                 <p>{choiceName[after.resolution.kind]}
                   {#if after.resolution.classesChanged} · Classi aggiornate {after.resolution.classesChanged}{/if}
                   {#if after.resolution.rolls?.length} · Risultati {after.resolution.rolls.map(roll => roll.result).join(' · ')}{/if}
+                  {#if after.resolution.kind === 'restSong' && after.resolution.result != null} · Risultato {after.resolution.result}{/if}
                 </p>
               {/if}
-              {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null)}
+              {#if entry.before && (after.hitPoints || after.resources?.length || after.portent || after.inspiration || after.wildShapeToSlotUsed != null || after.restReductions || after.usedResourceRecoveries)}
                 <Balances changes={{before:entry.before, after}} {resources} />
               {/if}
             {:else if entry.schemaVersion === 1 && entry.kind.startsWith('character.disclosure.') && entry.after?.field && Object.hasOwn(disclosureLabels, entry.after.field)}

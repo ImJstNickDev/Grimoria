@@ -19,12 +19,19 @@ Ripristinare una copia della baseline, applicare `grimoria-server migrate` e avv
 | `node tests/runtime/checkpoint-browser.mjs candidate` | Cinque sottotab, temi, densità, navigazione da tastiera, cicli sticky, screenshot e consultazione degli incantesimi senza consumo. |
 | `node tests/runtime/checkpoint-pwa.mjs candidate` | Service worker, cache senza API private, accesso offline al guscio, rientro e sessioni WebSocket separate. |
 | `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/checkpoint-commands.mjs` | Operazioni via API, concorrenza e replay, permessi, Ispirazione, PF, tiri contro morte, archiviazione e revoca. |
+| `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/gameplay-policy.mjs` | Talenti facoltativi del 2014, permessi di campagna, deroghe individuali e revoca. |
 | `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/checkpoint-dialogs.mjs` | Dialoghi reali di PF, morte e Ispirazione, con verifica dei saldi su due client. |
 | `node tests/runtime/checkpoint-spells.mjs` | Descrizione versionata, conferma di consumo e recupero dalla finestra del livello. |
 | `node tests/runtime/checkpoint-transcription.mjs` | Da un database vuoto con token di configurazione di prova, trascrizione guidata dalla UI con gradi espliciti e verifica dei modificatori. |
 | `node tests/runtime/checkpoint-studio.mjs linux percorso.AppImage candidate` | Accesso da Electron, lettura della scheda e navigazione reale dello stesso client sulla build di test. |
 
 Il percorso dei comandi modifica account, sessioni e personaggi sintetici. Eseguirlo su un clone dedicato e ripetibile. La qualifica Studio Linux usa un profilo effimero e Xvfb. La prova Windows nativa segue il workflow `desktop.yml`. I test dei viewport touch in browser documentano l'emulazione e sono distinti dalla verifica su dispositivi fisici.
+
+### Talenti facoltativi del 2014
+
+Nel turno di qualifica del browser, usare la candidata con l’API della politica di campagna sulla copia sintetica della baseline. Impostare `GRIMORIA_PUBLIC_ORIGIN`, `GRIMORIA_QA_OUT` e, se necessario, `GRIMORIA_PLAYWRIGHT` e `GRIMORIA_QA_CHROMIUM` come per `checkpoint-browser.mjs`. Eseguire `GRIMORIA_QA_DISPOSABLE=1 node tests/runtime/gameplay-policy.mjs`.
+
+La prova usa le richieste effettive `GET` e `PUT` a `/game/policy` e a `/game/characters/{character}/policy`. Controlla l’omissione del campo nelle deroghe e il valore disattivato quando la risposta della campagna omette il campo. Verifica anche il rifiuto delle letture da parte del giocatore. Per il rientro della UI dopo una revoca, Playwright simula un `403` di lettura dopo il salvataggio. La prova ripristina le impostazioni sintetiche al termine.
 
 Da v0.5.10 la qualifica del consumo degli slot si svolge nel percorso [Lancio, risultati fisici e concentrazione](#lancio-risultati-fisici-e-concentrazione). Il comando `checkpoint-spells.mjs` riproduce il dialogo storico fino a v0.5.9.
 

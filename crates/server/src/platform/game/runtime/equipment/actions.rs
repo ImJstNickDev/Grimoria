@@ -1,19 +1,23 @@
 use std::collections::BTreeMap;
 
+use grimoria_compendium::builder::EntryRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
     attunement, attunement_required, charge_rule, charges, healing_formula, is_pearl, mechanics,
-    save_runtime,
+    save_runtime, spellbooks, timed_items,
 };
 use crate::platform::game::runtime::resources::{self, BalanceChange};
 use crate::platform::{
     Problem, Result,
     builder::storage::sheet_references,
+    combat::{AbilityCombat, AbilityTurn},
     game::{
-        GameActor, Tx, hp,
+        GameActor, Tx,
+        effects::item_curse,
+        hp,
         inventory::{self, Field, Item, Sheet},
         policy::InventoryAction,
     },
@@ -32,6 +36,10 @@ pub(in crate::platform::game) enum Operation {
         equipped: bool,
         override_reason: Option<String>,
     },
+    HoldAllocatedWeapon {
+        item_id: Uuid,
+        held: bool,
+    },
     Attune {
         item_id: Uuid,
         attuned: bool,
@@ -40,11 +48,27 @@ pub(in crate::platform::game) enum Operation {
         confirm_requirement: bool,
         override_reason: Option<String>,
     },
+    AttestItemCurse {
+        item_id: Uuid,
+        item_revision: i32,
+        reason: String,
+    },
     UseItem {
         item_id: Uuid,
         amount: Option<u32>,
         healing_roll: Option<u32>,
         resource_id: Option<Uuid>,
+    },
+    InvokeItemEffect {
+        item_id: Uuid,
+        selection: timed_items::Selection,
+    },
+    DismissItemEffect {
+        item_id: Uuid,
+    },
+    AttestItemEffectDawn {
+        item_id: Uuid,
+        occurrence: u32,
     },
     CorrectCharges {
         item_id: Uuid,
@@ -52,32 +76,74 @@ pub(in crate::platform::game) enum Operation {
         maximum: u32,
         reason: String,
     },
+    RechargeItem {
+        item_id: Uuid,
+        event: charges::RecoveryEvent,
+        occurrence: u32,
+        physical_total: Option<u32>,
+    },
+    ResolveLastCharge {
+        item_id: Uuid,
+        physical_total: Option<u32>,
+        recovery_total: Option<u32>,
+        table_outcome: Option<String>,
+    },
+    StudySpellbook {
+        item_id: Uuid,
+        class: EntryRef,
+        removed: EntryRef,
+        prepared: EntryRef,
+        study_confirmed: bool,
+    },
 }
 
 impl Operation {
     pub(in crate::platform::game) fn event_kind(&self) -> &'static str {
         match self {
             Self::Equip { .. } => "inventory.equipment_changed",
+            Self::HoldAllocatedWeapon { .. } => "inventory.weapon_holding_changed",
             Self::Attune { .. } => "inventory.attunement_changed",
+            Self::AttestItemCurse { .. } => "inventory.item_curse_attested",
             Self::UseItem { .. } => "inventory.item_used",
+            Self::InvokeItemEffect { .. } => "inventory.item_effect_invoked",
+            Self::DismissItemEffect { .. } => "inventory.item_effect_dismissed",
+            Self::AttestItemEffectDawn { .. } => "inventory.item_effect_dawn_attested",
             Self::CorrectCharges { .. } => "inventory.item_charges_corrected",
+            Self::RechargeItem { .. } => "inventory.item_recharged",
+            Self::ResolveLastCharge { .. } => "inventory.item_last_charge_resolved",
+            Self::StudySpellbook { .. } => "inventory.spellbook_studied",
         }
     }
 
     pub(in crate::platform::game) fn action(&self) -> InventoryAction {
         match self {
-            Self::Equip { .. } => InventoryAction::Equip,
-            Self::Attune { .. } => InventoryAction::Attune,
-            Self::UseItem { .. } | Self::CorrectCharges { .. } => InventoryAction::Use,
+            Self::Equip { .. } | Self::HoldAllocatedWeapon { .. } => InventoryAction::Equip,
+            Self::Attune { .. } | Self::AttestItemCurse { .. } => InventoryAction::Attune,
+            Self::UseItem { .. }
+            | Self::InvokeItemEffect { .. }
+            | Self::DismissItemEffect { .. }
+            | Self::AttestItemEffectDawn { .. }
+            | Self::CorrectCharges { .. }
+            | Self::RechargeItem { .. }
+            | Self::ResolveLastCharge { .. }
+            | Self::StudySpellbook { .. } => InventoryAction::Use,
         }
     }
 
     fn item_id(&self) -> Uuid {
         match self {
             Self::Equip { item_id, .. }
+            | Self::HoldAllocatedWeapon { item_id, .. }
             | Self::Attune { item_id, .. }
+            | Self::AttestItemCurse { item_id, .. }
             | Self::UseItem { item_id, .. }
-            | Self::CorrectCharges { item_id, .. } => *item_id,
+            | Self::InvokeItemEffect { item_id, .. }
+            | Self::DismissItemEffect { item_id, .. }
+            | Self::AttestItemEffectDawn { item_id, .. }
+            | Self::CorrectCharges { item_id, .. }
+            | Self::RechargeItem { item_id, .. }
+            | Self::ResolveLastCharge { item_id, .. }
+            | Self::StudySpellbook { item_id, .. } => *item_id,
         }
     }
 }
@@ -133,6 +199,7 @@ pub(in crate::platform::game) async fn item_views(
     actor: &GameActor,
     sheet: &Sheet,
     items: Vec<Item>,
+    can_record_spellbook: bool,
 ) -> Result<Vec<Value>> {
     let context = if items
         .iter()
@@ -145,11 +212,37 @@ pub(in crate::platform::game) async fn item_views(
     } else {
         None
     };
+    let active_turn = if items
+        .iter()
+        .any(|item| timed_items::definition(item).is_some())
+    {
+        AbilityCombat::read(tx, campaign, sheet.id, actor, false)
+            .await?
+            .as_ref()
+            .map(AbilityCombat::turn)
+    } else {
+        None
+    };
+    let mut recordings =
+        super::spellbook_recording::views(tx, campaign, actor, sheet, &items, can_record_spellbook)
+            .await?;
     let mut projected = Vec::with_capacity(items.len());
     for item in &items {
         let mut view = inventory::view_item(tx, campaign, actor, item).await?;
-        let gear = item_view(tx, campaign, actor, sheet, item, context.as_ref()).await?;
+        let mut gear = item_view(
+            tx,
+            campaign,
+            actor,
+            sheet,
+            item,
+            context.as_ref(),
+            active_turn,
+        )
+        .await?;
         if !gear.is_null() {
+            if let Some(recording) = recordings.remove(&item.id) {
+                gear["spellbookRecording"] = json!(recording);
+            }
             view["gear"] = gear;
         }
         projected.push(view);
@@ -222,19 +315,7 @@ fn item_details(item: &Item, view: &Value, source: Option<&str>) -> Value {
     let denomination = data
         .pointer("/cost/currency/target")
         .and_then(Value::as_str)
-        .and_then(|id| {
-            match id
-                .strip_prefix("currency.phb-2024.")
-                .or_else(|| id.strip_prefix("currency.phb-2014."))?
-            {
-                "copper-piece" => Some("cp"),
-                "silver-piece" => Some("sp"),
-                "electrum-piece" => Some("ep"),
-                "gold-piece" => Some("gp"),
-                "platinum-piece" => Some("pp"),
-                _ => None,
-            }
-        });
+        .and_then(inventory::catalog_denomination);
     if let Some((amount, denomination)) = data
         .pointer("/cost/amount")
         .and_then(Value::as_f64)
@@ -252,11 +333,17 @@ async fn item_view(
     sheet: &Sheet,
     item: &Item,
     context: Option<&super::super::offense::WeaponContext>,
+    active_turn: Option<AbilityTurn>,
 ) -> Result<Value> {
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Ok(Value::Null);
     }
     let attunes = attunement_required(&item.definition);
+    let magically_suppressed = crate::platform::game::effects::suppression::item_suppressed(
+        &sheet.state,
+        item.id,
+        &item.definition,
+    )?;
     let charges = !item.runtime["charges"].is_null()
         && visible(tx, campaign, actor, item, Field::Charges).await?;
     let rest = if attunes {
@@ -274,6 +361,15 @@ async fn item_view(
         && requirement.is_some()
         && !attunement::ignores_requirement(&item.definition, &attunement::capacity(&sheet.report));
     let reconciliation = charges && item.runtime["chargeReconciliationRequired"] == true;
+    let melded =
+        !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?;
+    let rule = charge_rule(&item.definition);
+    let blocked = charges::blocked(item);
+    let study = if !melded && charges && eligible {
+        spellbooks::view(tx, campaign, actor, sheet, item).await?
+    } else {
+        Vec::new()
+    };
     let armor = match mechanics::kind(&item.definition) {
         Some("armor" | "shield") => {
             let data = mechanics::base_data(&item.definition);
@@ -288,23 +384,52 @@ async fn item_view(
     let weapon = context
         .filter(|_| mechanics::kind(&item.definition) == Some("weapon"))
         .map(|context| super::super::offense::inventory_weapon_details(sheet, item, context));
+    let timed_effect = timed_items::view(
+        sheet,
+        item,
+        active_turn,
+        !melded
+            && !magically_suppressed
+            && eligible
+            && (!attunes || item.runtime["attuned"] == true),
+    )?;
     Ok(json!({
         "weapon":weapon,"armor":armor,
+        "timedItemEffect":timed_effect,
+        "attackRedirection":super::attack_redirection::definition(&item.definition).is_some(),
+        "heldRangedWeaponResistance":matches!(super::damage_defense::definition(&item.definition),
+            Some(grimoria_compendium::rules::ItemDamageDefense::HeldRangedWeaponResistance { .. })),
         "kind":mechanics::kind(&item.definition),
-        "canEquip":mechanics::can_equip(&item.definition), "equipped":item.runtime["equipped"] == true,
+        "canEquip":!melded && can_equip(item),
+        "equipped":item.runtime["equipped"] == true, "melded":melded,
         "requiresAttunement":attunes, "attuned":item.runtime["attuned"] == true,
+        "canAttestItemCurse":actor.is_dm && item_curse::can_attest(sheet, item)?,
         "requiresConfirmation":confirmation, "attunementRequirement":requirement,
         "attunementEligible":eligible,
         "attunementRestId":rest,
         "charges":if charges { item.runtime["charges"].clone() } else { Value::Null },
-        "recharge":if charges { charge_rule(&item.definition)["recharge"].clone() } else { Value::Null },
+        "recharge":if charges { rule["recharge"].clone() } else { Value::Null },
+        "rechargeEvent":if charges { charges::recovery_view(item) } else { None },
+        "lastChargeResolution":if charges { charges::pending_view(item) } else { None },
+        "spellbookStudy":study,
+        "chargesDisabled":charges && item.runtime["chargeDisabled"] == true,
         "chargeReconciliationRequired":reconciliation,
-        "canUse":eligible && !reconciliation && (!attunes || item.runtime["attuned"] == true)
+        "magicallySuppressed":magically_suppressed,
+        "canUse":!melded && !magically_suppressed && eligible && !blocked && !reconciliation && (!attunes || item.runtime["attuned"] == true)
+            && charges::spend_presence_met(item)
             && (charges && item.runtime["charges"]["current"].as_u64().unwrap_or_default()>0
                 || item.runtime["charges"].is_null() && is_consumable(&item.definition)),
         "healingRoll":healing_formula(&item.definition),
         "restoresSpellSlot":is_pearl(&item.definition) && charges,
     }))
+}
+
+fn can_equip(item: &Item) -> bool {
+    mechanics::can_equip(&item.definition)
+        || spellbooks::declared(&item.definition)
+        || timed_items::definition(item).is_some_and(|definition| {
+            definition.presence != grimoria_compendium::rules::timed_items::Presence::Touch
+        })
 }
 
 pub(in crate::platform::game) async fn apply(
@@ -314,7 +439,7 @@ pub(in crate::platform::game) async fn apply(
     sheet: &mut Sheet,
     operation: &Operation,
     session_id: Option<Uuid>,
-    _command_id: Uuid,
+    combat: Option<&mut AbilityCombat>,
 ) -> Result<(Value, Value)> {
     let items = inventory::items(tx, campaign, sheet.id).await?;
     let item = items
@@ -324,14 +449,33 @@ pub(in crate::platform::game) async fn apply(
     if !visible(tx, campaign, actor, item, Field::Mechanics).await? {
         return Err(Problem::missing());
     }
+    if !matches!(
+        operation,
+        Operation::CorrectCharges { .. }
+            | Operation::DismissItemEffect { .. }
+            | Operation::AttestItemEffectDawn { .. }
+    ) {
+        if !crate::platform::game::transformation::equipment_available(&sheet.state, Some(item.id))?
+        {
+            return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
+        }
+    }
     let change = match *operation {
+        Operation::HoldAllocatedWeapon { held, .. } => {
+            let before =
+                super::weapon_allocation::change_holding(tx, campaign, actor, item, held).await?;
+            Ok((
+                json!({"itemId":item.id,"held":before}),
+                json!({"itemId":item.id,"held":held}),
+            ))
+        }
         Operation::Equip {
             equipped,
             ref override_reason,
             ..
         } => {
             let exception = authorized_reason(actor, override_reason.as_deref())?;
-            if equipped && exception.is_none() && !mechanics::can_equip(&item.definition) {
+            if equipped && exception.is_none() && !can_equip(item) {
                 return Err(Problem::bad(
                     "Questo oggetto non dispone di una modalità di equipaggiamento.",
                 ));
@@ -392,6 +536,15 @@ pub(in crate::platform::game) async fn apply(
                 return Err(Problem::bad("Scegli un’istanza che richiede sintonia."));
             }
             let before = item.runtime["attuned"] == true;
+            if before
+                && !attuned
+                && !actor.is_dm
+                && super::super::magic::sentient::prevents_voluntary_detuning(item, sheet.id)
+            {
+                return Err(Problem::conflict(
+                    "Il personaggio non può terminare volontariamente questa sintonia.",
+                ));
+            }
             let reconciling = before
                 && attuned
                 && exception.is_some()
@@ -463,6 +616,9 @@ pub(in crate::platform::game) async fn apply(
             }
             let mut runtime = item.runtime.clone();
             runtime["attuned"] = json!(attuned);
+            if !attuned && let Some(runtime) = runtime.as_object_mut() {
+                runtime.remove("sentientControl");
+            }
             let override_gate = attuned
                 .then_some(exception)
                 .flatten()
@@ -473,9 +629,38 @@ pub(in crate::platform::game) async fn apply(
                 runtime.remove("attunementGateOverride");
             }
             save_runtime(tx, campaign, item.id, &runtime).await?;
+            let curse = if attuned && !before {
+                item_curse::attach_on_attunement(tx, campaign, sheet, item).await?
+            } else {
+                None
+            };
+            let mut after =
+                json!({"itemId":item.id,"attuned":attuned,"restId":rest_id,"_dmReason":exception});
+            if let Some(curse) = curse {
+                after["itemCurseEffectId"] = json!(curse);
+            }
+            Ok((json!({"itemId":item.id,"attuned":before}), after))
+        }
+        Operation::AttestItemCurse {
+            item_revision,
+            ref reason,
+            ..
+        } => {
+            let reason = authorized_reason(actor, Some(reason))?.ok_or_else(Problem::forbidden)?;
+            if item.revision != item_revision
+                || !item_curse::can_attest(sheet, item)?
+                || !attunement::meets_stored_requirement(tx, campaign, actor, item).await?
+            {
+                return Err(Problem::conflict(
+                    "Aggiorna l’oggetto e verifica la maledizione ancora attiva al tavolo.",
+                ));
+            }
+            let curse = item_curse::attach_on_attunement(tx, campaign, sheet, item)
+                .await?
+                .ok_or_else(Problem::internal)?;
             Ok((
-                json!({"itemId":item.id,"attuned":before}),
-                json!({"itemId":item.id,"attuned":attuned,"restId":rest_id,"_dmReason":exception}),
+                json!({"itemId":item.id}),
+                json!({"itemId":item.id,"itemCurseEffectId":curse,"_dmReason":reason}),
             ))
         }
         Operation::CorrectCharges {
@@ -485,7 +670,11 @@ pub(in crate::platform::game) async fn apply(
             ..
         } => {
             let reason = authorized_reason(actor, Some(reason))?.ok_or_else(Problem::forbidden)?;
-            if item.runtime["charges"].is_null() || current > maximum {
+            if item.runtime["charges"].is_null()
+                || current > maximum
+                || charges::blocked(item)
+                || !charges::valid_correction(&charge_rule(&item.definition), maximum)
+            {
                 return Err(Problem::bad("Indica un saldo di cariche valido."));
             }
             let mut runtime = item.runtime.clone();
@@ -500,6 +689,64 @@ pub(in crate::platform::game) async fn apply(
                 json!({"itemId":item.id,"charges":before}),
                 json!({"itemId":item.id,"charges":runtime["charges"],"_dmReason":reason,"corrected":true}),
             ))
+        }
+        Operation::RechargeItem {
+            event,
+            occurrence,
+            physical_total,
+            ..
+        } => {
+            if !actor.is_dm {
+                return Err(Problem::forbidden());
+            }
+            charges::recharge_item(tx, campaign, item, event, occurrence, physical_total).await
+        }
+        Operation::ResolveLastCharge {
+            physical_total,
+            recovery_total,
+            ref table_outcome,
+            ..
+        } => {
+            if !visible(tx, campaign, actor, item, Field::Charges).await? {
+                return Err(Problem::missing());
+            }
+            if !actor.is_dm
+                && (table_outcome.is_some()
+                    || charges::pending_view(item).is_some_and(|view| view["table"] == true))
+            {
+                return Err(Problem::forbidden());
+            }
+            charges::resolve_last_charge(
+                tx,
+                campaign,
+                item,
+                physical_total,
+                recovery_total,
+                table_outcome.as_deref(),
+            )
+            .await
+        }
+        Operation::StudySpellbook {
+            ref class,
+            ref removed,
+            ref prepared,
+            study_confirmed,
+            ..
+        } => {
+            spellbooks::study(
+                tx,
+                campaign,
+                actor,
+                sheet,
+                item,
+                spellbooks::StudySelection {
+                    class,
+                    removed,
+                    prepared,
+                    confirmed: study_confirmed,
+                },
+            )
+            .await
         }
         Operation::UseItem {
             amount,
@@ -519,13 +766,31 @@ pub(in crate::platform::game) async fn apply(
             )
             .await
         }
+        Operation::InvokeItemEffect { selection, .. } => {
+            timed_items::invoke(tx, campaign, actor, sheet, item, selection, combat).await
+        }
+        Operation::DismissItemEffect { .. } => {
+            let effect =
+                crate::platform::game::effects::timed_items::dismiss(&mut sheet.state, item.id)?;
+            Ok((
+                json!({"itemId":item.id,"effectId":effect}),
+                json!({"itemId":item.id,"effectEnded":true}),
+            ))
+        }
+        Operation::AttestItemEffectDawn { occurrence, .. } => {
+            timed_items::recover(tx, campaign, actor, item, occurrence).await
+        }
     }?;
     if actor.is_dm {
         let owner = crate::platform::game::enroll(tx, campaign, sheet.account_id, false).await?;
         let hidden = !visible(tx, campaign, &owner, item, Field::Mechanics).await?
             || (matches!(
                 operation,
-                Operation::CorrectCharges { .. } | Operation::UseItem { .. }
+                Operation::CorrectCharges { .. }
+                    | Operation::UseItem { .. }
+                    | Operation::RechargeItem { .. }
+                    | Operation::ResolveLastCharge { .. }
+                    | Operation::StudySpellbook { .. }
             ) && !visible(tx, campaign, &owner, item, Field::Charges).await?);
         if hidden {
             return Ok((
@@ -548,6 +813,15 @@ async fn use_item(
     healing_roll: Option<u32>,
     resource_id: Option<Uuid>,
 ) -> Result<(Value, Value)> {
+    if crate::platform::game::effects::suppression::item_suppressed(
+        &sheet.state,
+        item.id,
+        &item.definition,
+    )? {
+        return Err(Problem::conflict(
+            "Le proprietà magiche dell’oggetto sono soppresse.",
+        ));
+    }
     if attunement_required(&item.definition) && item.runtime["attuned"] != true {
         return Err(Problem::conflict(
             "Il personaggio deve essere in sintonia con questo oggetto.",

@@ -2,22 +2,52 @@
 mod ability_activation;
 #[path = "narrative_program/combat.rs"]
 mod combat;
+#[path = "narrative_program/combat_bonus_options.rs"]
+mod combat_bonus_options;
+#[path = "narrative_program/combat_bound_calls.rs"]
+mod combat_bound_calls;
+#[path = "narrative_program/combat_bound_continuity.rs"]
+mod combat_bound_continuity;
+#[path = "narrative_program/combat_bound_reformation.rs"]
+mod combat_bound_reformation;
+#[path = "narrative_program/combat_bound_service.rs"]
+mod combat_bound_service;
 #[path = "narrative_program/combat_journeys.rs"]
 mod combat_journeys;
+#[path = "narrative_program/combat_scene_branches.rs"]
+mod combat_scene_branches;
+#[path = "narrative_program/combat_scene_vehicles.rs"]
+mod combat_scene_vehicles;
+#[path = "narrative_program/combat_sidekick.rs"]
+mod combat_sidekick;
+#[path = "narrative_program/combat_summons.rs"]
+mod combat_summons;
 #[path = "narrative_program/combat_visibility.rs"]
 mod combat_visibility;
+#[path = "narrative_program/creature_focus.rs"]
+mod creature_focus;
+#[path = "narrative_program/creature_movement.rs"]
+mod creature_movement;
+#[path = "narrative_program/d20_substitution.rs"]
+mod d20_substitution;
 #[path = "narrative_program/engine.rs"]
 mod engine;
+#[path = "narrative_program/grapple_contest.rs"]
+mod grapple_contest;
+#[path = "narrative_program/hit_reactions.rs"]
+mod hit_reactions;
 #[path = "narrative_program/interactions.rs"]
 mod interactions;
-#[path = "narrative_program/physical_attack.rs"]
-mod physical_attack;
 #[path = "narrative_program/permissions.rs"]
 mod permissions;
+#[path = "narrative_program/physical_attack.rs"]
+mod physical_attack;
 #[path = "narrative_program/playback.rs"]
 mod playback;
 #[path = "narrative_program/rest_choice.rs"]
 mod rest_choice;
+#[path = "narrative_program/survivor_advancement.rs"]
+mod survivor_advancement;
 
 use axum::{
     Router,

@@ -397,6 +397,8 @@ async fn death(
         .await?;
     }
     command.lifecycle.death_state = next;
+    let form_ended =
+        next != DeathState::Alive && game::transformation::end_on_death(&mut command.sheet.state)?;
     let finalized = next == DeathState::Finalized;
     let canceled = if finalized {
         game::inventory::end_attunements_on_death(
@@ -404,6 +406,13 @@ async fn death(
             campaign,
             character,
             command.sheet.account_id,
+        )
+        .await?;
+        game::effects::prune_item_control_effects(
+            &mut command.tx,
+            campaign,
+            character,
+            &mut command.sheet.state,
         )
         .await?;
         sqlx::query(
@@ -417,6 +426,14 @@ async fn death(
     } else {
         None
     };
+    if form_ended {
+        sqlx::query("UPDATE grimoria.character_sheets SET state=$3 WHERE campaign_id=$1 AND character_id=$2")
+            .bind(campaign)
+            .bind(character)
+            .bind(&command.sheet.state)
+            .execute(&mut *command.tx)
+            .await?;
+    }
     command
         .record(
             action,
@@ -444,7 +461,7 @@ async fn death(
         )
         .await?;
     }
-    game::record_event(
+    let death_event = game::record_event(
         &mut command.tx,
         campaign,
         &actor,
@@ -459,6 +476,16 @@ async fn death(
         },
     )
     .await?;
+    if finalized {
+        crate::platform::combat::bound_creature_bearer_finalized(
+            &mut command.tx,
+            campaign,
+            &actor,
+            character,
+            death_event,
+        )
+        .await?;
+    }
     command.response().await
 }
 

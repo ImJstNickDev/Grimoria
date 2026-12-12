@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::StatusCode;
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::builder::{EntryRef, ProficiencyRank};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -17,6 +17,7 @@ use crate::platform::{
 };
 
 const STATE_FIELD: &str = "restChoices";
+pub(in crate::platform::game) mod proficiency;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,9 +163,13 @@ fn initial_for(sheet: &LockedSheet, feature: &EntryRef, group: &str) -> Option<S
 }
 
 pub(in crate::platform::game) fn permanent_training(
+    state: &Value,
     report: &Value,
-) -> impl Iterator<Item = EntryRef> + '_ {
-    rows(&report["stats"]["proficiencies"]).filter_map(|row| read_reference(&row["entry"]))
+    references: &[SheetReference],
+) -> impl Iterator<Item = EntryRef> {
+    proficiency::effective_training(state, report, references)
+        .into_iter()
+        .filter_map(|item| item.entry)
 }
 
 fn training_key(reference: &EntryRef) -> (&str, &str) {
@@ -196,6 +201,30 @@ pub(in crate::platform::game) fn temporary_training(
         .collect()
 }
 
+pub(in crate::platform) fn tool_training_rank(
+    state: &Value,
+    report: &Value,
+    refs: &[SheetReference],
+    selected: &EntryRef,
+) -> ProficiencyRank {
+    if !refs.iter().any(|pin| {
+        pin.proficiency_category.as_deref() == Some("tool") && same_reference(pin, selected)
+    }) {
+        return ProficiencyRank::None;
+    }
+    let trained = proficiency::effective_training(state, report, refs)
+        .into_iter()
+        .find(|training| training.entry.as_ref() == Some(selected));
+    match trained {
+        Some(training) if !training.expertise_sources.is_empty() => ProficiencyRank::Expertise,
+        Some(_) => ProficiencyRank::Proficient,
+        None if temporary_training(state, report, refs).contains(selected) => {
+            ProficiencyRank::Proficient
+        }
+        None => ProficiencyRank::None,
+    }
+}
+
 pub(in super::super) fn expire(state: &mut Value) {
     if let Some(values) = state.get_mut(STATE_FIELD).and_then(Value::as_array_mut) {
         for record in values.iter_mut().filter_map(Value::as_object_mut) {
@@ -219,6 +248,7 @@ pub(in super::super) fn summarize(state: &Value) -> Vec<Summary> {
             option: choice.option,
             proficiency_count: choice.proficiencies.len(),
         })
+        .chain(proficiency::summaries(state))
         .collect()
 }
 
@@ -275,7 +305,7 @@ async fn qualified(
     if definitions.is_empty() {
         return Ok(Vec::new());
     }
-    let permanent: Vec<_> = permanent_training(&sheet.report).collect();
+    let permanent: Vec<_> = permanent_training(&sheet.state, &sheet.report, refs).collect();
     let temporary = temporary_training(&sheet.state, &sheet.report, refs);
     let known_categories = if training {
         known_weapon_categories(tx, refs, &permanent).await?
@@ -464,6 +494,7 @@ pub(in super::super) async fn prepare(
                 plan: qualified.plan,
             });
         }
+        proficiency::prepare(tx, campaign, sheet, refs, outcome).await?;
     }
     Ok(())
 }
@@ -476,6 +507,16 @@ pub(in super::super) async fn refresh(
     refs: &[SheetReference],
     choice: &mut Choice,
 ) -> Result<bool> {
+    if let Choice::ReplaceRestProficiency { plan } = choice {
+        if kind != RestKind::Long {
+            return Ok(false);
+        }
+        let Some(current) = proficiency::refreshed(tx, campaign, sheet, refs, plan).await? else {
+            return Ok(false);
+        };
+        *plan = current;
+        return Ok(true);
+    }
     let Choice::RestChoice { plan } = choice else {
         return Ok(true);
     };
@@ -529,6 +570,17 @@ pub(in super::super) async fn apply(
     choice: &Choice,
     resolution: &Resolution,
 ) -> Result<bool> {
+    if let (
+        Choice::ReplaceRestProficiency { plan },
+        Resolution::ReplaceRestProficiency { selected },
+    ) = (choice, resolution)
+    {
+        if kind != RestKind::Long {
+            return Err(Problem::forbidden());
+        }
+        proficiency::apply(tx, campaign, sheet, refs, plan, selected).await?;
+        return Ok(true);
+    }
     let (
         Choice::RestChoice { plan },
         Resolution::RestChoice {

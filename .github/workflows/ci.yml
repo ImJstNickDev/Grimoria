@@ -47,7 +47,7 @@ jobs:
       - name: Testa le integrazioni PostgreSQL
         env:
           DATABASE_URL: postgresql://grimoria:grimoria_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/grimoria_test
-        run: cargo test --workspace --locked -- --ignored
+        run: cargo test --workspace --locked --no-fail-fast -- --ignored
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -91,7 +91,6 @@ jobs:
       - run: npm run build
       - run: npm ci --prefix tests/builder
       - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
-      - run: node tests/builder/rules-coverage-dashboard.mjs
       - name: Collauda il Character Builder in Chromium con PostgreSQL
         timeout-minutes: 5
         env:
@@ -100,6 +99,45 @@ jobs:
         run: |
           docker exec "$POSTGRES_CONTAINER" createdb -U grimoria --maintenance-db=grimoria_test grimoria_builder_test
           bash tests/builder/run.sh
+
+      - name: Prepara la revisione esatta per i collaudi locali
+        id: qualification-source
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+          contains(github.event.pull_request.labels.*.name, 'area: release')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: qualification-source
+          persist-credentials: false
+
+      - name: Compila server e Compendium per la qualifica del corpus
+        if: steps.qualification-source.outcome == 'success'
+        working-directory: qualification-source
+        env:
+          GRIMORIA_REVISION: ${{ github.event.pull_request.head.sha }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          test "$(git rev-parse HEAD)" = "$GRIMORIA_REVISION"
+          cargo build --locked -p grimoria-server -p grimoria-compendium --bin grimoria-server --bin grimoria-compendium
+          out="$RUNNER_TEMP/native-qualification"
+          mkdir "$out"
+          for program in grimoria-server grimoria-compendium; do
+            install -s -m 755 "$CARGO_TARGET_DIR/debug/$program" "$out/$program"
+          done
+          git rev-parse HEAD > "$out/commit"
+          git rev-parse 'HEAD^{tree}' > "$out/tree"
+          rustc -Vv > "$out/rustc"
+          (cd "$out" && sha256sum grimoria-server grimoria-compendium commit tree rustc > SHA256SUMS)
+
+      - name: Conserva i binari per il replay privato
+        if: steps.qualification-source.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-qualification-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/native-qualification/
+          if-no-files-found: error
+          retention-days: 3
 
   web:
     name: Client web
@@ -112,12 +150,20 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tests/builder/package-lock.json
       - run: npm ci
       - run: npm run check
       - run: npm test
       - run: npm run build
       - run: test -s apps/web/dist/index.html
+      - run: npm ci --prefix tests/builder
+      - run: npm exec --prefix tests/builder -- playwright-core install --with-deps --only-shell chromium
+      - name: Verifica la dashboard offline in Chromium
+        run: node tests/builder/rules-coverage-dashboard.mjs
+      - name: Verifica i comandi Combat in Chromium
+        run: node --test tests/builder/rules-parity-combat-browser.mjs
 
   image:
     name: Immagine OCI

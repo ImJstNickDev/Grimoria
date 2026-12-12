@@ -1,10 +1,11 @@
-use super::super::mechanics::GamingSet;
+use super::super::mechanics::EquipmentFromChoice;
 use super::{Benefit, CatalogEntry, Evaluation, Grant};
 
-pub(super) struct PendingSet<'a> {
+pub(super) struct PendingEquipment<'a> {
     pub source: &'a CatalogEntry,
     pub scope: String,
-    pub definition: GamingSet,
+    pub definition: EquipmentFromChoice,
+    pub gaming_set: bool,
 }
 
 pub(super) const MANUAL_SET: &str =
@@ -15,11 +16,12 @@ pub(super) fn legacy_set_note(description: &str) -> Option<&'static str> {
 }
 
 impl<'a> Evaluation<'a> {
-    pub(super) fn starting_set(
+    pub(super) fn linked_equipment(
         &self,
         source: &'a CatalogEntry,
         scope: &str,
-        definition: &GamingSet,
+        definition: &EquipmentFromChoice,
+        gaming_set: bool,
     ) -> Option<&'a CatalogEntry> {
         if definition.quantity == 0 {
             return None;
@@ -89,16 +91,21 @@ impl<'a> Evaluation<'a> {
             }
             self.catalog
                 .target(&source.reference, &option.entry.target)
-                .filter(|row| row.kind == "equipment" && row.data["category"] == "gaming-set")
+                .filter(|row| {
+                    row.kind == "equipment" && (!gaming_set || row.data["category"] == "gaming-set")
+                })
         })
     }
 
-    pub(super) fn resolve_starting_sets(&mut self) -> bool {
+    pub(super) fn resolve_linked_equipment(&mut self) -> bool {
         let mut changed = false;
-        for pending in std::mem::take(&mut self.pending_sets) {
-            if let Some(item) =
-                self.starting_set(pending.source, &pending.scope, &pending.definition)
-            {
+        for pending in std::mem::take(&mut self.pending_equipment) {
+            if let Some(item) = self.linked_equipment(
+                pending.source,
+                &pending.scope,
+                &pending.definition,
+                pending.gaming_set,
+            ) {
                 self.add_target(
                     pending.source,
                     item,
@@ -109,7 +116,7 @@ impl<'a> Evaluation<'a> {
                 );
                 changed = true;
             } else {
-                self.pending_sets.push(pending);
+                self.pending_equipment.push(pending);
             }
         }
         changed

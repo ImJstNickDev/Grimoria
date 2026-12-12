@@ -8,7 +8,9 @@ Apri **Scheda → Inventario**. La Borsa mostra le monete fisiche. Le liste Armi
 
 **Utilizza** mostra il costo. Per una pozione di guarigione qualificata tira i dadi fisici indicati, inserisci il totale, verifica il riepilogo e conferma. Consumo e cura sono registrati nella stessa transazione. Per gli utilizzi risolti al tavolo la scheda registra il consumo o la spesa delle cariche. La descrizione dell’oggetto indica gli ulteriori passaggi da risolvere.
 
-Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggono lo stesso contatore. La regola della fonte determina il recupero. Il Dungeon Master può correggere un saldo motivando l’intervento. Per acquisire una sintonia il server verifica il riposo breve attestato e le condizioni applicabili. La sezione Sintonia mostra capacità e occupazione. Il Dungeon Master può motivare un’eccezione nel dettaglio.
+Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggono lo stesso contatore e applicano la sospensione dell’oggetto alla spesa. Per spendere una carica da Risorse servono sia il permesso di usare l’oggetto in Inventario sia il permesso di consumare risorse. La regola della fonte determina il recupero. Il Dungeon Master può correggere un saldo motivando l’intervento. Per acquisire una sintonia il server verifica il riposo breve attestato e le condizioni applicabili. La sezione Sintonia mostra capacità e occupazione. Il Dungeon Master può motivare un’eccezione nel dettaglio.
+
+**Attiva l’effetto** richiede la presenza dell’oggetto prevista dal profilo e la conferma dell’azione. Nell’incontro usa la disponibilità e il turno registrati. Fuori dall’incontro il Dungeon Master gestisce il tempo trascorso nella scheda Effetti. **Dissolvi l’effetto** compare quando la fonte permette di chiuderlo volontariamente. La soppressione sospende i benefici senza fermare il conteggio. Dopo l’uso Il Dungeon Master sceglie **Attesta l’alba** per ripristinarlo. Lo stato dell’uso e il progressivo dell’alba seguono l’esemplare dopo un trasferimento.
 
 ## Assegnare o identificare
 
@@ -45,3 +47,25 @@ Le nuove schede inizializzano le istanze dalle scelte di costruzione. Per le sch
 L’API della scheda espone `/characters/{character}/inventory` sotto la campagna. Il GET è una proiezione autorizzata. Il POST richiede identità di comando, revisione, sessione ed epoca di membership. Il POST su `/preflight` usa le stesse verifiche in una transazione annullata. Un retry dopo risposta persa ripete l’identico comando. La cronologia registra eventi aggiuntivi e le invalidazioni dell’outbox aggiornano soltanto i client autorizzati.
 
 Combat potrà leggere statistiche e disponibilità dalla proiezione effettiva. Un futuro VTT potrà associare una posizione all’identificatore di deposito e utilizzare i comandi di raccolta. Per gli effetti narrativi `gameAction` delega ai comandi Inventario e conserva la relazione con attivazione, pubblico e ricevuta. La simulazione usa il riparto del dominio su personaggi virtuali. [Copertura delle regole](../contracts/rules/README.md) · [Aggiornamento e backup](deploy.md#aggiornare-alla-v057) · [Evidenze della qualifica](evidenze/v057/README.md)
+
+## Ricariche, ultimo utilizzo e studio dei grimori
+
+Il Dungeon Master può attestare un’alba o un recupero giornaliero previsto dalla definizione dell’oggetto. Dal dettaglio dell’esemplare, scegliere **Attesta la ricarica**, indicare il progressivo dell’evento confermato al tavolo. Per una ricarica fissa Grimoria usa la quantità dichiarata dall’oggetto. Se la ricarica richiede un dado, inserire il totale del tiro fisico con il modificatore previsto. Il server verifica il valore e limita il recupero alla capienza residua dell’esemplare. Il progressivo già attestato resta registrato dopo un trasferimento. Un riposo ordinario segue le proprie regole di recupero.
+
+Quando una spesa esaurisce le cariche, Grimoria applica le conseguenze deterministiche dichiarate. Con un esito fisico o deciso al tavolo, l’esemplare rimane nell’inventario con l’azione **Risolvi l’ultima carica**. Il Dungeon Master attesta gli esiti al tavolo. La distruzione conserva l’identità e lo storico dell’esemplare. La perdita della proprietà a cariche conserva l’oggetto fisico.
+
+Per sostituire una magia preparata, equipaggiare il proprio grimorio e verificare la sintonia. In **Studia il grimorio** scegliere la magia da sostituire e una di quelle ammesse nel libro. Confermare di avere impugnato e studiato il grimorio per un minuto. Il server verifica le selezioni, il limite della classe, la scuola quando prevista e addebita una carica dell’esemplare nello stesso aggiornamento. Le magie ottenute da una fonte indipendente rimangono accessibili secondo le regole di quella fonte. Per i libri che estendono la lista della classe durante la sintonia, la disponibilità della magia non nativa segue l’esatto esemplare che ha permesso la sostituzione.
+
+Lo studio richiede una magia diversa da quelle già preparate per la classe. Le versioni e le revisioni di una stessa voce dello stesso pacchetto contano come un’unica magia ai fini della scelta. Una sostituzione valida acquisisce il riferimento esatto dichiarato dal grimorio.
+
+### Trascrivere una magia
+
+Nei grimori con profilo di trascrizione, scegli una magia da un altro esemplare accessibile e in sintonia. Il server verifica la lista nativa e la cerchia del Mago dichiarato dal libro. Il preventivo indica il tempo e il costo effettivi. La tariffa da copia di riserva si applica a una magia già trascritta dallo stesso personaggio. Le copie di partenza mantengono le magie registrate alla scoperta.
+
+Il giocatore autorizzato conferma il tempo trascorso e paga dalla propria Borsa. Il Dungeon Master può attestare i materiali già consumati motivando l’operazione. La conferma registra la magia sull’esemplare e il movimento di Borsa applicabile nella stessa transazione. Lo studio successivo usa la nuova magia solo se l’esemplare soddisfa ancora i requisiti e la magia rientra nella scuola dello studio. La trascrizione aggiunge una scelta nel libro. La sostituzione di una preparazione richiede la spesa della carica attraverso **Studia il grimorio**.
+
+I libri dichiarano le tariffe base della classe. Un talento o un privilegio acquisito può dichiarare un divisore di tempo e costo per una scuola attraverso `data.spellbookRecordingModifier`. Il preventivo applica il modificatore alla classe, alla scuola e alle revisioni esatte. Se più modificatori competono per lo stesso preventivo o una concessione della classe appartiene a una release storica incompatibile, quel preventivo richiede una verifica al tavolo. Le magie trascritte seguono l’esemplare con le sue revisioni e autorizzazioni quando passa a un altro proprietario.
+
+La trascrizione da pergamena, il ripristino da una lista preparata e i vantaggi legati all’uso della Penna del Mago richiedono le rispettive procedure al tavolo. Il Mago che ha acquisito la Penna può continuare a usare la trascrizione con inchiostro ordinario.
+
+Le revisioni dei pack con le nuove dichiarazioni espongono i comandi corrispondenti. L’adozione delle release e l’eventuale aggiornamento di una singola acquisizione seguono il percorso del Compendium. I saldi degli esemplari già posseduti rimangono dati storici indipendenti dalla capienza iniziale della nuova definizione.

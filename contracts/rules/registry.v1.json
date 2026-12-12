@@ -4,11 +4,17 @@
   "primitives": {
     "trigger": [
       "activate",
-      "effectApplied"
+      "effectApplied",
+      "itemPassive"
     ],
     "predicate": [
       "equippedTag",
       "incapacitated",
+      "itemState",
+      "hpThreshold",
+      "attackWeaponTag",
+      "attackWithSource",
+      "incomingAttackMode",
       "all",
       "any",
       "not"
@@ -39,6 +45,18 @@
       ],
       "check.acrobatics": [
         "advantage"
+      ],
+      "weapon.attack": [
+        "add"
+      ],
+      "weapon.damage": [
+        "add"
+      ],
+      "weapon.proficiency": [
+        "grant"
+      ],
+      "defense.armorClass": [
+        "add"
       ]
     },
     "lifecycle": [
@@ -55,18 +73,100 @@
     "contributions": 8,
     "rounds": 1000
   },
-  "unsupported": {
-    "creatureRecharge": [
-      453
-    ],
-    "crossParticipantHelp": [
-      455
-    ],
-    "variableItemRecovery": [
-      456
-    ]
-  },
+  "unsupported": {},
   "domainAdapters": {
+    "bonusActionOptions": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/bonusActionOptions",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "spellRecognition": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellRecognition",
+      "trigger": ["perceivedCasting", "perceivedEffect"],
+      "owner": "Magic, Combat and RTDungeon",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "creatureRetaliation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/retaliations",
+      "trigger": [
+        "meleeHit",
+        "touchOrMeleeHit"
+      ],
+      "owner": "Combat, RTDungeon and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "creatureGrapple": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/grapple",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "creatureHitReaction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/hitReactions",
+      "trigger": ["attackHit", "meleeHit"],
+      "owner": "Combat, RTDungeon and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "typedHitFeat": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/typedHitFeat",
+      "trigger": ["attackHit", "criticalHit"],
+      "owner": "Combat, RTDungeon, Effects and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "creatureDamageReaction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy/properties/damageReaction",
+      "owner": "Combat, RTDungeon and Hit Points",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "formConcentrationCompletion": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/transformation/properties/concentrationCompletion",
+      "owner": "Magic, Effects and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "formReselection": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/transformation/properties/reselection",
+      "owner": "Magic, Combat, Inventory and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "antimagicAreaImmune": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/antimagicAreaImmune",
+      "owner": "Magic and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "magicSuppressionZone": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppressionZone",
+      "owner": "Compendium, Effects, Magic and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "magicSuppressionCone": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppressionCone",
+      "owner": "Compendium, Combat, Effects and Magic",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "castTargetUsage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellGrant/properties/targetUsage",
+      "owner": "Magic and Combat",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "restProficiencyChoice": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restProficiencyChoice",
+      "trigger": "longRestCompleted",
+      "owner": "Character Builder and Rest Engine",
+      "documentation": "../../docs/declarative-rules-engine.md"
+    },
     "restChoice": {
       "schema": "../compendium/domains/data.schema.json#/$defs/restChoice",
       "version": 1,
@@ -89,14 +189,127 @@
       "registry": "semantic-tags.v1.json",
       "owner": "Inventory"
     },
+    "weaponProfile": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/weaponProfile",
+      "owner": "Inventory",
+      "documentation": "../compendium/README.md"
+    },
+    "weaponBonusAllocation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/weaponBonusAllocation",
+      "triggers": ["firstAttackOnOwnTurn", "attackAction"],
+      "ends": "startOfNextOwnTurn",
+      "owner": "Inventory and Combat"
+    },
+    "attackRedirection": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/attackRedirection",
+      "trigger": "rangedAttackDeclared",
+      "cost": "reaction",
+      "owner": "Inventory and Combat"
+    },
+    "itemCurse": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/itemCurse",
+      "trigger": "attuned",
+      "ends": ["creatureTargetedCurseRemoval", "dmRuling"],
+      "owner": "Inventory, Effects and Narrative Rolls"
+    },
+    "itemDamageDefense": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/itemDamageDefense",
+      "trigger": "originalDamage",
+      "owner": "Inventory and Hit Points"
+    },
+    "timedItemEffect": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemEffect",
+      "costs": ["action", "bonusAction"],
+      "recovery": "attestedDawn",
+      "integrationTests": ["timed_items_use_exact_turn_and_retain_dawn_through_transfer", "timed_items_worn_profile_stops_on_suppression_or_dismissal"],
+      "owner": "Inventory, Effects and Combat"
+    },
+    "timedItemAttackReplacement": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemAttackReplacement",
+      "actor": "dungeonMaster",
+      "requires": ["activeItemEffect", "availableOrRecordedCompatibleAttackAction", "attestedAttackCount"],
+      "resolution": "physicalSavingThrow",
+      "integrationTests": ["item_attack_replacement_uses_homebrew_range_dc_dice_and_save_consequences"],
+      "owner": "Inventory, Combat and RTDungeon"
+    },
+    "timedItemConditionCleansing": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/timedItemConditionCleansing",
+      "actor": "dungeonMaster",
+      "requires": ["activeItemEffect", "availableDeclaredAction", "attestedVisibleTarget", "independentlyRemovableCondition"],
+      "disease": "table",
+      "owner": "Inventory, Combat and Effects"
+    },
+    "removesItemCurses": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/removesItemCurses",
+      "trigger": "instantaneousTouchCast",
+      "owner": "Magic and Effects"
+    },
     "castingSource": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",
       "owner": "Magic"
     },
+    "spellSaveDamage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/save",
+      "owner": "Magic, Combat and Hit Points",
+      "unchanged": "The initial qualified damage is independent of the saving throw. Apply the full typed roll before defenses without a saveOutcome.",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "grappleEscape": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/grappleEscape",
+      "owner": "Combat, Effects and RTDungeon",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "boundCreatureCall": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/boundCreatureCall",
+      "trigger": "startOfNextBearerTurn",
+      "owner": "Combat and Inventory",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "creatureSummon": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/summon",
+      "durationAnchor": "caster",
+      "recast": ["replaceActive"],
+      "owner": "Combat, Magic and Effects",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "castCreatureHitPoints": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castCreatureHitPointsFormula",
+      "input": "confirmedCastLevel",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "physicalTableLookup": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/table/properties/physicalLookup",
+      "owner": "Compendium",
+      "input": "physicalTotal",
+      "printedInterval": "bounds",
+      "tablePolicyInterval": "houseRuleBounds",
+      "documentation": "../../docs/compendium.md"
+    },
     "physicalFormula": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castFormula",
+      "owner": "Magic"
+    },
+    "simultaneousCastDamage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/castDamageProfile",
       "owner": "Magic"
     },
     "spellGrant": {
@@ -112,7 +325,8 @@
     "castEffectWindow": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castEffectWindow",
-      "owner": "Magic and Effects"
+      "owner": "Magic and Effects",
+      "trigger": ["attackHit", "failedSave", "willing"]
     },
     "targetAllocation": {
       "version": 1,
@@ -147,7 +361,8 @@
     "effectLifecycle": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
-      "owner": "Effects"
+      "owner": "Effects",
+      "documentation": "../../docs/magic-conditions.md"
     },
     "exhaustionCauseImmunity": {
       "version": 1,
@@ -170,6 +385,134 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting",
       "owner": "Character Builder and Rest"
+    },
+    "knownRepertoire": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting/properties/knownRepertoire",
+      "owner": "Character Builder and Magic"
+    },
+    "nextPhysicalSaveDice": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle/properties/physicalRollBonus",
+      "trigger": "confirmedPhysicalSavingThrow",
+      "owner": "Effects, Combat, Hit Points and RTDungeon",
+      "documentation": "../../docs/rtdungeon.md"
+    },
+    "recordedD20": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/d20Substitution",
+      "owner": "Rest, Character Runtime and RTDungeon",
+      "recovery": "longRest",
+      "trigger": "beforePhysicalRoll",
+      "limit": "oncePerTurn",
+      "documentation": "../../docs/rtdungeon.md"
+    },
+    "castingFeaturePrerequisite": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/prerequisite",
+      "kind": "castingFeature",
+      "features": ["spellcasting", "pactMagic"],
+      "owner": "Character Builder"
+    },
+    "slotRecovery": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/slotRecovery",
+      "owner": "Resources and Rest"
+    },
+    "restSong": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restSong",
+      "owner": "Rest"
+    },
+    "restoreReduction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/restoresReduction",
+      "trigger": "confirmedTouchCast",
+      "target": "oneSourceQualifiedReduction",
+      "owner": "Magic and Effects"
+    },
+    "creatureArmorClassFormula": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureArmorClassFormula",
+      "owner": "Combat",
+      "documentation": "../../docs/combat-encounters.md"
+    },
+    "creatureDamageQualifier": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/damageDefenseQualifier",
+      "trigger": "originalDamage",
+      "owner": "Combat and Hit Points"
+    },
+    "creatureConditionImmunity": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/conditionDefensePredicate",
+      "trigger": "applyCondition",
+      "owner": "Combat and Effects",
+      "documentation": "../../docs/magic-conditions.md"
+    },
+    "restReduction": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/restReduction",
+      "owner": "Effects and Rest"
+    },
+    "resourceRecovery": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/resourceRecovery",
+      "owner": "Resources"
+    },
+    "spellbookStudy": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy",
+      "owner": "Inventory and Rest"
+    },
+    "spellbookRecording": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookStudy/properties/recording",
+      "owner": "Inventory",
+      "documentation": "../../docs/inventory-economy.md"
+    },
+    "spellbookRecordingModifier": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spellbookRecordingModifier",
+      "owner": "Inventory and Character Builder",
+      "documentation": "../../docs/inventory-economy.md"
+    },
+    "creatureActionEconomy": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
+      "owner": "Combat"
+    },
+    "help": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/help",
+      "owner": "Combat and RTDungeon"
+    },
+    "chargeEventAmount": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/charges/properties/amount",
+      "events": ["dawn", "daily"],
+      "owner": "Inventory",
+      "documentation": "../../docs/inventory-economy.md"
+    },
+    "chargeRecoveryRoll": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/chargeRecoveryRoll",
+      "owner": "Inventory"
+    },
+    "chargeLastUse": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/chargeLastUse",
+      "owner": "Inventory"
+    },
+    "magicSuppression": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magicSuppression",
+      "owner": "Effects"
+    },
+    "transformation": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/transformation",
+      "owner": "Effects and Hit Points"
     }
   }
 }

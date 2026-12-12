@@ -23,18 +23,22 @@ use crate::platform::{Problem, Result, options::require_module_tx, people::Perso
 mod command;
 mod deposit;
 mod item;
+pub(in crate::platform) mod object_form;
 mod offer;
 mod reward;
 mod secret;
+pub(in crate::platform::game) mod shape;
 mod wallet;
 
-pub(in crate::platform) use item::{Field, Item, items};
+pub(in crate::platform) use item::{Field, Item, items, owned};
 pub(in crate::platform) use reward::{
     InventoryReward, grant_narrative_reward, validate_reward_references,
 };
 pub(in crate::platform) use secret::{definition_visible, has_property_access, view_item};
 
-use wallet::Coins;
+pub(in crate::platform::game) use wallet::{
+    Coins, catalog_currency_matches, catalog_denomination, catalog_price,
+};
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -77,7 +81,7 @@ pub(in crate::platform) async fn end_attunements_on_death(
 ) -> Result<()> {
     let changed = sqlx::query(
         "UPDATE grimoria.inventory_items
-         SET runtime=jsonb_set(runtime - 'attunementGateOverride','{attuned}','false'), revision=revision+1
+         SET runtime=jsonb_set(runtime - 'attunementGateOverride' - 'sentientControl','{attuned}','false'), revision=revision+1
          WHERE campaign_id=$1 AND character_id=$2 AND quantity>0 AND runtime @> '{\"attuned\":true}'",
     ).bind(campaign).bind(character).execute(&mut **tx).await?;
     if changed.rows_affected() > 0 {
@@ -343,7 +347,16 @@ async fn view(
     let permissions = policy::effective(&mut tx, campaign, &actor, &sheet.access()).await?;
     equipment::seed(&mut tx, campaign, character, &sheet.state, &sheet.build).await?;
     let owned = items(&mut tx, campaign, character).await?;
-    let projected = equipment::item_views(&mut tx, campaign, &actor, sheet, owned).await?;
+    let can_record_spellbook = command::can_record_spellbook(&actor, sheet, &permissions);
+    let projected = equipment::item_views(
+        &mut tx,
+        campaign,
+        &actor,
+        sheet,
+        owned,
+        can_record_spellbook,
+    )
+    .await?;
     let rows = target_rows(&mut tx, campaign).await?;
     let (recipients, names) = people(&mut tx, campaign, &actor, &rows).await?;
     let offers = offer::list(&mut tx, campaign, &actor, sheet, &names).await?;
@@ -482,6 +495,22 @@ impl<'a> Mutation<'a> {
         before: Value,
         mut after: Value,
     ) -> Result<()> {
+        super::effects::suppression::retain_owned_items(
+            tx,
+            self.campaign,
+            sheet.id,
+            &mut sheet.state,
+        )
+        .await?;
+        super::effects::prune_item_control_effects(tx, self.campaign, sheet.id, &mut sheet.state)
+            .await?;
+        let item_effects_ended = super::effects::timed_items::prune_equipment(
+            tx,
+            self.campaign,
+            sheet.id,
+            &mut sheet.state,
+        )
+        .await?;
         let abilities_ended = super::runtime::activation::end_on_equipment_change(
             tx,
             self.campaign,
@@ -491,6 +520,9 @@ impl<'a> Mutation<'a> {
         .await?;
         if abilities_ended > 0 && after.is_object() {
             after["abilitiesEnded"] = json!(abilities_ended);
+        }
+        if item_effects_ended > 0 && after.is_object() {
+            after["itemEffectsEnded"] = json!(item_effects_ended);
         }
         sheet.revision = sqlx::query_scalar(
             "UPDATE grimoria.character_sheets SET revision=revision+1,state=$3,updated_at=clock_timestamp()

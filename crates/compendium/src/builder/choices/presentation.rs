@@ -52,9 +52,9 @@ fn is_lineage_option(option: &OptionRule) -> bool {
 
 fn grant_step(source: &CatalogEntry, grant: &Value) -> Option<ChoiceStep> {
     match grant["kind"].as_str()? {
-        "proficiency" | "expertise" => Some(ChoiceStep::Proficiencies),
+        "proficiency" | "expertise" | "proficiencyOrExpertise" => Some(ChoiceStep::Proficiencies),
         "weaponMastery" => Some(ChoiceStep::Options),
-        "gamingSet" => Some(ChoiceStep::Equipment),
+        "gamingSet" | "equipmentFromProficiency" => Some(ChoiceStep::Equipment),
         "entry" => target_step(grant["entry"]["target"].as_str()?),
         "modifier"
             if matches!(source.kind.as_str(), "species" | "lineage" | "background")
@@ -187,19 +187,18 @@ impl<'a> Evaluation<'a> {
             .map(|row| self.entry_benefit(row, 1))
             .into_iter()
             .chain(
-                option
-                    .grants
-                    .iter()
-                    .filter_map(|grant| self.declared_benefit(source, grant, entry, scope)),
+                option.grants.iter().filter_map(|grant| {
+                    self.declared_benefit(source, grant, entry, scope, &option.id)
+                }),
             )
             .chain(
                 entry
                     .filter(|row| row.kind == "option")
                     .into_iter()
                     .flat_map(|row| {
-                        values(&row.data, "grants")
-                            .iter()
-                            .filter_map(|grant| self.declared_benefit(row, grant, None, scope))
+                        values(&row.data, "grants").iter().filter_map(|grant| {
+                            self.declared_benefit(row, grant, None, scope, &option.id)
+                        })
                     }),
             )
             .collect()
@@ -260,10 +259,11 @@ impl<'a> Evaluation<'a> {
         definition: &Value,
         entry: Option<&CatalogEntry>,
         scope: &str,
+        option: &str,
     ) -> Option<ChoiceBenefit> {
         let target = |id: &str| self.catalog.target(&source.reference, id);
         let grant = serde_json::from_value::<Grant>(definition.clone()).ok()?;
-        if let Grant::GamingSet(set) = &grant {
+        if let Grant::GamingSet(set) | Grant::EquipmentFromProficiency(set) = &grant {
             let rule = || ChoiceBenefit {
                 benefit: Benefit::Rule {
                     description: set.note.clone(),
@@ -273,7 +273,7 @@ impl<'a> Evaluation<'a> {
                 proficiency_category: None,
             };
             return Some(
-                self.starting_set(source, scope, set)
+                self.linked_equipment(source, scope, set, matches!(grant, Grant::GamingSet(_)))
                     .map_or_else(rule, |item| self.entry_benefit(item, set.quantity)),
             );
         }
@@ -297,6 +297,25 @@ impl<'a> Evaluation<'a> {
             Grant::Proficiency { entry } => {
                 return Some(Self::proficiency_benefit(target(&entry.target)?));
             }
+            Grant::ProficiencyOrExpertise { entry } => {
+                let row = self.conditional_skill(source, &entry)?;
+                let kind = self
+                    .proficiency_rules
+                    .claimed_kind(row, scope, option)
+                    .or_else(|| {
+                        self.proficiency_rules
+                            .conditional_kind(row, self.level, scope)
+                            .ok()
+                    })?;
+                return match kind {
+                    super::proficiencies::Kind::Proficiency => Some(Self::proficiency_benefit(row)),
+                    super::proficiencies::Kind::Expertise => self.specialization_benefit(
+                        super::proficiencies::Selection::SkillExpertise,
+                        row,
+                    ),
+                    super::proficiencies::Kind::WeaponMastery => None,
+                };
+            }
             grant @ (Grant::Expertise { .. } | Grant::WeaponMastery { .. }) => {
                 let selection = if matches!(grant, Grant::Expertise { .. }) {
                     super::proficiencies::Selection::SkillExpertise
@@ -305,7 +324,16 @@ impl<'a> Evaluation<'a> {
                 };
                 return self.specialization_benefit(selection, target(grant.target()?)?);
             }
-            Grant::Resource { entry, amount } => {
+            Grant::Resource {
+                entry,
+                amount,
+                min_level,
+                class,
+            } => {
+                let (min_level, class) = self.resource_requirement(source, min_level, class.as_ref())?;
+                if !self.resource_level_reached(min_level, class) {
+                    return None;
+                }
                 let row = target(&entry.target).filter(|row| row.kind == "resource")?;
                 (
                     Benefit::Resource {
@@ -323,7 +351,7 @@ impl<'a> Evaluation<'a> {
                 },
                 None,
             ),
-            Grant::GamingSet(_) => return None,
+            Grant::GamingSet(_) | Grant::EquipmentFromProficiency(_) => return None,
         };
         Some(ChoiceBenefit {
             benefit,

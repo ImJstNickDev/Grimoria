@@ -6,7 +6,7 @@
   import ChoiceTree from './ChoiceTree.svelte';
   import EntryDetails from './EntryDetails.svelte';
   import {
-    changeSpellSelection, choiceQuota, compareSpellRanks, eligibleSpellOptions, poolCandidates,
+    changeSpellSelection, choiceQuota, compareSpellRanks, eligibleSpellOptions, poolCandidates, replacementOptions,
     spellPools, spellRankLabel, type SpellOption, type SpellRank,
   } from './spell-picker';
   import type { StepProps } from '../step-types';
@@ -31,7 +31,6 @@
   const regularSlots = $derived(slots.filter(slot => slot.key.startsWith('spell-slots.')));
   const pactSlots = $derived(slots.filter(slot => slot.key === 'pact-magic.slots'));
   const locked = $derived(disabled || pending || !evaluation);
-  const replaceLabel = 'Sostituzione di un incantesimo';
   const overall = $derived(activeQuota(spellChoices));
 
   type SpellLink = {name: string; entry: EntryRef; spellLevel?: number | null};
@@ -48,17 +47,19 @@
   const activeReplacement = $derived(active?.kind === 'replacement'
     ? spellReplacements.find(rule => rule.id === active?.id) : undefined);
   const currentOriginal = $derived(activeReplacement ? findOriginal(activeReplacement) : undefined);
-  const activeCandidates = $derived(poolCandidates(activePool, input.choices, spellChoices, referenceKey));
+  const activeCandidates = $derived(poolCandidates(activePool, input.choices, spellChoices, referenceKey,
+    (choiceId, option) => effectiveSpell(choiceId, option).entry));
   const available = $derived(activePool
     ? [...activeCandidates.values()]
         .filter(row => !targetGroup || row.groups.some(group => group.id === targetGroup))
         .map(row => row.option)
-    : activeReplacement && currentOriginal ? replacementOptions(activeReplacement, currentOriginal.option.entry.entryId) : []);
+    : activeReplacement && currentOriginal
+      ? replacementOptions(activeReplacement, currentOriginal.choice.id, currentOriginal.option) : []);
   const eligible = $derived(eligibleSpellOptions(available, query));
   const pickerRanks = $derived([...new Set(eligible.map(option => option.spellLevel ?? null))].sort(compareSpellRanks));
   const chosenReplacement = $derived(activeReplacement ? input.replacements?.[activeReplacement.id]?.newOption : undefined);
   const pickerQuota = $derived(activePool ? activeQuota(activePool.choices) : undefined);
-  const pickerLabel = $derived(activePool?.label ?? replaceLabel);
+  const pickerLabel = $derived(activePool?.label ?? replacementLabel(activeReplacement));
   const replacementChanges = $derived(new Map(
     (evaluation?.appliedReplacements ?? []).flatMap(change => {
       const replacement = input.replacements?.[change.id];
@@ -110,6 +111,11 @@
 
   function sourceName(source: {source: EntryRef; sourceName?: string}) {
     return source.sourceName ?? catalogName(source.source, options);
+  }
+
+  function replacementLabel(rule?: ReplacementView) {
+    return rule?.selectionTrack?.endsWith('/spell-cantrips')
+      ? 'Sostituzione di un trucchetto' : 'Sostituzione di un incantesimo';
   }
 
   function isReleasedPreparation(source: EntryRef, purpose: SpellPurpose | undefined, entry: EntryRef) {
@@ -170,10 +176,6 @@
     const saved = input.replacements?.[rule.id];
     const key = saved ? candidateKey(saved.choiceId, saved.oldOption) : originals[rule.id];
     return originalsFor(rule).find(option => option.key === key);
-  }
-
-  function replacementOptions(rule: ReplacementView, oldEntryId: string) {
-    return eligibleSpellOptions(rule.options).filter(option => option.entry.entryId !== oldEntryId);
   }
 
   function changeReplacement(id: string, next?: ChoiceReplacement) {
@@ -348,9 +350,9 @@
 {#each spellReplacements as rule, index (rule.id)}
   {@const original = findOriginal(rule)}
   {@const value = input.replacements?.[rule.id]}
-  {@const replacement = original && replacementOptions(rule, original.option.entry.entryId).find(option => option.id === value?.newOption)}
+  {@const replacement = original && eligibleSpellOptions(replacementOptions(rule, original.choice.id, original.option)).find(option => option.id === value?.newOption)}
   <fieldset class="spell-group">
-    <legend>{replaceLabel}</legend>
+    <legend>{replacementLabel(rule)}</legend>
     <div class="spell-group-heading">
       <span>{sourceName(rule)} · {acquisition(rule)}</span>
       <span class="campaign-muted">{replacement ? 'Sostituzione selezionata' : 'Facoltativa'}</span>

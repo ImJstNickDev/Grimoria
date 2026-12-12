@@ -20,6 +20,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     builder::storage::{SheetReference, sheet_references},
+    combat::{AbilityCombat, AbilityTurn, OwnTurn},
     options::require_module_tx,
     people::PersonView,
     runtime_timing,
@@ -27,17 +28,34 @@ use crate::platform::{
 
 pub(in crate::platform::game) mod activation;
 mod combat;
+pub(in crate::platform) mod d20_substitution;
+mod form_ability;
 mod magic;
-pub(in crate::platform) use combat::{action_surge_used, combat_action_sources, save_action_surge};
+pub(in crate::platform) use combat::{
+    BonusActionCapability, BonusActionOption, action_surge_used, combat_action_sources,
+    save_action_surge,
+};
 pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
+pub(in crate::platform) use magic::recognition as spell_recognition;
+pub(in crate::platform::game) use magic::sentient::prevents_voluntary_detuning;
+pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
 mod offense;
+mod resource_recovery;
 mod resources;
+pub(in crate::platform) use resources::acquired as acquired_sheet_feature;
 mod rest;
 mod rest_rules;
 use offense::Favorite;
-use resources::{BalanceChange, Conversion, ConversionId, Pool, active_capability, same_reference};
+use resources::{
+    BalanceChange, Conversion, ConversionId, Pool, SlotToWildShapeTurn, active_capability,
+    same_reference,
+};
 pub(super) use rest::{RestHistoryVisibility, rest_history_visibility};
+pub(in crate::platform) use rest_rules::rest_choice::proficiency::{
+    active_rest_proficiencies, apply_training_grants, effective_training,
+};
+pub(in crate::platform) use rest_rules::rest_choice::tool_training_rank;
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
@@ -47,6 +65,7 @@ pub(super) fn routes() -> Router<PgPool> {
         )
         .merge(rest::routes())
         .merge(magic::routes())
+        .merge(form_ability::routes())
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -71,10 +90,19 @@ struct PrivateState {
     inspiration: Option<InspirationGrant>,
     excess_inspiration: Option<InspirationGrant>,
     wild_shape_to_slot_used: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slot_to_wild_shape_visit: Option<(Uuid, i32)>,
     sorcerous_restoration_used: bool,
+    slot_recovery_uses: rest_rules::slot_recovery::Uses,
+    resource_recovery_used: BTreeSet<EntryRef>,
     portent: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    d20_substitution: Vec<d20_substitution::Pool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    d20_substitution_turns: BTreeMap<String, d20_substitution::Turn>,
     favorites: BTreeSet<String>,
     action_surge_used: u32,
+    target_cast_uses: BTreeMap<String, BTreeSet<Uuid>>,
 }
 
 impl PrivateState {
@@ -265,21 +293,35 @@ struct InspirationView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ResourceView {
+    #[serde(flatten)]
+    pool: Pool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_spend: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct View {
     revision: i32,
     membership_epoch: Uuid,
     session_id: Option<Uuid>,
-    resources: Vec<Pool>,
+    resources: Vec<ResourceView>,
     inspiration: InspirationView,
     portent: Vec<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    d20_substitutions: Vec<d20_substitution::PoolView>,
     prepared_spells: Vec<rest_rules::PreparedSpells>,
     temporary_proficiencies: Vec<rest_rules::rest_choice::ProficiencyView>,
     favorites: Vec<Favorite>,
     eligible_favorites: Vec<Favorite>,
     conversions: Vec<Conversion>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    bonus_recoveries: Vec<resource_recovery::BonusView>,
     can_reset_conversion: bool,
     can_grant_resourceful: bool,
     activations: Vec<activation::View>,
+    transformations: Vec<Value>,
     capabilities: BTreeMap<RuntimeAction, bool>,
 }
 
@@ -317,10 +359,50 @@ async fn view(
     let wild_resurgence = active_capability(&sheet.report, &references, resources::WILD_RESURGENCE);
     let rest_conversion_pending = wild_resurgence.is_some()
         && rest::pending_resource_choice(&mut tx, campaign, &sheet, None).await?;
-    let conversions = wild_resurgence
+    let mut conversions = wild_resurgence
         .filter(|_| permissions.runtime[&RuntimeAction::Convert] && !rest_conversion_pending)
         .map(|source| resources::conversions(&resources, source, private.wild_shape_to_slot_used))
         .unwrap_or_default();
+    if conversions
+        .iter()
+        .any(|option| option.id == ConversionId::SlotToWildShape)
+    {
+        let turn =
+            AbilityCombat::read_own_turn(&mut tx, campaign, character, &actor, false).await?;
+        SlotToWildShapeTurn::new(turn, private.slot_to_wild_shape_visit).project(&mut conversions);
+    }
+    let recovery = resource_recovery::qualified(&mut tx, &sheet, &references, &resources).await?;
+    if permissions.runtime[&RuntimeAction::Convert] {
+        for conversion in resource_recovery::slot_conversions(&recovery, &resources) {
+            if !rest::pending_resource_choice(
+                &mut tx,
+                campaign,
+                &sheet,
+                Some(conversion.from_resource_id),
+            )
+            .await?
+                && !rest::pending_resource_choice(
+                    &mut tx,
+                    campaign,
+                    &sheet,
+                    Some(conversion.to_resource_id),
+                )
+                .await?
+            {
+                conversions.push(conversion);
+            }
+        }
+    }
+    let bonus_recoveries = resource_recovery::bonus_views(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        &private,
+        &permissions,
+        &recovery,
+    )
+    .await?;
     let has_resourceful =
         active_capability(&sheet.report, &references, resources::RESOURCEFUL).is_some();
     let activations = activation::view(
@@ -334,11 +416,27 @@ async fn view(
         &permissions.runtime,
     )
     .await?;
+    let attuned_books = equipment::spellbooks::attuned_sources(
+        &mut tx,
+        campaign,
+        &actor,
+        &sheet,
+        inventory.owned(),
+    )
+    .await?;
+    let can_spend_item_charge = permissions.runtime[&RuntimeAction::SpendResource]
+        && permissions.inventory[&policy::InventoryAction::Use];
     let view = View {
         revision: sheet.revision,
         membership_epoch: actor.membership_epoch,
         session_id: permissions.session_id,
-        resources,
+        resources: resources
+            .into_iter()
+            .map(|pool| ResourceView {
+                can_spend: pool.charge_item.is_some().then_some(can_spend_item_charge),
+                pool,
+            })
+            .collect(),
         inspiration: InspirationView {
             available: private.inspiration.is_some(),
             excess: private.excess_inspiration.is_some(),
@@ -351,15 +449,17 @@ async fn view(
                         .iter()
                         .any(|reference| same_reference(reference, source))
                 }),
-            origin: private.inspiration.map(|grant| grant.origin),
+            origin: private.inspiration.as_ref().map(|grant| grant.origin),
             recipients,
         },
         portent: if rest_rules::portent_count(&sheet, &references).is_some() {
-            private.portent
+            private.portent.clone()
         } else {
             Vec::new()
         },
-        prepared_spells: rest_rules::prepared_spells(&sheet, &references),
+        d20_substitutions: d20_substitution::owner_view(&mut tx, &sheet, &references, &private)
+            .await?,
+        prepared_spells: rest_rules::prepared_spells(&sheet, &references, &attuned_books),
         temporary_proficiencies: rest_rules::rest_choice::temporary_training(
             &sheet.state,
             &sheet.report,
@@ -379,6 +479,7 @@ async fn view(
         favorites,
         eligible_favorites,
         conversions,
+        bonus_recoveries,
         can_reset_conversion: permissions.runtime[&RuntimeAction::CorrectResource]
             && wild_resurgence.is_some()
             && private.wild_shape_to_slot_used
@@ -387,6 +488,7 @@ async fn view(
             && has_resourceful
             && !rest::has_recorded_long_rest(&mut tx, campaign, sheet.character_id).await?,
         activations,
+        transformations: form_ability::view(&mut tx, campaign, &actor, &sheet, &references).await?,
         capabilities: permissions.runtime,
     };
     tx.commit().await?;
@@ -429,10 +531,22 @@ enum Operation {
     Convert {
         conversion_id: ConversionId,
         from_resource_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<EntryRef>,
         #[serde(default)]
         confirm_turn: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_turn: Option<AbilityTurn>,
     },
     ResetConversion,
+    RecoverWithAbility {
+        source: EntryRef,
+        expected_turn: Option<crate::platform::combat::AbilityTurn>,
+        confirm_bonus_action: bool,
+    },
+    RearmRecovery {
+        source: EntryRef,
+    },
     GrantInspiration {
         #[serde(default)]
         from_resourceful: bool,
@@ -459,6 +573,19 @@ enum Operation {
         reference: EntryRef,
         event: Option<grimoria_compendium::rules::TableEvent>,
     },
+    ActivateForm {
+        input: form_ability::Activate,
+    },
+    LeaveForm {
+        reference: EntryRef,
+        expected_turn: Option<crate::platform::combat::AbilityTurn>,
+        #[serde(default)]
+        confirmed_at_table: bool,
+    },
+    LearnForms {
+        reference: EntryRef,
+        forms: BTreeSet<EntryRef>,
+    },
 }
 
 impl Operation {
@@ -466,7 +593,9 @@ impl Operation {
         match self {
             Self::SpendResource { .. } => RuntimeAction::SpendResource,
             Self::RecoverResource { .. } => RuntimeAction::RecoverResource,
-            Self::CorrectResource { .. } | Self::ResetConversion => RuntimeAction::CorrectResource,
+            Self::CorrectResource { .. } | Self::ResetConversion | Self::RearmRecovery { .. } => {
+                RuntimeAction::CorrectResource
+            }
             Self::Convert { .. } => RuntimeAction::Convert,
             Self::GrantInspiration { .. } => RuntimeAction::GrantInspiration,
             Self::SpendInspiration => RuntimeAction::SpendInspiration,
@@ -474,8 +603,12 @@ impl Operation {
                 RuntimeAction::AssignInspiration
             }
             Self::SetFavorite { .. } => RuntimeAction::SetFavorite,
-            Self::ActivateAbility { .. } => RuntimeAction::ActivateAbility,
+            Self::ActivateAbility { .. } | Self::RecoverWithAbility { .. } => {
+                RuntimeAction::ActivateAbility
+            }
             Self::EndAbility { .. } => RuntimeAction::EndAbility,
+            Self::ActivateForm { .. } | Self::LearnForms { .. } => RuntimeAction::ActivateAbility,
+            Self::LeaveForm { .. } => RuntimeAction::EndAbility,
         }
     }
 
@@ -486,6 +619,8 @@ impl Operation {
             Self::CorrectResource { .. } => "character.resource_corrected",
             Self::Convert { .. } => "character.resource_converted",
             Self::ResetConversion => "character.resource_conversion_recovered",
+            Self::RecoverWithAbility { .. } => "character.resource_ability_used",
+            Self::RearmRecovery { .. } => "character.resource_ability_rearmed",
             Self::GrantInspiration { .. } => "character.inspiration_granted",
             Self::SpendInspiration => "character.inspiration_spent",
             Self::AssignInspiration { .. } => "character.inspiration_assigned",
@@ -493,6 +628,9 @@ impl Operation {
             Self::SetFavorite { .. } => "character.favorite_changed",
             Self::ActivateAbility { .. } => "character.ability_activated",
             Self::EndAbility { .. } => "character.ability_ended",
+            Self::ActivateForm { .. } => "character.form_activated",
+            Self::LeaveForm { .. } => "character.form_ended",
+            Self::LearnForms { .. } => "character.forms_learned",
         }
     }
 }
@@ -560,10 +698,27 @@ async fn command_tx(
 ) -> Result<Value> {
     crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     require_module_tx(tx, campaign, "character-builder").await?;
-    let combat = if matches!(input.operation, Operation::ActivateAbility { .. }) {
-        crate::platform::combat::AbilityCombat::read(tx, campaign, character, actor, true).await?
+    let combat = if matches!(
+        input.operation,
+        Operation::ActivateAbility { .. }
+            | Operation::ActivateForm { .. }
+            | Operation::LeaveForm { .. }
+            | Operation::RecoverWithAbility { .. }
+    ) {
+        AbilityCombat::read(tx, campaign, character, actor, true).await?
     } else {
         None
+    };
+    let own_turn = if matches!(
+        input.operation,
+        Operation::Convert {
+            conversion_id: ConversionId::SlotToWildShape,
+            ..
+        }
+    ) {
+        AbilityCombat::read_own_turn(tx, campaign, character, actor, true).await?
+    } else {
+        OwnTurn::Physical
     };
     // Inventory commands also lock the owning sheet before moving or updating
     // item rows. The sheet lock alone serializes these single-sheet balances.
@@ -600,9 +755,27 @@ async fn command_tx(
         ));
     }
 
+    if super::transformation::object::is_effective(&sheet.state)
+        && matches!(
+            input.operation,
+            Operation::ActivateAbility { .. }
+                | Operation::ActivateForm { .. }
+                | Operation::RecoverWithAbility { .. }
+                | Operation::SpendResource { .. }
+                | Operation::Convert { .. }
+        )
+    {
+        return Err(Problem::conflict(
+            "La forma oggetto non può usare capacità della creatura.",
+        ));
+    }
+
     if matches!(
         input.operation,
-        Operation::Convert { .. } | Operation::ResetConversion
+        Operation::Convert {
+            conversion_id: ConversionId::SlotToWildShape | ConversionId::WildShapeToSlot,
+            ..
+        } | Operation::ResetConversion
     ) && rest::pending_resource_choice(tx, campaign, &sheet, None).await?
     {
         return Err(Problem::conflict(
@@ -711,6 +884,73 @@ async fn command_tx(
         Operation::EndAbility { reference, event } => {
             activation::end(&mut sheet, &references, reference, *event)?
         }
+        Operation::RecoverWithAbility {
+            source,
+            expected_turn,
+            confirm_bonus_action,
+        } => {
+            resource_recovery::apply_bonus(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &mut private,
+                &references,
+                combat,
+                resource_recovery::BonusCommand {
+                    source,
+                    expected_turn: *expected_turn,
+                    confirmed: *confirm_bonus_action,
+                },
+            )
+            .await?
+        }
+        Operation::RearmRecovery { source } => {
+            resource_recovery::rearm(tx, &sheet, &mut private, &references, source).await?
+        }
+        Operation::ActivateForm { input } => {
+            form_ability::activate(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &access,
+                &references,
+                meta.command_id,
+                input,
+                combat,
+            )
+            .await?
+        }
+        Operation::LeaveForm {
+            reference,
+            expected_turn,
+            confirmed_at_table,
+        } => {
+            form_ability::leave(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                reference,
+                *expected_turn,
+                *confirmed_at_table,
+                combat,
+            )
+            .await?
+        }
+        Operation::LearnForms { reference, forms } => {
+            form_ability::learn(
+                tx,
+                campaign,
+                actor,
+                &mut sheet,
+                &references,
+                reference,
+                forms,
+            )
+            .await?
+        }
         _ => {
             apply(
                 tx,
@@ -720,6 +960,7 @@ async fn command_tx(
                 &mut sheet,
                 &mut private,
                 &references,
+                own_turn,
             )
             .await?
         }
@@ -769,6 +1010,7 @@ async fn apply(
     sheet: &mut LockedSheet,
     private: &mut PrivateState,
     references: &[SheetReference],
+    own_turn: OwnTurn,
 ) -> Result<Mutation> {
     let balance = match *operation {
         Operation::SpendResource {
@@ -795,13 +1037,20 @@ async fn apply(
             let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
             resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
         } else if let Some(values) =
-            equipment::apply_balance(tx, campaign, actor, sheet.character_id, resource_id, change)
-                .await?
+            equipment::apply_balance(tx, campaign, actor, sheet, resource_id, change).await?
         {
+            changed_for_character(tx, campaign, sheet.account_id, "inventory.changed").await?;
             values
         } else {
             let legacy = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
             let pools = resources::visible_pools(&legacy, &sheet.report, references);
+            if matches!(change, BalanceChange::Spend(_))
+                && pools
+                    .iter()
+                    .any(|pool| pool.id == resource_id && pool.charge_item.is_some())
+            {
+                equipment::require_item_charge_use(tx, campaign, actor, sheet).await?;
+            }
             resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
         };
         return Ok(Mutation::Resources {
@@ -814,36 +1063,68 @@ async fn apply(
         Operation::Convert {
             conversion_id,
             from_resource_id,
+            ref source,
             confirm_turn,
+            expected_turn,
         } => {
-            // Until the turn tracker exists, the player confirms the real table's
-            // once-per-turn restriction. Balances and rest limits remain authoritative.
-            if conversion_id == ConversionId::SlotToWildShape && !confirm_turn {
-                return Err(Problem::bad(
-                    "Conferma di non aver già effettuato la conversione in questo turno.",
-                ));
-            }
-            let definition =
-                active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
-                    .ok_or_else(Problem::missing)?;
+            let visit = if conversion_id == ConversionId::SlotToWildShape {
+                SlotToWildShapeTurn::new(own_turn, private.slot_to_wild_shape_visit)
+                    .claim(expected_turn, confirm_turn)?
+            } else {
+                None
+            };
             let pools = resources::visible_pools(&sheet.state, &sheet.report, references);
-            let conversions =
-                resources::conversions(&pools, definition, private.wild_shape_to_slot_used);
+            let conversions = if conversion_id == ConversionId::SlotToResource {
+                let recovery = resource_recovery::qualified(tx, sheet, references, &pools).await?;
+                resource_recovery::slot_conversions(&recovery, &pools)
+            } else {
+                let definition =
+                    active_capability(&sheet.report, references, resources::WILD_RESURGENCE)
+                        .ok_or_else(Problem::missing)?;
+                resources::conversions(&pools, definition, private.wild_shape_to_slot_used)
+            };
             let conversion = conversions
                 .iter()
-                .find(|row| row.matches(conversion_id, from_resource_id))
+                .find(|row| {
+                    row.matches(conversion_id, from_resource_id)
+                        && (conversion_id != ConversionId::SlotToResource
+                            || source.as_ref() == Some(&row.source))
+                })
                 .ok_or_else(|| {
                     Problem::conflict("La conversione non è disponibile con questi saldi.")
                 })?;
+            if conversion_id == ConversionId::SlotToResource
+                && (rest::pending_resource_choice(
+                    tx,
+                    campaign,
+                    sheet,
+                    Some(conversion.from_resource_id),
+                )
+                .await?
+                    || rest::pending_resource_choice(
+                        tx,
+                        campaign,
+                        sheet,
+                        Some(conversion.to_resource_id),
+                    )
+                    .await?)
+            {
+                return Err(Problem::conflict(
+                    "Completa prima la relativa scelta del riposo.",
+                ));
+            }
             let (before, after) = conversion.apply(&pools, &mut sheet.state)?;
             let used = matches!(conversion_id, ConversionId::WildShapeToSlot);
             if used {
                 private.wild_shape_to_slot_used = true;
             }
+            if visit.is_some() {
+                private.slot_to_wild_shape_visit = visit;
+            }
             Ok(Mutation::Resources {
                 before,
                 after,
-                update_private: used,
+                update_private: used || visit.is_some(),
             })
         }
         Operation::ResetConversion => {
@@ -951,6 +1232,11 @@ async fn apply(
         Operation::AssignInspiration { .. }
         | Operation::ActivateAbility { .. }
         | Operation::EndAbility { .. }
+        | Operation::RecoverWithAbility { .. }
+        | Operation::RearmRecovery { .. }
+        | Operation::ActivateForm { .. }
+        | Operation::LeaveForm { .. }
+        | Operation::LearnForms { .. }
         | Operation::SpendResource { .. }
         | Operation::RecoverResource { .. }
         | Operation::CorrectResource { .. } => Err(Problem::internal()),

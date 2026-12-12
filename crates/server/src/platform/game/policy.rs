@@ -200,6 +200,8 @@ struct Overrides {
 #[serde(rename_all = "camelCase")]
 struct CampaignPolicy {
     revision: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    legacy_asi_feats: bool,
     outside_session: bool,
     actions: Actions,
     #[serde(skip_serializing_if = "Details::is_empty")]
@@ -210,6 +212,7 @@ impl Default for CampaignPolicy {
     fn default() -> Self {
         Self {
             revision: 0,
+            legacy_asi_feats: false,
             outside_session: false,
             actions: Actions {
                 current_hp: true,
@@ -236,6 +239,8 @@ struct CampaignInput {
     command_id: Uuid,
     expected_membership_epoch: Uuid,
     expected_revision: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_asi_feats: Option<bool>,
     outside_session: bool,
     actions: Actions,
     details: Option<Details>,
@@ -509,25 +514,34 @@ fn inherits<T: Ord>(defaults: &BTreeMap<T, bool>, overrides: &BTreeMap<T, bool>,
 }
 
 async fn campaign_policy(tx: &mut Tx<'_>, campaign: Uuid) -> Result<CampaignPolicy> {
-    let configured: Option<(i32, bool, bool, bool, DbJson<Details>)> = sqlx::query_as(
-        "SELECT revision, outside_session, current_hp, profile, details
+    #[derive(sqlx::FromRow)]
+    struct PolicyRow {
+        revision: i32,
+        outside_session: bool,
+        legacy_asi_feats: bool,
+        current_hp: bool,
+        profile: bool,
+        details: DbJson<Details>,
+    }
+
+    let configured = sqlx::query_as::<_, PolicyRow>(
+        "SELECT revision, outside_session, legacy_asi_feats, current_hp, profile, details
          FROM grimoria.game_campaign_policies WHERE campaign_id = $1",
     )
     .bind(campaign)
     .fetch_optional(&mut **tx)
     .await?;
     Ok(configured
-        .map(
-            |(revision, outside_session, current_hp, profile, DbJson(details))| CampaignPolicy {
-                revision,
-                outside_session,
-                actions: Actions {
-                    current_hp,
-                    profile,
-                },
-                details,
+        .map(|row| CampaignPolicy {
+            revision: row.revision,
+            outside_session: row.outside_session,
+            legacy_asi_feats: row.legacy_asi_feats,
+            actions: Actions {
+                current_hp: row.current_hp,
+                profile: row.profile,
             },
-        )
+            details: row.details.0,
+        })
         .unwrap_or_default())
 }
 
@@ -627,16 +641,19 @@ async fn put_campaign_policy(
     let before = campaign_policy(&mut tx, campaign).await?;
     require_revision(before.revision, input.expected_revision)?;
     let details = input.details.as_ref().unwrap_or(&before.details);
-    let changed = before.outside_session != input.outside_session
+    let legacy_asi_feats = input.legacy_asi_feats.unwrap_or(before.legacy_asi_feats);
+    let changed = before.legacy_asi_feats != legacy_asi_feats
+        || before.outside_session != input.outside_session
         || before.actions != input.actions
         || &before.details != details;
     let current = if changed {
         let revision = sqlx::query_scalar(
             "INSERT INTO grimoria.game_campaign_policies
-                 AS policy (campaign_id, revision, outside_session, current_hp, profile, details)
-             VALUES ($1,1,$2,$3,$4,$5)
+                 AS policy (campaign_id, revision, outside_session, current_hp, profile, details, legacy_asi_feats)
+             VALUES ($1,1,$2,$3,$4,$5,$6)
              ON CONFLICT(campaign_id) DO UPDATE SET revision = policy.revision + 1,
                  outside_session = EXCLUDED.outside_session,
+                 legacy_asi_feats = EXCLUDED.legacy_asi_feats,
                  current_hp = EXCLUDED.current_hp, profile = EXCLUDED.profile,
                  details = EXCLUDED.details
              RETURNING revision",
@@ -646,10 +663,12 @@ async fn put_campaign_policy(
         .bind(input.actions.current_hp)
         .bind(input.actions.profile)
         .bind(DbJson(details))
+        .bind(legacy_asi_feats)
         .fetch_one(&mut *tx)
         .await?;
         let after = CampaignPolicy {
             revision,
+            legacy_asi_feats,
             outside_session: input.outside_session,
             actions: input.actions,
             details: details.clone(),

@@ -9,6 +9,7 @@
   const spell = $derived(preview.option);
   const alteration = $derived(preview.metamagicEffect);
   const formula = $derived(spell.formula);
+  const damageProfile = $derived(spell.damageProfile ?? []);
   const time = $derived([castTime(spell.castingTime), spell.additionalCastingMinutes ? `${spell.additionalCastingMinutes} min (rituale)` : '']
     .filter(Boolean).join(' + '));
   const duration = $derived(castTime(spell.duration));
@@ -32,6 +33,8 @@
   }
   const costs = $derived([
     spell.cost ? `${spell.cost} ${resourceName(spell.cost)}` : '',
+    ...(spell.additionalCosts ?? []).map(row => `${row.cost} · ${row.name}`),
+    spell.targetUsage ? '1 uso per creatura' : '',
     preview.metamagic ? `${magicPoints(preview.metamagic.points)} di metamagia` : '',
     spell.consumeItem ? 'Consuma l’oggetto' : '',
     preview.materialCost ? `Consuma ${preview.materialCost.quantity} ${preview.materialCost.quantity === 1 ? 'componente' : 'componenti'}` : '',
@@ -52,10 +55,14 @@
           {#each results as entry, index (index)}
             <li><strong>{entry.total}</strong>
               {entry.kind ? ' · ' + resultKinds[entry.kind] : ''}
+              {#if entry.damageComponents?.length}
+                <small> · {entry.damageComponents.map(part => `${part.total} ${damageLabel(part.type)}`).join(' + ')}</small>
+              {/if}
               {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
               {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
               {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
-              {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>{/if}
+              {#if entry.rollMode === 'disadvantage'}<small> · {entry.linkedPhysicalSave ? 'Svantaggio' : 'Svantaggio previsto dalla fonte'}</small>
+              {:else if entry.rollMode === 'advantage'}<small> · Vantaggio</small>{/if}
               {#if entry.damageSubstitution}<small> · {damageLabel(entry.damageSubstitution.from)} → {damageLabel(entry.damageSubstitution.to)}</small>{/if}
             </li>
           {/each}
@@ -71,6 +78,7 @@
       <div><dt>Stato</dt><dd>{castStatus(record.status)}</dd></div>
     {/if}
     <div><dt>Fonte</dt><dd>{spell.sourceName}</dd></div>
+    {#if preview.summonVariant}<div><dt>Variante evocata</dt><dd>{preview.summonVariant.name}</dd></div>{/if}
     <div><dt>Modalità</dt><dd>{castMode(spell.mode)}{spell.level > 0 ? ' · ' + castRank(spell.level) : ''}</dd></div>
     {#if spell.ability || spell.saveDc != null || spell.attackBonus != null}
       <div><dt>Statistiche</dt><dd>
@@ -98,12 +106,16 @@
       <div><dt>Bersagli della metamagia</dt><dd>{alteration.targets.flatMap(index =>
         preview.targets[index] ? [preview.targets[index].name] : []).join(' · ')}</dd></div>
     {/if}
-    {#if alteration?.save || alteration?.zeroOnSuccess}
+    {#if spell.savingThrow || alteration?.save || alteration?.zeroOnSuccess}
       <div><dt>Tiro salvezza</dt><dd>{[
-        alteration.save === 'disadvantage' ? 'Svantaggio' :
-          alteration.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
-          alteration.save === 'automaticSuccess' ? 'Successo automatico' : '',
-        alteration.zeroOnSuccess ? 'Nessun danno in caso di successo' : '',
+        spell.savingThrow ? spellAbility(spell.savingThrow.ability) : '',
+        spell.savingThrow?.success === 'half' ? 'Danni dimezzati se riesce' :
+          spell.savingThrow?.success === 'negates' ? 'Annulla l’esito dichiarato se riesce' :
+          spell.savingThrow?.success === 'unchanged' ? 'Il tiro riguarda gli altri effetti' : '',
+        alteration?.save === 'disadvantage' ? 'Svantaggio' :
+          alteration?.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
+          alteration?.save === 'automaticSuccess' ? 'Successo automatico' : '',
+        alteration?.zeroOnSuccess ? 'Nessun danno in caso di successo' : '',
       ].filter(Boolean).join(' · ')}</dd></div>
     {/if}
     {#if alteration?.fromDamage && alteration.toDamage}
@@ -135,7 +147,7 @@
 
 <section class="cast-summary" class:cost-only={presentation === 'cost'} class:details-only={presentation === 'details'}
   aria-label={presentation === 'cost' ? 'Formula e costo' : 'Riepilogo del lancio'}>
-  {#if presentation === 'cost' || ((presentation === 'full' || presentation === 'ledger') && formula)}
+  {#if presentation === 'cost' || ((presentation === 'full' || presentation === 'ledger') && (formula || damageProfile.length))}
     <div class="cast-roll">
       {#if formula}
         <div>
@@ -143,11 +155,20 @@
           <strong>{castRoll(formula)}</strong>
         </div>
       {/if}
+      {#each damageProfile as roll, index (index)}
+        <div>
+          <span>{roll.types.map(damageLabel).join(' / ')}</span>
+          <strong>{castRoll({...roll, kind: 'damage'})}</strong>
+        </div>
+      {/each}
       {#if presentation === 'cost'}
         <div class="quick-cost">
           <span>Costo{balance != null ? ' e saldo' : ''}</span>
           <strong>{costs || (preview.payment ? 'Disponibilità del turno da verificare' : preview.deferredMaterial ? 'Nessun consumo immediato' : 'Nessuna risorsa consumata')}</strong>
           {#if balance != null}<small>{balance} {resourceName(balance)} dopo il lancio</small>{/if}
+          {#each spell.additionalCosts ?? [] as row (row.resourceId)}
+            <small>{row.name} · {Math.max(0, row.remaining - row.cost)} dopo il lancio</small>
+          {/each}
           {#if preview.deferredMaterial}
             {@const deferred = preview.deferredMaterial}
             <small>{deferred.quantity} {deferred.quantity === 1 ? 'componente' : 'componenti'} {materialTiming[deferred.timing]}</small>

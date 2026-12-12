@@ -4,6 +4,1379 @@
   "title": "Compendium v1 category data",
   "$comment": "Select the definition named by the entry kind. Content IDs used in mechanics always occupy a target property. Distances are in feet. The VTT projection is an explicit allowlist.",
   "$defs": {
+    "restReduction": {
+      "type": "object",
+      "required": [
+        "version",
+        "stat",
+        "restoration"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "restoration": {
+          "enum": [
+            "shortOrLong",
+            "long",
+            "longOutsideSource",
+            "longAfterSourceCondition",
+            "sourceConditionEnds",
+            "manual"
+          ]
+        },
+        "minimum": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "minimumAmount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "maximumAmount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "blockingCondition": {
+          "const": "poisoned"
+        },
+        "blockingEffect": {
+          "type": "object",
+          "required": [
+            "target"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^effect\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "effect"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "restorableByMagic": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["spell"],
+            "properties": {
+              "spell": {
+                "type": "object",
+                "required": ["target"],
+                "properties": {
+                  "target": {
+                    "type": "string",
+                    "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "x-target-kinds": ["spell"]
+                  }
+                },
+                "additionalProperties": false
+              },
+              "attestEquivalent": {"const": true}
+            },
+            "additionalProperties": false
+          }
+        },
+        "stat": {
+          "enum": [
+            "hpMaximum",
+            "str",
+            "dex",
+            "con",
+            "int",
+            "wis",
+            "cha"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "restoration": {
+                "enum": ["longAfterSourceCondition", "sourceConditionEnds"]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "blockingCondition",
+              "blockingEffect"
+            ],
+            "not": {"required": ["restorableByMagic"]}
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "blockingCondition"
+                  ]
+                },
+                {
+                  "required": [
+                    "blockingEffect"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "stat": {
+                "not": {
+                  "const": "hpMaximum"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "minimum": {
+                "maximum": 30
+              },
+              "maximumAmount": {
+                "maximum": 30
+              }
+            }
+          }
+        }
+      ]
+    },
+    "resourceRecovery": {
+      "type": "object",
+      "required": [
+        "version",
+        "trigger",
+        "resource"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "trigger": {
+          "enum": [
+            "spendSpellSlot",
+            "bonusAction"
+          ]
+        },
+        "resource": {
+          "type": "object",
+          "required": [
+            "target"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(?:feature|resource)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "feature",
+                "resource"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "rearm": {
+          "const": "shortOrLong"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "trigger": {
+                "const": "bonusAction"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "rearm"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "rearm"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "spellbookStudy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "classes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "class"
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ]
+          }
+        },
+        "spells": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string",
+                "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                "x-target-kinds": [
+                  "spell"
+                ]
+              }
+            },
+            "required": [
+              "target"
+            ]
+          }
+        },
+        "minutes": {
+          "const": 1
+        },
+        "charges": {
+          "const": 1
+        },
+        "extendsClassList": {
+          "type": "boolean"
+        },
+        "school": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "recording": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "class", "copy", "backup"],
+          "properties": {
+            "version": {"const": 1},
+            "class": {"$ref": "#/$defs/spellbookRecordingClass"},
+            "copy": {"$ref": "#/$defs/spellbookRecordingRate"},
+            "backup": {"$ref": "#/$defs/spellbookRecordingRate"}
+          }
+        }
+      },
+      "required": [
+        "version",
+        "classes",
+        "spells",
+        "minutes",
+        "charges",
+        "extendsClassList"
+      ]
+    },
+    "spellbookRecordingClass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "x-target-kinds": ["class"]
+        }
+      }
+    },
+    "spellbookRecordingModifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "class", "school", "divisor"],
+      "properties": {
+        "version": {"const": 1},
+        "class": {"$ref": "#/$defs/spellbookRecordingClass"},
+        "school": {"enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]},
+        "divisor": {"type": "integer", "minimum": 2, "maximum": 255}
+      }
+    },
+    "spellbookRecordingRate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minutesPerLevel", "costPerLevel"],
+      "properties": {
+        "minutesPerLevel": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "costPerLevel": {
+          "$ref": "#/$defs/cost",
+          "properties": {"amount": {"type": "integer", "minimum": 1}}
+        }
+      }
+    },
+    "grappleEscape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "grappleAction", "condition"],
+      "properties": {
+        "version": {"const": 1},
+        "kind": {"const": "opposedSkillCheck"},
+        "grappleAction": {
+          "type": "object", "additionalProperties": false, "required": ["target"],
+          "properties": {"target": {"type": "string", "pattern": "^action\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["action"]}}
+        },
+        "condition": {
+          "type": "object", "additionalProperties": false, "required": ["target"],
+          "properties": {"target": {"type": "string", "pattern": "^condition\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["condition"]}}
+        }
+      }
+    },
+    "help": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "check": {
+          "enum": [
+            "task",
+            "proficientSkillOrTool"
+          ]
+        },
+        "attack": {
+          "enum": [
+            "selectedAlly",
+            "firstAlly"
+          ]
+        },
+        "expires": {
+          "const": "startOfHelperNextTurn"
+        }
+      },
+      "required": [
+        "version",
+        "check",
+        "attack",
+        "expires"
+      ]
+    },
+    "d20Substitution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["version", "kind", "count", "rollKinds", "targets", "limit", "recovery"],
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "pool"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 3},
+            "rollKinds": {
+              "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": {"enum": ["abilityCheck", "savingThrow", "attackRoll"]}
+            },
+            "targets": {"enum": ["self", "selfOrVisibleCreature"]},
+            "limit": {"const": "oncePerTurn"},
+            "recovery": {"const": "longRest"}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["version", "kind", "source", "count"],
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "increasePool"},
+            "source": {
+              "type": "object", "required": ["target"],
+              "properties": {"target": {"type": "string", "pattern": "^feature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["feature"]}},
+              "additionalProperties": false
+            },
+            "count": {"type": "integer", "minimum": 2, "maximum": 3}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "restSong": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "dieFaces": {
+          "enum": [
+            6,
+            8,
+            10,
+            12
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "dieFaces"
+      ]
+    },
+    "transformation": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "hitPoints": {
+          "enum": [
+            "formWithOverflow",
+            "formTemporary",
+            "retainedTemporary",
+            "retain",
+            "levelTemporary"
+          ]
+        },
+        "retain": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "alignment",
+              "personality",
+              "creatureType",
+              "hitDice",
+              "mentalAbilities",
+              "skillAndSaveProficiencies",
+              "memories",
+              "speech",
+              "classFeatures",
+              "languages",
+              "feats"
+            ]
+          }
+        },
+        "creatureType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "equipment": {
+          "enum": [
+            "melded",
+            "retained",
+            "chosen",
+            "adapted"
+          ]
+        },
+        "blocksCasting": {
+          "type": "boolean"
+        },
+        "blocksSpeech": {
+          "type": "boolean"
+        },
+        "excludesZeroHp": {
+          "type": "boolean"
+        },
+        "excludesShapechangers": {
+          "type": "boolean"
+        },
+        "endsOnIncapacitated": {
+          "type": "boolean"
+        },
+        "targetSave": {
+          "enum": [
+            "failedSave",
+            "willingOrFailedSave",
+            "willing"
+          ]
+        },
+        "recipientEnd": {"const": "bonusAction"},
+        "concentrationCompletion": {"const": "untilDispelled"},
+        "endsOnDeath": {"type": "boolean"},
+        "criteria": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maximumChallenge": {"type": "number", "minimum": 0},
+            "maximumSize": {"enum": ["tiny", "small", "medium", "large", "huge", "gargantuan"]},
+            "forbiddenTypes": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 40}
+            },
+            "seen": {"type": "boolean"},
+            "omitSpellcastingTrait": {"type": "boolean"},
+            "omitLegendaryAndLairActions": {"type": "boolean"}
+          },
+          "minProperties": 1
+        },
+        "reselection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "action": {"enum": ["action", "magicAction"]},
+            "targets": {"enum": ["caster", "affected"]},
+            "hitPoints": {"enum": ["capCurrent", "newForm", "unchanged"]},
+            "subsequentTurn": {"type": "boolean"}
+          },
+          "required": ["action", "targets", "hitPoints"]
+        },
+        "endsOnUnconscious": {
+          "type": "boolean"
+        },
+        "activation": {
+          "type": "object",
+          "properties": {
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "class"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            },
+            "resource": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^resource\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": [
+                    "resource"
+                  ]
+                }
+              },
+              "required": [
+                "target"
+              ],
+              "additionalProperties": false
+            },
+            "action": {
+              "enum": [
+                "action",
+                "bonusAction"
+              ]
+            },
+            "learning": {
+              "enum": [
+                "seen",
+                "known"
+              ]
+            },
+            "unlimitedAt": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 20
+            },
+            "levels": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 20
+                  },
+                  "maximumChallenge": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 30
+                  },
+                  "prohibits": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "walk",
+                        "fly",
+                        "climb",
+                        "swim",
+                        "burrow",
+                        "hover"
+                      ]
+                    }
+                  },
+                  "knownForms": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  }
+                },
+                "required": [
+                  "at",
+                  "maximumChallenge"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "class",
+            "resource",
+            "action",
+            "learning",
+            "levels"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "hitPoints",
+        "retain",
+        "equipment"
+      ],
+      "anyOf": [
+        {"required": ["creatureType"]},
+        {"required": ["concentrationCompletion"]},
+        {
+          "required": ["criteria", "reselection"],
+          "properties": {"criteria": {"required": ["forbiddenTypes"],
+            "properties": {"forbiddenTypes": {"minItems": 1}}}}
+        }
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["reselection"], "properties": {"reselection": {"properties": {"hitPoints": {"enum": ["capCurrent", "newForm"]}}}}},
+          "then": {"properties": {"hitPoints": {"const": "formWithOverflow"}}}
+        },
+        {
+          "if": {"required": ["reselection"], "properties": {"reselection": {"properties": {"hitPoints": {"const": "unchanged"}}}}},
+          "then": {"properties": {"hitPoints": {"enum": ["retain", "retainedTemporary", "formTemporary", "levelTemporary"]}}}
+        }
+      ],
+      "additionalProperties": false
+    },
+    "slotRecovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "class": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": [
+                "class"
+              ]
+            }
+          },
+          "required": [
+            "target"
+          ]
+        },
+        "maxSlotLevel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "cadence": {
+          "enum": [
+            "gameDay",
+            "longRest"
+          ]
+        },
+        "attestation": {
+          "enum": [
+            "studiedSpellbook",
+            "meditated"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "class",
+        "maxSlotLevel",
+        "cadence"
+      ]
+    },
+    "magicSuppression": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ongoingEffects": {"enum": ["spell", "spellAndOtherMagic"]},
+        "blocksMagicAction": {
+          "type": "boolean"
+        },
+        "suppressesSummons": {
+          "type": "boolean"
+        },
+        "artifactOrDeityExemption": {
+          "enum": [
+            "spell",
+            "spellAndOtherMagic"
+          ]
+        }
+      },
+      "required": [
+        "ongoingEffects",
+        "blocksMagicAction",
+        "suppressesSummons",
+        "artifactOrDeityExemption"
+      ]
+    },
+    "chargeDie": {
+      "enum": [
+        3,
+        4,
+        6,
+        8,
+        10,
+        12,
+        20,
+        100
+      ]
+    },
+    "chargeRecoveryRoll": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "sides": {
+          "$ref": "#/$defs/chargeDie"
+        },
+        "bonus": {
+          "type": "integer",
+          "minimum": -99,
+          "maximum": 10000
+        }
+      },
+      "required": [
+        "count",
+        "sides",
+        "bonus"
+      ]
+    },
+    "chargeLastUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "enum": [
+            "destroy",
+            "disableCharges",
+            "recoverCharges",
+            "replaceItem",
+            "table"
+          ]
+        },
+        "recoveryRoll": {"$ref": "#/$defs/chargeRecoveryRoll"},
+        "replacement": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {"type": "string", "pattern": "^(weapon|magic-item)\\.", "x-target-kinds": ["weapon", "magic-item"]}
+          },
+          "required": ["target"]
+        },
+        "alternateRecovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "equals": {"type": "integer", "minimum": 1, "maximum": 100},
+            "roll": {"$ref": "#/$defs/chargeRecoveryRoll"}
+          },
+          "required": ["equals", "roll"]
+        },
+        "roll": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sides": {
+              "$ref": "#/$defs/chargeDie"
+            },
+            "equals": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "sides",
+            "equals"
+          ]
+        }
+      },
+      "required": [
+        "effect"
+      ],
+      "allOf": [
+        {
+          "if": {"properties": {"effect": {"const": "recoverCharges"}}},
+          "then": {"required": ["roll", "recoveryRoll"]},
+          "else": {"not": {"required": ["recoveryRoll"]}}
+        },
+        {
+          "if": {"properties": {"effect": {"const": "replaceItem"}}},
+          "then": {"required": ["roll", "replacement"]},
+          "else": {"not": {"anyOf": [{"required": ["replacement"]}, {"required": ["alternateRecovery"]}]}}
+        }
+      ]
+    },
+    "creatureWebDamageType": {
+      "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
+    "creaturePhysicalAttack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255},
+        "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
+        "mode": {"enum": ["melee", "ranged"]},
+        "source": {"enum": ["meleeWeapon", "rangedWeapon", "spellAttack", "otherAttack"]}
+      },
+      "required": ["actionIndex", "modifier", "mode", "source"]
+    },
+    "creaturePhysicalSave": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "dc": {"type": "integer", "minimum": 1, "maximum": 40},
+        "success": {"enum": ["half", "none"]},
+        "canTargetSource": {"type": "boolean"}
+      },
+      "required": ["ability", "dc", "success"]
+    },
+    "creatureActionEconomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "physicalAttacks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+              "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+              "attack": {"$ref": "#/$defs/creaturePhysicalAttack"}
+            },
+            "required": ["id", "rangeFeet", "attack"]
+          }
+        },
+        "retaliations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+              "section": {"enum": ["traits", "mythicActions"]},
+              "index": {"type": "integer", "minimum": 0, "maximum": 255},
+              "damageIndex": {"type": "integer", "minimum": 0, "maximum": 15},
+              "trigger": {"enum": ["meleeHit", "touchOrMeleeHit"]},
+              "withinFiveFeet": {"type": "boolean"},
+              "incomingDamageTypes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"$ref": "#/$defs/creatureWebDamageType"}
+              },
+              "temporaryAction": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+              "requiresState": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"}
+            },
+            "required": ["id", "section", "index", "trigger", "damageIndex"],
+            "allOf": [
+              {
+                "if": {"properties": {"section": {"const": "mythicActions"}}},
+                "then": {"required": ["temporaryAction"]},
+                "else": {"not": {"required": ["temporaryAction"]}}
+              },
+              {
+                "if": {"properties": {"trigger": {"const": "touchOrMeleeHit"}}},
+                "then": {"not": {"required": ["incomingDamageTypes"]}}
+              }
+            ]
+          }
+        },
+        "hitReactions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+              "index": {"type": "integer", "minimum": 0, "maximum": 255},
+              "trigger": {"enum": ["attackHit", "meleeHit"]},
+              "withinFiveFeet": {"type": "boolean"},
+              "advantage": {"type": "boolean"},
+              "attacks": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "definition": {
+                      "$ref": "#/$defs/creaturePhysicalAttack",
+                      "properties": {
+                        "mode": {"const": "melee"},
+                        "source": {"enum": ["meleeWeapon", "spellAttack", "otherAttack"]}
+                      }
+                    },
+                    "reachFeet": {"type": "integer", "minimum": 5, "maximum": 120}
+                  },
+                  "required": ["definition", "reachFeet"]
+                }
+              }
+            },
+            "required": ["id", "index", "trigger", "attacks"]
+          }
+        },
+        "lairClairvoyance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^rule\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["rule"]}},
+              "required": ["target"]
+            },
+            "spell": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["spell"]}},
+              "required": ["target"]
+            },
+            "ability": {"const": "int"}
+          },
+          "required": ["rule", "spell", "ability"]
+        },
+        "flamingSphere": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "spell": {
+              "type": "object", "additionalProperties": false,
+              "properties": {"target": {"type": "string", "pattern": "^spell\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["spell"]}},
+              "required": ["target"]
+            }
+          },
+          "required": ["spell"]
+        },
+        "grapple": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255},
+            "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
+            "escapeDc": {"type": "integer", "minimum": 1, "maximum": 40},
+            "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+            "maximumTargets": {"type": "integer", "minimum": 1, "maximum": 20},
+            "maximumSize": {"enum": ["tiny", "small", "medium", "large", "huge", "gargantuan"]}
+          },
+          "required": ["actionIndex", "modifier", "escapeDc", "rangeFeet", "maximumTargets", "maximumSize"]
+        },
+        "damageReaction": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,79}$"},
+            "index": {"type": "integer", "minimum": 0, "maximum": 255},
+            "incomingDamageTypes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/creatureWebDamageType"}
+            },
+            "radiusFeet": {"type": "integer", "minimum": 1, "maximum": 120},
+            "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"},
+            "conditionOnFailure": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "condition": {"const": "deafened"},
+                "rounds": {"type": "integer", "minimum": 1, "maximum": 99999}
+              },
+              "required": ["condition", "rounds"]
+            }
+          },
+          "required": ["id", "index", "radiusFeet", "physicalSave"]
+        },
+        "recharge": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "section": {
+                "enum": [
+                  "actions",
+                  "bonusActions",
+                  "reactions",
+                  "traits"
+                ]
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              "minimum": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6
+              },
+              "maximum": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "recovery": {
+                "enum": [
+                  "shortRest",
+                  "longRest",
+                  "shortOrLongRest"
+                ]
+              },
+              "requiresState": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "attestation": {
+                "enum": [
+                  "cast",
+                  "failedSave"
+                ]
+              },
+              "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"},
+              "movingSphere": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "placementRangeFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+                  "movementFeet": {"type": "integer", "minimum": 1, "maximum": 52800},
+                  "radiusFeet": {"type": "integer", "minimum": 1, "maximum": 120},
+                  "physicalSave": {"$ref": "#/$defs/creaturePhysicalSave"}
+                },
+                "required": ["placementRangeFeet", "movementFeet", "radiusFeet", "physicalSave"]
+              },
+              "physicalWeb": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "modifier": {"type": "integer", "minimum": -40, "maximum": 40},
+                  "armorClass": {"type": "integer", "minimum": 1, "maximum": 40},
+                  "hitPoints": {"type": "integer", "minimum": 1, "maximum": 1000000},
+                  "escapeDc": {"type": "integer", "minimum": 1, "maximum": 40},
+                  "immunities": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/creatureWebDamageType"}},
+                  "vulnerabilities": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/creatureWebDamageType"}}
+                },
+                "required": ["modifier", "armorClass", "hitPoints", "escapeDc"]
+              }
+            },
+            "required": [
+              "id",
+              "section",
+              "index"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "minimum"
+                ]
+              },
+              {
+                "required": [
+                  "recovery"
+                ]
+              }
+            ]
+          }
+        },
+        "legendary": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maximum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "lairMaximum": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "actions": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "cost": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "oncePerTurnCycle": {
+                    "type": "boolean"
+                  },
+                  "section": {
+                    "enum": [
+                      "legendaryActions",
+                      "mythicActions"
+                    ]
+                  },
+                  "requiresState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "enterState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "leaveState": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                  },
+                  "nextChoices": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,79}$"
+                    }
+                  },
+                  "healingRoll": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20
+                      },
+                      "sides": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "sides"
+                    ]
+                  },
+                  "temporaryHitPoints": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "disruptGrappledConcentration": {"const": true},
+                  "physicalAttack": {"$ref": "#/$defs/creaturePhysicalAttack"}
+                },
+                "required": [
+                  "id",
+                  "index",
+                  "cost"
+                ]
+              }
+            }
+          },
+          "required": [
+            "maximum",
+            "actions"
+          ]
+        },
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "restrained": {
+                "type": "boolean"
+              },
+              "resistsAllDamage": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        },
+        "phase": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "traitIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "restoredHp": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            },
+            "recharge": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,79}$"
+              }
+            },
+            "maximumMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440
+            },
+            "summon": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "statBlock": {"$ref": "#/$defs/summon/properties/statBlock"},
+                "rangeFeet": {"type": "integer", "minimum": 0, "maximum": 52800},
+                "variants": {
+                  "type": "array", "minItems": 1, "maxItems": 6,
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "properties": {
+                      "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                      "actionIndex": {"type": "integer", "minimum": 0, "maximum": 255}
+                    },
+                    "required": ["name", "actionIndex"]
+                  }
+                }
+              },
+              "required": ["statBlock", "rangeFeet", "variants"]
+            },
+            "recovery": {
+              "enum": [
+                "shortRest",
+                "longRest",
+                "shortOrLongRest"
+              ]
+            }
+          },
+          "required": [
+            "traitIndex",
+            "restoredHp",
+            "recovery"
+          ]
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "anyOf": [
+        {"required": ["physicalAttacks"]},
+        {"required": ["grapple"]},
+        {
+          "required": [
+            "recharge"
+          ]
+        },
+        {
+          "required": [
+            "legendary"
+          ]
+        },
+        {
+          "required": [
+            "phase"
+          ]
+        },
+        {"required": ["retaliations"]},
+        {"required": ["hitReactions"]},
+        {"required": ["damageReaction"]}
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["flamingSphere"]},
+          "then": {
+            "required": ["recharge"],
+            "properties": {"recharge": {"contains": {"required": ["movingSphere"]}, "maxContains": 1}}
+          },
+          "else": {"properties": {"recharge": {"items": {"not": {"required": ["movingSphere"]}}}}}
+        }
+      ]
+    },
     "ability": {
       "type": "string",
       "enum": [
@@ -147,6 +1520,25 @@
           "required": [
             "kind",
             "entry"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "castingFeature"
+            },
+            "feature": {
+              "enum": [
+                "spellcasting",
+                "pactMagic"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "feature"
           ]
         },
         {
@@ -312,7 +1704,7 @@
           "type": "object",
           "properties": {
             "kind": {
-              "const": "gamingSet"
+              "enum": ["gamingSet", "equipmentFromProficiency"]
             },
             "fromChoice": {
               "type": "string",
@@ -511,7 +1903,7 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "expertise"
+              "enum": ["expertise", "proficiencyOrExpertise"]
             },
             "entry": {
               "type": "object",
@@ -579,7 +1971,27 @@
             "amount": {
               "type": "integer",
               "minimum": 1
+            },
+            "minLevel": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "class": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.",
+                  "x-target-kinds": ["class"]
+                }
+              },
+              "required": ["target"],
+              "additionalProperties": false
             }
+          },
+          "dependentRequired": {
+            "class": ["minLevel"]
           },
           "additionalProperties": false,
           "required": [
@@ -735,6 +2147,7 @@
             "kind": {
               "enum": [
                 "skillExpertise",
+                "skillOrToolProficiency",
                 "weaponMastery"
               ]
             }
@@ -761,6 +2174,24 @@
           "required": [
             "selection"
           ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": ["selection"],
+            "properties": {
+              "selection": {"properties": {"kind": {"const": "skillOrToolProficiency"}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "min": {"const": 1},
+              "max": {"const": 1},
+              "step": {"const": "proficiencies"},
+              "equipment": {"const": false}
+            }
+          }
         }
       ]
     },
@@ -912,6 +2343,12 @@
         "cantrips": {
           "$ref": "#/$defs/spellcastingProgression"
         },
+        "fixedCantrips": {
+          "$ref": "#/$defs/spellcasting/properties/list/properties/entries"
+        },
+        "cantripReplacement": {
+          "const": true
+        },
         "prepared": {
           "$ref": "#/$defs/spellcastingProgression"
         },
@@ -1034,6 +2471,34 @@
         "knownReplacement": {
           "const": true
         },
+        "knownRepertoire": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schools"],
+          "properties": {
+            "schools": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]
+              }
+            },
+            "unrestricted": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["level", "count"],
+                "properties": {
+                  "level": {"type": "integer", "minimum": 1, "maximum": 20},
+                  "count": {"type": "integer", "minimum": 1, "maximum": 20}
+                }
+              }
+            }
+          }
+        },
         "preparedFormula": {
           "type": "object",
           "additionalProperties": false,
@@ -1067,6 +2532,9 @@
         "knownReplacement": [
           "known"
         ],
+        "knownRepertoire": ["known", "slots", "list"],
+        "fixedCantrips": ["cantrips"],
+        "cantripReplacement": ["cantrips", "list"],
         "preparedFormula": [
           "ability",
           "slots",
@@ -1101,6 +2569,13 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 20
+        },
+        "alternativeTo": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "requiresPolicy": {
+          "const": "legacyAsiFeats"
         },
         "anyEligible": {
           "const": true
@@ -1138,6 +2613,16 @@
       },
       "required": [
         "id"
+      ],
+      "dependentRequired": {
+        "alternativeTo": ["requiresPolicy"],
+        "requiresPolicy": ["alternativeTo"]
+      },
+      "allOf": [
+        {
+          "if": {"required": ["alternativeTo"]},
+          "then": {"properties": {"count": {"const": 1}}}
+        }
       ],
       "anyOf": [
         {
@@ -1262,6 +2747,43 @@
     "class": {
       "type": "object",
       "properties": {
+        "armorTraining": {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "policy": {"const": "revised"},
+            "proficiencies": {
+              "type": "object",
+              "properties": {
+                "light": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "medium": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "heavy": {"$ref": "#/$defs/class/properties/armorTraining/properties/proficiencies/$defs/armorProficiency"},
+                "shield": {
+                  "type": "object",
+                  "properties": {
+                    "target": {"type": "string", "pattern": "^shield\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["shield"]}
+                  },
+                  "required": ["target"],
+                  "additionalProperties": false
+                }
+              },
+              "$defs": {
+                "armorProficiency": {
+                  "type": "object",
+                  "properties": {
+                    "target": {"type": "string", "pattern": "^proficiency\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["proficiency"]}
+                  },
+                  "required": ["target"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["light", "medium", "heavy", "shield"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["version", "policy", "proficiencies"],
+          "additionalProperties": false
+        },
         "spellcasting": {
           "$ref": "#/$defs/spellcasting"
         },
@@ -1453,6 +2975,7 @@
     "resource": {
       "type": "object",
       "properties": {
+        "proficiencyMultiplier": {"type": "integer", "minimum": 1, "maximum": 10},
         "maximum": {
           "type": "integer",
           "minimum": 0
@@ -1490,6 +3013,7 @@
         ]
       },
       "dependentSchemas": {
+        "proficiencyMultiplier": {"required": ["maximumByProficiency"]},
         "restRecovery": {
           "required": [
             "recovery"
@@ -1622,9 +3146,35 @@
         }
       }
     },
+    "bonusActionOptions": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "actions": {
+          "type": "array",
+          "items": {"enum": ["dash", "disengage", "hide"]},
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true
+        }
+      },
+      "required": ["version", "actions"],
+      "additionalProperties": false
+    },
     "feature": {
       "type": "object",
       "properties": {
+        "bonusActionOptions": {"$ref": "#/$defs/bonusActionOptions"},
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
+        "spellbookRecordingModifier": {"$ref": "#/$defs/spellbookRecordingModifier"},
+        "transformation": {"$ref": "#/$defs/transformation"},
+        "resourceRecovery": {"$ref": "#/$defs/resourceRecovery"},
+        "restSong": {"$ref":"#/$defs/restSong"},
+        "restProficiencyChoice": {"$ref": "#/$defs/restProficiencyChoice"},
+        "d20Substitution": {"$ref":"#/$defs/d20Substitution"},
+        "slotRecovery": {
+          "$ref": "#/$defs/slotRecovery"
+        },
         "prerequisites": {
           "type": "array",
           "items": {
@@ -1731,6 +3281,8 @@
     "trait": {
       "type": "object",
       "properties": {
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
+        "transformation": {"$ref": "#/$defs/transformation"},
         "prerequisites": {
           "type": "array",
           "items": {
@@ -1758,6 +3310,9 @@
         "restChoice": {
           "$ref": "#/$defs/restChoice"
         },
+        "restProficiencyChoice": {
+          "$ref": "#/$defs/restProficiencyChoice"
+        },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
         },
@@ -1779,6 +3334,16 @@
           "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
+      "additionalProperties": false
+    },
+    "restProficiencyChoice": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "trigger": {"const": "longRestCompleted"},
+        "choiceGroup": {"type": "string", "pattern": "^[a-z][a-z0-9._-]{0,95}$"}
+      },
+      "required": ["version", "trigger", "choiceGroup"],
       "additionalProperties": false
     },
     "restChoice": {
@@ -2376,6 +3941,8 @@
     "feat": {
       "type": "object",
       "properties": {
+        "typedHitFeat": {"$ref": "#/$defs/typedHitFeat"},
+        "spellbookRecordingModifier": {"$ref": "#/$defs/spellbookRecordingModifier"},
         "prerequisites": {
           "type": "array",
           "items": {
@@ -2413,6 +3980,11 @@
             "$ref": "#/$defs/abilityOption"
           }
         },
+        "abilityIncreaseCap": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        },
         "rules": {
           "$ref": "#/$defs/ruleDefinition"
         },
@@ -2434,6 +4006,19 @@
           "$ref": "#/$defs/exhaustionCauseImmunity"
         }
       },
+      "additionalProperties": false
+    },
+    "typedHitFeat": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "damageType": {"$ref": "#/$defs/itemDamageType"},
+        "exclusiveGroup": {"type": "string", "maxLength": 96, "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"},
+        "onHit": {"enum": ["moveFiveFeet", "rerollDamageDie", "reduceSpeedTenFeet"]},
+        "onCritical": {"enum": ["attacksAgainstAdvantage", "extraTypedDamageDie", "targetAttackDisadvantage"]}
+      },
+      "required": ["version", "damageType"],
+      "anyOf": [{"required": ["onHit"]}, {"required": ["onCritical"]}],
       "additionalProperties": false
     },
     "castingTime": {
@@ -3203,6 +4788,31 @@
     "spell": {
       "type": "object",
       "properties": {
+        "transformation": {"$ref":"#/$defs/transformation"},
+        "objectToCreature": {"type":"object","additionalProperties":false,
+          "properties":{"initiative":{"enum":["withController","afterController"]},
+            "endsAtZero":{"type":"boolean","default":false},
+            "maximumChallenge":{"type":"number","minimum":0,"maximum":30,"default":9}},
+          "required":["initiative"]},
+        "creatureToObject": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {"const": 1},
+            "excludesZeroHp": {"type": "boolean"},
+            "excludesShapechangers": {"type": "boolean"},
+            "targetSave": {"const": "willingOrFailedSave"},
+            "hitPoints": {"const": "objectNoOverflow"}
+          },
+          "required": ["version", "excludesZeroHp", "excludesShapechangers", "targetSave", "hitPoints"]
+        },
+        "magicSuppression": {
+          "$ref": "#/$defs/magicSuppression"
+        },
+        "antimagicAreaImmune": {"const": true},
+        "summon": {
+          "$ref": "#/$defs/summon"
+        },
         "level": {
           "type": "integer",
           "minimum": 0,
@@ -3257,6 +4867,7 @@
               "enum": [
                 "negates",
                 "half",
+                "unchanged",
                 "custom"
               ]
             }
@@ -3333,6 +4944,9 @@
         "castFormula": {
           "$ref": "#/$defs/castFormula"
         },
+        "castDamageProfile": {
+          "$ref": "#/$defs/castDamageProfile"
+        },
         "castReaction": {
           "$ref": "#/$defs/castReaction"
         },
@@ -3365,6 +4979,13 @@
         },
         "effectLifecycle": {
           "$ref": "#/$defs/effectLifecycle"
+        },
+        "removesItemCurses": {"$ref": "#/$defs/removesItemCurses"},
+        "restoresReduction": {
+          "type": "object",
+          "required": ["version"],
+          "properties": {"version": {"const": 1}},
+          "additionalProperties": false
         },
         "castEffectWindow": {"$ref": "#/$defs/castEffectWindow"},
         "castTargetLimit": {
@@ -3419,6 +5040,25 @@
           "additionalProperties": false
         }
       },
+      "dependentSchemas": {
+        "summon": {
+          "if": {"properties": {"summon": {"required": ["recast"]}}},
+          "then": {
+            "properties": {
+              "duration": {"properties": {"kind": {"const": "instantaneous"}}},
+              "concentration": {"const": false},
+              "castTraits": {"not": {"required": ["automaticProjectiles"]}}
+            }
+          }
+        },
+        "restoresReduction": {
+          "properties": {
+            "range": {"properties": {"kind": {"const": "touch"}}},
+            "duration": {"properties": {"kind": {"const": "instantaneous"}}},
+            "concentration": {"const": false}
+          }
+        }
+      },
       "additionalProperties": false,
       "required": [
         "level",
@@ -3445,6 +5085,16 @@
     "charges": {
       "type": "object",
       "properties": {
+        "spendPresence": {
+          "description": "Physical presence required for every expenditure from this charge reserve.",
+          "enum": ["worn"]
+        },
+        "lastUse": {
+          "$ref": "#/$defs/chargeLastUse"
+        },
+        "recoveryRoll": {
+          "$ref": "#/$defs/chargeRecoveryRoll"
+        },
         "maximum": {
           "type": "integer",
           "minimum": 1
@@ -3463,6 +5113,12 @@
         "amount": {
           "type": "integer",
           "minimum": 1
+        }
+      },
+      "dependentSchemas": {
+        "recoveryRoll": {
+          "properties": {"recharge": {"enum": ["dawn", "daily"]}},
+          "not": {"required": ["amount"]}
         }
       },
       "additionalProperties": false,
@@ -3549,9 +5205,14 @@
       "properties": {
         "category": {
           "enum": [
-            "gaming-set"
+            "gaming-set",
+            "tool"
           ]
         },
+        "base": {
+          "$ref": "#/$defs/magic-item/properties/base"
+        },
+        "weaponProfile": {"$ref": "#/$defs/weaponProfile"},
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -3620,7 +5281,37 @@
           }
         }
       },
+      "dependentRequired": {"base": ["weaponProfile"]},
+      "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
       "additionalProperties": false
+    },
+    "weaponProfile": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "category": {"$ref": "#/$defs/weapon/properties/category"},
+        "mode": {"enum": ["melee", "ranged"]},
+        "damage": {"$ref": "#/$defs/weapon/properties/damage", "minItems": 1},
+        "alternateDamage": {"$ref": "#/$defs/weapon/properties/alternateDamage"},
+        "properties": {"$ref": "#/$defs/weapon/properties/properties"},
+        "rangeFeet": {"$ref": "#/$defs/weapon/properties/rangeFeet"},
+        "longRangeFeet": {"$ref": "#/$defs/weapon/properties/longRangeFeet"}
+      },
+      "required": ["version"],
+      "additionalProperties": false
+    },
+    "weaponProfileDeclaration": {
+      "if": {"required": ["weaponProfile"]},
+      "then": {
+        "if": {"required": ["base"]},
+        "then": {
+          "properties": {
+            "base": {"properties": {"target": {"pattern": "^weapon\\."}}},
+            "weaponProfile": {"not": {"anyOf": [{"required": ["mode"]}, {"required": ["category"]}]}}
+          }
+        },
+        "else": {"properties": {"weaponProfile": {"required": ["mode", "category", "damage"]}}}
+      }
     },
     "weapon": {
       "type": "object",
@@ -3884,8 +5575,17 @@
       "additionalProperties": false
     },
     "magic-item": {
+      "dependentSchemas": {
+        "spellbookStudy": {"required": ["charges", "attunement"], "properties": {"attunement": {"const": true}}},
+        "boundCreatureCall": {"not": {"anyOf": [{"required": ["summon"]}, {"required": ["charges"]}]}}
+      },
+      "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
       "type": "object",
       "properties": {
+        "spellbookStudy": {"$ref": "#/$defs/spellbookStudy"},
+        "summon": {
+          "$ref": "#/$defs/summon"
+        },
         "cost": {
           "$ref": "#/$defs/cost"
         },
@@ -3969,6 +5669,20 @@
             "unknown"
           ]
         },
+        "rules": {
+          "$ref": "#/$defs/ruleDefinition"
+        },
+        "weaponProfile": {"$ref": "#/$defs/weaponProfile"},
+        "weaponBonusAllocation": {
+          "$ref": "#/$defs/weaponBonusAllocation"
+        },
+        "attackRedirection": {
+          "$ref": "#/$defs/attackRedirection"
+        },
+        "itemCurse": {"$ref": "#/$defs/itemCurse"},
+        "itemDamageDefense": {"$ref": "#/$defs/itemDamageDefense"},
+        "timedItemEffect": {"$ref": "#/$defs/timedItemEffect"},
+        "boundCreatureCall": {"$ref": "#/$defs/boundCreatureCall"},
         "attunement": {
           "type": "boolean"
         },
@@ -4017,6 +5731,22 @@
           "maxItems": 32,
           "uniqueItems": true
         },
+        "sentientCasting": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/sentientSpellCast"}
+        },
+        "sentientControl": {
+          "type": "object",
+          "properties": {
+            "saveDc": {"type": "integer", "minimum": 1, "maximum": 99},
+            "condition": {"$ref": "#/$defs/sentientConditionReference"}
+          },
+          "required": ["saveDc", "condition"],
+          "additionalProperties": false
+        },
         "itemCasting": {
           "type": "array",
           "minItems": 1,
@@ -4028,6 +5758,215 @@
       },
       "additionalProperties": false
     },
+      "summon": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "statBlock": {
+            "type": "object",
+            "properties": {
+              "packId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$"
+              },
+              "packVersion": {
+                "type": "string",
+                "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$"
+              },
+              "entryId": {
+                "type": "string",
+                "pattern": "^(creature|npc)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "packId",
+              "packVersion",
+              "entryId",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
+          "variants": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 24,
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "maxLength": 80},
+                "name": {"type": "string", "minLength": 1, "maxLength": 100},
+                "statBlock": {"$ref": "#/$defs/summon/properties/statBlock"}
+              },
+              "required": ["id", "name", "statBlock"],
+              "additionalProperties": false
+            }
+          },
+          "initiative": {
+            "enum": [
+              "independent",
+              "withController",
+              "afterController"
+            ]
+          },
+          "maxActive": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "recast": {"const": "replaceActive"},
+          "rangeFeet": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 52800
+          },
+          "requiresVisibleSpace": {
+            "type": "boolean"
+          },
+          "sharesResistance": {
+            "type": "boolean"
+          },
+          "endsAtZero": {
+            "type": "boolean"
+          },
+          "endsOnDeath": {
+            "type": "boolean"
+          },
+          "persistsBetweenEncounters": {
+            "type": "boolean"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "durationAnchor": {"const": "caster"},
+          "dismissAction": {
+            "enum": [
+              "action",
+              "bonusAction",
+              "free"
+            ]
+          },
+          "concentrationEnd": {
+            "enum": [
+              "dismiss",
+              "loseControl",
+              "keepControl"
+            ]
+          },
+          "itemActivation": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "enum": [
+                  "action",
+                  "bonusAction",
+                  "free"
+                ]
+              },
+              "requiresEquipped": {
+                "type": "boolean"
+              },
+              "instanceProperty": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+              },
+              "limitPerCreator": {
+                "type": "boolean"
+              },
+              "recoverAtDawn": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "additionalProperties": false
+          },
+          "variations": {
+            "type": "object",
+            "properties": {
+              "creatureType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "alignment": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "sharesControllerLanguages": {
+                "type": "boolean"
+              },
+              "actionDescriptions": {
+                "type": "array",
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 255
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8000
+                    }
+                  },
+                  "required": [
+                    "index",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "version",
+          "initiative",
+          "rangeFeet"
+        ],
+        "oneOf": [{"required": ["statBlock"]}, {"required": ["variants"]}],
+        "allOf": [
+          {
+            "if": {"required": ["recast"]},
+            "then": {
+              "required": ["maxActive"],
+              "properties": {"maxActive": {"const": 1}},
+              "not": {"anyOf": [{"required": ["itemActivation"]}, {"required": ["concentrationEnd"]}, {"required": ["durationMinutes"]}]}
+            }
+          },
+          {
+            "if": {"required": ["sharesResistance"], "properties": {"sharesResistance": {"const": true}}},
+            "then": {
+              "required": ["variants", "durationMinutes", "concentrationEnd"],
+              "properties": {"concentrationEnd": {"const": "dismiss"}}
+            }
+          },
+          {
+            "if": {"required": ["durationAnchor"]},
+            "then": {
+              "required": ["statBlock", "durationMinutes", "concentrationEnd"],
+              "properties": {"concentrationEnd": {"const": "dismiss"}}
+            }
+          }
+        ],
+        "additionalProperties": false
+      },
     "abilityText": {
       "type": "object",
       "properties": {
@@ -4081,6 +6020,54 @@
         }
       ]
     },
+    "damageDefenseQualifier": {
+      "enum": [
+        "nonmagical",
+        "nonmagicalAttack",
+        "nonmagicalAttackWithoutSilver",
+        "nonmagicalAttackWithoutAdamantine",
+        "targetInDimLightOrDarkness",
+        "nonmagicalAttackInDimLightOrDarkness"
+      ]
+    },
+    "conditionDefensePredicate": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "whileEffectActive"},
+            "effect": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^(spell|effect)\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["spell", "effect"]
+                }
+              },
+              "additionalProperties": false,
+              "required": ["target"]
+            }
+          },
+          "additionalProperties": false,
+          "required": ["kind", "effect"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "exceptRoleSource"},
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "maxLength": 80
+            },
+            "distinctFromTarget": {"const": true}
+          },
+          "additionalProperties": false,
+          "required": ["kind", "role"]
+        }
+      ]
+    },
     "defenses": {
       "type": "object",
       "properties": {
@@ -4095,6 +6082,9 @@
                 "x-target-kinds": [
                   "damage-type"
                 ]
+              },
+              "qualifier": {
+                "$ref": "#/$defs/damageDefenseQualifier"
               }
             },
             "additionalProperties": false,
@@ -4116,12 +6106,42 @@
                   "damage-type",
                   "condition"
                 ]
+              },
+              "qualifier": {
+                "type": "string"
+              },
+              "predicate": {
+                "$ref": "#/$defs/conditionDefensePredicate"
               }
             },
             "additionalProperties": false,
             "required": [
               "target"
-            ]
+            ],
+            "if": {
+              "properties": {
+                "target": {
+                  "pattern": "^condition\\."
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "qualifier": {
+                  "not": {}
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "qualifier": {
+                  "$ref": "#/$defs/damageDefenseQualifier"
+                },
+                "predicate": {
+                  "not": {}
+                }
+              }
+            }
           },
           "uniqueItems": true
         },
@@ -4136,6 +6156,9 @@
                 "x-target-kinds": [
                   "damage-type"
                 ]
+              },
+              "qualifier": {
+                "$ref": "#/$defs/damageDefenseQualifier"
               }
             },
             "additionalProperties": false,
@@ -4148,9 +6171,80 @@
       },
       "additionalProperties": false
     },
+    "creatureArmorClassFormula": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "input"],
+      "properties": {
+        "base": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "input": {
+          "oneOf": [
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind"],
+              "properties": {"kind": {"const": "castLevel"}}
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "ability", "feature"],
+              "properties": {
+                "kind": {"const": "creatorAbility"},
+                "ability": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+                "feature": {"$ref": "#/$defs/creatureArmorCreatorFeature"}
+              }
+            },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "feature"],
+              "properties": {
+                "kind": {"const": "creatorProficiency"},
+                "feature": {"$ref": "#/$defs/creatureArmorCreatorFeature"}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "creatureArmorCreatorFeature": {
+      "type": "object", "additionalProperties": false,
+      "required": ["target"],
+      "properties": {"target": {"type": "string", "pattern": "^feature\\.", "x-target-kinds": ["feature"]}}
+    },
+    "castCreatureHitPointsFormula": {
+      "type": "object", "additionalProperties": false,
+      "required": ["base", "minimumLevel", "perLevelAboveMinimum"],
+      "properties": {
+        "base": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "minimumLevel": {"type": "integer", "minimum": 1, "maximum": 9},
+        "perLevelAboveMinimum": {"type": "integer", "minimum": 0, "maximum": 1000000}
+      }
+    },
     "statBlock": {
       "type": "object",
+      "allOf": [
+        {"not": {"required": ["armorClass", "armorClassFormula"]}},
+        {"not": {"required": ["hitPoints", "castHitPointsFormula"]}},
+        {
+          "if": {"required": ["survivorAdvancement"]},
+          "then": {
+            "required": ["abilities", "hitDice", "hitPoints"],
+            "properties": {"hitPoints": {"maximum": 1000000}}
+          }
+        }
+      ],
       "properties": {
+        "survivorAdvancement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version"],
+          "properties": {"version": {"const": 1}}
+        },
+        "magicSuppressionCone": {"$ref": "#/$defs/magicSuppressionCone"},
+        "armorClassFormula": {"$ref": "#/$defs/creatureArmorClassFormula"},
+        "castHitPointsFormula": {"$ref": "#/$defs/castCreatureHitPointsFormula"},
+        "actionEconomy": {
+          "$ref": "#/$defs/creatureActionEconomy"
+        },
         "type": {
           "type": "string",
           "minLength": 1
@@ -4445,6 +6539,9 @@
     "action": {
       "type": "object",
       "properties": {
+        "help": {"$ref":"#/$defs/help"},
+        "grappleEscape": {"$ref": "#/$defs/grappleEscape"},
+        "spellRecognition": {"$ref": "#/$defs/spellRecognition"},
         "economy": {
           "type": "string",
           "enum": [
@@ -4487,6 +6584,18 @@
           "uniqueItems": true
         }
       },
+      "additionalProperties": false
+    },
+    "spellRecognition": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "ability": {"const": "int"},
+        "skill": {"const": "arcana"},
+        "baseDc": {"type": "integer", "minimum": 1, "maximum": 30},
+        "advantage": {"const": "sameCastingClass"}
+      },
+      "required": ["version", "ability", "skill", "baseDc", "advantage"],
       "additionalProperties": false
     },
     "condition": {
@@ -4535,6 +6644,8 @@
     "effect": {
       "type": "object",
       "properties": {
+        "effectLifecycle": {"$ref": "#/$defs/effectLifecycle"},
+        "restReduction": {"$ref": "#/$defs/restReduction"},
         "modifiers": {
           "type": "array",
           "items": {
@@ -4581,6 +6692,7 @@
     "tableRow": {
       "type": "object",
       "properties": {
+        "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
         "cells": {
           "type": "array",
           "items": {
@@ -4604,6 +6716,12 @@
             ]
           },
           "uniqueItems": true
+        },
+        "houseRuleBounds": {
+          "$ref": "#/$defs/physicalLookupBounds"
+        },
+        "bounds": {
+          "$ref": "#/$defs/physicalLookupBounds"
         },
         "roll": {
           "type": "object",
@@ -4646,17 +6764,47 @@
         },
         "dice": {
           "$ref": "#/$defs/dice"
+        },
+        "physicalLookup": {
+          "type": "object",
+          "properties": {"version": {"const": 1}},
+          "required": ["version"],
+          "additionalProperties": false
+        },
+        "notes": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
         }
       },
       "additionalProperties": false,
       "required": [
         "columns",
         "rows"
-      ]
+      ],
+      "allOf": [{
+        "if": {"properties": {"rows": {"contains": {"required": ["magicSuppressionZone"]}}}},
+        "then": {"required": ["physicalLookup"]}
+      }],
+      "if": {"required": ["physicalLookup"]},
+      "then": {"properties": {"rows": {"items": {"required": ["bounds"]}}}},
+      "else": {"properties": {"rows": {"items": {"not": {"required": ["houseRuleBounds"]}}}}}
+    },
+    "physicalLookupBounds": {
+      "type": "object",
+      "properties": {
+        "min": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+        "max": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+        "minExclusive": {"type": "boolean", "const": true},
+        "maxExclusive": {"type": "boolean", "const": true}
+      },
+      "anyOf": [{"required": ["min"]}, {"required": ["max"]}],
+      "dependentRequired": {"minExclusive": ["min"], "maxExclusive": ["max"]},
+      "additionalProperties": false
     },
     "rule": {
       "type": "object",
       "properties": {
+        "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
         "references": {
           "type": "array",
           "items": {
@@ -4724,6 +6872,59 @@
           "$ref": "#/$defs/semanticId"
         }
       },
+      "additionalProperties": false
+    },
+    "magicSuppressionZone": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "field": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]}},
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "lifetime": {
+          "oneOf": [
+            {"type": "object", "properties": {"kind": {"const": "permanent"}},
+              "required": ["kind"], "additionalProperties": false},
+            {"type": "object", "properties": {"kind": {"const": "tableMinutes"},
+                "minutes": {"type": "integer", "minimum": 1, "maximum": 2147483647}},
+              "required": ["kind", "minutes"], "additionalProperties": false}
+          ]
+        }
+      },
+      "required": ["version", "field", "lifetime"],
+      "additionalProperties": false
+    },
+    "magicSuppressionCone": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "distanceFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "field": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]}},
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "trigger": {
+          "type": "object",
+          "properties": {"kind": {"enum": ["bonusAction", "sightedTrait"]}, "index": {"type": "integer", "minimum": 0}},
+          "required": ["kind", "index"], "additionalProperties": false
+        },
+        "ownRays": {
+          "type": "object",
+          "properties": {
+            "actionIndex": {"type": "integer", "minimum": 0},
+            "maximumTargets": {"type": "integer", "minimum": 1},
+            "legendaryIndex": {"type": "integer", "minimum": 0}
+          },
+          "required": ["actionIndex", "maximumTargets", "legendaryIndex"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "distanceFeet", "field", "trigger"],
       "additionalProperties": false
     },
     "setting": {
@@ -4867,6 +7068,13 @@
     "lore": {
       "type": "object",
       "properties": {
+        "encounterScenes": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/encounterScene"}
+        },
         "references": {
           "type": "array",
           "items": {
@@ -4933,6 +7141,140 @@
       },
       "additionalProperties": false
     },
+    "encounterSceneKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "encounterScene": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "branches": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/encounterSceneBranch"}
+        }
+      },
+      "required": ["version", "branches"],
+      "additionalProperties": false
+    },
+    "encounterSceneBranch": {
+      "oneOf": [
+        {"$ref": "#/$defs/encounterCreatureBranch"},
+        {"$ref": "#/$defs/encounterVehicleBranch"}
+      ]
+    },
+    "encounterCreatureBranch": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "introduceCreature"},
+        "statBlock": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["creature"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "quantity": {"type": "integer", "minimum": 1, "maximum": 100},
+        "disposition": {"enum": ["enemy", "ally", "neutral"]}
+      },
+      "required": ["kind", "statBlock"],
+      "additionalProperties": false
+    },
+    "encounterVehicleBranch": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "introduceVehicle"},
+        "vehicle": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^vehicle\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["vehicle"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "disposition": {"enum": ["enemy", "ally", "neutral"]}
+      },
+      "required": ["kind", "vehicle"],
+      "additionalProperties": false
+    },
+    "vehicle": {
+      "type": "object",
+      "properties": {
+        "crewComplement": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "hull": {
+          "type": "object",
+          "properties": {
+            "armorClass": {"$ref": "#/$defs/vehicleArmorClass"},
+            "hitPoints": {"$ref": "#/$defs/vehicleHitPoints"},
+            "damageThreshold": {"type": "integer", "minimum": 0, "maximum": 1000000}
+          },
+          "required": ["armorClass", "hitPoints", "damageThreshold"],
+          "additionalProperties": false
+        },
+        "siegeWeapons": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/vehicleSiegeWeapon"}
+        }
+      },
+      "required": ["crewComplement", "hull"],
+      "additionalProperties": false
+    },
+    "vehicleArmorClass": {"type": "integer", "minimum": 1, "maximum": 40},
+    "vehicleHitPoints": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "vehicleSiegeWeapon": {
+      "type": "object",
+      "properties": {
+        "crew": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "armorClass": {"$ref": "#/$defs/vehicleArmorClass"},
+        "hitPoints": {"$ref": "#/$defs/vehicleHitPoints"},
+        "actionCycle": {"const": "loadAimFire"},
+        "attack": {
+          "type": "object",
+          "properties": {
+            "modifier": {"type": "integer", "minimum": -100, "maximum": 100},
+            "normalRangeFeet": {"type": "integer", "minimum": 1, "maximum": 1000000},
+            "longRangeFeet": {"type": "integer", "minimum": 1, "maximum": 1000000},
+            "averageDamage": {"type": "integer", "minimum": 0, "maximum": 50000},
+            "damage": {
+              "type": "array", "minItems": 1, "maxItems": 1,
+              "items": {
+                "allOf": [
+                  {"$ref": "#/$defs/damage"},
+                  {"required": ["dice"], "properties": {
+                    "dice": {"properties": {
+                      "count": {"maximum": 100}, "sides": {"maximum": 100},
+                      "bonus": {"minimum": -10000, "maximum": 10000}
+                    }},
+                    "type": {"properties": {"target": {
+                      "pattern": "\\.damagetype-(bludgeoning|piercing|slashing)$"
+                    }}}
+                  }}
+                ]
+              }
+            }
+          },
+          "required": ["modifier", "normalRangeFeet", "longRangeFeet", "averageDamage", "damage"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["crew", "armorClass", "hitPoints", "actionCycle", "attack"],
+      "additionalProperties": false
+    },
     "damage-type": {
       "type": "object",
       "properties": {
@@ -4997,6 +7339,204 @@
       "type": "string",
       "maxLength": 180,
       "pattern": "^[a-z][a-z0-9-]*(?:\\.[a-z][a-z0-9-]*)*:[a-z][a-z0-9-]*(?:/[a-z][a-z0-9-]*)+$"
+    },
+    "itemCurse": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "rangedWeaponAttraction": {"const": 10},
+        "vulnerabilities": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/itemDamageType"},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": ["version"],
+      "oneOf": [
+        {"required": ["rangedWeaponAttraction"]},
+        {"required": ["vulnerabilities"]}
+      ],
+      "additionalProperties": false
+    },
+    "itemDamageDefense": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "heldRangedWeaponResistance"}
+          },
+          "required": ["version", "kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {"const": 1},
+            "kind": {"const": "wornResistance"},
+            "damageType": {"$ref": "#/$defs/itemDamageType"}
+          },
+          "required": ["version", "kind", "damageType"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "itemDamageType": {
+      "enum": ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic", "radiant", "slashing", "thunder"]
+    },
+    "boundCreatureCall": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "actor": {"const": "bearer"},
+        "timing": {"const": "action"},
+        "arrival": {"const": "startOfNextBearerTurn"},
+        "initiative": {"const": "withBearer"},
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "service": {
+          "type": "object",
+          "properties": {
+            "durationMinutes": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+            "dismissal": {"const": "action"},
+            "endsOn": {"const": "bearerOrCreatureDeath"},
+            "control": {"const": "attestedBearer"},
+            "reformation": {
+              "type": "object",
+              "properties": {
+                "withinMinutes": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+                "destinationLabel": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^\\S(?:[^\\r\\n]*\\S)?$"}
+              },
+              "required": ["withinMinutes", "destinationLabel"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["durationMinutes", "dismissal", "endsOn", "control"],
+          "additionalProperties": false
+        },
+        "statBlock": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^creature\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["creature"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["version", "actor", "timing", "arrival", "initiative", "rangeFeet", "statBlock"],
+      "additionalProperties": false
+    },
+    "timedItemEffect": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "timing": {"enum": ["action", "bonusAction"]},
+        "presence": {"enum": ["touch", "held", "worn"]},
+        "durationRounds": {"enum": [1, 10]},
+        "whileEquipped": {"type": "boolean"},
+        "endsOnIncapacitated": {"type": "boolean"},
+        "dismissible": {"type": "boolean"},
+        "defenses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 13,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"enum": ["resistance", "immunity"]},
+              "damageType": {"$ref": "#/$defs/itemDamageType"}
+            },
+            "required": ["kind", "damageType"],
+            "additionalProperties": false
+          }
+        },
+        "flySpeed": {"type": "integer", "minimum": 5, "maximum": 120, "multipleOf": 5},
+        "attackReplacement": {"$ref": "#/$defs/timedItemAttackReplacement"},
+        "conditionCleansing": {"$ref": "#/$defs/timedItemConditionCleansing"}
+      },
+      "required": ["version", "timing", "presence", "durationRounds"],
+      "anyOf": [{"required": ["defenses"]}, {"required": ["flySpeed"]}, {"required": ["attackReplacement"]}, {"required": ["conditionCleansing"]}],
+      "dependentSchemas": {"attackReplacement": {
+        "properties": {"presence": {"enum": ["held", "worn"]}, "whileEquipped": {"const": true}},
+        "required": ["whileEquipped"]
+      }, "conditionCleansing": {
+        "properties": {"presence": {"enum": ["held", "worn"]}, "whileEquipped": {"const": true}},
+        "required": ["whileEquipped"]
+      }},
+      "additionalProperties": false
+    },
+    "timedItemConditionCleansing": {
+      "type": "object",
+      "properties": {
+        "timing": {"enum": ["action", "bonusAction"]},
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "allowSelf": {"type": "boolean"},
+        "conditions": {"type": "array", "minItems": 1, "uniqueItems": true,
+          "items": {"enum": ["blinded", "charmed", "deafened", "poisoned"]}},
+        "diseaseAtTable": {"type": "boolean"}
+      },
+      "required": ["timing", "rangeFeet", "allowSelf", "conditions"], "additionalProperties": false
+    },
+    "timedItemAttackReplacement": {
+      "type": "object",
+      "properties": {
+        "rangeFeet": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "saveAbility": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "dcAbility": {"enum": ["str", "dex", "con", "int", "wis", "cha"]},
+        "successDamage": {"enum": ["half", "none"]},
+        "failedCondition": {"enum": ["blinded", "deafened", "poisoned", "prone"]},
+        "damage": {
+          "type": "array", "minItems": 1, "maxItems": 13,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {"$ref": "#/$defs/itemDamageType"},
+              "dice": {
+                "type": "object",
+                "properties": {
+                  "count": {"type": "integer", "minimum": 1, "maximum": 100},
+                  "sides": {"type": "integer", "minimum": 2, "maximum": 100},
+                  "bonus": {"type": "integer", "minimum": -32768, "maximum": 32767}
+                },
+                "required": ["count", "sides"], "additionalProperties": false
+              }
+            },
+            "required": ["type", "dice"], "additionalProperties": false
+          }
+        }
+      },
+      "required": ["rangeFeet", "saveAbility", "dcAbility", "successDamage", "damage"],
+      "additionalProperties": false
+    },
+    "removesItemCurses": {
+      "type": "object",
+      "properties": {"version": {"const": 1}},
+      "required": ["version"],
+      "additionalProperties": false
+    },
+    "attackRedirection": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "distanceFeet": {"const": 5}
+      },
+      "required": ["version", "distanceFeet"],
+      "additionalProperties": false
+    },
+    "weaponBonusAllocation": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "total": {"type": "integer", "minimum": 1, "maximum": 3},
+        "trigger": {"enum": ["firstAttackOnOwnTurn", "attackAction"]}
+      },
+      "required": ["version", "total"],
+      "additionalProperties": false
     },
     "ruleExpr": {
       "oneOf": [
@@ -5078,6 +7618,51 @@
     },
     "rulePredicate": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "itemState"},
+            "state": {"enum": ["possessed", "equipped", "attuned", "held"]}
+          },
+          "required": ["op", "state"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "hpThreshold"},
+            "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+            "comparison": {"enum": ["below", "atOrBelow"]}
+          },
+          "required": ["op", "percent", "comparison"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "attackWeaponTag"},
+            "tag": {"$ref": "#/$defs/semanticId"}
+          },
+          "required": ["op", "tag"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "attackWithSource"}
+          },
+          "required": ["op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {"const": "incomingAttackMode"},
+            "mode": {"enum": ["melee", "ranged"]}
+          },
+          "required": ["op", "mode"],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "properties": {
@@ -5186,7 +7771,10 @@
                 "armor.class",
                 "movement.walk",
                 "movement.all",
-                "save.concentration"
+                "save.concentration",
+                "weapon.attack",
+                "weapon.damage",
+                "defense.armorClass"
               ]
             },
             "operation": {
@@ -5217,6 +7805,15 @@
             "stat",
             "operation"
           ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "stat": {"const": "weapon.proficiency"},
+            "operation": {"const": "grant"}
+          },
+          "required": ["stat", "operation"],
           "additionalProperties": false
         }
       ]
@@ -5264,7 +7861,8 @@
         "trigger": {
           "enum": [
             "effectApplied",
-            "activate"
+            "activate",
+            "itemPassive"
           ]
         },
         "cost": {
@@ -5455,6 +8053,91 @@
         "addCastingModifier"
       ],
       "additionalProperties": false
+    },
+    "castDamageProfile": {
+      "type": "object",
+      "properties": {
+        "version": {"const": 1},
+        "upcastChoice": {
+          "type": "object",
+          "properties": {
+            "components": {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": {"type": "integer", "minimum": 0, "maximum": 12}
+            },
+            "countPerLevel": {"type": "integer", "minimum": 1, "maximum": 1000}
+          },
+          "required": ["components", "countPerLevel"],
+          "additionalProperties": false
+        },
+        "components": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 13,
+          "items": {
+            "type": "object",
+            "properties": {
+              "types": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"$ref": "#/$defs/itemDamageType"}
+              },
+              "steps": {"$ref": "#/$defs/castFormula/properties/steps"}
+            },
+            "required": ["types", "steps"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["version", "components"],
+      "additionalProperties": false
+    },
+    "sentientConditionReference": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string", "pattern": "^condition\\.", "x-target-kinds": ["condition"]}
+      },
+      "required": ["target"],
+      "additionalProperties": false
+    },
+    "sentientSpellCast": {
+      "type": "object",
+      "properties": {
+        "target": {"type": "string", "pattern": "^spell\\.", "x-target-kinds": ["spell"]},
+        "trigger": {"enum": ["turnStart", "afterWielderCast", "whileControllingWielder"]},
+        "audience": {"enum": ["dm", "wielder"]},
+        "concentration": {"type": "boolean"},
+        "oncePerDawn": {"type": "boolean"},
+        "endsAtTurnEnd": {"type": "boolean"},
+        "requiresEquipped": {"type": "boolean"},
+        "condition": {"$ref": "#/$defs/sentientConditionReference"},
+        "instructionWordLimit": {"type": "integer", "minimum": 1, "maximum": 100},
+        "endEvents": {
+          "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+          "items": {"enum": ["instructionCompleted", "damageByCasterOrAlly"]}
+        },
+        "saveDc": {"type": "integer", "minimum": 1, "maximum": 99}
+      },
+      "required": ["target", "trigger", "audience", "concentration"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"trigger": {"const": "turnStart"}}},
+          "then": {"not": {"anyOf": [{"required": ["saveDc"]}, {"required": ["condition"]}]}},
+          "else": {"required": ["saveDc"]}
+        },
+        {
+          "if": {"properties": {"trigger": {"const": "afterWielderCast"}}},
+          "then": {"properties": {"oncePerDawn": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"trigger": {"enum": ["afterWielderCast", "whileControllingWielder"]}}},
+          "then": {"properties": {"endsAtTurnEnd": {"const": false}}}
+        }
+      ]
     },
     "itemSpellCast": {
       "type": "object",
@@ -5711,6 +8394,20 @@
         "castWithSlots": {
           "type": "boolean"
         },
+        "slotPayment": {"const": "pact"},
+        "targetUsage": {
+          "type": "object",
+          "properties": {
+            "creatureTypes": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"enum": ["aberration", "beast", "celestial", "construct", "dragon", "elemental", "fey", "fiend", "giant", "humanoid", "monstrosity", "ooze", "plant", "undead"]}
+            }
+          },
+          "required": ["creatureTypes"],
+          "additionalProperties": false
+        },
         "freeComponents": {
           "enum": [
             "normal",
@@ -5750,6 +8447,23 @@
       ],
       "allOf": [
         {"oneOf":[{"required":["target"]},{"required":["targetChoice"]}]},
+        {
+          "if": {"required": ["slotPayment"]},
+          "then": {
+            "required": ["class", "resource"],
+            "properties": {
+              "castWithSlots": {"const": false},
+              "freeComponents": {"const": "normal"},
+              "freeConcentration": {"const": "normal"}
+            },
+            "not": {"anyOf": [{"required": ["freeLevel"]}, {"required": ["ritualOnly"]},
+              {"required": ["alwaysPrepared"]}, {"required": ["scaling"]}, {"required": ["targetScope"]}]}
+          }
+        },
+        {
+          "if": {"required": ["targetUsage"]},
+          "then": {"not": {"required": ["targetScope"]}}
+        },
         {
           "if": {"required": ["alwaysPrepared"]},
           "then": {"properties": {"edition": {"const": "2024"}}, "not": {"required": ["ritualOnly"]}}
@@ -5844,7 +8558,7 @@
       "type": "object",
       "properties": {
         "version": {"const": 1},
-        "on": {"enum": ["attackHit", "failedSave"]},
+        "on": {"enum": ["attackHit", "failedSave", "willing"]},
         "until": {"enum": ["startOfCasterNextTurn", "endOfCasterNextTurn"]},
         "rounds": {"type": "integer", "minimum": 1, "maximum": 1000}
       },
@@ -5906,10 +8620,14 @@
     },
     "effectLifecycle": {
       "type": "object",
+      "dependentSchemas": {
+        "endOnRest": {"required": ["condition"], "not": {"required": ["onEnd"]}}
+      },
       "properties": {
         "version": {
           "const": 1
         },
+        "tracksEffectState": {"const": true},
         "castingRestriction": {
           "type": "object",
           "properties": {
@@ -5941,8 +8659,21 @@
           ],
           "additionalProperties": false
         },
+        "endOnRest": {"enum": ["shortOrLong", "long"]},
         "endOnDamage": {"const": true},
         "preventHealing": {"const": true},
+        "damageResistances": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/itemDamageType"}
+        },
+        "savingThrowAdvantages": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/ability"}
+        },
         "condition": {
           "type": "object",
           "properties": {
@@ -6050,6 +8781,9 @@
                 20
               ]
             },
+            "consume": {
+              "const": "nextEligibleRoll"
+            },
             "sign": {
               "enum": [
                 "add",
@@ -6062,6 +8796,12 @@
             "count",
             "sides"
           ],
+          "if": {"required": ["consume"]},
+          "then": {
+            "properties": {
+              "scopes": {"items": {"enum": ["save", "concentration"]}}
+            }
+          },
           "additionalProperties": false
         }
       },
@@ -6092,6 +8832,7 @@
         "version": {"const": 1},
         "on": {"enum": ["damage", "anySave"]},
         "benefit": {"enum": ["advantage", "maintain"]},
+        "allSpells": {"const": true},
         "school": {"enum": ["abjuration", "conjuration", "divination", "enchantment", "evocation", "illusion", "necromancy", "transmutation"]},
         "spell": {
           "type": "object",
@@ -6106,8 +8847,9 @@
       "if": {"properties": {"benefit": {"const": "maintain"}}},
       "then": {
         "properties": {"on": {"const": "damage"}},
-        "anyOf": [{"required": ["school"]}, {"required": ["spell"]}]
-      }
+        "oneOf": [{"required": ["school"]}, {"required": ["spell"]}, {"required": ["allSpells"]}]
+      },
+      "else": {"not": {"required": ["allSpells"]}}
     },
     "castingException": {
       "type": "object",
@@ -6138,6 +8880,18 @@
             "target"
           ],
           "additionalProperties": false
+        },
+        "form": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^(feature|trait)\\.",
+              "x-target-kinds": ["feature", "trait"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -6166,6 +8920,12 @@
           ]
         }
       },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "somaticWithOccupiedHands"}}},
+          "then": {"not": {"required": ["form"]}}
+        }
+      ],
       "additionalProperties": false
     }
   },
@@ -6190,6 +8950,7 @@
     "shield",
     "magic-item",
     "creature",
+    "vehicle",
     "npc",
     "action",
     "condition",

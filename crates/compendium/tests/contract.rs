@@ -1,4 +1,28 @@
 use grimoria_compendium::{parse_pack, validate_relations};
+
+#[test]
+fn a_d20_substitution_upgrade_increases_an_exact_pool() {
+    let data: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contracts/rules/fixtures/d20-substitution.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&data).expect("importable d20 profiles");
+    assert!(validate_relations(&pack, &std::collections::BTreeMap::new()).is_empty());
+
+    let mut invalid_count = data.clone();
+    invalid_count["entries"][1]["data"]["d20Substitution"]["count"] = serde_json::json!(2);
+    let pack = parse_pack(&invalid_count).expect("count is valid within its own field");
+    assert!(
+        validate_relations(&pack, &std::collections::BTreeMap::new())
+            .iter()
+            .any(|error| error.code == "invalid_d20_substitution_upgrade")
+    );
+
+    let mut wrong_edition_shape = data;
+    wrong_edition_shape["entries"][0]["data"]["d20Substitution"]["rollKinds"] =
+        serde_json::json!(["custom"]);
+    assert!(parse_pack(&wrong_edition_shape).is_err());
+}
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -8,6 +32,40 @@ fn fixture(file: &str) -> Value {
 
 const ALMANAC: &str = include_str!("../../../contracts/compendium/fixtures/multisource.json");
 const SUPPLEMENT: &str = include_str!("../../../contracts/compendium/fixtures/supplement.json");
+const VEHICLE: &str =
+    include_str!("../../../contracts/compendium/domains/vehicle-scene.fixture.json");
+
+#[test]
+fn a_vehicle_scene_import_requires_the_exact_vehicle_and_weapon_damage_type() {
+    let data = fixture(VEHICLE);
+    let pack = parse_pack(&data).expect("importable vehicle and custodian");
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+
+    let mut broken = data.clone();
+    broken["entries"][2]["data"]["encounterScenes"]["south-berth"]["branches"]["introduce"]["vehicle"]
+        ["target"] = json!("creature.paper-tides.paper-ferry");
+    assert!(parse_pack(&broken).is_err());
+
+    let mut broken = data.clone();
+    broken["entries"][2]["data"]["encounterScenes"]["south-berth"]["branches"]["introduce"]["vehicle"]
+        ["target"] = json!("vehicle.paper-tides.missing-ferry");
+    let absent = parse_pack(&broken).expect("a missing target still has the right shape");
+    assert!(
+        validate_relations(&absent, &BTreeMap::new())
+            .iter()
+            .any(|e| e.code == "unresolved_reference")
+    );
+
+    let mut broken = data.clone();
+    broken["entries"][1]["data"]["siegeWeapons"]["deck-bolt"]["attack"]["longRangeFeet"] =
+        json!(39);
+    assert!(parse_pack(&broken).is_err());
+
+    let mut broken = data;
+    broken["entries"][1]["data"]["siegeWeapons"]["deck-bolt"]["attack"]["damage"][0]["type"]["target"] =
+        json!("damage-type.paper-tides.damagetype-psychic");
+    assert!(parse_pack(&broken).is_err());
+}
 
 #[test]
 fn editions_keep_distinct_ids_and_errata_keep_the_original_id() {
@@ -24,6 +82,38 @@ fn editions_keep_distinct_ids_and_errata_keep_the_original_id() {
     let amended = parse_pack(&errata).unwrap();
     assert_eq!(amended.entries[1].id, newer.id);
     assert_eq!(amended.entries[1].revision, newer.revision + 1);
+}
+
+#[test]
+fn feat_equivalence_uses_a_declared_dependency_and_rejects_a_different_kind() {
+    let mut input = fixture(ALMANAC);
+    input["manifest"]["dependencies"] = json!([{"id": "demo.reprint", "version": "1.1.0"}]);
+    input["entries"] = json!([{
+        "id": "feat.glass2014.guardian", "source": "glass2014", "kind": "feat", "revision": 1,
+        "visibility": "public", "translations": {"en": {"name": "Guardian", "description": "A synthetic feat."}},
+        "data": {}, "relations": [{"kind": "equivalentTo", "target": "feat.glass2024.keeper"}]
+    }]);
+    let pack = parse_pack(&input).expect("valid equivalence between feats");
+    assert!(
+        validate_relations(
+            &pack,
+            &BTreeMap::from([("feat.glass2024.keeper".into(), "feat".into())])
+        )
+        .is_empty()
+    );
+    assert!(
+        validate_relations(&pack, &BTreeMap::new())
+            .iter()
+            .any(|error| error.code == "unresolved_reference")
+    );
+
+    input["entries"][0]["relations"][0]["target"] = json!("class.glass2024.keeper");
+    assert!(
+        parse_pack(&input)
+            .unwrap_err()
+            .iter()
+            .any(|error| error.code == "wrong_target_kind")
+    );
 }
 
 #[test]
@@ -212,6 +302,54 @@ fn distinguishes_variant_history_grants_prerequisites_and_citations() {
     }
 }
 
+#[test]
+fn a_homebrew_casting_exception_links_to_its_beast_form_feature() {
+    let mut input = fixture(SUPPLEMENT);
+    let form = "feature.mirror.reflected-beast";
+    let exception = "feature.mirror.reflected-speech";
+    let resource = "resource.mirror.reflected-forms";
+    let class = "class.glass2024.prism-keeper";
+    let entry = |id, kind, data| {
+        json!({"id":id,"kind":kind,"source":"mirror","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Mirror aptitude","description":"Synthetic feature.","aliases":[]}},
+            "data":data,"relations":[]})
+    };
+    input["entries"] = json!([
+        entry(
+            form,
+            "feature",
+            json!({"transformation":{"version":1,"hitPoints":"levelTemporary",
+            "retain":["classFeatures"],"creatureType":"beast","equipment":"chosen","blocksCasting":true,"activation":{
+                "class":{"target":class},"resource":{"target":resource},"action":"bonusAction",
+                "learning":"known","levels":[{"at":2,"maximumChallenge":0.25,"knownForms":1}]
+            }}})
+        ),
+        entry(
+            exception,
+            "feature",
+            json!({"castingException":{"version":1,"kind":"beastCasting2024","form":{"target":form}}})
+        ),
+        entry(
+            resource,
+            "resource",
+            json!({"unit":"uses","maximum":2,"recovery":"long-rest"})
+        ),
+    ]);
+    let installed = BTreeMap::from([(class.to_string(), "class".to_string())]);
+    let pack = parse_pack(&input).unwrap();
+    assert!(validate_relations(&pack, &installed).is_empty());
+    input["entries"][1]["data"]["castingException"]["form"]["target"] =
+        json!("feature.mirror.unavailable");
+    let unresolved = parse_pack(&input).unwrap();
+    assert!(
+        validate_relations(&unresolved, &installed)
+            .iter()
+            .any(|error| error.path.ends_with("/castingException/form/target"))
+    );
+    input["entries"][1]["data"]["castingException"]["kind"] = json!("somaticWithOccupiedHands");
+    assert!(parse_pack(&input).is_err());
+}
+
 fn illustrated_entry() -> Value {
     let mut pack = fixture(ALMANAC);
     pack["manifest"]["assets"] = json!([{
@@ -312,4 +450,148 @@ fn ritual_grants_validate_fixed_and_choice_targets_across_exact_dependencies() {
     );
     pack.entries[0].data["ritual"] = json!(false);
     assert_eq!(validate_ritual_grants(&pack, &BTreeSet::new()).len(), 2);
+}
+
+#[test]
+fn feature_transformation_orders_thresholds_by_at_and_progressions_by_level() {
+    use grimoria_compendium::domain_schema::validate_data;
+    let profile = json!({
+        "transformation":{
+            "version":1,"hitPoints":"formWithOverflow","retain":[],
+            "creatureType":"beast","equipment":"melded",
+            "activation":{
+                "class":{"target":"class.demo.walker"},
+                "resource":{"target":"resource.demo.uses"},
+                "action":"action","learning":"seen",
+                "levels":[
+                    {"at":2,"maximumChallenge":0.25,"prohibits":["fly","swim"]},
+                    {"at":4,"maximumChallenge":0.5,"prohibits":["fly"]},
+                    {"at":8,"maximumChallenge":1}
+                ]
+            }
+        }
+    });
+    let progression = json!({
+        "resource":{"target":"resource.demo.uses"},
+        "levels":[{"level":2,"maximum":1},{"level":4,"maximum":2}]
+    });
+    assert!(validate_data("feature", &profile, "/data").is_empty());
+    assert!(validate_data("progression", &progression, "/data").is_empty());
+    for (first, next) in [(2, 2), (4, 3)] {
+        let mut feature = profile.clone();
+        feature["transformation"]["activation"]["levels"][0]["at"] = json!(first);
+        feature["transformation"]["activation"]["levels"][1]["at"] = json!(next);
+        let diagnostics = validate_data("feature", &feature, "/data");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].path,
+            "/data/transformation/activation/levels/1/at"
+        );
+    }
+    for level in [1, 2] {
+        let mut resource = progression.clone();
+        resource["levels"][1]["level"] = json!(level);
+        let diagnostics = validate_data("progression", &resource, "/data");
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].path, "/data/levels/1/level");
+    }
+}
+
+#[test]
+fn casting_prerequisites_accept_only_recognized_class_features() {
+    use grimoria_compendium::domain_schema::validate_data;
+
+    let rule = |feature| json!({"prerequisites":[{"kind":"castingFeature","feature":feature}]});
+    for feature in ["spellcasting", "pactMagic"] {
+        assert!(validate_data("feat", &rule(feature), "/data").is_empty());
+    }
+    assert!(!validate_data("feat", &rule("innate"), "/data").is_empty());
+}
+
+#[test]
+fn spell_form_reselection_requires_matching_bodies_and_cast_scope() {
+    use grimoria_compendium::domain_schema::validate_data;
+
+    let mut definition = json!({
+        "level":1,"castingTime":{"amount":1,"unit":"action"},
+        "components":{"verbal":true,"somatic":true},
+        "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed"]},
+        "concentration":true,"range":{"kind":"self"},
+        "transformation":{
+            "version":1,"hitPoints":"formWithOverflow","retain":[],"equipment":"chosen",
+            "criteria":{"forbiddenTypes":["construct","undead"],"seen":true},
+            "reselection":{"action":"action","targets":"caster","hitPoints":"capCurrent"}
+        }
+    });
+    fn valid_spell(doc: &serde_json::Value) -> bool {
+        validate_data("spell", doc, "/data").is_empty()
+    }
+    assert!(valid_spell(&definition));
+    assert!(!validate_data("feature", &definition, "/data").is_empty());
+    definition["transformation"]["hitPoints"] = json!("retainedTemporary");
+    assert!(!valid_spell(&definition));
+    definition["transformation"]["reselection"]["hitPoints"] = json!("unchanged");
+    assert!(valid_spell(&definition));
+    definition["transformation"]["criteria"]["forbiddenTypes"] = json!([]);
+    assert!(!valid_spell(&definition));
+    definition["transformation"]["creatureType"] = json!("beast");
+    assert!(valid_spell(&definition));
+    definition["range"] = json!({"kind":"distance","feet":30});
+    assert!(!valid_spell(&definition));
+    definition["transformation"]["reselection"]["targets"] = json!("affected");
+    definition["transformation"]["targetSave"] = json!("willing");
+    assert!(valid_spell(&definition));
+}
+
+#[test]
+fn creature_to_object_requires_supported_source_and_explicit_eligibility() {
+    use grimoria_compendium::domain_schema::validate_data;
+
+    let profile = |excludes| {
+        json!({"version":1,"excludesZeroHp":excludes,"excludesShapechangers":excludes,
+            "targetSave":"willingOrFailedSave","hitPoints":"objectNoOverflow"})
+    };
+    let mut spell = json!({
+        "level":1,"castingTime":{"amount":1,"unit":"action"},"components":{},
+        "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+        "concentration":true,"range":{"kind":"distance","feet":30},
+        "save":{"ability":"wis","success":"custom"},
+        "transformation":{"version":1,"hitPoints":"formWithOverflow","retain":[],
+            "equipment":"melded","concentrationCompletion":"untilDispelled"},
+        "creatureToObject":profile(true)
+    });
+    let accepted = |data: &serde_json::Value| validate_data("spell", data, "/data").is_empty();
+    assert!(accepted(&spell));
+    spell["creatureToObject"] = profile(false);
+    assert!(accepted(&spell));
+    for field in [
+        "version",
+        "hitPoints",
+        "targetSave",
+        "excludesZeroHp",
+        "excludesShapechangers",
+    ] {
+        let mut incomplete = spell.clone();
+        incomplete["creatureToObject"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(!accepted(&incomplete), "{field}");
+    }
+    for (field, invalid) in [
+        ("version", json!(2)),
+        ("hitPoints", json!("formWithOverflow")),
+        ("targetSave", json!("none")),
+    ] {
+        let mut incompatible = spell.clone();
+        incompatible["creatureToObject"][field] = invalid;
+        assert!(!accepted(&incompatible), "{field}");
+    }
+    spell["duration"]["unit"] = json!("minute");
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.path == "/data/creatureToObject")
+    );
 }

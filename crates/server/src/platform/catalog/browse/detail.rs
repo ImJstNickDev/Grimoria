@@ -6,7 +6,7 @@ use axum::{
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
 };
-use grimoria_compendium::{Entry, domain_schema::creature_token};
+use grimoria_compendium::{Entry, domain_schema::creature_token, physical_lookup::PhysicalLookup};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgPool};
@@ -25,6 +25,7 @@ pub(super) struct DetailQuery {
     pack_version: Option<String>,
     include_links: Option<bool>,
     projection: Option<Projection>,
+    physical_total: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +43,7 @@ struct Detail {
     price: Option<Value>,
     entry: sqlx::types::Json<Entry>,
     allowed_targets: Vec<String>,
+    readable_table_targets: Vec<String>,
     relations: Value,
     links: Value,
 }
@@ -82,8 +84,8 @@ fn project_fields(fields: &mut Map<String, Value>, allowed: &HashSet<String>) {
     });
 }
 
-// Rows and choices carry labels, cell text, grants and prerequisites alongside
-// their target. Hide an inaccessible option as a unit and keep its siblings.
+// Choices carry labels, grants and prerequisites alongside their target.
+// Hide an inaccessible option as a unit and keep its siblings.
 fn project_links(value: &mut Value, allowed: &HashSet<String>) -> bool {
     if hidden_reference(value, allowed) {
         return false;
@@ -117,6 +119,50 @@ fn project_links(value: &mut Value, allowed: &HashSet<String>) -> bool {
     true
 }
 
+fn project_table(
+    fields: &mut Map<String, Value>,
+    allowed: &HashSet<String>,
+    readable: &HashSet<String>,
+    language: &str,
+) -> bool {
+    let restricted_label = if language == "it" {
+        "Esito riservato"
+    } else {
+        "Restricted outcome"
+    };
+    let mut has_restricted_outcome = false;
+    if let Some(rows) = fields.get_mut("rows").and_then(Value::as_array_mut) {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            let Some(references) = row.get_mut("references").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let restricted = references.iter().any(|reference| {
+                hidden_reference(reference, allowed) && hidden_reference(reference, readable)
+            });
+            references.retain(|reference| !hidden_reference(reference, allowed));
+            if references.is_empty() {
+                row.remove("references");
+            }
+            if restricted {
+                has_restricted_outcome = true;
+                // The raw cells can contain the hidden title, alias, or source tag.
+                // Keep the cell count and the original structured roll intervals.
+                if let Some(cells) = row.get_mut("cells").and_then(Value::as_array_mut) {
+                    cells.fill(json!(""));
+                    if let Some(last) = cells.last_mut() {
+                        *last = json!(restricted_label);
+                    }
+                }
+            }
+        }
+    }
+    if has_restricted_outcome {
+        // Imported tables also carry unstructured copies of their outcomes.
+        fields.remove("notes");
+    }
+    has_restricted_outcome
+}
+
 pub(super) async fn get(
     State(db): State<PgPool>,
     Path((campaign, id)): Path<(Uuid, String)>,
@@ -143,7 +189,15 @@ pub(super) async fn get(
     .fetch_one(&mut *tx)
     .await?;
     let entry = &mut detail.entry.0;
+    if query.physical_total.is_some() && !viewer.dm {
+        return Err(Problem::forbidden());
+    }
     let response = if matches!(query.projection, Some(Projection::Vtt)) {
+        if query.physical_total.is_some() {
+            return Err(Problem::bad(
+                "Il totale fisico si consulta nella voce della tabella.",
+            ));
+        }
         let token = creature_token(entry).ok_or_else(Problem::missing)?;
         json!({"id":token.entry_id, "releaseId":detail.summary["releaseId"],
             "revision":token.revision,"name":detail.summary["name"], "language":detail.summary["language"],
@@ -160,7 +214,38 @@ pub(super) async fn get(
         // The root describes the authorized entry. Its independent fields,
         // such as charges and a link to a base item, are projected separately.
         let fields = entry.data.as_object_mut().ok_or_else(Problem::internal)?;
-        project_fields(fields, &allowed);
+        // The separately authorized encounter action owns this declaration.
+        fields.remove("encounterScenes");
+        if entry.kind == "table" {
+            let readable = detail.readable_table_targets.into_iter().collect();
+            if project_table(fields, &allowed, &readable, &lang) {
+                detail.description.clear();
+            }
+        } else {
+            project_fields(fields, &allowed);
+        }
+        let has_lookup = entry.kind == "table" && entry.data.get("physicalLookup").is_some();
+        if has_lookup {
+            detail.summary["canLookupPhysicalTotal"] = json!(viewer.dm);
+        }
+        if let Some(total) = query.physical_total {
+            if !has_lookup {
+                return Err(Problem::bad(
+                    "La voce non offre una consultazione per un totale fisico.",
+                ));
+            }
+            let lookup = PhysicalLookup::from_data(&entry.data, "/data")
+                .ok()
+                .flatten()
+                .ok_or_else(|| Problem::conflict("Controlla gli intervalli della tabella."))?;
+            let outcome = lookup.resolve(total);
+            let mut result =
+                json!({"total":total,"rowIndex":outcome.as_ref().map(|value| value.row_index)});
+            if outcome.is_some_and(|value| value.house_rule) {
+                result["houseRule"] = json!(true);
+            }
+            detail.summary["physicalLookupResult"] = result;
+        }
         let release_id = &detail.release_id;
         let mut illustrations = Vec::with_capacity(entry.illustrations.len());
         for (index, image) in entry.illustrations.iter().enumerate() {

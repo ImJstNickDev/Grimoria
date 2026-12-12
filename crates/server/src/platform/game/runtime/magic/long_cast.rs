@@ -23,15 +23,9 @@ pub(super) async fn begin(
     }
     let initial_turn = if let Some(window) = combat.as_deref_mut() {
         let own = window.own_cast_round().ok_or_else(stale)?;
+        let pool = preview::selected_pool(&plan.option, selection)?.ok_or_else(stale)?;
         window
-            .spell_payment(
-                tx,
-                campaign,
-                actor,
-                "action",
-                selection.recorded_action,
-                true,
-            )
+            .spell_payment(tx, campaign, actor, pool, selection.recorded_action, true)
             .await?;
         Some(own)
     } else {
@@ -77,6 +71,7 @@ pub(super) async fn finish(
     mut combat: Option<&mut AbilityCombat>,
     session: Option<Uuid>,
     command: Uuid,
+    intent: Uuid,
     selection: &Selection,
     elapsed: bool,
     abandon: bool,
@@ -121,10 +116,13 @@ pub(super) async fn finish(
             "Attesta la durata, le azioni richieste e il mantenimento della concentrazione.",
         ));
     }
+    if combat.is_none() && recorded.is_some() {
+        return Err(stale());
+    }
     let mut choice = selection.clone();
     choice.attestations.casting_time = true;
     choice.attestations.ritual_time = true;
-    choice.recorded_action = None;
+    choice.recorded_action = recorded;
     choice.turn_pool = None;
     let plan =
         preview::evaluate(tx, campaign, actor, sheet, combat.as_deref_mut(), &choice).await?;
@@ -132,7 +130,9 @@ pub(super) async fn finish(
         return Err(stale());
     }
     let final_boundary = combat.as_ref().and_then(|w| w.casting_boundary());
-    let mut ledger = payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
+    let (mut ledger, private) =
+        payment::apply(tx, campaign, actor, sheet, None, &choice, &plan).await?;
+    target_usage::record(tx, intent, plan.target_check.as_ref()).await?;
     if let Some(window) = combat.as_deref_mut() {
         let turn = window.own_cast_round().ok_or_else(stale)?;
         if snapshot["longCastStartTurn"] == json!(turn) {
@@ -140,17 +140,23 @@ pub(super) async fn finish(
                 "Il tempo richiesto supera il turno di inizio.",
             ));
         }
+        let pool = preview::selected_pool(&plan.option, &choice)?.ok_or_else(stale)?;
         let action = window
-            .spell_payment(tx, campaign, actor, "action", recorded, true)
+            .spell_payment(tx, campaign, actor, pool, recorded, true)
             .await?;
         ledger
             .as_array_mut()
             .ok_or_else(Problem::internal)?
             .push(json!({"kind":"turn","payment":action}));
-    } else if recorded.is_some() {
-        return Err(stale());
     }
-    sheet.revision = save(tx, campaign, character, Some(&sheet.state), None).await?;
+    sheet.revision = save(
+        tx,
+        campaign,
+        character,
+        Some(&sheet.state),
+        private.as_ref(),
+    )
+    .await?;
     if plan.option.concentration {
         let duration = concentration::rounds(&plan.option.duration).map(|rounds| {
             combat.as_ref().map_or_else(

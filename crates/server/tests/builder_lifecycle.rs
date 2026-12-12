@@ -8,6 +8,9 @@ use sqlx::{ConnectOptions, PgPool};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "builder_lifecycle/reserve_grants.rs"]
+mod reserve_grants;
+
 struct Actor {
     id: Uuid,
     cookie: String,
@@ -1009,6 +1012,154 @@ async fn advancement_preserves_operational_inventory_after_legacy_import(db: PgP
     let projected = &f.read_sheet(character).await["state"];
     assert_eq!(projected["items"].as_array().unwrap().len(), 1);
     assert_eq!(projected["items"][0]["id"], before["items"][0]["id"]);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn advancement_resolves_active_subclass_of_pinned_historical_class(db: PgPool) {
+    let mut fixture = Fixture::with_pack(&db, |pack| {
+        pack["manifest"]["sources"][0]["edition"] = json!("2014");
+        pack["manifest"]["sources"][0]["family"] = json!("phb");
+    })
+    .await;
+    fixture.state["level"] = json!(4);
+    let keeper = reference("class.lantern.keeper");
+    fixture.build["classes"] = json!(vec![keeper.clone(); 4]);
+    let character = fixture.sheet(&db).await;
+
+    let install = |pack| {
+        request(
+            &fixture.app,
+            &fixture.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            pack,
+        )
+    };
+    let (status, newer) = install(json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.new-atlas","name":"New Atlas","version":"1.0.0",
+            "sources":[{"id":"new-atlas","name":"New Atlas","edition":"2024","family":"phb"}],
+            "languages":["en"],"dependencies":[]},
+        "entries":[{"id":"feature.new-atlas.marker","kind":"feature","source":"new-atlas","revision":1,
+            "visibility":"public","translations":{"en":{"name":"Marker","description":"A synthetic feature."}},
+            "data":{},"relations":[]}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{newer}");
+    let subclass_id = "subclass.supplement.margin-reader";
+    let (status, supplement) = install(json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.supplement","name":"Atlas Supplement","version":"1.0.0",
+            "sources":[{"id":"supplement","name":"Atlas Supplement","edition":"2014","family":"atlas"}],
+            "languages":["en"],"dependencies":[{"id":"synthetic.lantern","version":"1.0.0"}]},
+        "entries":[{"id":subclass_id,"kind":"subclass","source":"supplement","revision":1,"visibility":"public",
+            "translations":{"en":{"name":"Margin Reader","description":"A synthetic subclass."}},
+            "data":{"parent":{"target":"class.lantern.keeper"},"levels":[{"level":5}]},"relations":[]}]
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{supplement}");
+
+    let campaign = format!("/api/v1/campaigns/{}", fixture.campaign);
+    let lock_path = format!("{campaign}/catalog/lock");
+    let lock = |releases, expected| {
+        request(
+            &fixture.app,
+            &fixture.dm,
+            Method::PUT,
+            &lock_path,
+            json!({"ruleset":"2024","releaseIds":releases,"expectedReleaseIds":expected}),
+        )
+    };
+    let mixed = json!([fixture.release, newer["releaseId"], supplement["releaseId"]]);
+    let without_supplement = json!([fixture.release, newer["releaseId"]]);
+    let (status, locked) = lock(mixed.clone(), json!([fixture.release])).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+
+    let drafts = format!("{campaign}/builder/drafts");
+    let (status, draft) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_id = draft["id"].as_str().unwrap();
+    let (status, fresh) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &format!("{drafts}/{draft_id}"),
+        json!({"revision":draft["revision"],"name":"New Keeper","targetLevel":1,"build":{"classes":[keeper]}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert_eq!(fresh["evaluation"]["complete"], false);
+    assert!(
+        fresh["evaluation"]["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["path"] == "/classes/0"),
+        "{fresh}"
+    );
+
+    let (status, unlocked) = fixture
+        .advance(&fixture.dm, character, "unlock", json!({"revision":1}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    let command = json!({"revision":unlocked["revision"],"advancementId":unlocked["lifecycle"]["advancement"]["id"],
+        "build":{"classes":vec![keeper; 5]},"constitutionModifier":2});
+    let preview = || fixture.advance(&fixture.player, character, "preview", command.clone());
+    let option = |view: &Value| {
+        view["evaluation"]["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|group| {
+                group["options"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|option| {
+                        option["available"] == true && option["entry"]["entryId"] == subclass_id
+                    })
+                    .map(|option| {
+                        (
+                            group["id"].as_str().unwrap().to_owned(),
+                            option["id"].clone(),
+                        )
+                    })
+            })
+    };
+    let (status, available) = preview().await;
+    assert_eq!(status, StatusCode::OK, "{available}");
+    let (choice, selection) =
+        option(&available).expect("active supplement offered for pinned class");
+
+    let (status, revoked) = lock(without_supplement.clone(), mixed.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{revoked}");
+    let (status, hidden) = preview().await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert!(option(&hidden).is_none(), "{hidden}");
+
+    let (status, restored) = lock(mixed, without_supplement).await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    let mut selected = command;
+    selected["build"]["choices"] = json!({(choice):[selection]});
+    let (status, completed) = fixture
+        .advance(&fixture.player, character, "complete", selected)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["state"]["level"], 5);
+    assert!(
+        completed["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["entryId"] == subclass_id && entry["releaseId"] == supplement["releaseId"]
+            }),
+        "{completed}"
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -2880,4 +3031,198 @@ async fn transcription_records_typed_hit_dice_without_guessing_from_custom_names
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn rest_training_survives_sheet_reconnection_and_is_recorded_only_on_advance(db: PgPool) {
+    let fixture = Fixture::with_pack(&db, |pack| {
+        let entries = pack["entries"].as_array_mut().unwrap();
+        let data = |id: &str| entries.iter().position(|row| row["id"] == id).unwrap();
+        let background = data("background.lantern.lamplighter");
+        let keeper = data("class.lantern.keeper");
+        let provider = data("trait.lantern.corner");
+        entries[background]["data"] = json!({"originAbilityIncreases":"none"});
+        entries[keeper]["data"]["levels"][0] = json!({"level":1});
+        entries[keeper]["data"]["levels"][1] = json!({"level":2, "choices":[
+            {"id":"expertise","min":1,"max":1,"selection":{"kind":"skillExpertise"}}
+        ]});
+        entries[provider]["data"] = json!({
+            "choices":[{"id":"training","min":1,"max":1,"selection":{"kind":"skillOrToolProficiency"}}],
+            "restProficiencyChoice":{"version":1,"trigger":"longRestCompleted","choiceGroup":"training"}
+        });
+        entries.push(json!({"id":"skill.lantern.listening","kind":"skill","source":"lantern","revision":1,
+            "visibility":"public","translations":{"en":{"name":"Listening","description":"Synthetic example."}},
+            "data":{"ability":"wis"},"relations":[]}));
+    }).await;
+    let drafts = format!("/api/v1/campaigns/{}/builder/drafts", fixture.campaign);
+    let (status, created) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided","name":"Brina"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let draft = format!("{drafts}/{}", created["id"].as_str().unwrap());
+    let mut build = json!({
+        "classes":[reference("class.lantern.keeper")], "species":reference("species.lantern.vellum"),
+        "background":reference("background.lantern.lamplighter"),
+        "abilities":{"method":"standard-array","scores":{"str":15,"dex":14,"con":13,"int":12,"wis":10,"cha":8}}
+    });
+    let upstream = reference("skill.lantern.tracing");
+    let selected = reference("skill.lantern.listening");
+    let source = reference("trait.lantern.corner");
+    let options = |response: &Value, suffix: &str| {
+        response["evaluation"]["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|group| group["id"].as_str().unwrap().ends_with(suffix))
+            .unwrap()
+            .clone()
+    };
+    let (status, offered) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft,
+        json!({"revision":created["revision"],"name":"Brina","build":build}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{offered}");
+    let training = options(&offered, "/training");
+    let training_id = training["id"].as_str().unwrap();
+    let option = |group: &Value, entry: &Value| {
+        group["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["entry"] == *entry)
+            .unwrap()
+            .clone()
+    };
+    let first = option(&training, &upstream);
+    build["choices"] = json!({(training_id):[first["id"]]});
+    let (status, saved) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::PUT,
+        &draft,
+        json!({"revision":offered["revision"],"name":"Brina","build":build}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let (status, sheet) = request(
+        &fixture.app,
+        &fixture.player,
+        Method::POST,
+        &format!("{draft}/activate"),
+        json!({"revision":saved["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sheet}");
+    let character: Uuid = serde_json::from_value(sheet["id"].clone()).unwrap();
+
+    // A committed rest leaves the baseline report intact and records one exact selection and pin.
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(character)
+        .bind(json!({"restProficiencyChoices":[{"source":source,"group":"training","initial":upstream,"selected":selected}]}))
+        .execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references
+        (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+        VALUES ($1,$2,$3,$4,$5,$6,'skill.lantern.listening',1)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(fixture.campaign)
+    .bind(fixture.player.id)
+    .bind(character)
+    .bind(format!("character:{character}"))
+    .bind(fixture.release)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let reconnected = fixture.read_sheet(character).await;
+    let training = reconnected["effectiveProficiencies"].as_array().unwrap();
+    assert!(
+        training
+            .iter()
+            .any(|row| row["entry"] == selected && row["sources"] == json!([source]))
+    );
+    assert!(!training.iter().any(|row| row["entry"] == upstream));
+    assert_eq!(reconnected["evaluation"]["choices"], json!([]));
+    let (status, unlocked) = fixture
+        .advance(
+            &fixture.dm,
+            character,
+            "unlock",
+            json!({"revision":reconnected["revision"]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    let mut next = unlocked["build"].clone();
+    next["classes"]
+        .as_array_mut()
+        .unwrap()
+        .push(reference("class.lantern.keeper"));
+    let command = |build| {
+        json!({"revision":unlocked["revision"],
+        "advancementId":unlocked["lifecycle"]["advancement"]["id"],"build":build})
+    };
+    let (status, preview) = fixture
+        .advance(&fixture.player, character, "preview", command(next.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let expertise = options(&preview, "/expertise");
+    assert_eq!(option(&expertise, &upstream)["available"], false);
+    let pick = option(&expertise, &selected);
+    assert_eq!(pick["available"], true);
+    let stored_state = || {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT state FROM grimoria.character_sheets WHERE character_id=$1",
+        )
+        .bind(character)
+        .fetch_one(&db)
+    };
+    assert!(
+        stored_state()
+            .await
+            .unwrap()
+            .get("restProficiencyAdvancements")
+            .is_none()
+    );
+    assert_eq!(
+        fixture.read_sheet(character).await["revision"],
+        unlocked["revision"]
+    );
+
+    next["choices"][expertise["id"].as_str().unwrap()] = json!([pick["id"]]);
+    let (status, advanced) = fixture
+        .advance(&fixture.player, character, "complete", command(next))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{advanced}");
+    let recorded = stored_state().await.unwrap();
+    assert_eq!(
+        recorded["restProficiencyAdvancements"]["2"],
+        json!([{
+            "source":source,"choiceId":training_id,"initial":upstream,"selected":selected
+        }])
+    );
+    assert!(
+        advanced["state"]
+            .get("restProficiencyAdvancements")
+            .is_none()
+    );
+    assert_eq!(advanced["evaluation"]["choices"], json!([]));
+    assert!(
+        advanced["effectiveProficiencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["entry"] == selected
+                && row["expertiseSources"] == json!([reference("class.lantern.keeper")]))
+    );
 }

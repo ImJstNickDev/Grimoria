@@ -1,14 +1,40 @@
 //! An encounter owns initiative and creature instances. Character state stays in its domain.
 mod activation;
+mod bound_creature_calls;
 mod commands;
+mod creature_action_results;
+mod creature_actions;
+mod creature_cones;
+pub(super) mod creature_focus;
+mod creature_movement;
+mod creature_sphere;
+mod creature_stats;
+mod damage_reactions;
 pub(in crate::platform) mod effect_saves;
+mod grapples;
+pub(in crate::platform) mod help;
+pub(in crate::platform) mod hit_reactions;
 mod initiative;
+mod item_attack_replacement;
+mod item_cleansing;
 mod library;
+mod typed_hit_feats;
+pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
+pub(in crate::platform) mod physical_save_dice;
 mod projection;
+mod retaliations;
 mod rules;
+mod scene_branches;
+mod sidekick;
 mod spell_effects;
+mod summons;
+pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};
+pub(in crate::platform) mod suppression;
+mod survivor_advancement;
 mod turns;
+mod vehicles;
+mod webs;
 
 use super::{Problem, Result, events, game, narrative_rolls, options, runtime_timing};
 use axum::{
@@ -22,23 +48,46 @@ use model::{Encounter, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
-pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
-pub(in crate::platform) use spell_effects::{
-    CastCreatureEffect, apply_cast_creature_effect, cast_creature_effect_targets,
-    retire_concentration,
+pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn, OwnTurn};
+pub(in crate::platform) use creature_action_results::{
+    Recipient as CreatureActionRecipient, register as register_creature_action_damage,
 };
+pub(in crate::platform) use creature_actions::{
+    TEMPORARY_DURATION, TEMPORARY_ORIGIN, clear_temporary_duration,
+};
+pub(in crate::platform) use spell_effects::{
+    CastAttackCreature, CastCreatureEffect, CreatureFormChoice, apply_cast_creature_effect,
+    cast_creature_effect_targets, lock_concentration_forms, reselect_creature_forms,
+    retire_concentration, stabilize_concentration_forms, transformation_challenge,
+    visible_cast_attack_creatures,
+};
+pub(in crate::platform) use summons::object_form;
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()
         .route("/api/v1/campaigns/{campaign}/combat", get(snapshot))
         .route(
+            "/api/v1/campaigns/{campaign}/combat/summons",
+            get(summons::options),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/combat/commands",
             post(command),
         )
         .route("/api/v1/campaigns/{campaign}/combat/preview", post(preview))
+        .merge(physical_save_dice::routes())
         .route("/api/v1/campaigns/{campaign}/combat/{id}", get(encounter))
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/scene-branches",
+            get(scene_branches::list_current),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/combat/{id}/scene-branches",
+            get(scene_branches::list),
+        )
         .route(
             "/api/v1/campaigns/{campaign}/combat/{id}/history",
             get(history),
@@ -66,6 +115,8 @@ struct Stored {
     definition_revision: Option<i32>,
     roll: Option<Uuid>,
     enc: Encounter,
+    object_characters: BTreeSet<Uuid>,
+    bound_creature_controllers: BTreeMap<Uuid, Uuid>,
     settled_cast_effects: Vec<Uuid>,
 }
 struct Scope<'a> {
@@ -103,6 +154,52 @@ impl Scope<'_> {
     }
 }
 impl Stored {
+    fn controller(&self, participant: &Value) -> Option<Uuid> {
+        model::uid(participant, "controller").or_else(|| {
+            self.bound_creature_controllers
+                .get(&model::uid(participant, "id")?)
+                .copied()
+        })
+    }
+
+    fn is_object(&self, id: Uuid) -> bool {
+        self.enc.participant(id).is_ok_and(|member| {
+            game::transformation::object::is_effective(member)
+                || model::uid(member, "characterId")
+                    .is_some_and(|id| self.object_characters.contains(&id))
+        })
+    }
+
+    fn is_acting(&self, id: Uuid) -> bool {
+        self.enc.is_acting(id) && !self.is_object(id)
+    }
+
+    async fn refresh_object_turns(&mut self, tx: &mut Tx<'_>, campaign: Uuid) -> Result<()> {
+        self.object_characters.clear();
+        let characters: Vec<_> = self
+            .enc
+            .participants
+            .iter()
+            .filter_map(|row| model::uid(row, "characterId"))
+            .collect();
+        if !characters.is_empty() {
+            self.object_characters = sqlx::query_scalar(
+                "SELECT character_id FROM grimoria.character_sheets
+                 WHERE campaign_id=$1 AND character_id=ANY($2)
+                   AND state#>'{transformation,object}' IS NOT NULL AND state#>'{transformation,suspended}' IS NULL",
+            ).bind(campaign).bind(characters).fetch_all(&mut **tx).await?.into_iter().collect();
+        }
+        if self
+            .enc
+            .legendary_window
+            .as_ref()
+            .is_some_and(|window| self.is_object(window.participant))
+        {
+            self.enc.legendary_window = None;
+        }
+        Ok(())
+    }
+
     fn context<'a>(&self, s: &Scope<'a>) -> rules::Context<'a> {
         rules::Context {
             campaign: s.campaign,
@@ -110,10 +207,35 @@ impl Stored {
             session: self.session,
             actor: s.actor,
             command_id: s.cmd,
-            running: self.enc.phase == Phase::Running && self.enc.frontier == self.enc.cursor,
-            turn_members: self.enc.turn_members.clone(),
+            running: self.enc.active_visit(),
+            revised_movement: self.enc.revised_movement,
+            turn_members: self
+                .enc
+                .turn_members
+                .iter()
+                .copied()
+                .filter(|id| self.is_acting(*id))
+                .collect(),
             frontier: self.enc.frontier,
+            bound_creature_controllers: self.bound_creature_controllers.clone(),
         }
+    }
+    async fn reconcile(
+        &mut self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        reconcile_suppression: bool,
+    ) -> Result<()> {
+        spell_effects::reconcile(tx, campaign, self).await?;
+        creature_focus::reconcile(tx, campaign, self).await?;
+        summons::reconcile(tx, campaign, self).await?;
+        if reconcile_suppression {
+            suppression::reconcile(tx, campaign, self).await?;
+        }
+        self.refresh_object_turns(tx, campaign).await?;
+        self.bound_creature_controllers =
+            bound_creature_calls::controllers(tx, campaign, self).await?;
+        Ok(())
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.revision = sqlx::query_scalar(
@@ -142,6 +264,33 @@ async fn load(
     id: Option<Uuid>,
     lock: bool,
 ) -> Result<Option<Stored>> {
+    load_inner(tx, campaign, id, lock, true).await
+}
+
+async fn load_inner(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Option<Uuid>,
+    lock: bool,
+    reconcile_suppression: bool,
+) -> Result<Option<Stored>> {
+    let mut stored = read_stored(tx, campaign, id, lock).await?;
+    if let Some(stored) = stored.as_mut()
+        && stored.enc.phase != Phase::Concluded
+    {
+        stored
+            .reconcile(tx, campaign, reconcile_suppression)
+            .await?;
+    }
+    Ok(stored)
+}
+
+async fn read_stored(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    id: Option<Uuid>,
+    lock: bool,
+) -> Result<Option<Stored>> {
     const FIELDS: &str = "SELECT revision,session_id,definition_id,definition_revision,roll_id,state FROM grimoria.combat_encounters WHERE campaign_id=$1 AND ((id=$2) OR ($2 IS NULL AND ended_at IS NULL))";
     let query = if lock {
         format!("{FIELDS} FOR UPDATE")
@@ -156,7 +305,7 @@ async fn load(
         Option<Uuid>,
         DbJson<Encounter>,
     );
-    let mut stored = sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
+    let stored = sqlx::query_as::<_, Record>(sqlx::AssertSqlSafe(query))
         .bind(campaign)
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -169,15 +318,77 @@ async fn load(
                 definition_revision,
                 roll,
                 enc,
+                object_characters: BTreeSet::new(),
+                bound_creature_controllers: BTreeMap::new(),
                 settled_cast_effects: Vec::new(),
             },
         );
-    if let Some(stored) = stored.as_mut()
-        && stored.enc.phase != Phase::Concluded
-    {
-        spell_effects::reconcile(tx, campaign, stored).await?;
-    }
     Ok(stored)
+}
+
+pub(in crate::platform) async fn notify_character_object_transition(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+    was_object: bool,
+    still_object: bool,
+) -> Result<()> {
+    if was_object == still_object {
+        return Ok(());
+    }
+    let Some(mut after) = read_stored(tx, campaign, None, false)
+        .await?
+        .filter(|stored| {
+            stored
+                .enc
+                .participants
+                .iter()
+                .any(|row| model::uid(row, "characterId") == Some(character))
+        })
+    else {
+        return Ok(());
+    };
+    after.refresh_object_turns(tx, campaign).await?;
+    let mut before = after.clone();
+    if was_object {
+        before.object_characters.insert(character);
+    } else {
+        before.object_characters.remove(&character);
+    }
+    projection::notify(tx, campaign, Some(&before), Some(&after)).await
+}
+
+pub(in crate::platform) async fn bound_creature_bearer_finalized(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    character: Uuid,
+    death_event: Uuid,
+) -> Result<()> {
+    let Some(mut stored) = load(tx, campaign, None, true).await? else {
+        return Ok(());
+    };
+    let Some(bearer) = stored
+        .enc
+        .participants
+        .iter()
+        .find(|row| model::uid(row, "characterId") == Some(character))
+        .and_then(|row| model::uid(row, "id"))
+    else {
+        return Ok(());
+    };
+    let scope = Scope {
+        campaign,
+        actor,
+        cmd: None,
+    };
+    let before = stored.clone();
+    if bound_creature_calls::on_death(tx, &scope, &mut stored, bearer, Some(death_event)).await? {
+        grapples::reconcile(tx, &scope, &mut stored).await?;
+        stored.persist(tx).await?;
+        projection::notify(tx, campaign, Some(&before), Some(&stored)).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn attack_conditions(
@@ -192,8 +403,13 @@ pub(super) async fn attack_conditions(
         .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     let target = active.enc.participant(participant)?;
+    if !suppression::present(target) || game::transformation::object::is_effective(target) {
+        return Err(Problem::missing());
+    }
     if target["kind"] == "character" {
-        return Err(Problem::bad("Per un personaggio usa la scheda come bersaglio."));
+        return Err(Problem::bad(
+            "Per un personaggio usa la scheda come bersaglio.",
+        ));
     }
     let effects = game::effects::combat::Effects::read(target.get("ruleEffects"))?;
     let name = target["name"].as_str().ok_or_else(Problem::internal)?;
@@ -287,7 +503,19 @@ async fn command(
     runtime_timing::command("received", c.command_id, None);
     let (mut tx, actor) = game::begin_mechanics(&db, &h, campaign).await?;
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
-    if !actor.is_dm && c.kind != "economy" {
+    if !actor.is_dm
+        && !matches!(
+            c.kind.as_str(),
+            "economy"
+                | "withdrawHelp"
+                | "dismissSummon"
+                | "escapeCreatureWeb"
+                | "endCreatureForm"
+                | "scheduleBoundCreatureCall"
+                | "dismissBoundCreatureCall"
+        )
+        && !creature_focus::accepts_player(&c.kind)
+    {
         return Err(Problem::forbidden());
     }
     let session = game::require_session(&mut tx, campaign, c.expected_session_id).await?;
@@ -300,14 +528,44 @@ async fn command(
         protocol_version: c.protocol_version,
         command_id: c.command_id,
     };
-    if matches!(
-        c.kind.as_str(),
-        "startTurns" | "nextTurn" | "skipTurn" | "condition" | "remove" | "conclude"
-    ) {
-        game::concentration::lock(&mut tx, campaign).await?;
-    }
     let library = matches!(c.kind.as_str(), "saveDefinition" | "duplicateDefinition");
     let new = c.kind == "startEncounter";
+    let parked_end = c.kind == "endParkedSummon";
+    // Encounter reconciliation can end a cone and release effects on several sheets.
+    // Acquire the concentration lease before taking the encounter row lock.
+    if !library && !new {
+        game::concentration::lock(&mut tx, campaign).await?;
+    }
+    if matches!(
+        c.kind.as_str(),
+        "summon" | "attestSummonProperty" | "recoverSummon"
+    ) {
+        game::inventory::lock_campaign(&mut tx, campaign, true).await?;
+    } else if !actor.is_dm
+        || matches!(
+            c.kind.as_str(),
+            "startTurns"
+                | "nextTurn"
+                | "skipTurn"
+                | "prepareItemAttackReplacement"
+                | "cleanseItemCondition"
+                | "bindCreatureCall"
+                | "reattestCreatureCall"
+                | "scheduleBoundCreatureCall"
+                | "placeBoundCreatureCall"
+                | "attestBoundCreatureElapsedTime"
+                | "attestBoundCreatureReformation"
+                | "transferBoundCreatureCall"
+                | "dismissBoundCreatureCall"
+        )
+    {
+        game::inventory::lock_campaign(&mut tx, campaign, false).await?;
+    }
+    if parked_end && (c.encounter_id.is_some() || c.expected_revision != 0) {
+        return Err(Problem::bad(
+            "La cessazione dell’evocazione in pausa appartiene alla campagna.",
+        ));
+    }
     if new {
         // Serialize the empty-to-active transition while retaining the platform campaign lease.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,58))")
@@ -315,7 +573,7 @@ async fn command(
             .execute(&mut *tx)
             .await?;
     }
-    let mut stored = if library || new {
+    let mut stored = if library || new || parked_end {
         None
     } else {
         let id = c
@@ -337,7 +595,7 @@ async fn command(
         let member = s
             .enc
             .participant(model::required(&c.payload, "participantId")?)?;
-        if !projection::owns(member, &viewer) {
+        if !projection::owns(s, member, &viewer) {
             return Err(Problem::missing());
         }
     }
@@ -347,7 +605,25 @@ async fn command(
         return Ok(Json(done));
     }
     runtime_timing::command("authorized", c.command_id, None);
-    let outcome = if library {
+    let outcome = if parked_end {
+        let detail = summons::end_parked(&mut tx, &scope, &c.payload).await?;
+        game::record_event(
+            &mut tx,
+            campaign,
+            &actor,
+            game::GameEvent {
+                kind: "combat.command",
+                session_id: session,
+                character_id: None,
+                command_id: Some(c.command_id),
+                before: Value::Null,
+                after: json!({"operation":"endParkedSummon","summon":detail,"_dmDetails":true}),
+                disclosure: None,
+            },
+        )
+        .await?;
+        detail
+    } else if library {
         let result = library::save(&mut tx, campaign, &actor, &c).await?;
         game::record_event(
             &mut tx,
@@ -398,6 +674,10 @@ async fn command(
             .checked_add(1)
             .ok_or_else(|| Problem::conflict("Limite delle revisioni raggiunto."))?;
         commands::apply(&mut tx, &scope, s, &c).await?;
+        crate::platform::combat::creature_cones::reconcile(&mut tx, &scope, s).await?;
+        grapples::reconcile(&mut tx, &scope, s).await?;
+        s.bound_creature_controllers =
+            bound_creature_calls::controllers(&mut tx, campaign, s).await?;
         s.persist(&mut tx).await?;
         projection::notify(&mut tx, campaign, Some(&before), Some(s)).await?;
         let revision = if actor.is_dm {
@@ -461,7 +741,7 @@ async fn preview(
     if !actor.is_dm {
         return Err(Problem::missing());
     }
-    if c.protocol_version != 1 || c.kind != "creatureHp" {
+    if c.protocol_version != 1 || !matches!(c.kind.as_str(), "creatureHp" | "creatureAttackMode") {
         return Err(Problem::bad("Anteprima non disponibile."));
     }
     game::require_enrollment(&actor, c.expected_membership_epoch)?;
@@ -471,11 +751,27 @@ async fn preview(
         .filter(|s| s.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     check_revision(s.revision, c.expected_revision)?;
-    Ok(Json(rules::preview(
-        &s.enc.participants,
-        c.payload,
-        s.revision,
-    )?))
+    let scope = Scope {
+        campaign,
+        actor: &actor,
+        cmd: None,
+    };
+    if c.kind == "creatureAttackMode" {
+        return Ok(Json(
+            typed_hit_feats::attack_mode::preview(&mut tx, &s.context(&scope), &s, c.payload)
+                .await?,
+        ));
+    }
+    Ok(Json(
+        rules::preview(
+            &mut tx,
+            &s.context(&scope),
+            &s.enc.participants,
+            c.payload,
+            s.revision,
+        )
+        .await?,
+    ))
 }
 pub(super) async fn roll_result(
     tx: &mut Tx<'_>,
@@ -505,20 +801,43 @@ pub(super) async fn close_session(
     session: Uuid,
     account: Uuid,
 ) -> Result<()> {
+    game::concentration::lock(tx, campaign).await?;
     if let Some(mut s) = load(tx, campaign, None, true).await?
         && s.session == session
     {
         let actor = game::enroll(tx, campaign, account, true).await?;
+        let meta = game::CommandMeta {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+        };
+        game::reserve(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            "combat.session.ended",
+            &(session, s.enc.id),
+        )
+        .await?;
         let scope = Scope {
             campaign,
             actor: &actor,
-            cmd: None,
+            cmd: Some(meta.command_id),
         };
         let before = s.clone();
         commands::finish(tx, &scope, &mut s).await?;
+        grapples::reconcile(tx, &scope, &mut s).await?;
         s.persist(tx).await?;
         scope.log(tx, &s, "combat.session.ended", json!({})).await?;
         projection::notify(tx, campaign, Some(&before), None).await?;
+        game::complete(
+            tx,
+            campaign,
+            &actor,
+            &meta,
+            &json!({"id":s.enc.id,"revision":s.revision}),
+        )
+        .await?;
     }
     Ok(())
 }

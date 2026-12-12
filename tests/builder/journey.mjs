@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { referenceKey } from '../../apps/web/src/builder/references.ts';
 import {
   activateDraft, api, campaignName, content, createDraft, legacyProfile, password, readSheet, saveDraft, seedV042Draft, standardScores,
 } from './support.mjs';
@@ -482,6 +483,180 @@ export async function guidedJourney({ path, dm, player, ref, releases }) {
     throw error;
   } finally {
     await Promise.all([page.close(), dmPage.close()]);
+  }
+}
+
+export async function legacyPrintingJourney({ path, owner, dm, exitBuilder: player, ref }) {
+  const packId = 'qa.asi-printings';
+  const packVersion = '1.0.0';
+  const career = 'shore-career';
+  const past = 'shore-feats-2014';
+  const present = 'shore-feats-2024';
+  const printing = (kind, source, slug, name, revision, data, relations = []) => {
+    const text = { name, description: 'Voce sintetica della vedetta del porto.' };
+    return { id: `${kind}.${source}.${slug}`, kind, source, revision, visibility: 'public',
+      translations: { it: text, en: text }, data, relations };
+  };
+  const newer = printing('feat', present, 'tide-sight', 'Vista di marea 2024', 1, {});
+  const older = printing('feat', past, 'tide-sight', 'Vista di marea 2014', 2, {},
+    [{ kind: 'equivalentTo', target: newer.id }]);
+  const careerName = 'Vedetta di banchina';
+  const classEntry = printing('class', career, 'watcher', careerName, 1, { hitDie: 'd10', levels: [
+    { level: 1 }, { level: 2 }, { level: 3 }, { level: 4,
+      choices: [{ id: 'asi', min: 1, max: 1, options: [{ id: 'increase', grants: [{
+        kind: 'modifier', modifier: { stat: 'ability.dex', operation: 'add', value: 2 },
+      }] }] }],
+      featChoices: [{ id: 'legacy-feat', count: 1, alternativeTo: 'asi', requiresPolicy: 'legacyAsiFeats',
+        entries: [{ target: older.id }, { target: newer.id }] }],
+    },
+  ] });
+  const { value: installed } = await owner('/admin/catalog/install', { method: 'POST', body: {
+    manifest: { schemaVersion: 1, id: packId, version: packVersion, name: 'Stampe sintetiche del porto',
+      languages: ['it', 'en'], dependencies: [], sources: [
+        { id: career, name: 'Classi del porto', edition: '2014', family: 'classic-classes' },
+        { id: past, name: 'Stampa del porto 2014', edition: '2014', family: 'phb' },
+        { id: present, name: 'Stampa del porto 2024', edition: '2024', family: 'phb' },
+      ] }, entries: [classEntry, older, newer],
+  } });
+  assert.equal(installed.status, 'installed', JSON.stringify(installed));
+  const lockPath = `${path}/catalog/lock`;
+  const { value: beforeLock } = await dm.request(lockPath);
+  await dm.request(lockPath, { method: 'PUT', body: {
+    ruleset: '2024', expectedReleaseIds: beforeLock.releaseIds, releaseIds: [...beforeLock.releaseIds, installed.releaseId],
+  } });
+  const policyPath = `${path}/game/policy`;
+  const { value: policy } = await dm.request(policyPath);
+  const setPolicy = async legacyAsiFeats => {
+    const { value } = await dm.request(policyPath);
+    await dm.request(policyPath, { method: 'PUT', body: { protocolVersion: 1, commandId: randomUUID(),
+      expectedRevision: value.revision, expectedMembershipEpoch: value.membershipEpoch,
+      outsideSession: value.outsideSession, actions: value.actions, legacyAsiFeats,
+    } });
+  };
+  const entryRef = entry => ({ packId, packVersion, entryId: entry.id, revision: entry.revision });
+  const oldRef = entryRef(older);
+  const classRef = entryRef(classEntry);
+  const disclose = 'Deroghe di stampa dei talenti 2014';
+  const groupName = 'Aumento di caratteristica o talento';
+  const oldName = older.translations.it.name;
+  const modernName = newer.translations.it.name;
+  const playerPage = await player.context.newPage();
+  const dmPage = await dm.context.newPage();
+  const errors = [];
+  for (const page of [playerPage, dmPage]) {
+    page.setDefaultTimeout(7_500);
+    page.on('pageerror', error => errors.push(error.message));
+  }
+
+  const seededDraft = async (targetLevel, name) => saveDraft(player, path,
+    await createDraft(player, path, { mode: 'guided' }), { name, targetLevel, wizardStep: 'features', build: {
+      species: ref(content.saltfolk), background: ref(content.foldsmith), classes: Array(targetLevel).fill(classRef),
+      abilities: { method: 'standard-array', scores: standardScores }, choices: {},
+    } });
+  async function checkChoices(role, oldVisible) {
+    const group = playerPage.getByRole('group', { name: groupName, exact: true });
+    const modern = group.getByRole(role, { name: modernName, exact: true, disabled: false });
+    const legacy = group.getByRole(role, { name: oldName, exact: true });
+    await modern.waitFor();
+    if (oldVisible) {
+      await group.getByRole(role, { name: oldName, exact: true, disabled: false }).waitFor();
+    } else assert.equal(await legacy.count(), 0);
+    assert.equal(await playerPage.getByText(disclose, { exact: true }).count(), 0);
+  }
+  async function openPrintings(endpoint, window) {
+    const summary = dmPage.getByText(disclose, { exact: true });
+    const page = await action(dmPage, 'GET', endpoint, 200, () => summary.click());
+    assert.equal(page.advancementId, window);
+    return { panel: summary.locator('xpath=..'), page };
+  }
+  async function change(endpoint, page, operation, trigger) {
+    const sent = dmPage.waitForRequest(request => request.method() === 'POST' &&
+      new URL(request.url()).pathname === `/api/v1${endpoint}`);
+    const updated = await action(dmPage, 'POST', endpoint, 200, () => trigger.click());
+    assert.deepEqual((await sent).postDataJSON(), { revision: page.revision, expectedMembershipEpoch: page.membershipEpoch,
+      advancementId: page.advancementId, operation });
+    return updated;
+  }
+  async function authorize(endpoint, context, reason) {
+    const { panel, page } = context;
+    assert.deepEqual(page.printings.map(entry => entry.reference), [oldRef]);
+    assert.equal(page.printings[0].releaseId, installed.releaseId);
+    const selector = field(panel, 'Revisione del talento');
+    const authorize = button(panel, 'Autorizza revisione');
+    await selector.selectOption({ label: `${oldName} · 2014 · ${packId} ${packVersion} r${older.revision}` });
+    assert.equal(await authorize.isDisabled(), true);
+    await field(panel, 'Motivazione').fill(`  ${reason}  `);
+    const granted = await change(endpoint, page, { kind: 'authorize', reference: oldRef, reason }, authorize);
+    const row = panel.getByRole('list', { name: 'Deroghe di stampa registrate' }).getByRole('listitem');
+    await row.getByText(reason, { exact: true }).waitFor();
+    assert.equal(granted.decisions[0].actorId, dm.id);
+    assert.deepEqual(granted.decisions[0].reference, oldRef);
+    return granted;
+  }
+  async function revoke(endpoint, panel, current) {
+    const id = current.decisions[0].id;
+    const revoked = await change(endpoint, current, { kind: 'revoke', id }, button(panel, 'Revoca'));
+    await panel.getByText('Revocata', { exact: true }).waitFor();
+    assert.equal(revoked.decisions[0].id, id);
+    assert.equal(revoked.decisions[0].revoked, true);
+  }
+
+  try {
+    await setPolicy(true);
+    const draft = await seededDraft(4, 'Bozza delle due stampe');
+    const draftEndpoint = `${path}/builder/drafts/${draft.id}/legacy-feat-printings`;
+    const inspectDraft = async oldVisible => {
+      await resumeWizard(playerPage, draft);
+      await stepTitle(playerPage, 'Privilegi di classe').waitFor();
+      await checkChoices('radio', oldVisible);
+    };
+    const openDraft = async () => {
+      await characterPage(dmPage);
+      await button(dmPage, `Apri bozza ${draft.name}`).click();
+      await stepTitle(dmPage, 'Privilegi di classe').waitFor();
+      return openPrintings(draftEndpoint, null);
+    };
+    await inspectDraft(false);
+    const draftDecision = await authorize(draftEndpoint, await openDraft(), 'Stampa dichiarata per questa bozza');
+    await inspectDraft(true);
+
+    const ready = await seededDraft(3, 'Vedetta delle due stampe');
+    assert.equal(ready.evaluation.complete, true, JSON.stringify(ready.evaluation.issues));
+    const { value: sheet } = await activateDraft(player, path, ready);
+    const advancementPath = `${path}/characters/${sheet.id}/advancement`;
+    const advancementEndpoint = `${advancementPath}/legacy-feat-printings`;
+    await characterPage(dmPage);
+    await openSheet(dmPage, sheet.name);
+    const unlocked = await action(dmPage, 'POST', `${advancementPath}/unlock`, 200,
+      () => button(dmPage, 'Sblocca il prossimo livello').click());
+    assert.equal(unlocked.lifecycle.advancement.toLevel, 4);
+    const inspectAdvancement = async oldVisible => {
+      await characterPage(playerPage);
+      await openSheet(playerPage, sheet.name);
+      await button(playerPage, 'Completa il livello 4').click();
+      await field(playerPage, 'Classe del prossimo livello').selectOption({ value: referenceKey(classRef) });
+      await checkChoices('checkbox', oldVisible);
+      await button(playerPage, 'Chiudi avanzamento').click();
+    };
+    await inspectAdvancement(false);
+    const advancement = await openPrintings(advancementEndpoint, unlocked.lifecycle.advancement.id);
+    assert.deepEqual(advancement.page.decisions, []);
+    const advancementDecision = await authorize(advancementEndpoint, advancement, 'Stampa dichiarata per questo avanzamento');
+    assert.notEqual(advancementDecision.decisions[0].id, draftDecision.decisions[0].id);
+    await inspectAdvancement(true);
+    await revoke(advancementEndpoint, advancement.panel, advancementDecision);
+    await inspectAdvancement(false);
+
+    const reopenedDraft = await openDraft();
+    assert.equal(reopenedDraft.page.decisions[0].id, draftDecision.decisions[0].id);
+    assert.equal(reopenedDraft.page.decisions[0].revoked, false);
+    await revoke(draftEndpoint, reopenedDraft.panel, reopenedDraft.page);
+    await inspectDraft(false);
+    assert.deepEqual(errors, [], 'Client exceptions');
+  } finally {
+    await playerPage.close();
+    await dmPage.close();
+    if (!policy.legacyAsiFeats) await setPolicy(false);
   }
 }
 

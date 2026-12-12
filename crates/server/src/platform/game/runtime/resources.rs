@@ -1,5 +1,6 @@
 use grimoria_compendium::{
     builder::{DerivedResource, EntryRef},
+    legacy::{rest_feature_revision, revision},
     rests::RestKind,
 };
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::platform::{Problem, Result, builder::storage::SheetReference};
+use crate::platform::{
+    Problem, Result,
+    builder::storage::SheetReference,
+    combat::{AbilityTurn, OwnTurn},
+};
 
 mod class_recovery;
 pub(super) use class_recovery::legacy_ki;
@@ -70,6 +75,20 @@ pub(super) struct Pool {
 }
 
 impl Pool {
+    pub(super) fn without_recovery(mut self) -> Self {
+        self.recoverable = 0;
+        self.recoveries.clear();
+        self
+    }
+
+    pub(super) fn has_source(&self, source: &EntryRef) -> bool {
+        self.sources.contains(source)
+    }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub(super) fn derives_from(&self, source: &SheetReference) -> bool {
         self.key.as_deref() == Some(source.entry_id.as_str())
             && self
@@ -86,7 +105,15 @@ impl Pool {
             && self.recoverable > 0
     }
 
-    fn slot(&self) -> bool {
+    pub(super) fn is_standard_spell_slot(&self, highest_level: u8) -> bool {
+        self.kind == "spellSlot" && self.is_recoverable_spell_slot(highest_level)
+    }
+
+    pub(super) fn recoverable(&self) -> u64 {
+        self.recoverable
+    }
+
+    pub(super) fn slot(&self) -> bool {
         matches!(self.kind.as_str(), "spellSlot" | "pactSlot") && self.slot_level.is_some()
     }
 
@@ -135,7 +162,7 @@ pub(super) fn active_capability<'a>(
         _ => return None,
     };
     acquired(
-        pack_reference(references, "official.phb-2024", entry_id, revision)?,
+        rest_feature_reference(references, "official.phb-2024", entry_id, revision)?,
         report,
     )
 }
@@ -144,17 +171,38 @@ pub(super) fn pack_reference<'a>(
     references: &'a [SheetReference],
     pack: &str,
     entry: &str,
-    revision: i32,
+    historical_revision: i32,
+) -> Option<&'a SheetReference> {
+    find_pack_reference(references, pack, entry, historical_revision, revision)
+}
+
+fn rest_feature_reference<'a>(
+    references: &'a [SheetReference],
+    pack: &str,
+    entry: &str,
+    historical_revision: i32,
+) -> Option<&'a SheetReference> {
+    find_pack_reference(
+        references,
+        pack,
+        entry,
+        historical_revision,
+        rest_feature_revision,
+    )
+}
+
+fn find_pack_reference<'a>(
+    references: &'a [SheetReference],
+    pack: &str,
+    entry: &str,
+    historical_revision: i32,
+    resolve_revision: fn(&str, &str, &str, i32) -> Option<i32>,
 ) -> Option<&'a SheetReference> {
     references.iter().find(|reference| {
         reference.entry_id == entry
             && reference.pack_id == pack
-            && grimoria_compendium::legacy::revision(
-                pack,
-                &reference.pack_version,
-                entry,
-                reference.revision,
-            ) == Some(revision)
+            && resolve_revision(pack, &reference.pack_version, entry, reference.revision)
+                == Some(historical_revision)
     })
 }
 
@@ -167,7 +215,7 @@ pub(super) fn entry_reference(source: &SheetReference) -> EntryRef {
     }
 }
 
-pub(super) fn acquired<'a>(
+pub(in crate::platform) fn acquired<'a>(
     source: &'a SheetReference,
     report: &Value,
 ) -> Option<&'a SheetReference> {
@@ -614,6 +662,7 @@ pub(super) enum BalanceChange {
 pub(super) enum ConversionId {
     SlotToWildShape,
     WildShapeToSlot,
+    SlotToResource,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -623,6 +672,8 @@ pub(super) struct Conversion {
     pub source: EntryRef,
     pub from_resource_id: Uuid,
     pub to_resource_id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_turn: Option<AbilityTurn>,
 }
 
 impl Conversion {
@@ -634,7 +685,9 @@ impl Conversion {
         let (old_cost, new_cost) =
             update_balance(pools, state, self.from_resource_id, BalanceChange::Spend(1))?;
         let gain = match self.id {
-            ConversionId::SlotToWildShape => BalanceChange::Recover(1),
+            ConversionId::SlotToWildShape | ConversionId::SlotToResource => {
+                BalanceChange::Recover(1)
+            }
             ConversionId::WildShapeToSlot => BalanceChange::CreateTemporarySlot,
         };
         let (old_gain, new_gain) = update_balance(pools, state, self.to_resource_id, gain)?;
@@ -642,6 +695,63 @@ impl Conversion {
             json!({"conversion":self.id,"resources":[old_cost,old_gain]}),
             json!({"conversion":self.id,"resources":[new_cost,new_gain]}),
         ))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SlotToWildShapeTurn {
+    Physical,
+    Blocked,
+    Observed {
+        visit: (Uuid, i32),
+        token: AbilityTurn,
+    },
+}
+
+impl SlotToWildShapeTurn {
+    pub fn new(turn: OwnTurn, used: Option<(Uuid, i32)>) -> Self {
+        match turn {
+            OwnTurn::Physical => Self::Physical,
+            OwnTurn::Observed { visit, token } if Some(visit) != used => {
+                Self::Observed { visit, token }
+            }
+            _ => Self::Blocked,
+        }
+    }
+
+    pub fn project(self, conversions: &mut Vec<Conversion>) {
+        conversions.retain_mut(|conversion| {
+            if conversion.id != ConversionId::SlotToWildShape {
+                return true;
+            }
+            match self {
+                Self::Physical => true,
+                Self::Blocked => false,
+                Self::Observed { token, .. } => {
+                    conversion.expected_turn = Some(token);
+                    true
+                }
+            }
+        });
+    }
+
+    pub fn claim(
+        self,
+        expected: Option<AbilityTurn>,
+        confirmed: bool,
+    ) -> Result<Option<(Uuid, i32)>> {
+        match (self, expected) {
+            (Self::Physical, None) if confirmed => Ok(None),
+            (Self::Physical, None) => Err(Problem::bad(
+                "Conferma di non aver già effettuato la conversione in questo turno.",
+            )),
+            (Self::Observed { visit, token }, Some(expected)) if expected == token => {
+                Ok(Some(visit))
+            }
+            _ => Err(Problem::conflict(
+                "La conversione è disponibile una volta durante il tuo turno. Aggiorna la scheda prima di riprovare.",
+            )),
+        }
     }
 }
 
@@ -666,6 +776,7 @@ pub(super) fn conversions(
                 source: source.clone(),
                 from_resource_id: pool.id,
                 to_resource_id: wild_shape.id,
+                expected_turn: None,
             })
             .collect();
     }
@@ -680,6 +791,7 @@ pub(super) fn conversions(
             source,
             from_resource_id: wild_shape.id,
             to_resource_id: slot.id,
+            expected_turn: None,
         }];
     }
     Vec::new()

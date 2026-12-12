@@ -27,6 +27,23 @@ export function unlockLevel(campaignId: string, characterId: string, revision: n
   return api<Sheet>(`${characterPath(campaignId, characterId)}/advancement/unlock`, {method: 'POST', body: {revision}});
 }
 
+type GrantPin = {releaseId: string; entryId: string; revision: number};
+export type OperationalGrant = {
+  source: GrantPin; target: GrantPin; sourceName: string; targetName: string;
+  path: string; available: boolean; revealed: boolean;
+};
+export type OperationalGrants = {
+  characterId: string; sheetRevision: number; recipientEpoch: string; grants: OperationalGrant[];
+};
+export const readOperationalGrants = (campaignId: string, characterId: string, signal?: AbortSignal) =>
+  api<OperationalGrants>(`${characterPath(campaignId, characterId)}/catalog/operational-grants`, {signal});
+
+export const setOperationalGrant = (campaignId: string, characterId: string, page: OperationalGrants, grant: OperationalGrant) =>
+  api<{receiptId: string | null; revealed: boolean}>(`${characterPath(campaignId, characterId)}/catalog/operational-grants`, {
+    method: 'PUT', body: {source: grant.source, target: grant.target, path: grant.path,
+      revealed: !grant.revealed, expectedSheetRevision: page.sheetRevision, expectedRecipientEpoch: page.recipientEpoch},
+  });
+
 export function previewMigration(campaignId: string, characterId: string, pair: MigrationPair, signal: AbortSignal) {
   return api<MigrationPreview>(`${characterPath(campaignId, characterId)}/migration/preview`, {method: 'POST', body: pair, signal});
 }
@@ -48,6 +65,30 @@ export const readOverrides = (campaignId: string, draftId: string, signal?: Abor
 
 export const addOverride = (campaignId: string, draftId: string, revision: number, entry: Override) =>
   api<RecordedOverride>(`${draftPath(campaignId, draftId)}/overrides`, {method: 'POST', body: {revision, ...entry}});
+
+export type LegacyPrintingScope = {kind: 'draft'; id: string} | {kind: 'advancement'; id: string; window: string};
+export type LegacyPrintingOperation = {kind: 'authorize'; reference: EntryRef; reason: string} | {kind: 'revoke'; id: string};
+export type LegacyPrintingPage = {
+  revision: number;
+  membershipEpoch: string;
+  advancementId: string | null;
+  enabled: boolean;
+  classPlanRequired: boolean;
+  printings: {releaseId: string; reference: EntryRef; name: string; edition: string}[];
+  decisions: {id: string; actorId: string; reference: EntryRef; name: string | null; reason: string; revoked: boolean}[];
+};
+const legacyPrintingPath = (campaignId: string, scope: LegacyPrintingScope) => scope.kind === 'draft'
+  ? `${draftPath(campaignId, scope.id)}/legacy-feat-printings`
+  : `${characterPath(campaignId, scope.id)}/advancement/legacy-feat-printings`;
+
+export const readLegacyPrintings = (campaignId: string, scope: LegacyPrintingScope, signal?: AbortSignal) =>
+  api<LegacyPrintingPage>(legacyPrintingPath(campaignId, scope), {signal});
+
+export const changeLegacyPrinting = (campaignId: string, scope: LegacyPrintingScope, page: LegacyPrintingPage, operation: LegacyPrintingOperation) =>
+  api<LegacyPrintingPage>(legacyPrintingPath(campaignId, scope), {method: 'POST', body: {
+    revision: page.revision, expectedMembershipEpoch: page.membershipEpoch,
+    advancementId: scope.kind === 'advancement' ? scope.window : null, operation,
+  }});
 
 export type AdvancementInput = {revision: number; advancementId: string; build: BuildInput; constitutionModifier?: number};
 export type AdvancementPreview = {

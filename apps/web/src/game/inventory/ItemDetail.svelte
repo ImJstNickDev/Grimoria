@@ -1,11 +1,12 @@
 <script lang="ts">
   import { readEntry, authorizedIllustrationUrl, type CatalogDetail } from '../../catalog/api';
-  import { builderError } from '../../builder/api';
+  import { builderError, referenceKey } from '../../builder/api';
   import { resourceName } from '../runtime/pages-model';
   import type { RuntimeFavorite, RuntimeResource } from '../runtime-api';
   import EntryFacts from '../../catalog/EntryFacts.svelte';
   import Icon from '../../ui/Icon.svelte';
-  import { coins, number, type Item, type Inventory, type Op } from './api';
+  import { coinSummary, coins, number, type Item, type Inventory, type Op, type SpellbookCopyPayment } from './api';
+  import { spellbookCopyKey, spellbookCopyOperation, spellbookCopyOptions } from './spellbook-copy';
 
   let {
     campaignId,
@@ -33,6 +34,8 @@
   let action = $state(''),
     quantity = $state<number | undefined>(1),
     result = $state<number | undefined>(),
+    recovered = $state<number | undefined>(),
+    occurrence = $state<number | undefined>(),
     who = $state(''),
     context = $state(''),
     reason = $state(''),
@@ -45,6 +48,26 @@
     expand = $state(false);
   const gear = $derived(item.gear),
     caps = $derived(view.capabilities);
+  const recharge = $derived(gear?.rechargeEvent);
+  const lastCharge = $derived(gear?.lastChargeResolution);
+  const timedEffect = $derived(gear?.timedItemEffect);
+  const timedAction = $derived(timedEffect?.timing === 'bonusAction' ? 'azione bonus' : 'azione');
+  const timedPresence = { touch: 'toccare', held: 'impugnare', worn: 'indossare' };
+  const lastRecovery = $derived(lastCharge?.recovery?.trigger === result ? lastCharge?.recovery : undefined);
+  let studyClass = $state(''), studyRemoved = $state(''), studyPrepared = $state('');
+  const study = $derived(gear?.spellbookStudy?.find((plan) => referenceKey(plan.class) === studyClass) ?? gear?.spellbookStudy?.[0]);
+  let copyKey = $state(''), copyMinutes = $state<number | undefined>(),
+    copyPayment = $state<'' | SpellbookCopyPayment['kind']>('');
+  const copyOptions = $derived(spellbookCopyOptions(item));
+  const copy = $derived(copyOptions.find((option) => spellbookCopyKey(option) === copyKey));
+  function chooseCopy(key: string) {
+    copyKey = key;
+    copyMinutes = undefined;
+    copyPayment = '';
+    reason = '';
+    attest = false;
+  }
+  const requiresTableOutcome = $derived(lastCharge?.table && (!lastCharge.sides || result === lastCharge.tableRollTrigger));
   let mergeId = $state(''),
     name = $state(''),
     description = $state(''),
@@ -71,21 +94,31 @@
     manual: 'Al tavolo',
     none: 'Nessun recupero',
   };
-  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify']);
+  const administrative = new Set(['save', 'custom', 'charges', 'correct', 'identify', 'recharge', 'attestItemCurse', 'timedDawn']);
   const choices = $derived([
     ...(caps.equip && (gear?.canEquip || gear?.equipped) ? [['equip', gear.equipped ? 'Disequipaggia' : 'Equipaggia']] : []),
+    ...(caps.equip && weapon?.allocation?.armor != null && weapon.allocation.trigger === 'firstAttackOnOwnTurn'
+      ? [['holdAllocation', weapon.allocation.held ? 'Lascia l’impugnatura' : 'Attesta l’impugnatura']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.use && timedEffect?.available ? [['invokeTimed', 'Attiva l’effetto']] : []),
+    ...(caps.use && timedEffect?.canDismiss ? [['dismissTimed', 'Dissolvi l’effetto']] : []),
+    ...(view.isDm && caps.use && timedEffect?.pendingDawn ? [['timedDawn', 'Attesta l’alba']] : []),
+    ...(caps.use && study ? [['study', 'Studia il grimorio']] : []),
+    ...(copyOptions.length ? [['copySpellbook', 'Copia un incantesimo']] : []),
+    ...(caps.use && lastCharge && (!lastCharge.table || view.isDm) ? [['lastCharge', 'Risolvi l’ultima carica']] : []),
     ...(caps.attune && (gear?.attuned || (gear?.requiresAttunement && (gear?.attunementEligible !== false || view.isDm)))
       ? [['attune', gear.attuned ? 'Interrompi sintonia' : 'Sintonizza']]
       : []),
     ...(view.isDm && caps.attune && gear?.attuned && gear.attunementEligible === false
       ? [['reconcileAttunement', 'Riconcilia sintonia']] : []),
+    ...(view.isDm && gear?.canAttestItemCurse ? [['attestItemCurse', 'Registra maledizione attestata']] : []),
     ...(caps.offer && transfers.length ? [['offer', 'Offri']] : []),
     ...(caps.drop ? [['drop', 'Lascia']] : []),
     ...(view.isDm && item.properties.some((p) => p.id) ? [['identify', 'Gestisci rivelazioni']] : []),
     ...(caps.offer && item.quantity > 1 ? [['split', 'Separa quantità']] : []),
     ...(caps.offer && sources.length ? [['merge', 'Unisci quantità']] : []),
-    ...(view.isDm && gear?.charges ? [['charges', 'Correggi cariche']] : []),
+    ...(view.isDm && gear?.charges && !lastCharge && !gear?.chargesDisabled ? [['charges', 'Correggi cariche']] : []),
+    ...(view.isDm && caps.use && recharge?.available ? [['recharge', 'Attesta la ricarica']] : []),
     ...(view.isDm
       ? [
           ['custom', 'Personalizza'],
@@ -116,6 +149,8 @@
     const override = exception && view.isDm && reason.trim() ? { overrideReason: reason.trim() } : {};
     if (action === 'equip' && (!exception || override.overrideReason))
       op = { kind: 'equip', itemId: item.id, equipped: !gear?.equipped, ...override };
+    if (action === 'holdAllocation' && weapon?.allocation?.armor != null)
+      op = { kind: 'holdAllocatedWeapon', itemId: item.id, held: !weapon.allocation.held };
     if (
       action === 'attune' &&
       (gear?.attuned || override.overrideReason || (gear?.attunementEligible !== false && (!gear?.requiresConfirmation || attest))) &&
@@ -131,6 +166,46 @@
       };
     if (action === 'reconcileAttunement' && view.isDm && reason.trim()) {
       op = {kind: 'attune', itemId: item.id, attuned: true, overrideReason: reason.trim()};
+    }
+    if (action === 'recharge' && recharge?.available && occurrence != null && Number.isInteger(occurrence)
+      && occurrence > recharge.lastOccurrence && occurrence <= 0xffffffff) {
+      const command = { kind: 'rechargeItem', itemId: item.id, event: recharge.event, occurrence };
+      if ('amount' in recharge) {
+        op = command;
+      } else if (result != null && Number.isInteger(result) && result >= recharge.minimum && result <= recharge.maximum) {
+        op = { ...command, physicalTotal: result };
+      }
+    }
+    if (action === 'invokeTimed' && timedEffect?.available && attest)
+      op = { kind: 'invokeItemEffect', itemId: item.id,
+        selection: { presence: timedEffect.presence, expectedTurn: timedEffect.expectedTurn, confirmAction: true } };
+    if (action === 'dismissTimed' && timedEffect?.canDismiss)
+      op = { kind: 'dismissItemEffect', itemId: item.id };
+    if (action === 'timedDawn' && timedEffect?.pendingDawn && view.isDm && occurrence != null
+      && Number.isInteger(occurrence) && occurrence > timedEffect.dawnOccurrence && occurrence <= 0xffffffff)
+      op = { kind: 'attestItemEffectDawn', itemId: item.id, occurrence };
+    if (action === 'lastCharge' && lastCharge && (!lastCharge.table || view.isDm)
+      && (!lastCharge.sides || (result != null && Number.isInteger(result) && result >= 1 && result <= lastCharge.sides))
+      && (!lastRecovery || (recovered != null && Number.isInteger(recovered) && recovered >= lastRecovery.minimum && recovered <= lastRecovery.maximum))
+      && (!requiresTableOutcome || reason.trim())) {
+      op = { kind: 'resolveLastCharge', itemId: item.id,
+        ...(lastCharge.sides && { physicalTotal: result }),
+        ...(lastRecovery && { recoveryTotal: recovered }),
+        ...(requiresTableOutcome && { tableOutcome: reason.trim() }),
+      };
+    }
+    if (action === 'study' && study && attest) {
+      const removed = study.removals.find((spell) => referenceKey(spell.reference) === studyRemoved);
+      const prepared = study.candidates.find((spell) => referenceKey(spell.reference) === studyPrepared);
+      if (removed && prepared) op = { kind: 'studySpellbook', itemId: item.id,
+        class: study.class, removed: removed.reference, prepared: prepared.reference, studyConfirmed: true };
+    }
+    if (action === 'copySpellbook')
+      op = spellbookCopyOperation(item, view.isDm, {
+        key: copyKey, completedMinutes: copyMinutes, payment: view.isDm ? copyPayment : 'wallet', reason, confirmed: attest,
+      });
+    if (action === 'attestItemCurse' && view.isDm && gear?.canAttestItemCurse && reason.trim() && attest) {
+      op = {kind: 'attestItemCurse', itemId: item.id, itemRevision: item.revision, reason: reason.trim()};
     }
     if (
       action === 'use' &&
@@ -309,7 +384,21 @@
   {#if gear?.chargeReconciliationRequired}<p class="inv-notice">
       Le cariche precedenti richiedono l’attribuzione del Dungeon Master a questo esemplare.
     </p>{/if}
+  {#if lastCharge}<p class="inv-notice">L’ultima carica richiede una risoluzione.</p>{/if}
+  {#if gear?.chargesDisabled}<p class="inv-notice">La proprietà a cariche dell’esemplare è esaurita.</p>{/if}
+  {#if gear?.magicallySuppressed}<p class="inv-notice">Proprietà magiche sospese.</p>{/if}
+  {#if timedEffect?.pendingDawn}<p class="inv-notice">L’effetto torna disponibile all’alba.</p>{/if}
   {#each gear?.warnings ?? [] as warning}<p class="inv-notice">{warning}</p>{/each}
+  {#if gear?.spellbookRecording?.copiedSpells.length}
+    <details class="inv-disclosure">
+      <summary>Incantesimi trascritti</summary>
+      <ul>
+        {#each gear.spellbookRecording.copiedSpells as spell (referenceKey(spell.reference))}
+          <li>{spell.name} · Livello {spell.spellLevel}</li>
+        {/each}
+      </ul>
+    </details>
+  {/if}
   {#snippet actionButton(key: string, title: string)}
     <button
       type="button"
@@ -318,7 +407,16 @@
       onclick={() => {
         action = key;
         exception = false;
+        attest = false;
         reason = '';
+        result = undefined;
+        recovered = undefined;
+        occurrence = key === 'timedDawn' && timedEffect ? timedEffect.dawnOccurrence + 1
+          : recharge ? recharge.lastOccurrence + 1 : undefined;
+        attest = false;
+        studyRemoved = '';
+        studyPrepared = '';
+        if (key === 'copySpellbook') chooseCopy('');
         quantity =
           key === 'correct' ? item.quantity : key === 'charges' ? (gear?.charges?.current ?? undefined) : 1;
         maximum = gear?.charges?.maximum;
@@ -386,12 +484,94 @@
   {#if action === 'charges'}<label
       >Massimo di cariche<input type="number" min="1" step="1" bind:value={maximum} /></label
     >{/if}
+  {#if action === 'invokeTimed' && timedEffect}
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} />
+      Confermo di {timedPresence[timedEffect.presence]} l’oggetto e di usare l’{timedAction}.</label>
+  {/if}
+  {#if action === 'timedDawn' && timedEffect}
+    <label>Progressivo dell’alba<input type="number" min={timedEffect.dawnOccurrence + 1}
+      max="4294967295" step="1" bind:value={occurrence} /></label>
+  {/if}
+  {#if action === 'recharge' && recharge}
+    <label>{rechargeNames[recharge.event]} · Progressivo dell’evento<input
+      type="number" min={recharge.lastOccurrence + 1} max="4294967295" step="1" bind:value={occurrence} /></label>
+    {#if 'amount' in recharge}
+      <p>Cariche previste dalla fonte: {recharge.amount}</p>
+    {:else}
+      {@const formula = recharge.roll}
+      {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
+      <label>Totale del tiro fisico ({formula.count}d{formula.sides}{bonus})<input
+        type="number" min={recharge.minimum} max={recharge.maximum} step="1" bind:value={result} /></label>
+    {/if}
+  {/if}
+  {#if action === 'lastCharge' && lastCharge}
+    {#if lastCharge.sides}<label>Risultato del tiro fisico (d{lastCharge.sides})<input
+      type="number" min="1" max={lastCharge.sides} step="1" bind:value={result} /></label>{/if}
+    {#if lastRecovery}
+      {@const formula = lastRecovery.roll}
+      {@const bonus = formula.bonus === 0 ? '' : formula.bonus > 0 ? ` + ${formula.bonus}` : ` − ${-formula.bonus}`}
+      <label>Totale del tiro di recupero ({formula.count}d{formula.sides}{bonus})<input
+        type="number" min={lastRecovery.minimum} max={lastRecovery.maximum} step="1" bind:value={recovered} /></label>
+    {/if}
+    {#if requiresTableOutcome}<label>Esito deciso al tavolo<textarea rows="2" maxlength="500" bind:value={reason}></textarea></label>{/if}
+  {/if}
+  {#if action === 'study' && study}
+    {#if (gear?.spellbookStudy?.length ?? 0) > 1}
+      <label>Classe<select value={referenceKey(study.class)} onchange={(event) => {
+        studyClass = event.currentTarget.value;
+        studyRemoved = '';
+        studyPrepared = '';
+      }}>
+        {#each gear?.spellbookStudy ?? [] as plan}<option value={referenceKey(plan.class)}>{plan.className}</option>{/each}
+      </select></label>
+    {/if}
+    <label>Incantesimo da sostituire<select bind:value={studyRemoved}>
+      <option value="">Scegli un incantesimo preparato</option>
+      {#each study.removals as spell}<option value={referenceKey(spell.reference)}>{spell.name}</option>{/each}
+    </select></label>
+    <label>Incantesimo dal grimorio<select bind:value={studyPrepared}>
+      <option value="">Scegli una magia da preparare</option>
+      {#each study.candidates as spell}<option value={referenceKey(spell.reference)}>{spell.name}</option>{/each}
+    </select></label>
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} />Ho impugnato e studiato il grimorio per un minuto.</label>
+    <p>La sostituzione consuma una carica dell’esemplare.</p>
+  {/if}
+  {#if action === 'copySpellbook' && copyOptions.length}
+    <label>Incantesimo e grimorio di origine<select value={copyKey} onchange={(event) => chooseCopy(event.currentTarget.value)}>
+      <option value="">Scegli un incantesimo</option>
+      {#each copyOptions as option (spellbookCopyKey(option))}
+        <option value={spellbookCopyKey(option)}>{option.name} · {option.sourceName}{option.mode === 'backup' ? ' · Copia di riserva' : ''}</option>
+      {/each}
+    </select></label>
+    {#if copy}
+      <dl class="inv-facts">
+        <div><dt>Tempo richiesto</dt><dd>{number.format(copy.minutes)} min</dd></div>
+        <div><dt>Costo previsto</dt><dd>{coinSummary(copy.cost)}</dd></div>
+        {#if !view.isDm}<div><dt>Pagamento</dt><dd>{copy.walletAffordable ? 'Dalla borsa' : 'Saldo della borsa insufficiente'}</dd></div>{/if}
+      </dl>
+      <label>Minuti completati<input type="number" inputmode="numeric" min={copy.minutes} max="4294967295" step="1" bind:value={copyMinutes} /></label>
+      {#if view.isDm}
+        <label>Pagamento<select bind:value={copyPayment}>
+          <option value="">Scegli come registrare il costo</option>
+          <option value="wallet" disabled={!copy.walletAffordable}>{copy.walletAffordable ? 'Dalla borsa' : 'Dalla borsa · saldo insufficiente'}</option>
+          <option value="attestedMaterials">Materiali già consumati al tavolo</option>
+        </select></label>
+        {#if copyPayment === 'attestedMaterials'}
+          <label>Motivazione<input maxlength="240" bind:value={reason} /></label>
+        {/if}
+      {/if}
+      <label class="inv-check"><input type="checkbox" bind:checked={attest} />Confermo che il personaggio ha completato la trascrizione.</label>
+    {/if}
+  {/if}
   {#if view.isDm && ['attune', 'equip'].includes(action)}<label class="inv-check"
       ><input type="checkbox" bind:checked={exception} />Applica un’eccezione del Dungeon Master</label
     >{/if}
-  {#if exception || ['offer', 'correct', 'custom', 'charges', 'reconcileAttunement'].includes(action)}<label
+  {#if exception || ['offer', 'correct', 'custom', 'charges', 'reconcileAttunement', 'attestItemCurse'].includes(action)}<label
       >Motivazione<input bind:value={reason} maxlength="240" /></label
     >{/if}
+  {#if action === 'attestItemCurse'}
+    <label class="inv-check"><input type="checkbox" bind:checked={attest} /> La maledizione è ancora attiva sul personaggio.</label>
+  {/if}
   {#if action === 'attune' && !gear?.attuned && !exception && gear?.requiresConfirmation}<label class="inv-check"
       ><input type="checkbox" bind:checked={attest} />Confermo le condizioni di sintonia al tavolo.</label
     >{/if}

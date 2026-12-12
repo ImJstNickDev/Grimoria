@@ -70,6 +70,63 @@ fn class_and_subclass_preserve_the_level_that_grants_a_feature_or_choice() {
 }
 
 #[test]
+fn armor_training_import_requires_distinct_and_resolvable_category_targets() {
+    let mut pack = atlas();
+    let index = pack
+        .entries
+        .iter()
+        .position(|row| row.kind == "class")
+        .unwrap();
+    let mut profile = json!({"version":1,"policy":"revised","proficiencies":{
+        "light":{"target":"proficiency.mist.cloth"},"medium":{"target":"proficiency.mist.hide"},
+        "heavy":{"target":"proficiency.mist.steel"},"shield":{"target":"shield.mist.ward"}
+    }});
+    let dependencies = BTreeMap::from([
+        (
+            "proficiency.mist.cloth".to_owned(),
+            "proficiency".to_owned(),
+        ),
+        ("proficiency.mist.hide".to_owned(), "proficiency".to_owned()),
+        (
+            "proficiency.mist.steel".to_owned(),
+            "proficiency".to_owned(),
+        ),
+        ("shield.mist.ward".to_owned(), "shield".to_owned()),
+    ]);
+    pack.entries[index].data["armorTraining"] = profile.clone();
+    assert!(validate_data("class", &pack.entries[index].data, "/data").is_empty());
+    assert!(validate_relations(&pack, &dependencies).is_empty());
+    assert!(
+        validate_relations(&pack, &BTreeMap::new())
+            .iter()
+            .any(|issue| {
+                issue.code == "unresolved_reference"
+                    && issue
+                        .path
+                        .ends_with("/armorTraining/proficiencies/shield/target")
+            })
+    );
+    profile["proficiencies"]["heavy"] = profile["proficiencies"]["light"].clone();
+    pack.entries[index].data["armorTraining"] = profile;
+    assert_eq!(
+        invalid("class", &pack.entries[index].data)[0].path,
+        "/data/armorTraining/proficiencies"
+    );
+    pack.entries[index].data["armorTraining"]["proficiencies"]["shield"]["target"] =
+        json!("proficiency.mist.hinge");
+    assert!(
+        invalid("class", &pack.entries[index].data)
+            .iter()
+            .any(|issue| {
+                issue.code == "domain_schema"
+                    && issue
+                        .path
+                        .ends_with("/armorTraining/proficiencies/shield/target")
+            })
+    );
+}
+
+#[test]
 fn lineage_and_species_have_independent_benefits_and_feats_can_nest_choices() {
     let pack = atlas();
     let species = &find(&pack, "species.lantern.vellum").data;
@@ -207,4 +264,333 @@ fn creature_token_assets_must_be_safe_paths_declared_in_this_release() {
             .iter()
             .any(|e| e.code == "domain_value" && e.path == field)
     );
+}
+
+#[test]
+fn charge_recovery_and_last_use_are_bounded_by_the_physical_die() {
+    let charges = json!({"maximum":9,"recharge":"dawn","recoveryRoll":{"count":1,"sides":4,"bonus":-1},
+                          "lastUse":{"effect":"disableCharges","roll":{"sides":20,"equals":1}}});
+    assert!(validate_data("magic-item", &json!({"charges":charges}), "/data").is_empty());
+    for (field, value) in [
+        ("/recoveryRoll/bonus", json!(-2)),
+        ("/lastUse/roll/equals", json!(21)),
+        ("/recharge", json!("short-rest")),
+    ] {
+        let mut bad = charges.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        invalid("magic-item", &json!({"charges":bad}));
+    }
+    let mut conflicting = charges;
+    conflicting["amount"] = json!(1);
+    invalid("magic-item", &json!({"charges":conflicting}));
+}
+
+#[test]
+fn creature_action_profiles_resolve_indices_and_identities_within_the_pinned_block() {
+    let pack = atlas();
+    let mut data = pack
+        .entries
+        .iter()
+        .find(|e| e.kind == "creature")
+        .unwrap()
+        .data
+        .clone();
+    let block = &mut data["statBlock"];
+    let catalog_action = block["actions"][0].clone();
+    block["legendaryActions"] = json!([catalog_action]);
+    block["actionEconomy"] = json!({"version":1,"recharge":[{"id":"echo","section":"actions","index":0,"minimum":5}],
+                                    "legendary":{"maximum":3,"lairMaximum":4,"actions":[{"id":"step","index":0,"cost":2}]}});
+    let errors = validate_data("creature", &data, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/legendary/lairMaximum", json!(1)),
+        ("/legendary/actions/0/cost", json!(4)),
+        ("/recharge/0/index", json!(255)),
+        ("/legendary/actions/0/id", json!("echo")),
+    ] {
+        let mut bad = data.clone();
+        *bad["statBlock"]["actionEconomy"]
+            .pointer_mut(field)
+            .unwrap() = value;
+        invalid("creature", &bad);
+    }
+}
+
+#[test]
+fn standard_physical_attacks_require_unique_typed_action_sources() {
+    let data = json!({"statBlock":{
+        "actions":[{"name":"Sintesi","description":"Attacco fisico.",
+            "damage":[{"dice":{"count":2,"sides":6},
+                "type":{"target":"damage-type.fixture.damagetype-force"}}]}],
+        "actionEconomy":{"version":1,"physicalAttacks":[{
+            "id":"synthetic","rangeFeet":30,
+            "attack":{"actionIndex":0,"modifier":4,"mode":"ranged","source":"spellAttack"}
+        }]}
+    }});
+    assert!(validate_data("creature", &data, "/data").is_empty());
+    for (field, value) in [
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/attack/actionIndex",
+            json!(1),
+        ),
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/attack/source",
+            json!("meleeWeapon"),
+        ),
+        (
+            "/statBlock/actionEconomy/physicalAttacks/0/rangeFeet",
+            json!(0),
+        ),
+        ("/statBlock/actions/0/damage", json!([])),
+    ] {
+        let mut bad = data.clone();
+        *bad.pointer_mut(field).unwrap() = value;
+        invalid("creature", &bad);
+    }
+    let mut conflicting = data;
+    conflicting["statBlock"]["actionEconomy"]["recharge"] =
+        json!([{"id":"other","section":"actions","index":0,"minimum":5}]);
+    invalid("creature", &conflicting);
+}
+
+#[test]
+fn study_and_recovery_profiles_require_their_authoritative_sources() {
+    let study = json!({
+        "version":1, "classes":[{"target":"class.lantern.keeper"}],
+        "spells":[{"target":"spell.lantern.pool"}], "extendsClassList":false,
+        "minutes":1, "charges":1
+    });
+    let book =
+        json!({"attunement":true,"charges":{"maximum":3,"recharge":"dawn"},"spellbookStudy":study});
+    assert!(validate_data("magic-item", &book, "/data").is_empty());
+    let mut broken = book;
+    broken["attunement"] = json!(false);
+    invalid("magic-item", &broken);
+    let mut source = json!({"resourceRecovery":{
+        "version":1,"trigger":"spendSpellSlot","resource":{"target":"feature.lantern.song"}
+    }});
+    assert!(validate_data("feature", &source, "/data").is_empty());
+    source["resourceRecovery"]["resource"]["target"] = json!("item.lantern.coins");
+    invalid("feature", &source);
+    let mut effect = json!({"restReduction":{
+        "version":1,"stat":"str","restoration":"longAfterSourceCondition",
+        "blockingCondition":"poisoned","blockingEffect":{"target":"effect.lantern.cloud"}
+    }});
+    assert!(validate_data("effect", &effect, "/data").is_empty());
+    effect["restReduction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("blockingEffect");
+    invalid("effect", &effect);
+}
+
+#[test]
+fn rest_reduction_accepts_independent_physical_amount_bounds() {
+    let mut profile = json!({"restReduction":{
+        "version":1,"stat":"hpMaximum","restoration":"long","minimum":10,"maximumAmount":24
+    }});
+    assert!(validate_data("effect", &profile, "/data").is_empty());
+    for minimum in [4, 24] {
+        profile["restReduction"]["minimumAmount"] = json!(minimum);
+        assert!(validate_data("effect", &profile, "/data").is_empty());
+    }
+    profile["restReduction"]["minimumAmount"] = json!(0);
+    invalid("effect", &profile);
+    profile["restReduction"]["minimumAmount"] = json!(25);
+    assert!(
+        invalid("effect", &profile)
+            .iter()
+            .any(|error| error.code == "domain_value"
+                && error.path == "/data/restReduction/minimumAmount")
+    );
+    profile["restReduction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("maximumAmount");
+    assert!(validate_data("effect", &profile, "/data").is_empty());
+}
+
+#[test]
+fn magic_reduction_remedies_require_a_unique_spell_and_an_independent_reduction() {
+    let reduction = json!({"restReduction":{
+        "version":1,"stat":"str","restoration":"manual",
+        "restorableByMagic":[
+            {"spell":{"target":"spell.lantern.touch"}},
+            {"spell":{"target":"spell.lantern.remedy"},"attestEquivalent":true}
+        ]
+    }});
+    assert!(validate_data("effect", &reduction, "/data").is_empty());
+    assert!(references(&reduction).contains(&(
+        "/restReduction/restorableByMagic/1/spell/target".into(),
+        "spell.lantern.remedy".into()
+    )));
+    let mut duplicate = reduction.clone();
+    duplicate["restReduction"]["restorableByMagic"][1]["spell"]["target"] =
+        json!("spell.lantern.touch");
+    assert!(
+        invalid("effect", &duplicate)
+            .iter()
+            .any(|error| error.code == "domain_value"
+                && error.path == "/data/restReduction/restorableByMagic/1/spell/target")
+    );
+    let mut wrong_kind = reduction.clone();
+    wrong_kind["restReduction"]["restorableByMagic"][1]["spell"]["target"] =
+        json!("effect.lantern.cloud");
+    invalid("effect", &wrong_kind);
+    for restoration in ["sourceConditionEnds", "longAfterSourceCondition"] {
+        let mut linked = reduction.clone();
+        linked["restReduction"]["restoration"] = json!(restoration);
+        linked["restReduction"]["blockingCondition"] = json!("poisoned");
+        linked["restReduction"]["blockingEffect"] = json!({"target":"effect.lantern.cloud"});
+        invalid("effect", &linked);
+    }
+}
+
+#[test]
+fn restorative_casts_require_an_instantaneous_touch_without_concentration() {
+    let mut spell = json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"touch"},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "removesItemCurses":{"version":1}
+    });
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell["restoresReduction"] = json!({"version":1});
+    assert!(validate_data("spell", &spell, "/data").is_empty());
+    spell.as_object_mut().unwrap().remove("removesItemCurses");
+    for (field, value) in [
+        ("range", json!({"kind":"distance","feet":30})),
+        (
+            "duration",
+            json!({"kind":"timed","amount":1,"unit":"minute"}),
+        ),
+        ("concentration", json!(true)),
+        ("restoresReduction", json!({"version":2})),
+    ] {
+        let mut invalid_spell = spell.clone();
+        invalid_spell[field] = value;
+        invalid("spell", &invalid_spell);
+    }
+}
+
+#[test]
+fn replacing_a_summon_requires_one_instantaneous_spell_without_concentration() {
+    let spell = json!({
+        "level":2,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":30},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "summon":{"version":1,"initiative":"withController","rangeFeet":30,
+            "maxActive":1,"recast":"replaceActive","persistsBetweenEncounters":true,
+            "statBlock":{"packId":"homebrew.lantern-atlas","packVersion":"1.0.0",
+                "entryId":"creature.lantern.folded-runner","revision":1}}
+    });
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/summon/maxActive", json!(2)),
+        ("/summon/recast", json!("restoreIdentity")),
+        ("/summon/concentrationEnd", json!("dismiss")),
+        ("/summon/durationMinutes", json!(10)),
+        ("/summon/itemActivation", json!({"action":"action"})),
+        ("/concentration", json!(true)),
+        (
+            "/castTraits",
+            json!({"version":1,"automaticProjectiles":true}),
+        ),
+        (
+            "/duration",
+            json!({"kind":"timed","amount":1,"unit":"minute"}),
+        ),
+    ] {
+        let mut bad = spell.clone();
+        let (object, key) = field.rsplit_once('/').unwrap();
+        bad.pointer_mut(object).unwrap()[key] = value;
+        invalid("spell", &bad);
+    }
+    let mut missing_limit = spell.clone();
+    missing_limit["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("maxActive");
+    invalid("spell", &missing_limit);
+
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/summon.fixture.json"
+    ))
+    .unwrap();
+    let entry = &mut pack["entries"][2];
+    assert_eq!(entry["id"], "spell.brasswork.pinwheel");
+    entry["data"] = spell;
+    entry["data"]["summon"]["statBlock"] = json!({
+        "packId":"demo.brasswork", "packVersion":"1.0.0",
+        "entryId":"creature.brasswork.messenger", "revision":1
+    });
+    let pack = parse_pack(&pack).expect("importable source-owned replacement policy");
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn creature_action_profiles_validate_recovery_states_and_mythic_references() {
+    let mut data = atlas()
+        .entries
+        .into_iter()
+        .find(|e| e.kind == "creature")
+        .unwrap()
+        .data;
+    let block = &mut data["statBlock"];
+    block["traits"] = json!([{"name":"Seconda fase","description":"Tratto di prova."}]);
+    let action = block["actions"][0].clone();
+    block["legendaryActions"] = json!([action]);
+    block["mythicActions"] = json!([action]);
+    block["actionEconomy"] = json!({"version":1,
+    "recharge":[{"id":"echo","section":"actions","index":0,"maximum":3,"recovery":"longRest","requiresState":"sheltered"}],
+    "states":[{"id":"sheltered","label":"Al riparo","restrained":true,"resistsAllDamage":true}],
+    "phase":{"traitIndex":0,"restoredHp":12,"maximumMinutes":60,"recovery":"shortOrLongRest","recharge":["echo"]},
+    "legendary":{"maximum":3,"actions":[
+        {"id":"step","index":0,"cost":1,"enterState":"sheltered","nextChoices":["sweep"]},
+        {"id":"sweep","index":0,"section":"mythicActions","cost":2,"leaveState":"sheltered","healingRoll":{"count":2,"sides":8}}
+    ]}});
+    let errors = validate_data("creature", &data, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/recharge/0/requiresState", json!("absent")),
+        ("/phase/traitIndex", json!(4)),
+        ("/phase/recharge/0", json!("absent")),
+        ("/legendary/actions/0/nextChoices/0", json!("step")),
+        ("/legendary/actions/1/section", json!("legendaryActions")),
+    ] {
+        let mut bad = data.clone();
+        *bad["statBlock"]["actionEconomy"]
+            .pointer_mut(field)
+            .unwrap() = value;
+        invalid("creature", &bad);
+    }
+    let mut bad = data.clone();
+    bad["statBlock"]["actionEconomy"]["recharge"][0]["minimum"] = json!(5);
+    invalid("creature", &bad);
+    data["statBlock"]["actionEconomy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("phase");
+    invalid("creature", &data);
+}
+
+#[test]
+fn survivor_advancement_requires_the_printed_base_statistics() {
+    let source = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/survivor-advancement.fixture.json"
+    ))
+    .unwrap();
+    let pack = parse_pack(&source).expect("installable survivor advancement fixture");
+    let printed = &find(&pack, "creature.waystation.lantern-keeper").data;
+    for field in ["hitPoints", "hitDice", "abilities"] {
+        let mut incomplete = printed.clone();
+        incomplete["statBlock"]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        invalid("creature", &incomplete);
+    }
+    let mut invalid_declaration = printed.clone();
+    invalid_declaration["statBlock"]["survivorAdvancement"]["version"] = json!(2);
+    invalid("creature", &invalid_declaration);
 }

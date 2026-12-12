@@ -15,7 +15,13 @@ const PORTENT: [(&str, &str, &str); 2] = [
     ),
 ];
 
-pub(super) fn portent<'a>(
+pub(in super::super) fn historical_portent_identity(pin: &SheetReference) -> bool {
+    PORTENT
+        .iter()
+        .any(|(pack, feature, _)| pin.pack_id == *pack && pin.entry_id == *feature)
+}
+
+pub(in super::super) fn portent<'a>(
     sheet: &LockedSheet,
     references: &'a [SheetReference],
 ) -> Option<(usize, &'a SheetReference)> {

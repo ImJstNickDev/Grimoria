@@ -24,8 +24,8 @@ pub(super) fn enrolled(s: &Stored, v: &Viewer) -> bool {
             && uid(p, "account") == Some(v.account)
     })
 }
-pub(super) fn owns(p: &Value, v: &Viewer) -> bool {
-    uid(p, "characterId") == Some(v.character) || uid(p, "controller") == Some(v.character)
+pub(super) fn owns(s: &Stored, p: &Value, v: &Viewer) -> bool {
+    uid(p, "characterId") == Some(v.character) || s.controller(p) == Some(v.character)
 }
 fn health(p: &Value) -> Option<&'static str> {
     if p["visibility"]["death"] == true && p["dead"] == true {
@@ -72,7 +72,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
         let mut labels = Vec::new();
         for pid in &row.members {
             let Some(&p) = by_id.get(pid) else { continue };
-            let own = owns(p, v);
+            let own = owns(s, p, v);
             let pc = uid(p, "characterId").is_some();
             let discovered = match s.enc.mode {
                 Mode::Public => true,
@@ -81,6 +81,9 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             };
             let visible = own || (p["visibility"]["initiative"] == true && (pc || discovered));
             if !visible {
+                continue;
+            }
+            if !super::suppression::present(p) {
                 continue;
             }
             let identity = own || p["visibility"]["identity"] == true;
@@ -110,7 +113,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             };
             let mut item = json!({"id":projected_id, "name":name, "rowId":row.id, "kind":kind});
             if s.enc.phase == Phase::Running {
-                item["turnActive"] = json!(s.enc.turn_members.contains(pid));
+                item["turnActive"] = json!(s.is_acting(*pid));
             }
             if own {
                 item["own"] = json!(true);
@@ -118,15 +121,34 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                     item["characterId"] = json!(v.character);
                 } else {
                     item["controller"] = json!(v.character);
+                    if p["summonCanDismiss"] == true {
+                        item["summonCanDismiss"] = json!(true);
+                    }
+                    if let Some(focus) = super::creature_focus::view(p, false) {
+                        item["concentration"] = focus;
+                    }
                 }
                 // Used for comparison; replaced by computed economy on reads.
                 item["actionRevision"] = json!(rules::action_revision(p));
+                let benefits = help::view(&s.enc, Some(*pid));
+                if !benefits.is_empty() {
+                    item["help"] = json!(benefits);
+                }
+                let webs = super::webs::view(p, false, None);
+                if !webs.is_empty() {
+                    item["webs"] = json!(webs);
+                }
             }
             if !pc {
+                if p["visibility"]["creatureType"] == true
+                    && let Some(kind) = p.pointer("/statBlock/type").and_then(Value::as_str)
+                {
+                    item["creatureType"] = json!(kind);
+                }
                 if let Some(h) = health(p) {
                     item["health"] = json!(h);
                 }
-                if p["visibility"]["conditions"] == true {
+                if p["visibility"]["conditions"] == true && !s.is_object(*pid) {
                     item["conditions"] = json!(rules::condition_names(p));
                 }
             }
@@ -169,12 +191,27 @@ pub(super) async fn notify(
         },
     )
     .await?;
+    let global_help = |s: Option<&Stored>| s.map(|s| help::view(&s.enc, None)).unwrap_or_default();
+    if global_help(before) != global_help(after) {
+        events::changed_for_dms(tx, campaign, "narrative.rolls").await?;
+    }
     let empty = BTreeMap::new();
     for v in viewers(tx, campaign).await? {
         let a = before.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
         let b = after.map(|s| player(s, &v, &empty)).unwrap_or(Value::Null);
         if a != b {
             events::changed_for(tx, campaign, v.account, "combat.changed").await?;
+        }
+        let authorized_help = |state: &Value| -> Vec<Value> {
+            state["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.get("help").cloned())
+                .collect()
+        };
+        if authorized_help(&a) != authorized_help(&b) {
+            events::changed_for(tx, campaign, v.account, "narrative.rolls").await?;
         }
     }
     Ok(())
@@ -201,25 +238,192 @@ pub(super) async fn read(
 ) -> Result<Value> {
     let ctx = s.context(scope);
     if scope.actor.is_dm {
+        let classic_grapple = if include_mechanics && s.enc.active_visit() {
+            super::grapples::classic::sources(tx, &ctx).await?
+        } else {
+            Vec::new()
+        };
         let mut ps = s.enc.participants.clone();
         for p in &mut ps {
+            if let Some(controller) = s.controller(p) {
+                p["controller"] = json!(controller);
+            }
             let fields = if include_mechanics {
                 rules::project(tx, &ctx, p, true).await?
             } else {
                 Value::Null
             };
-            for key in ["epoch", "account", "ruleEconomy", "ruleEffects"] {
+            if include_mechanics
+                && let Some(actions) = creature_actions::view(&s.enc, p, &fields["economy"])?
+            {
+                p["creatureActions"] = actions;
+            }
+            if let Some(advancement) = super::survivor_advancement::view(p)? {
+                p["survivorAdvancement"] = advancement;
+            }
+            if include_mechanics && let Some(focus) = super::creature_focus::view(p, true) {
+                p["concentration"] = focus;
+            }
+            if include_mechanics && let Some(cone) = super::creature_cones::view(tx, s, p).await? {
+                p["antimagicCone"] = cone;
+            }
+            if include_mechanics
+                && let Some(sphere) = creature_sphere::view(&s.enc, p, &fields["economy"])?
+            {
+                p["creatureSphere"] = sphere;
+            }
+            if include_mechanics {
+                let grips = super::grapples::view(tx, &ctx, &s.enc, p).await?;
+                if !grips.is_empty() {
+                    p["grapples"] = json!(grips);
+                }
+                if !classic_grapple.is_empty() {
+                    p["classicGrapple"] = super::grapples::classic::view(
+                        tx,
+                        &ctx,
+                        p,
+                        &fields["effects"],
+                        &classic_grapple,
+                    )
+                    .await?;
+                }
+                if !game::transformation::object::is_effective(p) {
+                    let conditions =
+                        game::effects::attacks::Conditions::read(p.get("ruleEffects"))?;
+                    if conditions.typed_attacks_against_advantage() {
+                        p["typedHitAttacksAgainstAdvantage"] = json!(true);
+                    }
+                    if conditions.typed_attack_disadvantage() {
+                        p["typedHitAttackDisadvantage"] = json!(true);
+                    }
+                }
+            }
+            let webs = super::webs::view(p, true, fields.get("effects"));
+            if !webs.is_empty() {
+                p["webs"] = json!(webs);
+            }
+            for key in [
+                "epoch",
+                "account",
+                "ruleEconomy",
+                "ruleEffects",
+                "creatureActionState",
+                super::creature_movement::WALK_OVERRIDE,
+                super::damage_reactions::STATE,
+                super::typed_hit_feats::STATE,
+                "creatureConcentration",
+                super::survivor_advancement::LEVEL,
+                creature_sphere::STATE_KEY,
+                creature_actions::TEMPORARY_DURATION,
+                creature_actions::TEMPORARY_ORIGIN,
+                super::webs::WEBS,
+                super::grapples::LINKS,
+                super::grapples::classic::ATTEMPT,
+            ] {
                 p.as_object_mut().unwrap().remove(key);
             }
+            super::suppression::hide_positions(p)?;
+            game::transformation::creature::project(p)?;
             if let Some(fields) = fields.as_object() {
                 p.as_object_mut().unwrap().extend(fields.clone());
             }
         }
+        let suppression_sources =
+            game::effects::suppression::source_views(tx, scope.campaign, scope.actor).await?;
         let mut log = history(tx, scope.campaign, s.enc.id, 0).await?;
         log.truncate(30);
-        return Ok(
-            json!({"id":s.enc.id,"revision":s.revision,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll}),
-        );
+        let suspended: Vec<Value> = if s.enc.phase == Phase::Concluded {
+            sqlx::query_scalar("SELECT jsonb_build_object('id',participant_id,'name',state->>'name','kind',state->>'kind',
+                'hp',state->'hp','maxHp',state->'maxHp') FROM grimoria.combat_creature_suspensions WHERE encounter_id=$1")
+                .bind(s.enc.id).fetch_all(&mut **tx).await?
+        } else {
+            Vec::new()
+        };
+        let helps = help::view(&s.enc, None);
+        let help_sources = if include_mechanics && s.enc.phase == Phase::Running {
+            help::sources(tx, scope).await?
+        } else {
+            Vec::new()
+        };
+        let legendary_ends: Vec<_> = if include_mechanics {
+            creature_actions::eligible_ends(&s.enc)?
+                .into_iter()
+                .filter_map(|id| {
+                    let member = s.enc.participant(id).ok()?;
+                    (!s.is_object(id)).then_some(json!({"id":id,"name":member["name"]}))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let legendary_window = s.enc.legendary_window.as_ref()
+            .filter(|_| include_mechanics && s.enc.active_visit()).map(|window| {
+                let member = s.enc.participant(window.participant).ok();
+                json!({"id":window.id,"participantId":window.participant,"name":member.and_then(|m| m["name"].as_str())})
+            });
+        let creature_action_damage = if include_mechanics {
+            super::creature_action_results::pending(tx, s.enc.id).await?
+        } else {
+            Vec::new()
+        };
+        let retaliations = if include_mechanics {
+            super::retaliations::pending(tx, s).await?
+        } else {
+            Vec::new()
+        };
+        let hit_reactions = if include_mechanics {
+            super::hit_reactions::pending(tx, s, &ctx, &ps).await?
+        } else {
+            Vec::new()
+        };
+        let retaliation_targets: Vec<_> = ps
+            .iter()
+            .filter(|p| p["creatureActions"]["retaliationCanUseMeleeHit"] == true)
+            .filter_map(|p| uid(p, "id"))
+            .collect();
+        let feat_targets: Vec<_> = ps
+            .iter()
+            .filter(|p| include_mechanics && uid(p, "characterId").is_none())
+            .filter_map(|p| uid(p, "id"))
+            .collect();
+        let mut unapplied_hits =
+            super::retaliations::unapplied_hits(tx, &ctx, &retaliation_targets, &feat_targets)
+                .await?;
+        super::typed_hit_feats::annotate_attacks(
+            tx,
+            &ctx,
+            &s.enc.participants,
+            &mut unapplied_hits,
+        )
+        .await?;
+        let item_attack_replacements = if include_mechanics && s.enc.phase != Phase::Concluded {
+            super::item_attack_replacement::projection(tx, scope, s).await?
+        } else {
+            Value::Null
+        };
+        let item_cleansing = if include_mechanics && ctx.running {
+            super::item_cleansing::projection(tx, scope, &ctx, &ps).await?
+        } else {
+            Vec::new()
+        };
+        let mut result = json!({"itemAttackReplacements":item_attack_replacements,"itemConditionCleansing":item_cleansing,"hitReactions":hit_reactions,"retaliations":retaliations,"retaliationAttackRolls":unapplied_hits,"suspendedCreatures":suspended,"id":s.enc.id,"revision":s.revision,"legendaryEnds":legendary_ends,"legendaryWindow":legendary_window,"helpSources":help_sources,"help":helps,"definitionId":s.definition,"definitionRevision":s.definition_revision,"title":s.enc.title,"notes":s.enc.notes,"phase":s.enc.phase,"mode":s.enc.mode,"round":s.enc.round,"currentRow":s.enc.current_row,"participants":ps,"rows":s.enc.rows,"log":log,"rollId":s.roll,"suppressionSources":suppression_sources,"creatureActionDamage":creature_action_damage});
+        if !classic_grapple.is_empty() {
+            result["classicGrappleSources"] = json!(classic_grapple);
+        }
+        if !s.enc.scene_choices.is_empty() {
+            result["sceneChoices"] = json!(s.enc.scene_choices);
+        }
+        if include_mechanics && !s.enc.vehicles.is_empty() {
+            result["vehicles"] = json!(s.enc.vehicles);
+        }
+        if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
+            result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
+        }
+        if include_mechanics && s.enc.phase != Phase::Concluded {
+            result["boundCreatureCalls"] =
+                super::bound_creature_calls::projection(tx, scope, s, None).await?;
+        }
+        return Ok(result);
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;
     let Some(character) = cid else {
@@ -245,6 +449,10 @@ pub(super) async fn read(
         .map(|p| (p.account_id, p.character_name.unwrap_or(p.display_name)))
         .collect();
     let mut result = player(s, &v, &names);
+    if include_mechanics {
+        result["boundCreatureCalls"] =
+            super::bound_creature_calls::projection(tx, scope, s, Some(&v)).await?;
+    }
     if let Some(ps) = result["participants"].as_array_mut() {
         for item in ps.iter_mut().filter(|p| p["own"] == true) {
             let p = s.enc.participant(required(item, "id")?)?;
@@ -252,6 +460,12 @@ pub(super) async fn read(
             // Never project a creature's private stat block or raw defenses to its controller.
             if let Some(e) = fields.get("economy") {
                 item["economy"] = e.clone();
+            }
+            if let Some(exit) = fields.get("formExit") {
+                item["formExit"] = exit.clone();
+            }
+            if item.get("webs").is_some() {
+                item["webs"] = json!(super::webs::view(p, false, fields.get("effects")));
             }
         }
     }

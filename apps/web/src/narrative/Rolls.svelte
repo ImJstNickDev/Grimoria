@@ -5,9 +5,10 @@
   import AttackContextFields from './AttackContextFields.svelte';
   import NoticeFields from './NoticeFields.svelte';
   import RollResponse from './RollResponse.svelte';
+  import ToolReference, { toolCheck as exactToolCheck, type ToolOption } from './ToolReference.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
-  import { rollTypes, advantages, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
+  import { rollTypes, advantages, missileAttractionReady, redirectReady, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
   let {
     campaignId,
     epoch,
@@ -41,6 +42,10 @@
     deadline = $state(saved?.deadline ?? ''),
     adjustment = $state(saved?.adjustment ?? 0),
     notice = $state(saved?.notice ?? defaultNotice());
+  let helpCheck = $state<'task' | 'tool'>(saved?.helpCheck ?? 'task');
+  let helpTask = $state(saved?.helpTask ?? '');
+  let helpTool = $state(saved?.helpTool ?? '');
+  let selectedTool = $state.raw<ToolOption | undefined>(saved?.selectedTool);
   let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
   let attackCircumstances = $state<AttackCircumstances>(saved?.attackCircumstances ?? {});
   let rolls = $state<Roll[]>([]),
@@ -67,6 +72,10 @@
         publicDc,
         deadline,
         adjustment,
+        helpCheck,
+        helpTask,
+        helpTool,
+        selectedTool,
         attackTarget: $state.snapshot(attackTarget),
         attackCircumstances: $state.snapshot(attackCircumstances),
         notice: $state.snapshot(notice),
@@ -74,6 +83,8 @@
       };
   });
   const write = commandWriter();
+  const abilityCheck = $derived(kind === 'skill' || kind === 'ability');
+  const toolCheck = $derived(kind === 'custom' || (abilityCheck && helpCheck === 'tool'));
   const stat = $derived(
     kind === 'skill'
       ? 'skill.' + skill
@@ -119,10 +130,15 @@
   });
   const ready = $derived(Boolean(label.trim() && (kind === 'attack'
     ? targets.length === 1 && targets[0].characterId && attackTarget
+      && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
+      && redirectReady(attackCircumstances.redirect)
+      && missileAttractionReady(attackCircumstances.missileAttraction)
     : targets.length)));
   function selectAttacker(characterId: string) {
     const person = people.find(candidate => candidate.characterId === characterId);
     targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
+    attackCircumstances.weaponUse = undefined;
+    attackCircumstances.redirect = undefined;
   }
   async function create() {
     if (!ready || busy) return;
@@ -138,6 +154,9 @@
         mode,
         dc: kind === 'attack' ? null : dc ?? null,
         publicDc: kind !== 'attack' && dc != null && publicDc,
+        helpContext: toolCheck && abilityCheck && selectedTool ? exactToolCheck(selectedTool)
+          : toolCheck && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() }
+          : abilityCheck && !toolCheck && helpTask.trim() ? { kind: 'task', task: helpTask.trim() } : undefined,
         attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
         adjustment,
@@ -150,6 +169,9 @@
       instructions = '';
       targets = [];
       attackTarget = undefined;
+      helpTask = '';
+      helpTool = '';
+      selectedTool = undefined;
       attackCircumstances = {};
       cursor = '';
       previous = [];
@@ -219,6 +241,20 @@
               {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
             </select>
           </label>
+        {/if}
+        {#if abilityCheck}
+          <label>Contesto per Aiutare<select bind:value={helpCheck}>
+            <option value="task">Compito</option>
+            <option value="tool">Strumento</option>
+          </select></label>
+        {/if}
+        {#if toolCheck}
+          {#if abilityCheck}<ToolReference {campaignId} bind:selected={selectedTool} />{/if}
+          {#if !abilityCheck || !selectedTool}
+            <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
+          {/if}
+        {:else if abilityCheck}
+          <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
         {/if}
         <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
         <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>

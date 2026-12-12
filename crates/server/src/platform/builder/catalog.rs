@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     Json,
@@ -7,14 +7,14 @@ use axum::{
 };
 use grimoria_compendium::{
     Relation,
-    builder::{CatalogEntry, EntryRef, guided_background_issue},
+    builder::{CatalogEntry, EntryRef, guided_background_issue, is_skill_or_tool_proficiency},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool, Postgres, Transaction, types::Json as SqlJson};
 use uuid::Uuid;
 
-use super::{performance, storage};
+use super::{legacy_printing, performance, storage};
 use crate::platform::{Problem, Result};
 
 mod cache;
@@ -42,6 +42,7 @@ pub(super) struct ResolvedEntry {
     pub thumbnail: bool,
     pub engine: CatalogEntry,
     sheet_pin: bool,
+    current_grant_context: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +50,7 @@ pub(super) struct ResolvedCatalog {
     active: BTreeMap<EntryRef, ResolvedEntry>,
     pinned: BTreeMap<EntryRef, ResolvedEntry>,
     fingerprint: Option<Vec<u8>>,
+    pub(super) legacy_printing_overrides: BTreeSet<EntryRef>,
 }
 
 impl ResolvedCatalog {
@@ -56,10 +58,32 @@ impl ResolvedCatalog {
         self.active.get(reference)
     }
 
+    // Only use references emitted by an evaluated build. A qualified grant is
+    // pinnable on activation without making its target a manual choice.
+    pub(super) fn find_new_pin(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
+        self.active.get(reference).or_else(|| {
+            self.pinned
+                .get(reference)
+                .filter(|row| row.current_grant_context)
+        })
+    }
+
     pub(super) fn find(&self, reference: &EntryRef) -> Option<&ResolvedEntry> {
         self.pinned
             .get(reference)
             .or_else(|| self.active.get(reference))
+    }
+
+    pub(super) fn historical_sheet_pins(&self) -> impl Iterator<Item = &EntryRef> {
+        self.pinned
+            .iter()
+            .chain(
+                self.active
+                    .iter()
+                    .filter(|(_, row)| row.engine.kind == "feat"),
+            )
+            .filter(|(_, row)| row.sheet_pin)
+            .map(|(reference, _)| reference)
     }
 
     pub(super) fn pinned_creation_language_rules(&self) -> impl Iterator<Item = &EntryRef> {
@@ -71,6 +95,14 @@ impl ResolvedCatalog {
                     && row.engine.kind == "rule"
                     && row.engine.data["characterLanguages"] == "2024"
             })
+            .map(|row| &row.engine.reference)
+    }
+
+    pub(super) fn acquired_subclasses(&self) -> impl Iterator<Item = &EntryRef> {
+        self.active
+            .values()
+            .chain(self.pinned.values())
+            .filter(|row| row.sheet_pin && row.engine.kind == "subclass")
             .map(|row| &row.engine.reference)
     }
 
@@ -98,11 +130,15 @@ struct Row {
     family: String,
     homebrew: bool,
     sheet_pin: bool,
+    printing_authorized: bool,
     data: Value,
     thumbnail: bool,
     relations: SqlJson<Vec<Relation>>,
     dependencies: SqlJson<BTreeMap<String, String>>,
     selectable: bool,
+    operational_provider: bool,
+    operational_grants: SqlJson<BTreeMap<String, EntryRef>>,
+    current_grant_context: bool,
     fingerprint: Option<Vec<u8>>,
 }
 
@@ -124,6 +160,10 @@ impl From<Row> for ResolvedEntry {
             relations: row.relations.0,
             dependencies: row.dependencies.0,
             selectable: row.selectable,
+            operational: grimoria_compendium::builder::OperationalBindings {
+                provider: row.operational_provider,
+                grants: row.operational_grants.0,
+            },
         };
         Self {
             metadata: Metadata {
@@ -138,6 +178,7 @@ impl From<Row> for ResolvedEntry {
             release_id: row.release_id,
             thumbnail: row.thumbnail,
             sheet_pin: row.sheet_pin,
+            current_grant_context: row.current_grant_context,
             engine,
         }
     }
@@ -197,7 +238,7 @@ pub(super) async fn active_for(
         campaign,
         account,
         is_dm,
-        Selection::Exact(references),
+        Selection::Exact(None, references),
         false,
     )
     .await
@@ -221,9 +262,133 @@ pub(super) async fn with_pins(
     .await
 }
 
+pub(super) async fn for_legacy_printings(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Option<Uuid>,
+    printings: &[legacy_printing::Pin],
+) -> Result<ResolvedCatalog> {
+    resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::Printings(character, printings),
+        false,
+    )
+    .await
+}
+
+/// Resolve acquired casting classes and progressions with the same active and
+/// historical authorization as the guided catalog. Study reads spells separately.
+pub(super) async fn spell_progressions(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    classes: &[EntryRef],
+) -> Result<ResolvedCatalog> {
+    resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SpellProgressions(character, classes),
+        false,
+    )
+    .await
+}
+
 enum Selection<'a> {
     Guided(Option<Uuid>),
-    Exact(&'a [EntryRef]),
+    Printings(Option<Uuid>, &'a [legacy_printing::Pin]),
+    Exact(Option<Uuid>, &'a [EntryRef]),
+    SkillOrTool(Option<Uuid>),
+    SpellProgressions(Uuid, &'a [EntryRef]),
+}
+
+pub(in crate::platform) async fn proficiency_catalog(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+) -> Result<Vec<(Uuid, CatalogEntry)>> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SkillOrTool(Some(character)),
+        false,
+    )
+    .await?;
+    Ok(catalogue
+        .active
+        .into_values()
+        .chain(catalogue.pinned.into_values())
+        .filter(|row| {
+            !row.engine.operational.provider
+                && matches!(row.engine.kind.as_str(), "skill" | "equipment")
+        })
+        .map(|row| (row.release_id, row.engine))
+        .collect())
+}
+
+pub(in crate::platform) async fn visible_tool(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    reference: &EntryRef,
+) -> Result<bool> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::Exact(Some(character), std::slice::from_ref(reference)),
+        false,
+    )
+    .await?;
+    Ok(catalogue.find(reference).is_some_and(|row| {
+        !row.engine.operational.provider
+            && row.engine.kind == "equipment"
+            && is_skill_or_tool_proficiency(&row.engine.kind, &row.engine.data)
+    }))
+}
+
+pub(in crate::platform) async fn tool_options(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+) -> Result<Vec<Value>> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SkillOrTool(None),
+        false,
+    )
+    .await?;
+    let mut tools: Vec<_> = catalogue
+        .active
+        .into_values()
+        .filter(|row| {
+            row.engine.kind == "equipment"
+                && is_skill_or_tool_proficiency(&row.engine.kind, &row.engine.data)
+        })
+        .collect();
+    tools.sort_by(|left, right| {
+        left.metadata
+            .name
+            .cmp(&right.metadata.name)
+            .then_with(|| left.metadata.reference.cmp(&right.metadata.reference))
+    });
+    Ok(tools.into_iter().map(|row| serde_json::json!({
+        "reference":row.metadata.reference, "name":row.metadata.name, "source":row.metadata.source_name
+    })).collect())
 }
 
 async fn resolve(
@@ -234,9 +399,18 @@ async fn resolve(
     selection: Selection<'_>,
     include_fingerprint: bool,
 ) -> Result<ResolvedCatalog> {
-    let (character, kinds, references) = match selection {
-        Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
-        Selection::Exact(references) => (None, &[][..], references),
+    let (character, kinds, references, printings) = match selection {
+        Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..], &[][..]),
+        Selection::Printings(character, printings) => {
+            (character, MECHANICAL_KINDS, &[][..], printings)
+        }
+        Selection::Exact(character, references) => (character, &[][..], references, &[][..]),
+        Selection::SkillOrTool(character) => {
+            (character, &["skill", "equipment"][..], &[][..], &[][..])
+        }
+        Selection::SpellProgressions(character, classes) => {
+            (Some(character), &["progression"][..], classes, &[][..])
+        }
     };
     let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))
@@ -247,6 +421,7 @@ async fn resolve(
         .bind(kinds)
         .bind(SqlJson(references))
         .bind(include_fingerprint)
+        .bind(SqlJson(printings))
         .fetch_all(&mut **tx)
         .await?;
     drop(sql);
@@ -257,7 +432,13 @@ async fn resolve(
         ..ResolvedCatalog::default()
     };
     for row in rows {
+        let printing_authorized = row.printing_authorized;
         let entry = ResolvedEntry::from(row);
+        if printing_authorized {
+            resolved
+                .legacy_printing_overrides
+                .insert(entry.metadata.reference.clone());
+        }
         let entries = if entry.engine.selectable {
             &mut resolved.active
         } else {

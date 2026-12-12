@@ -10,8 +10,33 @@ use uuid::Uuid;
 
 #[path = "game_rest/class_recovery.rs"]
 mod class_recovery;
+#[path = "game_rest/invocation_casting.rs"]
+mod invocation_casting;
+#[path = "game_rest/proficiency_choice.rs"]
+mod proficiency_choice;
 #[path = "game_rest/qualified.rs"]
 mod qualified;
+#[path = "game_rest/resource_recovery.rs"]
+mod resource_recovery;
+#[path = "game_rest/rest_reduction.rs"]
+mod rest_reduction;
+#[path = "game_rest/rest_song.rs"]
+mod rest_song;
+#[path = "game_rest/slot_recovery.rs"]
+mod slot_recovery;
+#[path = "game_rest/spell_recognition.rs"]
+mod spell_recognition;
+#[path = "game_rest/spell_saves.rs"]
+mod spell_saves;
+#[path = "game_rest/wild_resurgence.rs"]
+mod wild_resurgence;
+
+#[path = "game_rest/summon_recast.rs"]
+mod summon_recast;
+#[path = "game_rest/summon_timer.rs"]
+mod summon_timer;
+#[path = "game_rest/summon_variants.rs"]
+mod summon_variants;
 
 struct Actor {
     id: Uuid,
@@ -29,6 +54,31 @@ struct Table {
 }
 
 impl Table {
+    async fn activate_releases(&self, releases: &[Uuid]) {
+        let (status, lock) = self
+            .request(
+                &self.dm,
+                Method::PUT,
+                "/catalog/lock",
+                Some(&json!({
+                    "ruleset":"2024","releaseIds":releases,"expectedReleaseIds":[],
+                })),
+            )
+            .await;
+        assert_eq!(status, 200, "{lock}");
+    }
+
+    fn router(db: &PgPool, web: &tempfile::TempDir) -> Router {
+        grimoria_server::http::router(
+            grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {
+                version: "0.5.2".into(),
+                revision: "synthetic".into(),
+            }),
+            db.clone(),
+            web.path(),
+        )
+    }
+
     async fn new(db: &PgPool) -> Self {
         grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
             .await
@@ -65,14 +115,7 @@ impl Table {
         .await
         .unwrap();
         let web = tempfile::tempdir().unwrap();
-        let app = grimoria_server::http::router(
-            grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {
-                version: "0.5.2".into(),
-                revision: "synthetic".into(),
-            }),
-            db.clone(),
-            web.path(),
-        );
+        let app = Self::router(db, &web);
         Self {
             app,
             campaign,
@@ -820,9 +863,38 @@ async fn revoked_catalog_visibility_redacts_rest_history_and_portent_preview(db:
     );
 }
 
+#[path = "game_rest/casting_requirements.rs"]
+mod casting_requirements;
+#[path = "game_rest/consenting_defenses.rs"]
+mod consenting_defenses;
 #[path = "game_rest/haste_concentration.rs"]
 mod haste_concentration;
 #[path = "game_rest/magic_casting.rs"]
 mod magic_casting;
+#[path = "game_rest/simultaneous_damage.rs"]
+mod simultaneous_damage;
 #[path = "game_rest/spell_grants.rs"]
 mod spell_grants;
+
+#[path = "game_rest/creature_antimagic.rs"]
+mod creature_antimagic;
+#[path = "game_rest/environmental_suppression.rs"]
+mod environmental_suppression;
+#[path = "game_rest/magic_suppression.rs"]
+mod magic_suppression;
+#[path = "game_rest/reselections.rs"]
+mod reselections;
+#[path = "game_rest/sentient_casting.rs"]
+mod sentient_casting;
+#[path = "game_rest/transformations.rs"]
+mod transformations;
+
+#[path = "game_rest/object_forms.rs"]
+mod object_forms;
+
+#[cfg(feature = "private-corpus-qa")]
+#[path = "game_rest/physical_formula_matrix.rs"]
+mod physical_formula_matrix;
+#[cfg(feature = "private-corpus-qa")]
+#[path = "game_rest/simultaneous_damage_matrix.rs"]
+mod simultaneous_damage_matrix;

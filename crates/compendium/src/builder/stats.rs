@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    AppliedGrant, Benefit, BuilderInput, Catalog, CatalogEntry, Diagnostic, EntryRef, Modifier,
-    ModifierOperation,
+    AppliedGrant, ArmorTraining, Benefit, BuilderInput, CastingFeature, Catalog, CatalogEntry,
+    Diagnostic, EntryRef, Modifier, ModifierOperation,
 };
 
 mod class_recovery;
@@ -140,6 +140,7 @@ pub struct ClassStatsInput<'a> {
 pub(super) struct ProgressionStatsInput<'a> {
     pub classes: &'a [ClassStatsInput<'a>],
     pub baseline: u8,
+    pub armor_training: Option<&'a ArmorTraining>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -564,7 +565,11 @@ pub(super) fn derive_statistics(
     grants: &[AppliedGrant],
     proficiency_equivalents: &BTreeMap<EntryRef, EntryRef>,
 ) -> DerivedStatistics {
-    let ProgressionStatsInput { classes, baseline } = progression;
+    let ProgressionStatsInput {
+        classes,
+        baseline,
+        armor_training,
+    } = progression;
     let mut stats = Statistics {
         input,
         modifiers: sourced_modifiers(grants),
@@ -593,7 +598,10 @@ pub(super) fn derive_statistics(
     }
     stats.add_hit_points(classes);
     let equipment = equipped_entries(catalog, input, &mut stats.result.diagnostics);
-    stats.add_armor_and_movement(species, &equipment, catalog, grants);
+    let shield_allowed = armor_training
+        .and_then(|training| training.trained(&classes.first()?.class.reference, "shield", None))
+        != Some(false);
+    stats.add_armor_and_movement(species, &equipment, catalog, grants, shield_allowed);
     let proficiencies = proficiencies(classes, grants, proficiency_equivalents);
     stats.add_skill_bonuses(catalog, &proficiencies);
     stats.result.proficiencies = proficiencies;
@@ -765,12 +773,15 @@ impl Statistics<'_> {
         equipped: &[&CatalogEntry],
         catalog: &Catalog<'_>,
         grants: &[AppliedGrant],
+        shield_allowed: bool,
     ) {
         let armor = equipped.iter().copied().find(|entry| {
             entry_kind(&entry.reference) == "armor" && entry.data["armorClass"].is_number()
         });
         let shield = equipped.iter().copied().find(|entry| {
-            entry_kind(&entry.reference) == "shield" && entry.data["armorBonus"].is_number()
+            shield_allowed
+                && entry_kind(&entry.reference) == "shield"
+                && entry.data["armorBonus"].is_number()
         });
         if let Some(dexterity) = self.ability_modifier("dex") {
             let base = armor
@@ -1135,6 +1146,52 @@ fn resource_role(owner: &CatalogEntry, entry: &CatalogEntry) -> ResourceRole {
     }
 }
 
+pub(super) fn has_casting_feature(
+    catalog: &Catalog<'_>,
+    owner: &CatalogEntry,
+    level: u8,
+    feature: CastingFeature,
+) -> bool {
+    let legacy = owner.reference.pack_id.starts_with("official.")
+        && owner.data.get("spellcasting").is_none();
+    let mut references = BTreeSet::new();
+    let mut diagnostics = Vec::new();
+    let is_relevant = |role| match (feature, role) {
+        (CastingFeature::Spellcasting, ResourceRole::SpellSlot(_))
+        | (CastingFeature::PactMagic, ResourceRole::PactCount | ResourceRole::PactLevel) => true,
+        (_, ResourceRole::General) => legacy,
+        _ => false,
+    };
+    let mut candidates = declared_resources(owner, level)
+        .into_iter()
+        .filter(|&(_, role)| is_relevant(role))
+        .filter_map(|(id, role)| {
+            resource_candidate(
+                catalog,
+                owner,
+                id,
+                level,
+                role,
+                &mut references,
+                &mut diagnostics,
+            )
+        });
+    match feature {
+        CastingFeature::Spellcasting => {
+            candidates.any(|row| matches!(row.role, ResourceRole::SpellSlot(_)) && row.maximum > 0)
+        }
+        CastingFeature::PactMagic => {
+            let mut has_count = false;
+            let mut has_level = false;
+            for row in candidates {
+                has_count |= row.role == ResourceRole::PactCount && row.maximum > 0;
+                has_level |= row.role == ResourceRole::PactLevel && (1..=9).contains(&row.maximum);
+            }
+            has_count && has_level
+        }
+    }
+}
+
 fn resource_candidate<'a>(
     catalog: &'a Catalog<'_>,
     owner: &CatalogEntry,
@@ -1444,10 +1501,14 @@ fn add_resource_grants(
                 )
             });
             if resource.data["maximumByProficiency"] == true {
+                let multiplier = resource.data["proficiencyMultiplier"]
+                    .as_u64()
+                    .filter(|value| (1..=10).contains(value))
+                    .unwrap_or(1);
                 if let Some(bonus) = proficiency.filter(|bonus| {
                     *bonus >= 0.0 && bonus.fract() == 0.0 && *bonus < u64::MAX as f64
                 }) {
-                    value.maximum = bonus as u64;
+                    value.maximum = (bonus as u64).saturating_mul(multiplier);
                 }
             } else {
                 value.maximum = value.maximum.saturating_add(*amount);
@@ -1577,6 +1638,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         }
     }
 
@@ -1662,6 +1724,7 @@ mod tests {
                 ProgressionStatsInput {
                     classes: &classes,
                     baseline: 0,
+                    armor_training: None,
                 },
                 Some(&rows[2]),
                 grants,
@@ -1728,6 +1791,7 @@ mod tests {
             ProgressionStatsInput {
                 classes: &[],
                 baseline: 3,
+                armor_training: None,
             },
             None,
             &grants,
@@ -1744,58 +1808,95 @@ mod tests {
 
     #[test]
     fn bardic_inspiration_capacity_uses_qualified_grant_and_charisma() {
-        for (pack, feature) in [
+        for (pack, feature, wave_11_revision) in [
             (
                 "official.phb-2014",
                 "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
+                13,
             ),
             (
                 "official.phb-2024",
                 "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+                15,
             ),
         ] {
-            let mut entry = catalog_entry(pack, feature, serde_json::json!({}));
-            entry.reference.pack_version = "1.3.0".into();
-            entry.reference.revision = 3;
-            let grant = AppliedGrant {
-                source: entry.reference.clone(),
-                level: 1,
-                also_granted_by: Vec::new(),
-                benefit: Benefit::Entry {
-                    entry: entry.reference.clone(),
-                    quantity: 1,
-                },
-            };
-            let rows = [entry];
-            let catalog = Catalog::new(&rows);
-            let evaluate = |charisma, grants| {
-                let abilities = evaluate_abilities(&assignment(
-                    AbilityMethod::PhysicalRolls,
-                    [10, 10, 10, 10, 10, charisma],
-                ));
-                derive_statistics(
-                    &catalog,
-                    &BuilderInput::default(),
-                    Some(&abilities),
-                    ProgressionStatsInput {
-                        classes: &[],
-                        baseline: 0,
+            for (version, revision) in [
+                ("1.3.0", 3),
+                ("1.6.0-alpha.11.consolidated.1", wave_11_revision),
+            ] {
+                let mut entry = catalog_entry(pack, feature, serde_json::json!({}));
+                entry.reference.pack_version = version.into();
+                entry.reference.revision = revision;
+                let grant = AppliedGrant {
+                    source: entry.reference.clone(),
+                    level: 1,
+                    also_granted_by: Vec::new(),
+                    benefit: Benefit::Entry {
+                        entry: entry.reference.clone(),
+                        quantity: 1,
                     },
-                    None,
-                    grants,
-                    &BTreeMap::new(),
-                )
-            };
-            for (charisma, expected) in [(7, 1), (18, 4)] {
-                let stats = evaluate(charisma, std::slice::from_ref(&grant));
-                assert_eq!(stats.resources.len(), 1);
-                let resource = &stats.resources[0];
-                assert_eq!(resource.key, feature);
-                assert_eq!(resource.entry.as_ref(), Some(&rows[0].reference));
-                assert_eq!(resource.maximum, expected);
+                };
+                let rows = [entry];
+                let catalog = Catalog::new(&rows);
+                let evaluate = |charisma, grants| {
+                    let abilities = evaluate_abilities(&assignment(
+                        AbilityMethod::PhysicalRolls,
+                        [10, 10, 10, 10, 10, charisma],
+                    ));
+                    derive_statistics(
+                        &catalog,
+                        &BuilderInput::default(),
+                        Some(&abilities),
+                        ProgressionStatsInput {
+                            classes: &[],
+                            baseline: 0,
+                            armor_training: None,
+                        },
+                        None,
+                        grants,
+                        &BTreeMap::new(),
+                    )
+                };
+                for (charisma, expected) in [(7, 1), (18, 4)] {
+                    let stats = evaluate(charisma, std::slice::from_ref(&grant));
+                    assert_eq!(stats.resources.len(), 1);
+                    let resource = &stats.resources[0];
+                    assert_eq!(resource.key, feature);
+                    assert_eq!(resource.entry.as_ref(), Some(&rows[0].reference));
+                    assert_eq!(resource.maximum, expected);
+                }
+                assert!(evaluate(18, &[]).resources.is_empty());
             }
-            assert!(evaluate(18, &[]).resources.is_empty());
         }
+    }
+
+    #[test]
+    fn proficiency_based_resource_keeps_distinct_multipliers() {
+        let entries = [1, 2].map(|multiplier| {
+            let mut data = serde_json::json!({"maximumByProficiency":true});
+            if multiplier != 1 {
+                data["proficiencyMultiplier"] = serde_json::json!(multiplier);
+            }
+            catalog_entry(
+                "demo.core",
+                &format!("resource.demo.pool-{multiplier}"),
+                data,
+            )
+        });
+        let grants = entries.each_ref().map(|entry| AppliedGrant {
+            source: entry.reference.clone(),
+            level: 3,
+            also_granted_by: Vec::new(),
+            benefit: Benefit::Resource {
+                entry: entry.reference.clone(),
+                amount: 1,
+            },
+        });
+        let catalog = Catalog::new(&entries);
+        let mut resources = BTreeMap::new();
+        add_resource_grants(&catalog, &mut resources, &grants, Some(4.0));
+        assert_eq!(resources["resource.demo.pool-1"].maximum, 4);
+        assert_eq!(resources["resource.demo.pool-2"].maximum, 8);
     }
 
     #[test]

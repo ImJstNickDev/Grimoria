@@ -48,6 +48,20 @@ pub(crate) fn level_records(entry: &CatalogEntry, class_level: u8) -> Option<&Va
     rows(entry).find(|row| row["level"].as_u64() == Some(class_level.into()))
 }
 
+pub(super) fn class_level_scope(class: &CatalogEntry, level: u8) -> String {
+    format!("levels/{}/{}", class.reference.key(), level)
+}
+
+const SUBCLASS_CHOICE: &str = "subclass";
+
+pub(super) fn subclass_choice_key(class: &CatalogEntry, level: u8) -> String {
+    format!(
+        "{}/{}/{SUBCLASS_CHOICE}",
+        class.reference.key(),
+        class_level_scope(class, level)
+    )
+}
+
 pub(crate) fn first_level(
     class: &CatalogEntry,
     record: Option<&Value>,
@@ -62,6 +76,8 @@ pub(crate) fn first_level(
         .cloned()
         .unwrap_or_default();
     record.insert("level".into(), json!(1));
+    // Alternate feat options belong to the original group, not multiclass starting choices.
+    record.remove("featChoices");
     for (field, multiclass_field) in [
         ("grants", "multiclassGrants"),
         ("choices", "multiclassChoices"),
@@ -115,7 +131,7 @@ pub(crate) fn subclass_level_records(
     })
 }
 
-fn subclasses<'a>(
+pub(super) fn subclasses<'a>(
     catalog: &'a Catalog<'a>,
     class: &'a CatalogEntry,
 ) -> impl Iterator<Item = (&'a CatalogEntry, u8)> + 'a {
@@ -163,7 +179,7 @@ pub(crate) fn subclass_choice(
         return None;
     }
     Some(json!({
-        "id": "subclass",
+        "id": SUBCLASS_CHOICE,
         "label": "Sottoclasse",
         "step": "class",
         "min": 1,
@@ -234,6 +250,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         };
         let row = level_records(&entry, 1);
         let original = first_level(&entry, row, true);
@@ -263,6 +280,7 @@ mod tests {
             dependencies: BTreeMap::new(),
             homebrew: false,
             selectable: true,
+            operational: Default::default(),
         }
     }
 

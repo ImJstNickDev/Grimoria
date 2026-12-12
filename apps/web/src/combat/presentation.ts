@@ -1,4 +1,8 @@
-import type { CombatParticipant } from './model';
+import type { CombatParticipant, MovementMode } from './model';
+
+export const movementLabels: Record<MovementMode, string> = {
+  walk: 'Cammino', fly: 'Volo', climb: 'Scalata', swim: 'Nuoto', burrow: 'Scavo',
+};
 
 const metric = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
 

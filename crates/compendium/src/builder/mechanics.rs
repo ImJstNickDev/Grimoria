@@ -25,6 +25,9 @@ pub enum Prerequisite {
     Entry {
         entry: Target,
     },
+    CastingFeature {
+        feature: CastingFeature,
+    },
     ClassFeatureChoice {
         class: Target,
         level: u8,
@@ -40,6 +43,13 @@ pub enum Prerequisite {
     Rule {
         description: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CastingFeature {
+    Spellcasting,
+    PactMagic,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -90,16 +100,16 @@ pub enum ModifierOperation {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct GamingSet {
+pub(super) struct EquipmentFromChoice {
     pub from_choice: String,
     pub quantity: u64,
-    pub options: Vec<GamingSetOption>,
+    pub options: Vec<EquipmentFromChoiceOption>,
     pub note: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct GamingSetOption {
+pub(super) struct EquipmentFromChoiceOption {
     pub entry: Target,
     pub proficiency: Target,
 }
@@ -107,7 +117,8 @@ pub(super) struct GamingSetOption {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Grant {
-    GamingSet(GamingSet),
+    GamingSet(EquipmentFromChoice),
+    EquipmentFromProficiency(EquipmentFromChoice),
     Entry {
         entry: Target,
         quantity: Option<u64>,
@@ -120,6 +131,9 @@ pub(super) enum Grant {
     Expertise {
         entry: Target,
     },
+    ProficiencyOrExpertise {
+        entry: Target,
+    },
     WeaponMastery {
         entry: Target,
     },
@@ -129,6 +143,9 @@ pub(super) enum Grant {
     Resource {
         entry: Target,
         amount: u64,
+        #[serde(rename = "minLevel")]
+        min_level: Option<u8>,
+        class: Option<Target>,
     },
     Rule {
         description: String,
@@ -141,6 +158,7 @@ impl Grant {
             Self::Entry { entry, .. }
             | Self::Proficiency { entry }
             | Self::Expertise { entry }
+            | Self::ProficiencyOrExpertise { entry }
             | Self::WeaponMastery { entry }
             | Self::Resource { entry, .. } => Some(&entry.target),
             _ => None,
@@ -152,8 +170,10 @@ pub(super) struct PredicateContext<'a> {
     pub catalog: &'a Catalog<'a>,
     pub level: u8,
     pub class_levels: &'a BTreeMap<EntryRef, u8>,
+    pub subclasses: &'a BTreeMap<EntryRef, &'a CatalogEntry>,
     pub abilities: &'a BTreeMap<String, i32>,
     pub acquired: &'a BTreeSet<EntryRef>,
+    pub proficiency_rules: &'a super::choices::proficiencies::Rules,
 }
 
 impl PredicateContext<'_> {
@@ -247,8 +267,30 @@ impl PredicateContext<'_> {
                     .catalog
                     .target(source, &entry.target)
                     .ok_or_else(unavailable)?;
-                if !self.acquired.contains(&row.reference) {
+                if !self
+                    .proficiency_rules
+                    .rest_skill_acquired(row, self.level)
+                    .unwrap_or_else(|| self.acquired.contains(&row.reference))
+                {
                     return Err(failed(format!("Richiede {}.", row.name)));
+                }
+            }
+            Prerequisite::CastingFeature { feature } => {
+                let available = self.class_levels.iter().any(|(class, &level)| {
+                    self.catalog
+                        .get(class)
+                        .into_iter()
+                        .chain(self.subclasses.get(class).copied())
+                        .any(|owner| {
+                            super::stats::has_casting_feature(self.catalog, owner, level, *feature)
+                        })
+                });
+                if !available {
+                    let name = match feature {
+                        CastingFeature::Spellcasting => "Incantesimi",
+                        CastingFeature::PactMagic => "Magia del Patto",
+                    };
+                    return Err(failed(format!("Richiede il privilegio {name}.")));
                 }
             }
             Prerequisite::ClassFeatureChoice {

@@ -1,7 +1,7 @@
 import { latestRequest } from '../campaigns/view';
 import { newCommandId } from '../game/command';
-import { combatError, postCombat, readCombat, uncertainCombatResult, type Command } from './api';
-import type { CombatView, FightCommand } from './model';
+import { combatError, postCombat, previewCombatSaves, previewCreatureAttackMode, readCombat, uncertainCombatResult, type Command, type SavePreviewSource } from './api';
+import type { CombatView, CreatureAttackCircumstances, FightCommand } from './model';
 
 export function createCombatSession(campaign: () => string) {
   const requests = latestRequest();
@@ -95,13 +95,23 @@ export function createCombatSession(campaign: () => string) {
       commandId: newCommandId(),
       expectedMembershipEpoch: view.membershipEpoch,
       expectedSessionId: view.sessionId,
-      expectedRevision: revision ?? view.active?.revision ?? 0,
-      encounterId: encounterId ?? view.active?.id,
+      expectedRevision: kind === 'endParkedSummon' ? 0 : revision ?? view.active?.revision ?? 0,
+      encounterId: kind === 'endParkedSummon' ? undefined : encounterId ?? view.active?.id,
       kind, payload,
     });
   };
 
   return {
+    previewAttackMode(encounterId: string, participantId: string, targetId: string, circumstances: CreatureAttackCircumstances,
+        revision: number, signal: AbortSignal) {
+      if (!view) return Promise.reject(new Error('Incontro non disponibile.'));
+      return previewCreatureAttackMode(campaign(), encounterId, participantId, targetId, circumstances,
+        {revision, membershipEpoch: view.membershipEpoch, sessionId: view.sessionId}, signal);
+    },
+    previewSaves(encounterId: string, participantId: string, source: SavePreviewSource, targetIds: string[],
+      revision: number, signal: AbortSignal) {
+      return previewCombatSaves(campaign(), encounterId, participantId, source, targetIds, revision, signal);
+    },
     get view() { return view; },
     get error() { return error; },
     get busy() { return busy; },

@@ -8,22 +8,30 @@ use uuid::Uuid;
 use crate::platform::{Problem, Result, game::Tx};
 
 mod actions;
+pub(in crate::platform) mod attack_redirection;
 pub(super) mod attunement;
 mod charges;
+pub(in crate::platform) mod damage_defense;
+mod depletion;
 pub(super) mod mechanics;
 mod seed;
+pub(super) mod spellbooks;
+pub(in crate::platform::game) use spellbooks::recording as spellbook_recording;
 pub(super) mod styles;
 #[cfg(test)]
 mod tests;
+pub(in crate::platform) mod timed_items;
+pub(in crate::platform) mod weapon_allocation;
 
 pub(in crate::platform::game) use actions::{Operation, apply, item_views};
 pub(in crate::platform::game) use attunement::attunement_view;
 pub(super) use charges::{
     apply_balance, inventory_pools, legacy_pool_state, pools_from, recharge_at_rest,
+    require_item_charge_use, spend_presence_met,
 };
 pub(in crate::platform) use mechanics::combat_items;
 pub(in crate::platform) use mechanics::{
-    CombatItem, apply_statistics, bonus_action_options, effective_build,
+    CombatItem, apply_attack_defense, apply_statistics, bonus_action_options, effective_build,
 };
 pub(in crate::platform::game) use seed::catalog_mechanics;
 pub(in crate::platform) use seed::{migrate_seeded, seed};
@@ -103,7 +111,7 @@ fn healing_formula(definition: &Value) -> Option<HealingRoll> {
     })
 }
 
-fn attunement_required(definition: &Value) -> bool {
+pub(in crate::platform) fn attunement_required(definition: &Value) -> bool {
     let data = &definition["mechanics"]["data"];
     data["attunement"] == true
         || data["attunementRequirement"].is_string()
@@ -111,8 +119,19 @@ fn attunement_required(definition: &Value) -> bool {
 }
 
 pub(in crate::platform::game) fn requires_instance(definition: &Value, runtime: &Value) -> bool {
-    attunement_required(definition) || !runtime["charges"].is_null()
+    attunement_required(definition)
+        || !runtime["charges"].is_null()
+        || definition.pointer("/mechanics/data/summon").is_some()
+        || definition
+            .pointer("/mechanics/data/boundCreatureCall")
+            .is_some()
+        || definition
+            .pointer("/mechanics/data/timedItemEffect")
+            .is_some()
+        || definition.get("depletionOrigin").is_some()
 }
+
+pub(in crate::platform) use attunement::meets_stored_requirement;
 
 async fn save_runtime(tx: &mut Tx<'_>, campaign: Uuid, item: Uuid, runtime: &Value) -> Result<()> {
     sqlx::query("UPDATE grimoria.inventory_items SET runtime=$3, revision=revision+1 WHERE campaign_id=$1 AND id=$2")
@@ -149,6 +168,10 @@ pub(in crate::platform::game) fn validate_custom_mechanics(mechanics: &Value) ->
         || !grimoria_compendium::semantic::valid_unpacked_memberships(kind, data)
         || !grimoria_compendium::domain_schema::validate_data(kind, data, "/mechanics/data")
             .is_empty()
+        || data.pointer("/charges/lastUse/replacement").is_some()
+        || data.get("weaponProfile").is_some()
+        || data.get("timedItemEffect").is_some()
+        || data.get("boundCreatureCall").is_some()
         || data["charges"]["maximum"]
             .as_u64()
             .is_some_and(|value| value > u64::from(u32::MAX))
@@ -204,6 +227,14 @@ pub(in crate::platform) async fn project_owned_items(
     state: &mut Value,
     inventory: &SheetItems,
 ) -> Result<()> {
+    if let Some(preparations) = state
+        .get_mut("restPreparedSpells")
+        .and_then(Value::as_array_mut)
+    {
+        for preparation in preparations.iter_mut().filter_map(Value::as_object_mut) {
+            preparation.remove("itemSources");
+        }
+    }
     if inventory.owned.is_empty() && inventory.seeded.is_empty() {
         return Ok(());
     }

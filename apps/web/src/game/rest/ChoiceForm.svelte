@@ -23,7 +23,7 @@
   }
 </script>
 <section class="choice" aria-labelledby={uid}>
-  <h4 id={uid}>{choice.kind === 'restChoice' ? choice.plan.name : choiceName[choice.kind]}</h4>
+  <h4 id={uid}>{choice.kind === 'restChoice' || choice.kind === 'replaceRestProficiency' || choice.kind === 'recoverSpellSlots' ? choice.plan.name : choiceName[choice.kind]}</h4>
   {#if choice.kind === 'spendHitDice'}
     <p>Inserisci le facce dei dadi tirati al tavolo. La cura include il modificatore di Costituzione ({choice.constitutionModifier >= 0 ? '+' : ''}{choice.constitutionModifier}).</p>
     {#each choice.dice as die (die.resourceId)}
@@ -33,6 +33,13 @@
         </label>
       {:else}<p>d{die.faces} · {die.current}/{die.maximum} disponibili</p>{/if}
     {/each}
+    {#if choice.songFaces}<p>Se recuperi punti ferita con i Dadi Vita, puoi aggiungere il d{choice.songFaces} del Canto del Riposo.</p>{/if}
+  {:else if choice.kind === 'restSong'}
+    {#if canResolve}
+      <label>Risultato del d{choice.faces} tirato al tavolo
+        <input type="text" inputmode="numeric" bind:value={fields.song} disabled={busy} />
+      </label>
+    {:else}<p>Recupero con d{choice.faces}.</p>{/if}
   {:else if choice.kind === 'recoverHitDice'}
     <p>Distribuisci fino a {choice.limit} Dadi Vita tra le riserve.</p>
     {#each choice.dice as die (die.resourceId)}
@@ -45,6 +52,7 @@
     {/each}
   {:else if choice.kind === 'convertWildShape'}
     <p>La scelta o il salto avvia il recupero delle risorse coinvolte.</p>
+    {#if !choice.conversions.length}<p>Conversione indisponibile in questo turno.</p>{/if}
     {#each choice.conversions as c (c.fromResourceId)}
       {@const from = resources.find(r => r.id === c.fromResourceId)}
       {@const to = resources.find(r => r.id === c.toResourceId)}
@@ -57,7 +65,7 @@
           {resourceName(to)} · {to.current}/{to.maximum} → {to.current + 1}/{to.maximum + Number(c.id === 'wildShapeToSlot')}</p>
       {/if}
     {/each}
-    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape')}
+    {#if canResolve && choice.conversions.some(c => c.fromResourceId === fields.from && c.id === 'slotToWildShape' && !c.expectedTurn)}
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Confermo di poter convertire uno slot in questo turno</label>
     {/if}
   {:else if choice.kind === 'grantResourceful'}
@@ -83,8 +91,24 @@
       </label>
       {#if pointPool && resolution?.kind === 'recoverSorceryPoints'}<p>{pointPool.current}/{pointPool.maximum} → {pointPool.current + resolution.amount}/{pointPool.maximum}</p>{/if}
     {/if}
-  {:else if choice.kind === 'recordPortent'}
-    <p>{sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
+  {:else if choice.kind === 'recoverSpellSlots'}
+    <p>Somma i livelli degli slot da recuperare, fino a {choice.plan.budget}.
+      {choice.plan.cadence === 'gameDay' ? 'Una volta per giorno di gioco.' : 'Una volta per riposo lungo.'}</p>
+    {#each choice.plan.slots as slot (slot.resourceId)}
+      {#if canResolve}
+        <label>Livello {slot.level} · {slot.recoverable} da recuperare
+          <input type="number" min="0" max={Math.min(slot.recoverable, Math.floor(choice.plan.budget / slot.level))}
+            step="1" value={fields[slot.resourceId] ?? ''} disabled={busy}
+            oninput={event => fields[slot.resourceId] = event.currentTarget.value} />
+        </label>
+      {:else}<p>Livello {slot.level} · {slot.recoverable} da recuperare</p>{/if}
+    {/each}
+    {#if canResolve && choice.plan.attestation}
+      <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />
+        {choice.plan.attestation === 'studiedSpellbook' ? 'Ho studiato il libro degli incantesimi' : 'Ho meditato durante il riposo'}</label>
+    {/if}
+  {:else if choice.kind === 'recordPortent' || choice.kind === 'recordD20Substitution'}
+    <p>{choice.kind === 'recordD20Substitution' ? choice.name : sourceLabel(choice.source)} · Tira {choice.count}d20 al tavolo e registra le facce.</p>
     {#if canResolve}<label>Risultati dei d20<input type="text" placeholder="Risultati separati da spazi" bind:value={fields.portent} disabled={busy} /></label>{/if}
   {:else if choice.kind === 'restChoice'}
     {@const active = choice.plan.options.find(option => option.key === choice.plan.current)}
@@ -132,6 +156,25 @@
       {/if}
       <label><input type="checkbox" bind:checked={confirmed} disabled={busy} />Ho completato la Trance</label>
     {/if}
+  {:else if choice.kind === 'replaceRestProficiency'}
+    <p>Competenza attuale · <strong>{choice.plan.current.name}</strong></p>
+    {#if canResolve && choice.plan.candidates.length}
+      <label>Scegli una nuova competenza
+        <select bind:value={fields.replacement} disabled={busy}>
+          <option value="">Seleziona un’abilità o uno strumento</option>
+          {#each (['skill', 'tool'] as const) as category (category)}
+            {@const options = choice.plan.candidates.filter(row => row.category === category)}
+            {#if options.length}
+              <optgroup label={category === 'skill' ? 'Abilità' : 'Strumenti'}>
+                {#each options as option (referenceKey(option.reference))}
+                  <option value={referenceKey(option.reference)}>{option.name}</option>
+                {/each}
+              </optgroup>
+            {/if}
+          {/each}
+        </select>
+      </label>
+    {/if}
   {:else if choice.kind === 'prepareSpells'}
     <PrepareSpells classes={choice.classes} {canResolve} {busy} onResolve={submit} />
   {:else if choice.kind === 'acknowledgePreparation'}
@@ -146,10 +189,13 @@
         <button type="button" class="campaign-primary" disabled={busy || !resolution || (choice.kind === 'grantResourceful' && inspirationFull !== false)} onclick={() => resolution && submit?.(resolution)}>
           {choice.kind === 'acknowledgePreparation' ? 'Preparazione verificata'
             : choice.kind === 'meditateForKi' ? 'Ho meditato almeno 30 minuti'
-            : choice.kind === 'grantResourceful' ? 'Registra la concessione' : 'Conferma scelta'}
+            : choice.kind === 'grantResourceful' ? 'Registra la concessione'
+            : choice.kind === 'replaceRestProficiency' ? 'Sostituisci competenza' : 'Conferma scelta'}
         </button>
       {/if}
-      {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>Salta</button>{/if}
+      {#if canSkip}<button type="button" disabled={busy} onclick={() => submit?.({kind:'skip'})}>
+        {choice.kind === 'replaceRestProficiency' ? 'Mantieni competenza' : 'Salta'}
+      </button>{/if}
       {#if !canResolve && !canSkip}<p class="campaign-muted">In attesa della scelta del giocatore.</p>{/if}
     </div>
   {/if}

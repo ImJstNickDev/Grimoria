@@ -39,7 +39,7 @@ pub enum ProficiencyRank {
 }
 
 impl ProficiencyRank {
-    fn bonus(self, proficiency: f64) -> f64 {
+    pub fn bonus(self, proficiency: f64) -> f64 {
         match self {
             Self::None => 0.0,
             Self::Half => (proficiency / 2.0).floor(),
@@ -337,7 +337,7 @@ fn additional_save<'a>(
     })
 }
 
-fn skill_key(reference: &str) -> Option<&str> {
+pub(in crate::builder) fn skill_key(reference: &str) -> Option<&str> {
     let identity = reference.strip_prefix("skill.")?;
     let slug = identity.rsplit('.').next()?;
     Some(slug.strip_prefix("skill-").unwrap_or(slug))
@@ -762,6 +762,35 @@ mod tests {
                 description: "Test sintetico".into(),
             },
             also_granted_by: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn consolidated_dwarven_resilience_retains_the_exact_source() {
+        for (pack, entry) in [
+            (
+                "official.phb-2014",
+                "trait.phb-2014.dwarf-phb-dwarven-resilience",
+            ),
+            (
+                "official.phb-2024",
+                "trait.phb-2024.dwarf-xphb-dwarven-resilience",
+            ),
+        ] {
+            let exact = EntryRef {
+                pack_version: "1.6.0-alpha.10.consolidated.1".into(),
+                ..source(pack, entry, 1)
+            };
+            let unqualified = EntryRef {
+                pack_version: "1.6.0-alpha.10.consolidated.2".into(),
+                ..exact.clone()
+            };
+            let grants = [rule(exact.clone()), rule(unqualified)];
+            let defenses = qualified_defenses(&grants, &RuntimeSources::default());
+            assert_eq!(defenses.len(), 1);
+            assert_eq!(defenses[0].source, exact);
+            assert_eq!(defenses[0].defense.kind, DefenseKind::Resistance);
+            assert_eq!(defenses[0].defense.damage_type, Some(DamageType::Poison));
         }
     }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { damageDraft, hpInteger, previewMatches } from '../src/game/hp-model.ts';
+import { damageDraft, damageProvenance, hpInteger, previewMatches } from '../src/game/hp-model.ts';
 
 const part = (type, amount, finalAmount) => ({type, amount, finalAmount});
 
@@ -34,4 +34,22 @@ test('an accepted preview requires the same enrollment, revision, session and da
   assert.equal(previewMatches(source, {...source, membershipEpoch: 'reenrolled'}, source.operation), false);
   assert.equal(previewMatches(source, source, {...source.operation, basis: 'final'}), false);
   assert.equal(previewMatches(source, source, null), false);
+});
+
+test('recorded saving-throw damage keeps target light and omits weapon materials', () => {
+  const context = {sourceMagic: false, silvered: true, adamantine: true, targetLight: true};
+  const previous = {attackSource: 'rangedWeapon', magical: false, silvered: true, adamantine: true, targetLight: 'dim'};
+  const actual = JSON.parse(JSON.stringify(damageProvenance(previous, context, 'notAttack')));
+  assert.deepEqual(actual, {attackSource: 'notAttack', targetLight: 'dim'});
+});
+
+test('a recorded weapon keeps relevant attestations and rejects a replaced shield revision', () => {
+  const context = {sourceMagic: false, silvered: true, adamantine: true, targetLight: false};
+  const shield = {itemId: 'shield', itemRevision: 7};
+  const previous = {attackSource: 'notAttack', magical: false, silvered: false, adamantine: true, targetLight: 'darkness',
+    heldShield: {...shield, held: false}};
+  const actual = JSON.parse(JSON.stringify(damageProvenance(previous, context, 'rangedWeapon', shield)));
+  assert.deepEqual(actual, {attackSource: 'rangedWeapon', magical: false, silvered: false, adamantine: true,
+    heldShield: {...shield, held: false}});
+  assert.equal(damageProvenance(previous, context, 'rangedWeapon', {...shield, itemRevision: 8}).heldShield, undefined);
 });

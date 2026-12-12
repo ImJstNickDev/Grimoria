@@ -12,16 +12,55 @@ pub(crate) struct Tags {
     pub(crate) haste: bool,
     pub(crate) slow: bool,
     pub(crate) prone: bool,
+    pub(crate) revised_incapacitated: bool,
 }
 
 pub(crate) struct Effects(Vec<Effect>);
 
+use grimoria_compendium::rules::timed_items::CleansableCondition;
+
 pub(crate) enum Edit {
     Apply(Value),
+    ApplyTimed(Value, Duration),
+    ApplyTypedHit(EntryRef, Uuid, typed_hit::Consequence, Duration),
     Correct(Uuid, Value),
     Anchor(Uuid, Duration),
     Resume(Uuid, Uuid, Uuid, Option<Uuid>),
     End(Uuid),
+    Cleanse(Uuid, BTreeSet<CleansableCondition>),
+}
+
+fn cleansable_condition(effect: &Effect) -> Option<CleansableCondition> {
+    if effect.item_curse.is_some()
+        || effect.item_control.is_some()
+        || effect.exhaustion.is_some()
+        || effect.timed_item.is_some()
+        || effect.definition.is_some()
+        || !effect.declared_modifiers.is_empty()
+        || effect.suppression_source
+        || effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(|rule| !rule.condition_only())
+    {
+        return None;
+    }
+    match effect.rule()?.condition()? {
+        Condition::Blinded => Some(CleansableCondition::Blinded),
+        Condition::Charmed => Some(CleansableCondition::Charmed),
+        Condition::Deafened => Some(CleansableCondition::Deafened),
+        Condition::Poisoned => Some(CleansableCondition::Poisoned),
+        _ => None,
+    }
+}
+
+impl Edit {
+    pub(crate) fn applies_new_effect(&self) -> bool {
+        matches!(
+            self,
+            Self::Apply(_) | Self::ApplyTimed(..) | Self::ApplyTypedHit(..)
+        )
+    }
 }
 
 pub(crate) struct Change {
@@ -56,12 +95,88 @@ impl Effects {
         Ok(Self(decode_effects(value)?))
     }
 
+    pub(in crate::platform) fn suppressors(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.0
+            .iter()
+            .flat_map(|effect| effect.suppressed_by.iter().copied())
+    }
+
+    pub(in crate::platform) fn release_suppression(&mut self, source: Uuid) -> bool {
+        self.0.iter_mut().fold(false, |released, effect| {
+            effect.suppressed_by.remove(&source) || released
+        })
+    }
+
+    pub(in crate::platform) fn set_suppression(
+        &mut self,
+        id: Uuid,
+        source: &suppression::Source,
+        origin: Option<suppression::Origin>,
+        intersection: suppression::Intersection,
+        enabled: bool,
+    ) -> Result<bool> {
+        let effect = self
+            .0
+            .iter_mut()
+            .find(|row| row.id == id)
+            .ok_or_else(Problem::missing)?;
+        suppression::set_effect(effect, source, origin, intersection, enabled)
+    }
+
     pub(crate) fn value(&self) -> Value {
         json!(self.0)
     }
 
     pub(in crate::platform) fn attack_conditions(&self) -> attacks::Conditions {
         attacks::Conditions::from_effects(&self.0)
+    }
+
+    pub(in crate::platform) fn blinded(&self) -> bool {
+        self.0
+            .iter()
+            .filter_map(Effect::rule)
+            .filter_map(QualifiedRule::condition)
+            .any(|condition| condition == Condition::Blinded)
+    }
+
+    pub(in crate::platform) fn condition_modes(&self, key: &str) -> (bool, bool) {
+        super::condition_modes(&self.0, key)
+    }
+
+    pub(in crate::platform) fn operational_entry_active(
+        &self,
+        release: Uuid,
+        entry_id: &str,
+        revision: i32,
+    ) -> Option<bool> {
+        let mut observed = None;
+        for effect in &self.0 {
+            if effect.operational
+                && effect.source_release_id == Some(release)
+                && effect.reference.as_ref().is_some_and(|reference| {
+                    reference.entry_id == entry_id && reference.revision == revision
+                })
+            {
+                if !effect.suppressed() {
+                    return Some(true);
+                }
+                observed = Some(false);
+            }
+        }
+        observed
+    }
+
+    pub(in crate::platform) fn pinned_grappled_condition(
+        &self,
+        id: Uuid,
+        release: Uuid,
+        expected: &EntryRef,
+    ) -> bool {
+        self.0.iter().find(|row| row.id == id).is_some_and(|row| {
+            row.reference.as_ref() == Some(expected)
+                && row.source_release_id.is_none_or(|source| source == release)
+                && row.rule().and_then(QualifiedRule::condition) == Some(Condition::Grappled)
+        })
     }
 
     pub(in crate::platform) fn condition_code(&self, id: Uuid) -> Option<String> {
@@ -82,12 +197,30 @@ impl Effects {
             .as_ref()
     }
 
+    pub(super) fn set_item_cast_duration(
+        &mut self,
+        id: Uuid,
+        duration: Duration,
+        kind: &'static str,
+    ) -> Option<Change> {
+        let effect = self.0.iter_mut().find(|row| row.id == id)?;
+        let previous = effect.clone();
+        effect.duration = Some(duration);
+        Some(Change {
+            kind,
+            previous: Some(previous),
+            next: Some(effect.clone()),
+        })
+    }
+
     pub(in crate::platform) async fn attach_cast(
         &mut self,
         tx: &mut Tx<'_>,
         request: CatalogEffect<'_>,
+        has_form: bool,
+        cast_outcome_attested: bool,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request).await?;
+        let effect = exact_effect(tx, request, has_form, None, cast_outcome_attested).await?;
         if effect
             .lifecycle
             .as_ref()
@@ -97,7 +230,44 @@ impl Effects {
                 "L’armatura indossata dalla creatura richiede una decisione al tavolo.",
             ));
         }
+        if effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(lifecycle::Lifecycle::has_next_general_save_bonus)
+        {
+            return Err(Problem::conflict(
+                "Registra al tavolo i dadi monouso dei tiri salvezza di questa creatura.",
+            ));
+        }
         self.0.push(effect);
+        Ok(())
+    }
+
+    pub(in crate::platform) fn suppress_recorded_spells(
+        &mut self,
+        source: Uuid,
+        profile: suppression::Profile,
+    ) {
+        for effect in &mut self.0 {
+            suppression::link_recorded_spell(effect, source, profile);
+        }
+    }
+
+    pub(in crate::platform) fn record_spell_origin(
+        &mut self,
+        instance: Uuid,
+        origin: Option<suppression::Origin>,
+        presence: std::collections::BTreeMap<Uuid, suppression::Profile>,
+    ) -> Result<()> {
+        let effect = self
+            .0
+            .iter_mut()
+            .find(|effect| effect.id == instance)
+            .ok_or_else(Problem::missing)?;
+        effect.cast_origin = origin;
+        for (source, profile) in presence {
+            suppression::link_recorded_spell(effect, source, profile);
+        }
         Ok(())
     }
 
@@ -159,6 +329,7 @@ impl Effects {
                     tags.no_actions = true;
                     tags.no_movement = true;
                 }
+                QualifiedRule::Incapacitated2024(_) => tags.revised_incapacitated = true,
                 QualifiedRule::Haste => tags.haste = true,
                 QualifiedRule::Slow => tags.slow = true,
                 _ => {}
@@ -167,7 +338,7 @@ impl Effects {
         if self
             .0
             .iter()
-            .any(|effect| effect.restrict_movement_and_actions)
+            .any(|effect| !effect.suppressed() && effect.restrict_movement_and_actions)
         {
             tags.no_actions = true;
             tags.no_movement = true;
@@ -228,22 +399,21 @@ impl Effects {
     pub(crate) fn statistics(
         &self,
         armor: Option<u32>,
-        speed: Option<u32>,
+        movement: impl IntoIterator<Item = (&'static str, f64)>,
     ) -> Result<RuntimeStatistics> {
         let mut statistics = RuntimeStatistics::default();
-        for (key, value) in [("armor.class", armor), ("movement.walk", speed)] {
-            if let Some(value) = value {
-                statistics.values.insert(
-                    key.to_owned(),
-                    DerivedValue {
-                        base: f64::from(value),
-                        value: f64::from(value),
-                        unit: None,
-                        contributions: Vec::new(),
-                        override_value: None,
-                    },
-                );
-            }
+        let armor = armor.map(|value| ("armor.class", f64::from(value)));
+        for (key, value) in armor.into_iter().chain(movement) {
+            statistics.values.insert(
+                key.to_owned(),
+                DerivedValue {
+                    base: value,
+                    value,
+                    unit: key.starts_with("movement.").then(|| "feet".to_owned()),
+                    contributions: Vec::new(),
+                    override_value: None,
+                },
+            );
         }
         apply_statistics(&mut statistics, &json!({"effects":self.0}), &[])?;
         Ok(statistics)
@@ -279,7 +449,7 @@ impl Effects {
         let releases: Vec<_> = sources.iter().map(|(_, release)| *release).collect();
         Ok(sqlx::query_as(
             "SELECT DISTINCT e.pack_id,e.version AS pack_version,e.entry_id,e.release_id,e.revision,e.kind,e.source_name,
-                    n.summary->>'name' AS name,NULL::text AS proficiency_category,
+                    n.summary->>'name' AS name,NULL::text AS proficiency_category,NULL::jsonb AS equipment_data,
                     NULL::int AS spell_level,NULL::text AS casting_ability,false AS casting_pact,
                     NULL::jsonb AS species_movement,NULL::text[] AS species_sizes,NULL::text[] AS class_saves,
                     NULL::jsonb AS unattuned_item_charges,NULL::text AS resource_full_recovery
@@ -303,18 +473,50 @@ impl Effects {
         let mut rules = BTreeSet::new();
         self.0
             .iter()
-            .map(|row| row.view(pins, &mut rules, dm))
+            .map(|row| {
+                let mut view = row.view(pins, &mut rules, dm);
+                if dm {
+                    view["suppressible"] = json!(
+                        row.operational && row.exhaustion.is_none() && !row.suppression_source
+                    );
+                    view["suppressingSources"] = json!(row.suppressed_by);
+                    if row.antimagic_area_immune {
+                        view["antimagicAreaImmune"] = json!(true);
+                    }
+                    if !view["condition"].is_null() {
+                        view["cleansableCondition"] = json!(cleansable_condition(row));
+                    }
+                }
+                view
+            })
             .collect()
     }
 
     pub(crate) fn names(&self) -> Vec<String> {
-        self.0.iter().map(|row| row.title(None)).collect()
+        self.0
+            .iter()
+            .filter(|row| !row.suppressed())
+            .map(|row| row.title(None))
+            .collect()
+    }
+
+    fn apply_declared(&mut self, input: Value, duration: Option<Duration>) -> Result<Change> {
+        let mut effect = declared(input, Uuid::new_v4())?;
+        effect.duration = duration;
+        self.0.push(effect.clone());
+        Ok(Change {
+            kind: "character.effect_applied",
+            previous: None,
+            next: Some(effect),
+        })
     }
 
     pub(crate) fn edit(&mut self, edit: Edit) -> Result<Change> {
         let affected = match edit {
-            Edit::Apply(input) => {
-                let effect = declared(input, Uuid::new_v4())?;
+            Edit::Apply(input) => return self.apply_declared(input, None),
+            Edit::ApplyTimed(input, duration) => return self.apply_declared(input, Some(duration)),
+            Edit::ApplyTypedHit(source, release, consequence, duration) => {
+                let effect = typed_hit::effect(source, release, consequence, duration)?;
                 self.0.push(effect.clone());
                 return Ok(Change {
                     kind: "character.effect_applied",
@@ -322,7 +524,11 @@ impl Effects {
                     next: Some(effect),
                 });
             }
-            Edit::Correct(id, _) | Edit::Anchor(id, _) | Edit::Resume(id, ..) | Edit::End(id) => id,
+            Edit::Correct(id, _)
+            | Edit::Anchor(id, _)
+            | Edit::Resume(id, ..)
+            | Edit::End(id)
+            | Edit::Cleanse(id, _) => id,
         };
         let index = self
             .0
@@ -330,6 +536,16 @@ impl Effects {
             .position(|row| row.id == affected)
             .ok_or_else(Problem::missing)?;
         let current = &mut self.0[index];
+        item_curse::protect(current)?;
+        current.protect_summon_resistance()?;
+        if let Edit::Cleanse(_, conditions) = &edit
+            && !cleansable_condition(current)
+                .is_some_and(|condition| conditions.contains(&condition))
+        {
+            return Err(Problem::conflict(
+                "Questa condizione non può essere rimossa dalla proprietà selezionata.",
+            ));
+        }
         let previous = Some(current.clone());
         let kind = match edit {
             Edit::Correct(_, input) => {
@@ -340,6 +556,12 @@ impl Effects {
                     ));
                 }
                 after.duration = current.duration.clone();
+                if current.suppressed() && after.reference != current.reference {
+                    return Err(Problem::conflict(
+                        "Rimuovi la soppressione prima di sostituire la fonte dell’effetto.",
+                    ));
+                }
+                after.suppressed_by = current.suppressed_by.clone();
                 after.concentration_id = current.concentration_id;
                 after.concentration |= after.concentration_id.is_some();
                 *current = after;
@@ -366,7 +588,7 @@ impl Effects {
                     .resume(encounter, anchor, character)?;
                 "character.effect_resumed"
             }
-            Edit::End(_) => {
+            Edit::End(_) | Edit::Cleanse(..) => {
                 if current.exhaustion.is_some() {
                     return Err(Problem::bad(
                         "Termina l’Esaurimento dalla scheda del personaggio.",
@@ -379,7 +601,7 @@ impl Effects {
                     next: None,
                 });
             }
-            Edit::Apply(_) => unreachable!(),
+            Edit::Apply(_) | Edit::ApplyTimed(..) | Edit::ApplyTypedHit(..) => unreachable!(),
         };
         Ok(Change {
             kind,
@@ -395,7 +617,10 @@ impl Effects {
         character: Option<Uuid>,
         edit: Edit,
     ) -> Result<Vec<Change>> {
-        let changes_definition = matches!(edit, Edit::Apply(_) | Edit::Correct(..));
+        let changes_definition = matches!(
+            edit,
+            Edit::Apply(_) | Edit::ApplyTimed(..) | Edit::Correct(..)
+        );
         let mut primary = self.edit(edit)?;
         if changes_definition && let Some(next) = primary.next.as_mut() {
             declarative::hydrate(tx, campaign, character, primary.previous.as_ref(), next).await?;
@@ -416,6 +641,10 @@ impl Effects {
             applied.definition = next.definition.clone();
             applied.source_release_id = next.source_release_id;
             applied.lifecycle = next.lifecycle.clone();
+            applied.physical_bonus_nonce = next.physical_bonus_nonce;
+            applied.suppression_source = next.suppression_source;
+            applied.antimagic_area_immune = next.antimagic_area_immune;
+            applied.cast_origin = next.cast_origin;
             applied.restrict_movement_and_actions = next.restrict_movement_and_actions;
             applied.forced_incapacitation = next.forced_incapacitation;
         }
@@ -513,7 +742,10 @@ pub(in crate::platform) struct EffectSave {
 
 impl Effects {
     pub(in crate::platform) fn save_for(&self, id: Uuid) -> Option<EffectSave> {
-        let effect = self.0.iter().find(|effect| effect.id == id)?;
+        let effect = self
+            .0
+            .iter()
+            .find(|effect| effect.id == id && !effect.suppressed())?;
         Some(EffectSave {
             effect_id: id,
             reference: effect.reference.clone()?,
@@ -641,7 +873,7 @@ pub(in crate::platform) async fn resolve_effect_save(
     Ok(())
 }
 
-fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
+pub(super) fn declared(mut input: Value, id: Uuid) -> Result<Effect> {
     let fields = input
         .as_object_mut()
         .ok_or_else(|| Problem::bad("Effetto non valido."))?;
@@ -733,6 +965,38 @@ impl SheetEffects {
         command_id: Option<Uuid>,
         changes: &[Change],
     ) -> Result<()> {
+        let mut state: Option<Value> = if changes.is_empty() {
+            None
+        } else {
+            sqlx::query_scalar(
+                "SELECT state FROM grimoria.character_sheets
+                 WHERE campaign_id=$1 AND character_id=$2 AND state ? 'transformation'",
+            )
+            .bind(campaign)
+            .bind(self.character)
+            .fetch_optional(&mut **tx)
+            .await?
+        };
+        let rows = json!(self.effects.0);
+        if let Some(state) = &mut state {
+            if let Some(form) =
+                super::super::transformation::Active::read(state.get("transformation"))?
+                && changes.iter().any(|change| {
+                    change.kind == "character.effect_corrected"
+                        && change
+                            .previous
+                            .as_ref()
+                            .is_some_and(|effect| form.belongs_to(effect.id))
+                })
+            {
+                return Err(Problem::conflict(
+                    "Termina la forma prima di modificare il suo effetto.",
+                ));
+            }
+            state["effects"] = rows.clone();
+            let incapacitated = concentration_incapacitated(state)?;
+            super::super::transformation::reconcile_effects(state, incapacitated)?;
+        }
         for change in changes {
             if let Some(next) = &change.next {
                 bind_source(
@@ -746,13 +1010,14 @@ impl SheetEffects {
                 .await?;
             }
             let revision: i32 = sqlx::query_scalar(
-                "UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{effects}',$3),
+                "UPDATE grimoria.character_sheets SET state=COALESCE($4,jsonb_set(state,'{effects}',$3)),
                         revision=revision+1, updated_at=clock_timestamp()
                  WHERE campaign_id=$1 AND character_id=$2 RETURNING revision",
             )
             .bind(campaign)
             .bind(self.character)
-            .bind(DbJson(&self.effects.0))
+            .bind(&rows)
+            .bind(&state)
             .fetch_one(&mut **tx)
             .await?;
             let event_id = record_event(
@@ -793,6 +1058,88 @@ mod tests {
     use super::*;
 
     #[test]
+    fn revised_haste_effects_share_one_bonus_and_restored_speed() {
+        let current = Uuid::new_v4();
+        let legacy = Uuid::new_v4();
+        let source = |id, version, revision| {
+            json!({"id":id,"operational":true,"reference":{
+                "packId":"official.phb-2024","packVersion":version,
+                "entryId":"spell.phb-2024.n-3-haste","revision":revision
+            }})
+        };
+        let old = source(legacy, "1.6.0-alpha.10.consolidated.1", 14);
+        let prior = source(current, "1.6.0-alpha.11.consolidated.1", 15);
+        let latest = source(current, "1.6.0-alpha.12.consolidated.1", 16);
+        for (pair, first, second) in [
+            (json!([old, prior]), legacy, current),
+            (json!([prior, old]), current, legacy),
+            (json!([old, latest]), legacy, current),
+            (json!([latest, old]), current, legacy),
+        ] {
+            let mut effects = Effects::read(Some(&pair)).unwrap();
+            for id in [first, second] {
+                let statistics = effects
+                    .statistics(Some(16), [("movement.walk", 30.0)])
+                    .unwrap();
+                assert_eq!(statistics.values["armor.class"].value, 18.0);
+                assert_eq!(statistics.values["movement.walk"].value, 60.0);
+                assert!(effects.tags().haste);
+                assert_eq!(effects.condition_modes("saving-throw.dex"), (true, false));
+                effects.edit(Edit::End(id)).unwrap();
+            }
+            let statistics = effects
+                .statistics(Some(16), [("movement.walk", 30.0)])
+                .unwrap();
+            assert_eq!(statistics.values["armor.class"].value, 16.0);
+            assert_eq!(statistics.values["movement.walk"].value, 30.0);
+            assert!(!effects.tags().haste);
+            assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
+        }
+    }
+
+    #[test]
+    fn revised_haste_keeps_its_end_consequence_until_the_next_target_turn_ends() {
+        let id = Uuid::new_v4();
+        let participant = Uuid::new_v4();
+        let encounter = Uuid::new_v4();
+        let duration = Duration::new(encounter, participant, None, timing::Anchor::TurnEnd, 1)
+            .after_current_end();
+        let mut effects = Effects::read(Some(&json!([{
+            "id":id,"operational":true,"reference":{
+                "packId":"official.phb-2024","packVersion":"1.6.0-alpha.11.consolidated.1",
+                "entryId":"spell.phb-2024.n-3-haste","revision":15
+            },"lifecycle":{"version":1,"onEnd":{
+                "kind":"incapacitatedAndZeroSpeed","until":"endOfTargetNextTurn"
+            }}
+        }])))
+        .unwrap();
+        let ended = effects.edit(Edit::End(id)).unwrap();
+        effects.on_ended_creature(&[ended], &duration);
+        let stats = effects
+            .statistics(Some(16), [("movement.walk", 30.0)])
+            .unwrap();
+        assert_eq!(stats.values["armor.class"].value, 16.0);
+        assert_eq!(stats.values["movement.walk"].value, 0.0);
+        assert!(!effects.tags().haste);
+        assert!(effects.tags().no_actions);
+        assert!(effects.breaks_concentration());
+        assert_eq!(effects.condition_modes("saving-throw.dex"), (false, false));
+
+        let mut effects = Effects::read(Some(&effects.value())).unwrap();
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::End);
+        effects.boundary(encounter, &BTreeSet::from([Uuid::new_v4()]), Boundary::End);
+        assert!(effects.tags().no_actions);
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::Start);
+        assert!(effects.tags().no_actions);
+        effects.boundary(encounter, &BTreeSet::from([participant]), Boundary::End);
+        assert!(!effects.tags().no_actions);
+        let stats = effects
+            .statistics(Some(16), [("movement.walk", 30.0)])
+            .unwrap();
+        assert_eq!(stats.values["movement.walk"].value, 30.0);
+    }
+
+    #[test]
     fn condition_editions_preserve_the_distinct_stunned_movement_rule() {
         for (edition, speed) in [("2014", 0.0), ("2024", 30.0)] {
             let effects = Effects::read(Some(&json!([{
@@ -803,7 +1150,9 @@ mod tests {
             }])))
             .unwrap();
             assert!(effects.tags().no_actions);
-            let statistics = effects.statistics(Some(16), Some(30)).unwrap();
+            let statistics = effects
+                .statistics(Some(16), [("movement.walk", 30.0)])
+                .unwrap();
             assert_eq!(statistics.values["movement.walk"].value, speed);
         }
     }

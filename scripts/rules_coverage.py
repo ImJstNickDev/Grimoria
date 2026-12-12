@@ -5,7 +5,10 @@ import argparse
 from base64 import b64encode
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import file_digest
+from contextlib import contextmanager
+from hashlib import file_digest, sha256
+from io import StringIO
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -13,8 +16,9 @@ import subprocess
 import tempfile
 from zipfile import ZipFile
 
-from rules_coverage_inventory import entity_digest, reconcile
+from rules_coverage_inventory import entity_digest, obligation_digest, reconcile
 from rules_coverage_evidence import exact_entry, field, qualification
+from rules_coverage_sources import reviewed_sources
 
 LEVELS = ("L0", "L1", "L2", "L3", "L4")
 MODES = ("automatic", "interactive", "assisted", "manual-uncovered", "not-applicable")
@@ -32,6 +36,41 @@ def read(path):
 
 def json_text(data):
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+@contextmanager
+def atomic_text(path):
+    path = path.resolve()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            yield stream
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def write_json_chunks(stream, encoder, value, *, script=False):
+    chunks = []
+    length = 0
+    for chunk in encoder.iterencode(value):
+        chunks.append(chunk)
+        length += len(chunk)
+        if length >= 32768:
+            text = "".join(chunks)
+            stream.write(text.replace("<", "\\u003c") if script else text)
+            chunks.clear()
+            length = 0
+    text = "".join(chunks)
+    stream.write(text.replace("<", "\\u003c") if script else text)
+
+
+def write_json(path, value):
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+    with atomic_text(path) as stream:
+        write_json_chunks(stream, encoder, value)
+        stream.write("\n")
 
 
 def load_packs(root, index_paths):
@@ -154,7 +193,8 @@ def evaluate(obligation, entries, proofs, packs, artifact_root):
                       or proofs[proof_id].get("archives") != archives]
         if stage == "L4" and level == previous and required and not incomplete:
             fingerprints = {ref: entity_digest(exact_entry(entries, ref)) for ref in references}
-            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root) for proof_id in required}
+            selected_archives = {f"{pack}@{version}": row["sha256"] for (pack, version), row in packs.items()}
+            kinds = {qualification(proofs[proof_id], obligation, entries, fingerprints, archives, artifact_root, selected_archives) for proof_id in required}
             if kinds != {"source-review", "qualification-run"}:
                 incomplete = required
         missing.extend(incomplete)
@@ -185,7 +225,10 @@ def audit(packs, configuration, proofs, artifact_root=None):
     citations = configuration.get("textualCitations", {"selectedSource": 0, "externalSource": 0})
     if set(citations) != {"selectedSource", "externalSource"} or any(type(count) is not int or count < 0 for count in citations.values()):
         raise ValueError("Textual citation counts must be non-negative integers")
-    inventory = reconcile(packs, configuration, evaluated, artifact_root)
+    gaps, external = reviewed_sources(packs, gaps, configuration.get("externalSourceReview"), artifact_root)
+    inventory = reconcile(packs, {**configuration, "sourceGaps": gaps}, evaluated, artifact_root)
+    if external and external["status"] == "stale":
+        inventory["reconciled"] = False
     if configuration["mechanicalDenominatorKnown"] and not inventory["reconciled"]:
         raise ValueError("An unreconciled scope cannot have a known denominator")
     eligible = sum(row["mode"] != "not-applicable" for row in evaluated)
@@ -198,6 +241,7 @@ def audit(packs, configuration, proofs, artifact_root=None):
             "eligibleCensusedObligations": eligible,
             "mechanicalDenominator": eligible if configuration["mechanicalDenominatorKnown"] else None,
             "sourceGaps": gaps,
+            **({"externalSourceReview": external} if external else {}),
             "textualCitations": citations,
         },
         "packs": [pack_summary(key, pack) for key, pack in sorted(packs.items())],
@@ -222,9 +266,9 @@ def pack_summary(key, pack):
     }
 
 
-def public_summary(report):
+def public_summary(report, *, parity=False):
     scope, packs, obligations = (report[key] for key in ("scope", "packs", "obligations"))
-    return {
+    summary = {
         "schemaVersion": 1,
         "inventory": {
             "packs": len({pack["id"] for pack in packs}),
@@ -251,9 +295,27 @@ def public_summary(report):
                            for status in ("reviewed", "partly-linked", "unreconciled", "out-of-scope")},
         "backlog": report["backlog"],
     }
+    if external := scope.get("externalSourceReview"):
+        summary["externalSourceReview"] = {"status": external["status"],
+                                           "decisions": dict(sorted(Counter(row["decision"] for row in external["sources"]).items()))}
+    if parity:
+        # Use the UTF-8 bytes from json_text (sorted keys, two-space indent and a final LF).
+        lock = [{key: row[key] for key in ("id", "version", "sha256")}
+                for row in sorted(packs, key=lambda row: (row["id"], row["version"]))]
+        summary["lockSha256"] = sha256(json_text(lock).encode("utf-8")).hexdigest()
+        if "historicalReviewProgress" in report:
+            progress = report["historicalReviewProgress"]
+            counts = {key: progress[key] for key in ("total", "complete", "partial", "pending")}
+            if (any(type(value) is not int or value < 0 for value in counts.values())
+                    or counts["total"] != counts["complete"] + counts["partial"] + counts["pending"]):
+                raise ValueError("Historical source review counts do not reconcile")
+            summary["historicalReviewProgress"] = counts
+        summary["scope"]["eligibleL4"] = sum(row["level"] == "L4" and row["mode"] != "not-applicable"
+                                            for row in obligations)
+    return summary
 
 
-def dashboard(current, history):
+def render_dashboard(stream, reports):
     scripts = Path(__file__).parent
     product = scripts.parent
     assets = scripts / "rules_coverage_dashboard_assets"
@@ -265,11 +327,22 @@ def dashboard(current, history):
     def safe_json(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
+    def write_reports():
+        encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        stream.write("[")
+        separator = ""
+        for report in reports:
+            stream.write(separator)
+            write_json_chunks(stream, encoder, report, script=True)
+            # Release a file-backed report before the iterator loads the next one.
+            del report
+            separator = ","
+        stream.write("]")
+
     styles = (scripts / "rules_coverage_dashboard.css").read_text(encoding="utf-8")
     styles = styles.replace("{{MARCELLUS}}", data_uri(assets / "marcellus.woff2", "font/woff2"))
     styles = styles.replace("{{DM_SANS}}", data_uri(assets / "dm-sans.woff2", "font/woff2"))
     compiled = {
-        "REPORTS": safe_json([current, *history]),
         "REGISTRY": safe_json(read(product / "contracts/rules/registry.v1.json")),
         "TOKENS": (web / "design-tokens.css").read_text(encoding="utf-8"),
         "STYLES": styles,
@@ -278,7 +351,28 @@ def dashboard(current, history):
         "APPLICATION": (scripts / "rules_coverage_dashboard.js").read_text(encoding="utf-8"),
     }
     template = (scripts / "rules_coverage_dashboard.html").read_text(encoding="utf-8")
-    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda placeholder: compiled[placeholder[1]], template)
+    if template.count("{{REPORTS}}") != 1:
+        raise ValueError("The dashboard template requires one reports placeholder")
+    start = 0
+    for placeholder in re.finditer(r"\{\{([A-Z_]+)\}\}", template):
+        stream.write(template[start:placeholder.start()])
+        if placeholder[1] == "REPORTS":
+            write_reports()
+        else:
+            stream.write(compiled[placeholder[1]])
+        start = placeholder.end()
+    stream.write(template[start:])
+
+
+def dashboard(current, history):
+    stream = StringIO()
+    render_dashboard(stream, chain((current,), history))
+    return stream.getvalue()
+
+
+def write_dashboard(path, reports):
+    with atomic_text(path) as stream:
+        render_dashboard(stream, reports)
 
 
 def main():
@@ -293,13 +387,14 @@ def main():
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--dashboard", type=Path)
     parser.add_argument("--history", type=Path, action="append", default=[])
+    parser.add_argument("--parity-summary", action="store_true", help="Include the lock digest and eligible L4 count")
     parser.add_argument("--render-report", type=Path, help="Build the dashboard from a previously verified report")
     args = parser.parse_args()
 
     if args.render_report:
         if not args.dashboard:
             parser.error("--render-report needs --dashboard")
-        args.dashboard.write_text(dashboard(read(args.render_report), [read(path) for path in args.history]), encoding="utf-8")
+        write_dashboard(args.dashboard, map(read, chain((args.render_report,), args.history)))
         return
 
     required = ("root", "index", "cli", "configuration", "proofs", "report", "summary")
@@ -310,10 +405,10 @@ def main():
     packs = load_packs(args.root, args.index)
     validate_packs(args.cli.resolve(), packs)
     report = audit(packs, read(args.configuration), read(args.proofs), args.artifact_root)
-    args.report.write_text(json_text(report), encoding="utf-8")
-    args.summary.write_text(json_text(public_summary(report)), encoding="utf-8")
+    write_json(args.report, report)
+    write_json(args.summary, public_summary(report, parity=args.parity_summary))
     if args.dashboard:
-        args.dashboard.write_text(dashboard(report, [read(path) for path in args.history]), encoding="utf-8")
+        write_dashboard(args.dashboard, chain((report,), map(read, args.history)))
 
 
 if __name__ == "__main__":

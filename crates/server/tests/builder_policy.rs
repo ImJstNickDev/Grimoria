@@ -936,3 +936,270 @@ async fn older_clients_preserve_reached_steps_except_replaced_conditional_branch
         json!(["species", "level", "class", "background"])
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn skill_or_tool_choice_uses_locked_official_and_published_homebrew_pins(db: PgPool) {
+    migrate(&db).await;
+    let (dm, dm_cookie) = account(&db, "owner").await;
+    let (player, cookie) = account(&db, "member").await;
+    let current = campaign(&db, dm, player).await;
+    let foreign = campaign(&db, dm, player).await;
+    let app = grimoria_server::platform::router(db);
+    let mut pack = handbook(false);
+    pack["manifest"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id":"atlas2014","name":"Synthetic Atlas 2014","edition":"2014","family":"atlas"
+        }));
+    let entry = |id: &str, name: &str, visibility: &str, data: Value| {
+        let segments: Vec<_> = id.split('.').collect();
+        json!({"id":id,"kind":segments[0],"source":segments[1],"revision":1,"visibility":visibility,
+            "translations":{"en":{"name":name,"description":"Synthetic example."}},"relations":[],"data":data})
+    };
+    let entries = pack["entries"].as_array_mut().unwrap();
+    let species = entries
+        .iter_mut()
+        .find(|row| row["id"] == "species.leggio2024.saltfolk")
+        .unwrap();
+    species["data"]["traits"] = json!([{"target":"trait.leggio2024.field-training"}]);
+    let owner = reference("qa.handbooks", "trait.leggio2024.field-training");
+    entries.extend([
+        entry("trait.leggio2024.field-training", "Field training", "public", json!({
+            "choices":[{"id":"field-training","min":1,"max":1,"selection":{"kind":"skillOrToolProficiency"}}]
+        })),
+        entry("skill.atlas2014.soundings", "Soundings", "public", json!({"ability":"wis"})),
+        entry("skill.leggio2014.soundings", "Soundings", "public", json!({"ability":"wis"})),
+        entry("equipment.leggio2024.dyes", "Dye tools", "public", json!({"semanticTags":["grimoria:focus/artisan-tool"]})),
+        entry("equipment.leggio2024.instruments", "Instruments", "public", json!({"tags":["ins"]})),
+        entry("equipment.leggio2024.secret-kit", "Secret kit", "dm", json!({"category":"tool"})),
+        entry("language.leggio2024.tidal", "Tidal", "public", json!({})),
+    ]);
+    let official = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        pack,
+        StatusCode::OK,
+    )
+    .await;
+    let manifest = json!({
+        "id":"fixture.foam-tools","version":"1.0.0","name":"Tool notes",
+        "schemaVersion":1,"sources":[{"id":"foam","name":"Foam studio","edition":"system","family":"foam"}],
+        "languages":["en"],"dependencies":[]
+    });
+    let candidate = entry(
+        "equipment.foam.chime-kit",
+        "Chime kit",
+        "public",
+        json!({"category":"tool"}),
+    );
+    let homebrew = publish_homebrew(
+        &app,
+        &dm_cookie,
+        current,
+        &manifest,
+        std::slice::from_ref(&candidate),
+    )
+    .await;
+    let mut foreign_manifest = manifest.clone();
+    foreign_manifest["id"] = json!("fixture.foreign-tools");
+    let foreign_release = publish_homebrew(
+        &app,
+        &dm_cookie,
+        foreign,
+        &foreign_manifest,
+        &[entry(
+            "equipment.foam.foreign-kit",
+            "Foreign kit",
+            "public",
+            json!({"category":"tool"}),
+        )],
+    )
+    .await;
+    lock_release(&app, &dm_cookie, foreign, &foreign_release).await;
+
+    lock_release(&app, &dm_cookie, current, &official["releaseId"]).await;
+    let (draft, created) = create_draft(&app, &cookie, current).await;
+    let viewed = save_draft(
+        &app,
+        &cookie,
+        &draft,
+        &created["revision"],
+        json!({}),
+        build(),
+    )
+    .await;
+    let key = |target: &str, publisher: &str| format!("{target}@{publisher}@1.0.0@1");
+    let private_pick = key("equipment.foam.chime-kit", "fixture.foam-tools");
+    assert!(option(&viewed, &private_pick).is_none());
+    expect(&app, &dm_cookie, Method::PUT, &path(current,"catalog/lock"), json!({
+        "ruleset":"2024","releaseIds":[official["releaseId"],homebrew],"expectedReleaseIds":[official["releaseId"]]
+    }), StatusCode::OK).await;
+
+    let available = save_draft(
+        &app,
+        &cookie,
+        &draft,
+        &viewed["revision"],
+        json!({}),
+        build(),
+    )
+    .await;
+    let group = available["evaluation"]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| {
+            group["source"] == owner && group["id"].as_str().unwrap().ends_with("/field-training")
+        })
+        .unwrap();
+    let group_id = group["id"].as_str().unwrap();
+    assert_eq!(
+        (
+            group["step"].as_str(),
+            group["min"].as_u64(),
+            group["max"].as_u64()
+        ),
+        (Some("proficiencies"), Some(1), Some(1))
+    );
+    for (target, publisher, edition, source_name) in [
+        (
+            "skill.leggio2024.soundings",
+            "qa.handbooks",
+            "2024",
+            "Synthetic Handbook 2024",
+        ),
+        (
+            "skill.atlas2014.soundings",
+            "qa.handbooks",
+            "2014",
+            "Synthetic Atlas 2014",
+        ),
+        (
+            "equipment.leggio2024.dyes",
+            "qa.handbooks",
+            "2024",
+            "Synthetic Handbook 2024",
+        ),
+        (
+            "equipment.foam.chime-kit",
+            "fixture.foam-tools",
+            "system",
+            "Foam studio",
+        ),
+    ] {
+        let allowed = option(&available, &key(target, publisher)).unwrap();
+        assert_eq!(allowed["available"], true);
+        assert_eq!(allowed["entry"], reference(publisher, target));
+        assert_eq!(allowed["edition"], edition);
+        assert_eq!(allowed["sourceName"], source_name);
+        assert_eq!(allowed["benefits"][0]["kind"], "proficiency");
+        assert_eq!(
+            allowed["benefits"][0]["entry"],
+            reference(publisher, target)
+        );
+    }
+    let mut rejected = available.clone();
+    for (target, publisher) in [
+        ("skill.leggio2014.soundings", "qa.handbooks"),
+        ("equipment.leggio2024.instruments", "qa.handbooks"),
+        ("equipment.leggio2024.secret-kit", "qa.handbooks"),
+        ("language.leggio2024.tidal", "qa.handbooks"),
+        ("equipment.foam.foreign-kit", "fixture.foreign-tools"),
+    ] {
+        let forbidden = key(target, publisher);
+        assert!(option(&available, &forbidden).is_none());
+        let mut selected = build();
+        selected["choices"] = json!({(group_id):[forbidden]});
+        rejected = save_draft(
+            &app,
+            &cookie,
+            &draft,
+            &rejected["revision"],
+            json!({}),
+            selected,
+        )
+        .await;
+        // Draft saves discard unavailable options and evaluate the retained build again.
+        assert!(rejected["build"]["choices"].get(group_id).is_none());
+        assert!(
+            rejected["evaluation"]["retainedChoices"]
+                .get(group_id)
+                .is_none()
+        );
+        assert!(
+            rejected["evaluation"]["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|issue| issue["path"] == group_id && issue["code"] == "required_choices"),
+            "{target} should leave the exact proficiency slot unfilled: {}",
+            rejected["evaluation"]["issues"]
+        );
+        assert_eq!(rejected["evaluation"]["complete"], false);
+    }
+    expect(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("{draft}/activate"),
+        json!({"revision":rejected["revision"]}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+
+    let mut selected = build();
+    selected["choices"] = json!({(group_id):[private_pick]});
+    let confirmed = save_draft(
+        &app,
+        &cookie,
+        &draft,
+        &rejected["revision"],
+        json!({}),
+        selected,
+    )
+    .await;
+    let sheet = expect(
+        &app,
+        &cookie,
+        Method::POST,
+        &format!("{draft}/activate"),
+        json!({"revision":confirmed["revision"]}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let granted = reference("fixture.foam-tools", "equipment.foam.chime-kit");
+    assert!(
+        sheet["evaluation"]["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant["source"] == owner
+                && grant["benefit"] == json!({"kind":"proficiency", "entry":granted}))
+    );
+    assert!(
+        sheet["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["entryId"] == granted["entryId"]
+                && row["releaseId"] == homebrew
+                && row["revision"] == 1)
+    );
+    assert!(
+        sheet["state"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["reference"] != granted)
+    );
+}
+
+#[path = "builder_policy/legacy_asi.rs"]
+mod legacy_asi;
+
+#[path = "builder_policy/legacy_printing.rs"]
+mod legacy_printing;

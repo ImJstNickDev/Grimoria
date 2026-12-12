@@ -335,6 +335,22 @@
             "if": {
               "properties": {
                 "kind": {
+                  "const": "vehicle"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "domains/data.schema.json#/$defs/vehicle"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
                   "const": "npc"
                 }
               }

@@ -51,6 +51,16 @@ pub enum DamageBasis {
     Final,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttackSource {
+    RangedWeapon,
+    MeleeWeapon,
+    SpellAttack,
+    OtherAttack,
+    NotAttack,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {

@@ -5,6 +5,19 @@ import { choiceResolution, declarationParticipants, physicalRolls } from '../src
 const row = (characterId, short = []) => ({characterId, name: characterId, revision: 3, short, long: []});
 const roster = [row('A'), row('B', [{message: 'Requisito mancante', canOverride: true}]), row('C', [{canOverride: false}])];
 
+test('wild resurgence uses the observed turn or the physical attestation from the offered choice', () => {
+  const choice = {kind:'convertWildShape', conversions:[{id:'slotToWildShape',fromResourceId:'slot'}]};
+  const expectedTurn = {encounterId:'encounter',participantId:'druid',actionRevision:4};
+  assert.equal(choiceResolution(choice,{from:'slot'},false),null);
+  assert.deepEqual(choiceResolution(choice,{from:'slot'},true),{
+    kind:choice.kind, conversionId:'slotToWildShape', fromResourceId:'slot', confirmTurn:true,
+  });
+  choice.conversions[0].expectedTurn = expectedTurn;
+  assert.deepEqual(choiceResolution(choice,{from:'slot'},false),{
+    kind:choice.kind, conversionId:'slotToWildShape', fromResourceId:'slot', confirmTurn:false, expectedTurn,
+  });
+});
+
 test('the declaration uses current participants and only sends a reason where required', () => {
   assert.deepEqual(declarationParticipants(roster, 'short', ['A','B','removed'], {A:'old',B:' scelta del tavolo '}), [
     {characterId:'A', expectedRevision:3}, {characterId:'B', expectedRevision:3, overrideReason:'scelta del tavolo'},
@@ -20,6 +33,14 @@ test('physical dice preserve order and validate the printed faces and available 
     assert.equal(physicalRolls(invalid, 8, 3), null);
   }
   assert.deepEqual(physicalRolls('', 8, 3), []);
+});
+
+test('a rest song accepts one natural physical result for the offered die', () => {
+  const choice = {kind:'restSong',faces:10};
+  for (const song of ['', '0', '11', '2 3']) {
+    assert.equal(choiceResolution(choice,{song}),null);
+  }
+  assert.deepEqual(choiceResolution(choice,{song:'10'}),{kind:'restSong',result:10});
 });
 
 test('hit dice form preserves each physical result and validates a multiclass recovery budget', async () => {
@@ -76,6 +97,22 @@ test('Sorcerous Restoration accepts a positive integer within the remaining enti
   const choice = {kind:'recoverSorceryPoints',limit:3,resourceId:'sorcery'};
   for (const amount of ['','0','4','1.5']) assert.equal(choiceResolution(choice,{amount}),null);
   assert.deepEqual(choiceResolution(choice,{amount:'3'}),{kind:'recoverSorceryPoints',amount:3});
+});
+
+test('slot recovery uses the sum of spell levels and requires the declared activity', () => {
+  const choice = {kind:'recoverSpellSlots', plan: {
+    budget:3, attestation:'studiedSpellbook', slots:[
+      {resourceId:'one',level:1,recoverable:2}, {resourceId:'two',level:2,recoverable:2},
+    ],
+  }};
+  assert.equal(choiceResolution(choice,{one:'1',two:'1'}),null);
+  assert.equal(choiceResolution(choice,{one:'2',two:'1'},true),null);
+  assert.equal(choiceResolution(choice,{one:'3'},true),null);
+  assert.deepEqual(choiceResolution(choice,{one:'1',two:'1'},true),{
+    kind:'recoverSpellSlots',confirmed:true,allocations:[
+      {resourceId:'one',amount:1},{resourceId:'two',amount:1},
+    ],
+  });
 });
 
 test('meditation confirmation has no editable balance or die roll', async () => {

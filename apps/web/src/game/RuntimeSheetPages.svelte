@@ -5,6 +5,7 @@
   import { builderError, referenceKey, type Sheet } from '../builder/api';
   import Backstory from '../builder/Backstory.svelte';
   import MigrationControls from '../builder/MigrationControls.svelte';
+  import OperationalGrantControls from '../builder/OperationalGrantControls.svelte';
   import { formatProfileDetail, profileDetails, profileLocale, profileNotes } from '../builder/profile';
   import { saveTranscribedDefinition } from '../builder/transcription';
   import type { People } from '../campaigns/api';
@@ -19,11 +20,14 @@
   import Balances from './rest/Balances.svelte';
   import ChoiceForm from './rest/ChoiceForm.svelte';
   import type { CharacterRests } from './rest/model';
-  import type { RuntimeActivation, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import type { RuntimeActivation, RuntimeBonusRecovery, RuntimeConversion, RuntimeOperation, RuntimeResource, RuntimeRest, RuntimeView } from './runtime-api';
+  import TransformationAbility from './runtime/TransformationAbility.svelte';
   import CompanionDialog from './runtime/CompanionDialog.svelte';
   import CastLedger from './magic/CastLedger.svelte';
+  import SentientCasts from './magic/SentientCasts.svelte';
   import OpenSpellReaction from './magic/OpenSpellReaction.svelte';
   import SpellFacts from './magic/SpellFacts.svelte';
+  import SpellRecognition from './magic/SpellRecognition.svelte';
   import ReactionReview from './magic/ReactionReview.svelte';
   import { readMagicSheet, type CastRecord, type MagicSheet, type SpellReactionTrigger } from './magic/api';
   import { reactionTriggers } from './magic/presentation';
@@ -152,6 +156,14 @@
   let writing = $state(false);
   let savedDefinition = $state('');
   let selectedConversion = $state<RuntimeConversion | null>(null);
+  let selectedBonusRecovery = $state<RuntimeBonusRecovery | null>(null);
+  const recoveryBlocked: Record<NonNullable<RuntimeBonusRecovery['blockedReason']>, string> = {
+    expended: 'Disponibile dopo un riposo breve o lungo.',
+    full: 'Riserva al massimo.',
+    permission: 'La policy della campagna limita l’uso della capacità.',
+    requirements: 'Il personaggio non può usare un’azione bonus.',
+    combatTurn: 'Serve un’azione bonus disponibile durante il tuo turno.',
+  };
   let correctionCurrent = $state<number | undefined>();
   let correctionMaximum = $state<number | undefined>();
   const conversions = $derived((runtime?.conversions ?? []).flatMap(operation => {
@@ -274,6 +286,7 @@
     details.cancel();
     selected = null;
     selectedConversion = null;
+    selectedBonusRecovery = null;
     detail = null;
   }
 
@@ -292,15 +305,26 @@
   }
 
   function convert(operation: RuntimeConversion, from: RuntimeResource, to: RuntimeResource, opener: HTMLButtonElement) {
-    if (operation.id === 'slotToWildShape') {
+    if (operation.id === 'slotToWildShape' || operation.id === 'slotToResource') {
+      const restriction = operation.id === 'slotToWildShape' ? ' Puoi usare questa conversione una volta per turno.' : '';
       openDetail({
         id: from.id, name: 'Converti lo slot', icon: 'spell-slot',
-        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}. Puoi usare questa conversione una volta per turno.`,
+        summary: `Consuma 1 uso di ${resourceName(from)} per ripristinare 1 uso di ${resourceName(to)}.${restriction}`,
       }, opener);
       selectedConversion = operation;
     } else {
       void command({kind: 'convert', conversionId: operation.id, fromResourceId: from.id});
     }
+  }
+
+  function recoverWithAbility(recovery: RuntimeBonusRecovery, opener: HTMLButtonElement) {
+    const pool = resources.find(resource => resource.id === recovery.resourceId);
+    if (!pool) return;
+    openDetail({
+      id: pool.id, name: recovery.name, icon: 'spell-slot',
+      summary: `Usa l’azione bonus per recuperare un uso di ${resourceName(pool)}.`,
+    }, opener);
+    selectedBonusRecovery = recovery;
   }
 
   function favoriteClick(entry: PageEntry, opener: HTMLButtonElement) {
@@ -432,17 +456,27 @@
 {#if page === 'resources'}
   <Resources tracked={resourceView.tracked} groups={resourceView.groups} {activations} {favoriteIds} {canFavorite}
     oninspect={openDetail} onrest={onRest} ontogglefavorite={favoriteClick} />
+  {#each runtime?.transformations ?? [] as ability (referenceKey(ability.reference))}
+    <TransformationAbility {ability} {campaignId} {characterId} {isDm} {writing}
+      canActivate={runtime?.capabilities.activateAbility ?? false}
+      canEnd={runtime?.capabilities.endAbility ?? false} oncommand={command} />
+  {/each}
   {#if runtime?.portent?.length}
     <section class="rest-options"><h3>Portento</h3><p>Risultati registrati · {runtime.portent.join(' · ')}</p></section>
   {/if}
+  {#each runtime?.d20Substitutions ?? [] as pool (referenceKey(pool.source))}
+    <section class="rest-options"><h3>{pool.name}</h3>
+      <p>{pool.results.length ? 'Risultati registrati · ' + pool.results.join(' · ') : 'Tutti i risultati sono stati usati.'}</p>
+    </section>
+  {/each}
   {#if conversions.length || runtime?.canResetConversion}
     <section class="rest-options"><h3>Conversioni</h3>
-      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId)}
+      {#each conversions as {operation, from, to} (operation.id + operation.fromResourceId + referenceKey(operation.source))}
         <p>{resourceName(from)} → {resourceName(to)}</p>
         {#if runtime?.capabilities.convert}
           <button type="button" class="shell-button" disabled={writing}
             onclick={event => convert(operation, from, to, event.currentTarget)}>
-            {operation.id === 'slotToWildShape' ? 'Converti lo slot' : 'Converti un uso'}
+            {operation.id === 'wildShapeToSlot' ? 'Converti un uso' : 'Converti lo slot'}
           </button>
         {/if}
       {/each}
@@ -450,6 +484,23 @@
         <button type="button" class="shell-button" disabled={writing}
           onclick={() => command({kind: 'resetConversion'})}>Ripristina l’uso della conversione</button>
       {/if}
+    </section>
+  {/if}
+  {#if runtime?.bonusRecoveries?.length}
+    <section class="rest-options"><h3>Recupero con azione bonus</h3>
+      {#each runtime.bonusRecoveries as recovery (referenceKey(recovery.source))}
+        <p>{recovery.name}</p>
+        {#if recovery.blockedReason}
+          <p>{recoveryBlocked[recovery.blockedReason]}</p>
+        {:else}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={event => recoverWithAbility(recovery, event.currentTarget)}>Recupera un uso</button>
+        {/if}
+        {#if recovery.canRearm}
+          <button type="button" class="shell-button" disabled={writing}
+            onclick={() => command({kind:'rearmRecovery', source: recovery.source})}>Ripristina l’uso della capacità</button>
+        {/if}
+      {/each}
     </section>
   {/if}
 {:else if page === 'magic'}
@@ -511,8 +562,12 @@
         <CastLedger casts={magic?.casts ?? []} bind:open={magicLedgerOpen} onChoose={openCastRecord} />
         {#if isDm && runtime}
           <ReactionReview {campaignId} {characterId} reactions={magic?.reactions ?? []} context={runtime} onUpdate={castChanged} />
+          {#key magicScope}<SpellRecognition {campaignId} {characterId} revision={revision + magicLoad} onUpdate={castChanged} />{/key}
         {/if}
       </div>
+    {/if}
+    {#if isDm || isOwner}
+      {#key magicScope}<SentientCasts {campaignId} {characterId} {isDm} revision={revision + magicLoad} onUpdate={castChanged} />{/key}
     {/if}
     {#if !spells.length && magicFiltered}
       <p class="support">Nessun incantesimo corrisponde ai filtri selezionati.</p>
@@ -688,6 +743,9 @@
     {/if}
     {#if isDm}
       <MigrationControls {campaignId} {characterId} revision={sheet.revision} references={sheet.references} {isDm} {onUpdate} />
+      {#if sheet.status === 'active'}
+        <OperationalGrantControls {campaignId} {characterId} revision={sheet.revision} {onUpdate} />
+      {/if}
     {/if}
     {#if !rest}{@render recovery()}{/if}
   </div>
@@ -705,7 +763,7 @@
       {#await import('./magic/CastWorkspace.svelte')}
         <p class="support" role="status">Apertura del lancio…</p>
       {:then {default:Workspace}}
-        <Workspace {campaignId} {characterId} spell={entry.pin} {runtime}
+        <Workspace {campaignId} {characterId} {isDm} spell={entry.pin} {runtime}
           bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
       {:catch}
         <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>
@@ -803,7 +861,7 @@
         {@const pool = selectedResource}
         <dl class="detail-facts"><div><dt>Disponibili</dt><dd aria-live="polite">{pool.current} / {pool.maximum}</dd></div></dl>
         <div class="detail-actions">
-          {#if runtime?.capabilities.spendResource}
+          {#if runtime?.capabilities.spendResource && pool.canSpend !== false}
             <button type="button" class="shell-button" disabled={writing || pool.current === 0}
               onclick={() => command({kind: 'spendResource', resourceId: pool.id, amount: 1})}>
               {isSlot(pool) ? 'Usa uno slot' : 'Consuma un utilizzo'}
@@ -837,8 +895,23 @@
       {#if selectedConversion && runtime?.capabilities.convert}
         {@const conversion = selectedConversion}
         <button type="button" class="shell-button shell-primary" disabled={writing}
-          onclick={() => command({kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId, confirmTurn: true}, true)}>
-          Conferma conversione per il turno
+          onclick={() => command({
+            kind: 'convert', conversionId: conversion.id, fromResourceId: conversion.fromResourceId,
+            confirmTurn: conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? true : undefined,
+            expectedTurn: conversion.expectedTurn,
+            source: conversion.id === 'slotToResource' ? conversion.source : undefined,
+          }, true)}>
+          {conversion.id === 'slotToWildShape' && !conversion.expectedTurn ? 'Conferma conversione per il turno' : 'Conferma conversione'}
+        </button>
+      {/if}
+      {#if selectedBonusRecovery && runtime?.capabilities.activateAbility}
+        {@const recovery = selectedBonusRecovery}
+        <button type="button" class="shell-button shell-primary" disabled={writing}
+          onclick={() => command({
+            kind:'recoverWithAbility', source: recovery.source, expectedTurn: recovery.expectedTurn,
+            confirmBonusAction: recovery.confirmBonusAction,
+          }, true)}>
+          {recovery.confirmBonusAction ? 'Conferma l’azione bonus al tavolo' : 'Usa l’azione bonus'}
         </button>
       {/if}
       {#if page === 'magic' && detail && entry.pin?.kind === 'spell' && isDm && runtime}
@@ -864,7 +937,7 @@
     {#await import('./magic/CastWorkspace.svelte')}
       <p class="support" role="status">Apertura del lancio…</p>
     {:then {default:Workspace}}
-      <Workspace {campaignId} {characterId} spell={magicArchive.selection.spell} {runtime} existing={magicArchive}
+      <Workspace {campaignId} {characterId} {isDm} spell={magicArchive.selection.spell} {runtime} existing={magicArchive}
         bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
     {:catch}
       <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>

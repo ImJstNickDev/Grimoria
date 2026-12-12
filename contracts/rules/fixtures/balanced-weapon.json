@@ -1,0 +1,61 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.balance",
+    "version": "1.0.0",
+    "name": "Balance",
+    "sources": [{"id":"balance","name":"Balance","family":"test","edition":"system"}],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "weapon.balance.practice-blade",
+      "kind": "weapon",
+      "source": "balance",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Practice Blade","description":"Synthetic example."}},
+      "data": {"tags":["m"],"damage":[{"dice":{"count":1,"sides":6},"type":{"target":"damage-type.balance.cut"}}]},
+      "relations": []
+    },
+    {
+      "id": "damage-type.balance.cut",
+      "kind": "damage-type",
+      "source": "balance",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Cut","description":"Synthetic damage."}},
+      "data": {},
+      "relations": []
+    },
+    {
+      "id": "magic-item.balance.allocation-blade",
+      "kind": "magic-item",
+      "source": "balance",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Allocation Blade","description":"Synthetic example."}},
+      "data": {
+        "base":{"target":"weapon.balance.practice-blade"},
+        "attunement":true,
+        "weaponBonusAllocation":{"version":1,"total":3}
+      },
+      "relations": []
+    },
+    {
+      "id": "magic-item.balance.action-blade",
+      "kind": "magic-item",
+      "source": "balance",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {"en":{"name":"Action Blade","description":"Synthetic example."}},
+      "data": {
+        "base":{"target":"weapon.balance.practice-blade"},
+        "attunement":true,
+        "weaponBonusAllocation":{"version":1,"total":3,"trigger":"attackAction"}
+      },
+      "relations": []
+    }
+  ]
+}

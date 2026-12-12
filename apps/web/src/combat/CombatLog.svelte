@@ -14,10 +14,18 @@
     turnStart:'Inizio turno', turnEnd:'Fine turno', roundStart:'Inizio round', reorder:'Ordine modificato',
     regroup:'Gruppo modificato', reinforce:'Rinforzi aggiunti', remove:'Partecipante rimosso', rename:'Partecipante rinominato',
     visibility:'Visibilità aggiornata', setMode:'Modalità aggiornata', conclude:'Incontro concluso',
+    chooseSceneBranch:'Ramo di scena scelto', applyVehicleDamage:'Danno al veicolo registrato', operateSiegeWeapon:'Azione dell’arma d’assedio registrata',
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
-    creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
+    advanceSurvivor:'Sopravvissuto avanzato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
+    moveCreatureSphere:'Movimento della sfera infuocata', resolveCreatureSphereEnd:'Sfera infuocata a fine turno',
     resolveCreatureEffectSave:'Tiro salvezza di fine turno',
+    grantHelp:'Aiuto concesso', withdrawHelp:'Aiuto ritirato', 'help.used':'Aiuto utilizzato', 'help.expired':'Aiuto scaduto',
+    openLegendaryWindow:'Finestra leggendaria aperta', closeLegendaryWindow:'Finestra leggendaria chiusa',
+    useRecharge:'Uso registrato', rollRecharge:'Ricarica a dado', correctRecharge:'Ricarica corretta',
+    attestState:'Stato della creatura aggiornato', recover:'Riposo della creatura', recordPhaseTime:'Durata della fase aggiornata',
+    useLegendary:'Azione leggendaria', usePhysicalAttack:'Attacco fisico registrato',
+    correctLegendary:'Usi leggendari corretti', setLair:'Contesto della tana aggiornato',
     'hp.current_corrected': 'PF correnti corretti', 'hp.maximum_corrected': 'PF massimi corretti',
     'hp.temporary_corrected': 'PF temporanei corretti', 'hp.temporary_granted': 'PF temporanei concessi',
     'hp.healed': 'Cura ricevuta', 'hp.damaged': 'Danno subito', 'hp.rules_configured': 'Calcolo dei danni aggiornato',
@@ -50,7 +58,8 @@
   onDestroy(request.cancel);
 
   function label(item: LogEvent) {
-    const operation = asDetail(item).operation;
+    const data = asDetail(item);
+    const operation = data.operation === 'creatureAction' ? data.action : data.operation;
     const bare = typeof operation === 'string' ? operation : item.kind.replace(/^combat\./, '');
     const key = bare.replace(/\.([a-z])/g, (_, letter: string) => letter.toUpperCase());
     return labels[bare] ?? labels[key] ?? 'Evento di combattimento';
@@ -78,8 +87,30 @@
       if (previous !== undefined && current !== undefined && previous !== current) lines.push(`${label} ${previous} → ${current}`);
     }
     show('PF', balance(oldHp), balance(newHp));
+    if (data.operation === 'applyVehicleDamage' || data.operation === 'operateSiegeWeapon') {
+      const step = fields(data.weaponAction);
+      const result = fields(data.result ?? step.result);
+      if (step.kind === 'load') lines.push('Arma caricata');
+      if (step.kind === 'aim') lines.push('Bersaglio in mira');
+      if (step.kind === 'fire') lines.push(step.critical ? 'Colpo critico' : step.hit ? 'Colpo a segno' : 'Colpo mancato');
+      if (result.superficial) lines.push('Danno sotto soglia');
+      if (typeof result.before === 'number' && typeof result.after === 'number') show('PF', result.before, result.after);
+    }
+    if (data.operation === 'advanceSurvivor') {
+      const number = (value: unknown) => typeof value === 'number' ? value : undefined;
+      const dice = (state: Record<string, unknown>) => {
+        const { count, sides } = fields(state.hitDice);
+        if (typeof count === 'number' && typeof sides === 'number') return `${count}d${sides}`;
+      };
+      show('Livello', number(before.level), number(after.level));
+      show('PF massimi', number(before.maxHp), number(after.maxHp));
+      show('Dadi Vita', dice(before), dice(after));
+      if (typeof data.hitDieResult === 'number') lines.push(`Dado fisico ${data.hitDieResult}`);
+    }
     show('PF temporanei', typeof oldHp.temporary === 'number' ? oldHp.temporary : undefined,
       typeof newHp.temporary === 'number' ? newHp.temporary : undefined);
+    const phase = fields(after.phase);
+    if (typeof phase.name === 'string') lines.push(`${phase.name} · ${phase.restoredHp} PF`);
     if (typeof after.totalDamage === 'number') lines.push(`Danno ${after.totalDamage} PF`);
     if (typeof after.natural === 'number' && typeof after.total === 'number') lines.push(`D20 naturale ${after.natural} · Totale ${after.total}`);
     if (typeof before.resourceId === 'string' && before.resourceId === after.resourceId) {
@@ -94,6 +125,24 @@
     return lines;
   }
 
+  function savingThrows(data: Record<string, unknown>) {
+    const group = fields(data.physicalSave ?? data.ram ?? data.result);
+    const rows = Array.isArray(group.results) ? group.results.map(fields) : [data];
+    return rows.flatMap(row => {
+      const result = fields(row.savingThrow);
+      const name = encounter.participants.find(participant => participant.id === row.targetId)?.name;
+      if (row.automaticFailure === true) return [[name, 'Fallimento automatico'].filter(Boolean).join(' · ')];
+      if (typeof result.total !== 'number') return [];
+      const dice = Array.isArray(result.bonusDice) ? result.bonusDice.map(fields).flatMap(die =>
+        typeof die.count === 'number' && typeof die.sides === 'number'
+          ? [`${die.sign === 'subtract' ? '−' : '+'}${die.count}d${die.sides}`] : []) : [];
+      const mode = result.mode === 'advantage' ? 'Vantaggio' : result.mode === 'disadvantage' ? 'Svantaggio' : undefined;
+      const success = row.success ?? row.succeeded;
+      return [[name, `TS ${result.total}`, success === true ? 'Riuscito' : success === false ? 'Fallito' : undefined,
+        mode, ...dice].filter(Boolean).join(' · ')];
+    });
+  }
+
   function detail(item: LogEvent) {
     if (typeof item.detail === 'string') return item.detail;
     const data = asDetail(item);
@@ -103,9 +152,12 @@
       ?? encounter.rows.find(row => row.id === rowId)?.name;
     return [
       name, typeof data.round === 'number' && data.round > 0 ? 'Round ' + data.round : undefined,
+      typeof data.actionName === 'string' ? data.actionName : undefined,
+      typeof data.face === 'number' ? `d6 ${data.face} · ${data.recharged === true || data.after === true ? 'Ricaricata' : 'Non ricaricata'}` : undefined,
+      typeof data.before === 'number' && typeof data.after === 'number' ? `Saldo ${data.before} → ${data.after}` : undefined,
       typeof data.amount === 'number' ? String(data.amount) : undefined,
-      typeof data.total === 'number' ? 'Totale ' + data.total : undefined,
-      ...changes(data), typeof data.reason === 'string' ? data.reason : undefined,
+      typeof data.total === 'number' && !data.savingThrow ? 'Totale ' + data.total : undefined,
+      ...savingThrows(data), ...changes(data), typeof data.reason === 'string' ? data.reason : undefined,
     ].filter(Boolean).join(' · ');
   }
 

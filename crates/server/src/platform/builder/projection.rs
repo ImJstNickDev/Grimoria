@@ -164,6 +164,23 @@ impl Projection {
     }
 
     pub(super) fn redact_report(&self, report: &mut Value) {
+        if self.restricts_entries()
+            && let Some(grants) = report.get_mut("grants").and_then(Value::as_array_mut)
+        {
+            for grant in grants {
+                if self.denied(&grant["source"])
+                    && let Some(origins) =
+                        grant.get_mut("alsoGrantedBy").and_then(Value::as_array_mut)
+                    && let Some(index) = origins
+                        .iter()
+                        .position(|origin| !self.denied(&origin["source"]))
+                {
+                    let origin = origins.remove(index);
+                    grant["source"] = origin["source"].clone();
+                    grant["level"] = origin["level"].clone();
+                }
+            }
+        }
         if let Some(shop) = report.get("shop")
             && self.restricts_any([shop])
             && let Some(report) = report.as_object_mut()
@@ -235,5 +252,25 @@ mod tests {
             report["stats"]["values"],
             json!({"hp.maximum":{"value":10}})
         );
+    }
+
+    #[test]
+    fn a_revoked_primary_grant_keeps_its_available_alternate() {
+        let hidden = json!({"entryId":"feature.example.custodian","packId":"example.feature","packVersion":"1.0.0","revision":1});
+        let other = json!({"entryId":"feature.example.alternative","packId":"example.feature","packVersion":"1.0.0","revision":1});
+        let reference = object_reference(&hidden).unwrap();
+        let projection = Projection {
+            inaccessible: BTreeSet::from([reference.clone()]),
+            inaccessible_ids: BTreeSet::from([reference.entry_id]),
+        };
+        let mut report = json!({"grants":[{"source":hidden,"level":1,"benefit":{"kind":"rule","description":"Shared benefit"},
+            "alsoGrantedBy":[{"source":other,"level":2}]}]});
+        projection.redact_report(&mut report);
+        let grants = report["grants"].as_array().unwrap();
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0]["source"], other);
+        assert_eq!(grants[0]["level"], 2);
+        assert_eq!(grants[0]["benefit"]["description"], "Shared benefit");
+        assert!(!report.to_string().contains("feature.example.custodian"));
     }
 }

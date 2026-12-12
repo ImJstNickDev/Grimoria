@@ -1,34 +1,73 @@
 use super::*;
+use crate::platform::game::transformation::CastingForm;
 use grimoria_compendium::{magic::RequiredFocus, semantic};
+
+pub(super) struct CastingException {
+    class: Option<EntryRef>,
+    form: Option<EntryRef>,
+    pub(super) kind: String,
+}
+
+impl CastingException {
+    pub(super) fn applicable(&self, cast_source: &EntryRef, cast_form: &CastingForm) -> bool {
+        self.class.as_ref().is_none_or(|class| class == cast_source)
+            && match cast_form {
+                CastingForm::AcquiredBeast(form) if self.kind != "somaticWithOccupiedHands" => {
+                    self.form.as_ref() == Some(form)
+                }
+                _ => true,
+            }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ExceptionRow {
+    kind: String,
+    needs_class: bool,
+    class_release: Option<Uuid>,
+    class_entry: Option<String>,
+    needs_form: bool,
+    form_release: Option<Uuid>,
+    form_entry: Option<String>,
+}
 
 pub(super) async fn acquired(
     tx: &mut Tx<'_>,
     pins: &[SheetReference],
     report: &Value,
-) -> Result<Vec<(Option<EntryRef>, String)>> {
+) -> Result<Vec<CastingException>> {
     let grants: Vec<_> = pins
         .iter()
         .filter(|p| resources::acquired(p, report).is_some())
         .collect();
-    let raw:Vec<(String,Option<Uuid>,Option<String>)>=sqlx::query_as(
-        "SELECT e.entry#>>'{data,castingException,kind}',r.target_release_id,r.target_entry_id
+    let rows: Vec<ExceptionRow> = sqlx::query_as(
+        "SELECT e.entry#>>'{data,castingException,kind}' AS kind,
+                e.entry#>'{data,castingException,class}' IS NOT NULL AS needs_class,
+                c.target_release_id AS class_release, c.target_entry_id AS class_entry,
+                e.entry#>'{data,castingException,form}' IS NOT NULL AS needs_form,
+                f.target_release_id AS form_release, f.target_entry_id AS form_entry
          FROM unnest($1::uuid[],$2::text[]) p(release_id,entry_id) JOIN grimoria.catalog_entry_details e USING(release_id,entry_id)
-         LEFT JOIN grimoria.catalog_relations r ON (r.release_id,r.entry_id)=(e.release_id,e.entry_id) AND r.kind='/castingException/class/target'
+         LEFT JOIN grimoria.catalog_relations c ON (c.release_id,c.entry_id)=(e.release_id,e.entry_id) AND c.kind='/castingException/class/target'
+         LEFT JOIN grimoria.catalog_relations f ON (f.release_id,f.entry_id)=(e.release_id,e.entry_id) AND f.kind='/castingException/form/target'
          WHERE e.entry#>'{data,castingException}' IS NOT NULL ORDER BY e.entry_id,e.release_id")
         .bind(grants.iter().map(|p|p.release_id).collect::<Vec<_>>()).bind(grants.iter().map(|p|&p.entry_id).collect::<Vec<_>>())
         .fetch_all(&mut **tx).await?;
-    Ok(raw
+    let reference = |release: Option<Uuid>, entry: Option<String>| {
+        let (release, entry) = release.zip(entry)?;
+        pins.iter()
+            .find(|pin| pin.release_id == release && pin.entry_id == entry)
+            .map(resources::entry_reference)
+    };
+    Ok(rows
         .into_iter()
-        .filter_map(|(kind, release, entry)| {
-            let class = if let Some((id, entry)) = release.zip(entry) {
-                Some(resources::entry_reference(
-                    pins.iter()
-                        .find(|p| p.release_id == id && p.entry_id == entry)?,
-                ))
-            } else {
-                None
-            };
-            Some((class, kind))
+        .filter_map(|row| {
+            let class = reference(row.class_release, row.class_entry);
+            let form = reference(row.form_release, row.form_entry);
+            (!row.needs_class || class.is_some()).then_some(CastingException {
+                class,
+                form: form.filter(|_| row.needs_form),
+                kind: row.kind,
+            })
         })
         .collect())
 }
@@ -40,7 +79,7 @@ pub(super) fn focuses(
     trained: &BTreeSet<EntryRef>,
 ) -> Vec<Value> {
     gear.iter()
-        .filter(|i| i.visible && i.equipped)
+        .filter(|i| i.visible && i.equipped && !i.magically_suppressed)
         .filter_map(|i| {
             let mechanics = &i.definition["mechanics"];
             let ordinary = tags
@@ -79,10 +118,10 @@ pub(super) fn focuses(
 pub(super) fn apply_exceptions(
     option: &mut OptionView,
     selection: &Selection,
+    beast: bool,
     missing: &mut Vec<&'static str>,
 ) {
     let has = |kind: &str| option.component_exceptions.iter().any(|e| e == kind);
-    let beast = selection.attestations.wild_shape;
     let arch = has("ignoreOrdinaryComponents");
     let classic = has("beastCasting2014");
     let revised = has("beastCasting2024");

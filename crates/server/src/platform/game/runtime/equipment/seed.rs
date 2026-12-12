@@ -16,6 +16,7 @@ pub(in crate::platform::game) async fn catalog_mechanics(
     kind: &str,
     data: Value,
 ) -> Result<Value> {
+    let profiled = data.get("weaponProfile").is_some();
     let base: Option<(String, Value, Uuid, String)> = if let Some(target) =
         data.pointer("/base/target").and_then(Value::as_str)
     {
@@ -25,9 +26,10 @@ pub(in crate::platform::game) async fn catalog_mechanics(
              JOIN grimoria.catalog_releases r ON r.id=e.release_id
              WHERE (l.release_id,l.entry_id)=($1,$2) AND l.target_entry_id=$3
                AND (r.campaign_id IS NULL OR r.campaign_id=$4)
+               AND (NOT $5 OR l.kind='/base/target')
              LIMIT 1",
         )
-        .bind(release_id).bind(entry_id).bind(target).bind(campaign)
+        .bind(release_id).bind(entry_id).bind(target).bind(campaign).bind(profiled)
         .fetch_optional(&mut **tx).await?
     } else {
         None
@@ -39,7 +41,43 @@ pub(in crate::platform::game) async fn catalog_mechanics(
         mechanics["baseReleaseId"] = json!(release);
         mechanics["baseEntryId"] = json!(entry);
     }
+    if profiled {
+        mechanics["weaponData"] = weapon_profile(&mechanics)?;
+    }
     Ok(mechanics)
+}
+
+fn weapon_profile(mechanics: &Value) -> Result<Value> {
+    let data = &mechanics["data"];
+    let profile = &data["weaponProfile"];
+    let mut resolved = if data.get("base").is_some() {
+        if mechanics["baseKind"] != "weapon" {
+            return Err(Problem::conflict(
+                "L’arma base del profilo non è disponibile.",
+            ));
+        }
+        mechanics["baseData"].clone()
+    } else {
+        let mut tags: Vec<&str> = rows(&data["tags"])
+            .filter_map(Value::as_str)
+            .filter(|tag| !matches!(*tag, "m" | "melee" | "r" | "ranged"))
+            .collect();
+        let mode = profile["mode"].as_str().ok_or_else(Problem::internal)?;
+        tags.push(mode);
+        json!({"tags":tags,"category":profile["category"]})
+    };
+    for field in [
+        "damage",
+        "alternateDamage",
+        "properties",
+        "rangeFeet",
+        "longRangeFeet",
+    ] {
+        if let Some(value) = profile.get(field) {
+            resolved[field] = value.clone();
+        }
+    }
+    Ok(resolved)
 }
 
 #[derive(sqlx::FromRow)]
@@ -243,6 +281,9 @@ pub(in crate::platform) async fn migrate_seeded(
         .collect();
     let sources = legacy_definitions(tx, campaign, character, state).await?;
     for item in crate::platform::game::inventory::items(tx, campaign, character).await? {
+        if item.definition.get("depletionOrigin").is_some() {
+            continue;
+        }
         let owner = item.definition["seedOwner"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok());

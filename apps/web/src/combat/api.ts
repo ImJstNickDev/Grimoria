@@ -1,7 +1,8 @@
+import type { DamageType } from '../game/hp-model';
 import { campaignPath } from '../campaigns/api';
 import { ApiError, api, errorMessage } from '../ui/api';
-import type { CombatView, Encounter, LogEvent } from './model';
-import type { HitPointPreview, PreparedOperation } from '../game/hp-model';
+import type { CombatView, CreatureAttackCircumstances, CreatureAttackMode, Encounter, LogEvent, PhysicalSaveOffer, TypedHitChoice } from './model';
+import type { HitPointContext, HitPointPreview, PreparedOperation } from '../game/hp-model';
 
 const combatPath = (campaignId: string) => `${campaignPath(campaignId)}/combat`;
 export type Command = {
@@ -23,6 +24,55 @@ export function readEncounter(campaignId: string, encounterId: string, signal: A
   return api<Encounter>(combatPath(campaignId) + '/' + encodeURIComponent(encounterId), { signal });
 }
 
+export type CombatSceneSource = {releaseId: string; entryId: string; revision: number};
+export type CombatSceneContext = {source: CombatSceneSource; sourceName: string; encounterId: string};
+export type SceneDisposition = 'enemy' | 'ally' | 'neutral';
+type SceneBranch = {
+  sceneId: string; branchId: string; quantity: number; disposition: SceneDisposition | null;
+};
+export type SceneBranchesView = {
+  source: CombatSceneSource; encounterId: string; revision: number; branches: SceneBranch[];
+};
+
+export function readSceneBranches(campaignId: string, source: CombatSceneSource, signal: AbortSignal, encounterId?: string) {
+  const encounter = encounterId ? '/' + encodeURIComponent(encounterId) : '';
+  const query = new URLSearchParams({
+    releaseId: source.releaseId, entryId: source.entryId, revision: String(source.revision),
+  });
+  return api<SceneBranchesView>(`${combatPath(campaignId)}${encounter}/scene-branches?${query}`, {signal});
+}
+
+type SummonSource = {
+  characterId: string;
+  name: string;
+  rangeFeet: number;
+  requiresVisibleSpace?: boolean;
+  initiative: 'independent' | 'withController' | 'afterController';
+};
+export type SummonItem = SummonSource & {
+  itemId: string;
+  itemRevision: number;
+  ready: boolean;
+  dawnPending: boolean;
+  dawnOccurrence: number | null;
+  requiresProperty: boolean;
+  propertyPresent: boolean;
+};
+export type SummonCast = SummonSource & {
+  castId: string;
+  castRevision: number;
+  variantName?: string | null;
+  sharedResistanceTypes?: Exclude<DamageType, 'generic'>[];
+};
+export type ParkedSummon = Pick<SummonSource, 'characterId' | 'name' | 'initiative'> & {
+  summonId: string; remainingRounds: number | null; canDismiss: boolean; endsAtZero: boolean; endsOnDeath: boolean;
+  objectForm?: boolean;
+};
+
+export function readSummons(campaignId: string, signal: AbortSignal) {
+  return api<{ items: SummonItem[]; casts: SummonCast[]; parked?: ParkedSummon[] }>(`${combatPath(campaignId)}/summons`, { signal });
+}
+
 export function postCombat(campaignId: string, command: Command) {
   return api<{ id: string; revision: number }>(`${combatPath(campaignId)}/commands`, { method: 'POST', body: command });
 }
@@ -33,7 +83,18 @@ export function readEncounterLog(campaignId: string, encounterId: string, offset
   );
 }
 
-export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal) {
+export type SavePreviewSource = {actionId: string} | {reactionOpportunityId: string}
+  | {sphereConcentrationId: string} | {sphereOpportunityId: string};
+
+export function previewCombatSaves(campaignId: string, encounterId: string, participantId: string,
+    source: SavePreviewSource, targetIds: string[], expectedRevision: number, signal: AbortSignal) {
+  return api<{targets: {participantId: string; offer: PhysicalSaveOffer}[]}>(`${combatPath(campaignId)}/saving-throws/preview`, {
+    method: 'POST', signal, body: {encounterId, participantId, ...source, targetIds, expectedRevision},
+  });
+}
+
+export function previewCreatureHp(campaignId: string, encounterId: string, participantId: string, prepared: PreparedOperation, signal: AbortSignal,
+    linked?: {attackRoll: {rollId: string; revision: number}; withinFiveFeet?: boolean; typedHitFeats: TypedHitChoice[]}) {
   return api<HitPointPreview>(`${combatPath(campaignId)}/preview`, {
     method: 'POST', signal, body: {
       protocolVersion: 1,
@@ -41,7 +102,18 @@ export function previewCreatureHp(campaignId: string, encounterId: string, parti
       expectedSessionId: prepared.sessionId,
       expectedRevision: prepared.revision,
       encounterId, kind: 'creatureHp',
-      payload: { participantId, operation: prepared.operation },
+      payload: { participantId, operation: prepared.operation, ...linked },
+    },
+  });
+}
+
+export function previewCreatureAttackMode(campaignId: string, encounterId: string, participantId: string,
+    targetId: string, circumstances: CreatureAttackCircumstances, context: HitPointContext, signal: AbortSignal) {
+  return api<CreatureAttackMode>(`${combatPath(campaignId)}/preview`, {
+    method: 'POST', signal, body: {
+      protocolVersion: 1, expectedMembershipEpoch: context.membershipEpoch, expectedSessionId: context.sessionId,
+      expectedRevision: context.revision, encounterId, kind: 'creatureAttackMode',
+      payload: {participantId, targetId, circumstances},
     },
   });
 }

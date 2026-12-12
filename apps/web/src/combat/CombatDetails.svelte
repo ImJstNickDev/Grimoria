@@ -10,12 +10,28 @@
   import { readRuntime, type RuntimeView } from '../game/runtime-api';
   import { damageTypes, type DamageType } from '../game/hp-model';
   import { signed } from '../game/runtime/model';
-  import { movementText } from './presentation';
+  import { movementLabels, movementText } from './presentation';
   import { creatureKinds, type CombatParticipant } from './model';
   import type { CombatSession } from './session.svelte';
   import CombatHealth from './CombatHealth.svelte';
   import CombatPools from './CombatPools.svelte';
   import CombatEffects from './CombatEffects.svelte';
+  import CreatureActions from './CreatureActions.svelte';
+  import CreatureAntimagic from './CreatureAntimagic.svelte';
+  import CreatureSphere, { type SphereChoice } from './CreatureSphere.svelte';
+  import CreatureWebs from './CreatureWebs.svelte';
+  import CreatureRetaliations from './CreatureRetaliations.svelte';
+  import CreatureHitReactions from './CreatureHitReactions.svelte';
+  import CreatureGrapples from './CreatureGrapples.svelte';
+  import ClassicGrapple from './ClassicGrapple.svelte';
+  import CombatHelp from './CombatHelp.svelte';
+  import ItemAttackReplacement from './ItemAttackReplacement.svelte';
+  import ItemCleansing from './ItemCleansing.svelte';
+  import SummonLifecycle from './SummonLifecycle.svelte';
+  import CreatureConcentration from './CreatureConcentration.svelte';
+  import CreatureFormExit from './CreatureFormExit.svelte';
+  import CreatureSidekick from './CreatureSidekick.svelte';
+  import SurvivorAdvancement from './SurvivorAdvancement.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
     campaignId: string; participant: CombatParticipant; participants: CombatParticipant[]; session: CombatSession; revision: number;
@@ -31,7 +47,6 @@
   const sizes: Record<string, string> = {
     tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande', huge: 'Enorme', gargantuan: 'Mastodontica',
   };
-  const movements: Record<string, string> = { walk:'Terrestre', fly:'Volare', climb:'Scalare', swim:'Nuotare', burrow:'Scavare', hover:'Fluttuare' };
   const proficiencies = $derived.by(() => ({
     saves: values(stats?.saves, 'ability'), skills: values(stats?.skills, 'name'),
   }));
@@ -41,13 +56,23 @@
   let selectedAbility = $state.raw<CatalogLink>();
   let abilityDetail = $state.raw<CatalogDetail>();
   let abilityError = $state('');
+  let sphereChoice = $state<SphereChoice>();
+  let sphereRevision = $state<number>();
+  const sphereEnds = $derived(session.view?.active?.creatureSphereEnds?.filter(row => row.targetId === participant.id) ?? []);
+  function openSphere(choice: SphereChoice) {
+    sphereRevision = revision;
+    sphereChoice = choice;
+  }
   const characterId = $derived(participant.characterId);
   const releaseId = $derived(participant.reference?.releaseId);
   const entryId = $derived(participant.reference?.entryId);
   const entryRevision = $derived(participant.reference?.revision);
   const stats = $derived(participant.statBlock ?? detail?.data.statBlock as Record<string, unknown> | undefined);
   const abilityScores = $derived(stats?.abilities as Record<keyof typeof abilityLabels, number> | undefined);
-  const rates = $derived(Array.isArray(stats?.movement) ? stats.movement as { mode: string; feet: number }[] : []);
+  const movement = $derived(participant.creatureMovement);
+  const printedSpeeds = $derived(Array.isArray(stats?.movement) ? stats.movement.flatMap(rate =>
+    rate && typeof rate.mode === 'string' && typeof rate.feet === 'number'
+      ? [`${movementLabels[rate.mode as keyof typeof movementLabels] ?? rate.mode} ${movementText(rate.feet)}`] : []) : []);
   const subtype = $derived([stats?.type, typeof stats?.size === 'string' ? sizes[stats.size] : undefined].filter(Boolean).join(' · '));
 
   $effect(() => {
@@ -105,11 +130,70 @@
 
 <header class="cb-stat-heading">
   <h3>{participant.name}</h3>
-  <p class="shell-hint">{participant.kind === 'character' ? 'Personaggio' : creatureKinds[participant.kind]}
+  <p class="shell-hint">{participant.transformedObject ? 'Oggetto trasformato' : participant.kind === 'character' ? 'Personaggio' : creatureKinds[participant.kind]}
     {subtype ? ' · ' + subtype : ''}{detail?.sourceName ? ' · ' + detail.sourceName : ''}
   </p>
 </header>
 <CombatHealth {campaignId} {participant} {session} {revision} />
+<SurvivorAdvancement {participant} {session} />
+{#if participant.antimagicCone}<CreatureAntimagic {participant} {participants} {session} />{/if}
+{#if session.view?.active}
+  {#key participant.id}
+    <CreatureHitReactions participantId={participant.id} {participants} {session} />
+    <CreatureRetaliations {participant} {participants} {session} />
+  {/key}
+{/if}
+{#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
+<!-- Each command is scoped to the participant selected in the encounter. -->
+{#if participant.grapples?.some(link => !link.contest)}
+  {#key participant.id}<CreatureGrapples {participant} {session} />{/key}
+{/if}
+{#if participant.classicGrapple && session.view?.active?.classicGrappleSources}
+  {#key participant.id}<ClassicGrapple {participant} {participants} {session} />{/key}
+{/if}
+{#if participant.characterId && session.view?.active}
+  {#key participant.id}<CombatHelp {campaignId} encounter={session.view.active} {participant} {session} />{/key}
+  {#key participant.id}<ItemAttackReplacement encounter={session.view.active} {participant} {session} />{/key}
+  {#key participant.id}<ItemCleansing encounter={session.view.active} {participant} {session} />{/key}
+{/if}
+{#if participant.creatureActions && session.view?.active}
+  {#key participant.id}
+    <CreatureActions participantId={participant.id} actions={participant.creatureActions} temporaryHp={participant.temporaryHp} {session} />
+  {/key}
+{/if}
+{#if participant.creatureSphere || sphereEnds.length}
+  <section class="cb-stat-section" aria-label="Sfera infuocata">
+    <h4>Sfera infuocata</h4>
+    {#if participant.creatureSphere}
+      {@const sphere = participant.creatureSphere}
+      <p class="shell-hint">Posizione · {sphere.position}</p>
+      {#if sphere.canMove}
+        <button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+          onclick={() => openSphere({ kind: 'move', sphere })}>Muovi la sfera</button>
+      {/if}
+    {/if}
+    {#each sphereEnds as opportunity (opportunity.id)}
+      <button type="button" class="shell-button" disabled={session.busy || session.uncertain}
+        onclick={() => openSphere({ kind: 'end', opportunity })}>Fine turno · {opportunity.source}</button>
+    {/each}
+  </section>
+{/if}
+{#if sphereChoice}
+  <CreatureSphere choice={sphereChoice} participantId={participant.id} revision={sphereRevision}
+    {session} onclose={() => sphereChoice = undefined} />
+{/if}
+{#if participant.summonId}
+  {#if participant.summonPlacement}<p class="shell-hint">Posizione iniziale · {participant.summonPlacement}</p>{/if}
+  {#if participant.sharesControllerLanguages}<p class="shell-hint">Comprende le lingue di chi l’ha evocata.</p>{/if}
+  <SummonLifecycle {participant} {participants} {session} isDm />
+{/if}
+{#if participant.kind !== 'character' && !session.view?.mechanicsSuspended}
+  {#key participant.id}
+    <CreatureConcentration {campaignId} {participant} {participants} {session} isDm />
+    <CreatureSidekick {campaignId} {participant} {session} />
+    <CreatureFormExit {participant} {session} isDm />
+  {/key}
+{/if}
 {#if participant.notes}<p class="reading-prose cb-stat-notes">{participant.notes}</p>{/if}
 {#if abilityScores}
   <section class="cb-abilities" aria-label="Caratteristiche">
@@ -119,9 +203,20 @@
     {/each}
   </section>
 {/if}
-{#if rates.length || proficiencies.saves || proficiencies.skills || Array.isArray(stats?.senses)}
+{#if movement?.speeds.length || movement?.notes.length || movement?.unresolvedModes?.length || !movement && printedSpeeds.length || proficiencies.saves || proficiencies.skills || Array.isArray(stats?.senses)}
   <dl class="cb-stat-facts">
-    {#if rates.length}<div><dt>Velocità</dt><dd>{rates.map(rate => [movements[rate.mode] ?? rate.mode, movementText(rate.feet)].join(' ')).join(' · ')}</dd></div>{/if}
+    {#if movement?.speeds.length}
+      <div><dt>Velocità</dt><dd>{movement.speeds.map(rate =>
+        `${movementLabels[rate.mode]} ${movementText(rate.feet)}${rate.baseFeet !== rate.feet
+          ? ` (base ${movementText(rate.baseFeet)})` : ''}`).join(' · ')}</dd></div>
+    {:else if !movement && printedSpeeds.length}
+      <div><dt>Velocità</dt><dd>{printedSpeeds.join(' · ')}</dd></div>
+    {/if}
+    {#if movement?.hover}<div><dt>Volo stazionario</dt><dd>Può restare in aria anche con velocità zero.</dd></div>{/if}
+    {#if movement?.notes.length}<div><dt>Movimento al tavolo</dt><dd>{movement.notes.join(' · ')}</dd></div>{/if}
+    {#if movement?.unresolvedModes?.length}
+      <div><dt>Velocità da verificare al tavolo</dt><dd>{movement.unresolvedModes.map(mode => movementLabels[mode]).join(' · ')}</dd></div>
+    {/if}
     {#if proficiencies.saves}<div><dt>Tiri salvezza</dt><dd>{proficiencies.saves}</dd></div>{/if}
     {#if proficiencies.skills}<div><dt>Abilità</dt><dd>{proficiencies.skills}</dd></div>{/if}
     {#if Array.isArray(stats?.senses) && stats.senses.length}<div><dt>Sensi</dt><dd>{stats.senses.join(' · ')}</dd></div>{/if}
@@ -202,7 +297,7 @@
     <CombatPools {participant} {session} isDm />
   </section>
 {/if}
-<CombatEffects {campaignId} {participant} {participants} {session} />
+<CombatEffects {campaignId} {participant} {participants} {session} catalogLinks={detail?.links} />
 
 {#if selectedAbility}
   <CompanionDialog title={selectedAbility.name} onclose={() => selectedAbility = undefined}>

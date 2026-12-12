@@ -10,7 +10,7 @@ mod tests {
             ("2024", 87, 30),
             ("2024", 0, 10),
         ] {
-            assert_eq!(dc(edition, damage), expected);
+            assert_eq!(damage_dc(edition, damage), expected);
         }
     }
 }
@@ -35,7 +35,7 @@ use crate::platform::{
     narrative_rolls,
 };
 
-fn dc(edition: &str, damage: u64) -> i32 {
+pub(in crate::platform) fn damage_dc(edition: &str, damage: u64) -> i32 {
     let difficulty = (damage / 2).max(10);
     if edition == "2024" {
         difficulty.min(30) as i32
@@ -170,7 +170,7 @@ pub(in crate::platform) async fn after_hit_points(
             session: damage.session,
             command: damage.command,
             concentration: id,
-            difficulty: dc(&edition, damage.total),
+            difficulty: damage_dc(&edition, damage.total),
             mode: damage.mode,
             source_advantage: save_advantage,
             trigger: Trigger::Damage,
@@ -306,6 +306,7 @@ async fn facts(tx: &mut Tx<'_>, check: &Check) -> Result<Option<SaveFacts>> {
                 .bind(character)
                 .bind(check.concentration)
                 .bind(matches!(check.trigger, Trigger::Damage))
+                .bind(grimoria_compendium::legacy::focused_casting_pins())
                 .fetch_one(&mut **tx)
                 .await?;
         if maintained {

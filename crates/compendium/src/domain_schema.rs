@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use crate::{Entry, ValidationError};
 
+#[path = "domains/operational.rs"]
+mod operational;
+
 pub const KINDS: &[&str] = &[
     "class",
     "subclass",
@@ -31,6 +34,7 @@ pub const KINDS: &[&str] = &[
     "equipment",
     "magic-item",
     "creature",
+    "vehicle",
     "npc",
     "action",
     "condition",
@@ -95,6 +99,110 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if data.get("grappleEscape").is_some() && (kind != "action" || data["economy"] != "action") {
+        return vec![ValidationError::new(
+            format!("{path}/grappleEscape"),
+            "invalid_grapple_escape_cost",
+            "La prova di fuga richiede un’azione con costo Azione.",
+        )];
+    }
+
+    if matches!(kind, "feature" | "trait")
+        && let Err(reason) = crate::builder::rest_proficiency_profile(data)
+    {
+        return vec![ValidationError::new(
+            format!("{path}/restProficiencyChoice"),
+            "invalid_rest_proficiency_choice",
+            reason,
+        )];
+    }
+    if kind == "spell"
+        && data["effectLifecycle"]["tracksEffectState"] == true
+        && data["duration"]["kind"] != "timed"
+    {
+        return vec![ValidationError::new(
+            format!("{path}/effectLifecycle/tracksEffectState"),
+            "invalid_effect_tracking_duration",
+            "Il tracciamento di un effetto di incantesimo richiede una durata.",
+        )];
+    }
+    if data.get("objectToCreature").is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || data
+                .pointer("/transformation/concentrationCompletion")
+                .and_then(Value::as_str)
+                != Some("untilDispelled")
+            || data.pointer("/range/kind").and_then(Value::as_str) != Some("distance"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/objectToCreature"),
+            "invalid_object_transformation",
+            "L’oggetto deve essere il bersaglio di un incantesimo a distanza con stabilizzazione della forma.",
+        )];
+    }
+    if data.get("creatureToObject").is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || data
+                .pointer("/transformation/concentrationCompletion")
+                .and_then(Value::as_str)
+                != Some("untilDispelled")
+            || data.pointer("/range/kind").and_then(Value::as_str) != Some("distance")
+            || crate::magic::timed_concentration_rounds(&data["duration"]) != Some(600)
+            || data.get("castDurationSteps").is_some()
+            || data.get("castEffectWindow").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/creatureToObject"),
+            "invalid_object_transformation",
+            "La forma oggetto richiede un incantesimo a distanza, un’ora di concentrazione e stabilizzazione.",
+        )];
+    }
+    if data
+        .pointer("/transformation/concentrationCompletion")
+        .is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || crate::magic::timed_concentration_rounds(&data["duration"]).is_none()
+            || data.pointer("/transformation/activation").is_some()
+            || data.pointer("/transformation/reselection").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/concentrationCompletion"),
+            "invalid_form_concentration_completion",
+            "La stabilizzazione richiede una trasformazione da incantesimo con durata a concentrazione.",
+        )];
+    }
+    if kind != "spell" && data.pointer("/transformation/recipientEnd").is_some() {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/recipientEnd"),
+            "invalid_recipient_form_end",
+            "Il termine da parte del destinatario richiede un effetto di incantesimo.",
+        )];
+    }
+    if let Some(reselection) = data.pointer("/transformation/reselection")
+        && (kind != "spell"
+            || data.pointer("/transformation/activation").is_some()
+            || reselection["targets"] == "caster"
+                && data.pointer("/range/kind").and_then(Value::as_str) != Some("self"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/transformation/reselection"),
+            "invalid_form_reselection",
+            "Il cambio di forma richiede un effetto di incantesimo. Una scelta riservata al lanciatore richiede gittata personale.",
+        )];
+    }
+    if let Some(summon) = data.get("summon")
+        && !serde_json::from_value::<crate::summons::Definition>(summon.clone())
+            .is_ok_and(|definition| definition.valid_source(kind, data))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/summon"),
+            "invalid_summon",
+            "L’evocazione richiede la proprietà dell’oggetto o il lifecycle dell’incantesimo e modifiche univoche al blocco.",
+        )];
+    }
     if let Some(window) = data.get("castEffectWindow") {
         let applied = data
             .pointer("/rules/trigger")
@@ -231,6 +339,22 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             previous = at;
         }
     }
+    if kind == "spell"
+        && data.get("magicSuppression").is_some()
+        && (data["concentration"] != true
+            || data["duration"]["kind"] != "timed"
+            || data["castDurationSteps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|step| step["concentration"] != true || step["duration"]["kind"] != "timed"))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/magicSuppression"),
+            "missing_timed_concentration",
+            "Una fonte di soppressione richiede una concentrazione con durata per ogni cerchia.",
+        )];
+    }
     if let Some(formula) = data.get("castFormula") {
         let validated = serde_json::from_value::<crate::magic::Formula>(formula.clone())
             .map_err(|_| "Formula del tiro fisico non valida.")
@@ -249,6 +373,146 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             )];
         }
     }
+    if let Some(damage) = data.get("castDamageProfile") {
+        let valid = data["level"]
+            .as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .zip(serde_json::from_value::<crate::magic::DamageProfile>(damage.clone()).ok())
+            .is_some_and(|(base, profile)| profile.valid(base));
+        if !valid
+            || data.get("castFormula").is_some()
+            || data["duration"]["kind"] != "instantaneous"
+            || data["castDurationSteps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|step| step["duration"]["kind"] != "instantaneous")
+        {
+            return vec![ValidationError::new(
+                format!("{path}/castDamageProfile"),
+                "invalid_cast_damage_profile",
+                "Il profilo richiede componenti simultanee, una durata istantanea e soglie valide senza una seconda formula.",
+            )];
+        }
+    }
+    if matches!(
+        kind,
+        "magic-item" | "weapon" | "shield" | "armor" | "item" | "equipment"
+    ) && let Some((index, _)) = data["modifiers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .find(|(_, modifier)| modifier.get("condition").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/modifiers/{index}/condition"),
+            "unsupported_item_modifier_condition",
+            "I modificatori statici dell’equipaggiamento richiedono un valore incondizionato. Usare un predicato in rules per i contributi supportati degli oggetti magici.",
+        )];
+    }
+    let attuned_base = (kind == "magic-item" && data["attunement"] == true)
+        .then(|| data["base"]["target"].as_str())
+        .flatten();
+    if let Some(raw) = data.get("timedItemEffect")
+        && (data.get("charges").is_some()
+            || !serde_json::from_value::<crate::rules::timed_items::Definition>(raw.clone())
+                .is_ok_and(|rule| rule.valid()))
+    {
+        return vec![ValidationError::new(
+            format!("{path}/timedItemEffect"),
+            "invalid_timed_item_effect",
+            "L’effetto a tempo richiede un uso autonomo, una durata supportata e benefici distinti.",
+        )];
+    }
+    if data.get("boundCreatureCall").is_some()
+        && (data.get("summon").is_some() || data.get("charges").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/boundCreatureCall"),
+            "incompatible_bound_creature_call",
+            "Il richiamo richiede una creatura associata e usa l’azione del portatore.",
+        )];
+    }
+    for (field, valid) in [
+        (
+            "itemCurse",
+            data.get("itemCurse").map(|raw| {
+                serde_json::from_value::<crate::rules::ItemCurse>(raw.clone())
+                    .is_ok_and(|rule| attuned_base.is_some_and(|base| rule.valid_for(base)))
+            }),
+        ),
+        (
+            "itemDamageDefense",
+            data.get("itemDamageDefense").map(|raw| {
+                serde_json::from_value::<crate::rules::ItemDamageDefense>(raw.clone())
+                    .is_ok_and(|rule| attuned_base.is_some_and(|base| rule.valid_for(base)))
+            }),
+        ),
+        (
+            "removesItemCurses",
+            data.get("removesItemCurses").map(|raw| {
+                kind == "spell"
+                    && data["concentration"] != true
+                    && data["range"]["kind"] == "touch"
+                    && data["duration"]["kind"] == "instantaneous"
+                    && !["rules", "effectLifecycle"]
+                        .iter()
+                        .any(|field| data.get(*field).is_some())
+                    && serde_json::from_value::<crate::rules::RemoveItemCurses>(raw.clone())
+                        .is_ok_and(|rule| rule.version == 1)
+            }),
+        ),
+    ] {
+        if valid == Some(false) {
+            return vec![ValidationError::new(
+                format!("{path}/{field}"),
+                "invalid_item_curse_rule",
+                "La regola richiede una versione supportata e una fonte compatibile.",
+            )];
+        }
+    }
+    if let Some(redirection) = data.get("attackRedirection") {
+        let valid = kind == "magic-item"
+            && data["base"]["target"]
+                .as_str()
+                .is_some_and(|target| target.starts_with("shield."))
+            && serde_json::from_value::<crate::rules::AttackRedirection>(redirection.clone())
+                .is_ok_and(|definition| definition.valid());
+        if !valid {
+            return vec![ValidationError::new(
+                format!("{path}/attackRedirection"),
+                "invalid_attack_redirection",
+                "La deviazione a 5 piedi richiede uno scudo magico con base concreta.",
+            )];
+        }
+    }
+    if let Some(allocation) = data.get("weaponBonusAllocation") {
+        let valid = kind == "magic-item"
+            && data["attunement"] == true
+            && data["base"]["target"]
+                .as_str()
+                .is_some_and(|target| target.starts_with("weapon."))
+            && serde_json::from_value::<crate::rules::WeaponBonusAllocation>(allocation.clone())
+                .is_ok_and(|definition| definition.validate().is_ok())
+            && !data["modifiers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|modifier| {
+                    matches!(
+                        modifier["stat"].as_str(),
+                        Some("attack" | "damage" | "armorClass")
+                    )
+                });
+        if !valid {
+            return vec![ValidationError::new(
+                format!("{path}/weaponBonusAllocation"),
+                "invalid_weapon_bonus_allocation",
+                "La ripartizione richiede un’arma magica con base e sintonia. Il bonus a tiro, danno e CA è definito dalla ripartizione.",
+            )];
+        }
+    }
     if let Some(rule) = data.get("rules") {
         if !crate::rules::within_limits(rule) {
             return vec![ValidationError::new(
@@ -259,7 +523,21 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         }
         let result = serde_json::from_value::<crate::rules::Definition>(rule.clone())
             .map_err(|_| "Versione, primitiva o parametri non validi.")
-            .and_then(|definition| definition.validate());
+            .and_then(|definition| {
+                if (definition.trigger == crate::rules::Trigger::ItemPassive)
+                    != (kind == "magic-item")
+                {
+                    return Err("Il trigger d’inventario è riservato agli oggetti magici.");
+                }
+                if definition.requires_held_shield_context()
+                    && !data["base"]["target"]
+                        .as_str()
+                        .is_some_and(|target| target.starts_with("shield."))
+                {
+                    return Err("Il contesto difensivo di impugnatura richiede uno scudo di base.");
+                }
+                definition.validate()
+            });
         if let Err(message) = result {
             return vec![ValidationError::new(
                 format!("{path}/rules"),
@@ -287,8 +565,29 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         .collect();
     if errors.is_empty() {
         check_semantics(data, path, &mut errors);
+        if kind == "vehicle" {
+            check_vehicle(data, path, &mut errors);
+        }
+        if kind == "table"
+            && let Err(issue) = crate::physical_lookup::PhysicalLookup::from_data(data, path)
+        {
+            errors.push(issue);
+        }
     }
     errors
+}
+
+fn check_vehicle(data: &Value, path: &str, errors: &mut Vec<ValidationError>) {
+    for (id, weapon) in data["siegeWeapons"].as_object().into_iter().flatten() {
+        let attack = &weapon["attack"];
+        if attack["normalRangeFeet"].as_u64() > attack["longRangeFeet"].as_u64() {
+            errors.push(ValidationError::new(
+                format!("{path}/siegeWeapons/{id}/attack/longRangeFeet"),
+                "domain_value",
+                "La gittata lunga deve comprendere la gittata normale.",
+            ));
+        }
+    }
 }
 
 fn pointer_child(parent: &str, key: &str) -> String {
@@ -324,10 +623,107 @@ pub fn references(data: &Value) -> Vec<(String, String)> {
     result
 }
 
+pub(crate) fn check_source_edition(
+    entry: &Entry,
+    edition: &str,
+    path: &str,
+    errors: &mut Vec<ValidationError>,
+) {
+    if edition == "2014" || !matches!(entry.kind.as_str(), "class" | "subclass") {
+        return;
+    }
+    for (level, row) in entry.data["levels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (index, declaration) in row["featChoices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if declaration["requiresPolicy"] == "legacyAsiFeats" {
+                errors.push(ValidationError::new(
+                    format!("{path}/levels/{level}/featChoices/{index}/requiresPolicy"),
+                    "invalid_legacy_feat_edition",
+                    "L’alternativa tra aumento di caratteristica e talento richiede una fonte di edizione 2014.",
+                ));
+            }
+        }
+    }
+}
+
 fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) {
     let mut report = |path: String, message: &str| {
         errors.push(ValidationError::new(path, "domain_value", message));
     };
+    if let Some(profile) = data.get("armorTraining")
+        && !crate::builder::armor_training::valid_definition(profile)
+    {
+        report(
+            format!("{root}/armorTraining/proficiencies"),
+            "Ogni categoria di addestramento richiede un riferimento distinto.",
+        );
+    }
+    operational::charges(&data["charges"], root, &mut report);
+    operational::action_economy(&data["statBlock"], root, &mut report);
+    let stats = &data["statBlock"];
+    if let Some(cone) = stats.get("magicSuppressionCone") {
+        let trigger = &cone["trigger"];
+        let section = if trigger["kind"] == "bonusAction" {
+            "bonusActions"
+        } else {
+            "traits"
+        };
+        let exists = |section: &str, index: &Value| {
+            index
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .and_then(|i| stats[section].get(i))
+                .is_some()
+        };
+        if !exists(section, &trigger["index"]) {
+            report(
+                format!("{root}/statBlock/magicSuppressionCone/trigger/index"),
+                "Il cono richiede una capacità presente nel blocco statistiche.",
+            );
+        }
+        if let Some(rays) = cone.get("ownRays")
+            && (!exists("actions", &rays["actionIndex"])
+                || !exists("legendaryActions", &rays["legendaryIndex"]))
+        {
+            report(
+                format!("{root}/statBlock/magicSuppressionCone/ownRays"),
+                "I raggi richiedono le azioni dichiarate nel blocco statistiche.",
+            );
+        }
+    }
+    let reduction = &data["restReduction"];
+    if let Some(minimum) = reduction["minimumAmount"].as_u64()
+        && reduction["maximumAmount"]
+            .as_u64()
+            .is_some_and(|maximum| minimum > maximum)
+    {
+        report(
+            format!("{root}/restReduction/minimumAmount"),
+            "L’importo fisico minimo della riduzione deve rientrare nel massimo dichiarato.",
+        );
+    }
+    if let Some(remedies) = reduction["restorableByMagic"].as_array() {
+        let mut targets = HashSet::new();
+        for (index, remedy) in remedies.iter().enumerate() {
+            if let Some(target) = remedy["spell"]["target"].as_str()
+                && !targets.insert(target)
+            {
+                report(
+                    format!("{root}/restReduction/restorableByMagic/{index}/spell/target"),
+                    "Ogni incantesimo può comparire una sola volta tra i rimedi della riduzione.",
+                );
+            }
+        }
+    }
     if let Some(asset) = data.pointer("/vtt/tokenAsset").and_then(Value::as_str)
         && !crate::archive::is_asset_path(asset)
     {
@@ -336,26 +732,65 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             "Il token deve riferirsi a un asset del pacchetto.",
         );
     }
-    walk(data, root, &mut |node, path| {
-        if let Some(levels) = node["levels"].as_array() {
-            for (index, pair) in levels.windows(2).enumerate() {
-                if pair[0]["level"].as_f64() >= pair[1]["level"].as_f64() {
-                    report(
-                        format!("{path}/levels/{}/level", index + 1),
-                        "I livelli devono essere univoci e in ordine crescente.",
-                    );
-                }
+    for (sequence, key) in [
+        ("/levels", "level"),
+        ("/transformation/activation/levels", "at"),
+    ] {
+        let Some(levels) = data.pointer(sequence).and_then(Value::as_array) else {
+            continue;
+        };
+        for (index, pair) in levels.windows(2).enumerate() {
+            if pair[0][key]
+                .as_f64()
+                .zip(pair[1][key].as_f64())
+                .is_some_and(|(earlier, later)| earlier >= later)
+            {
+                report(
+                    format!("{root}{sequence}/{}/{key}", index + 1),
+                    "I livelli devono essere univoci e in ordine crescente.",
+                );
             }
         }
-        if node["kind"] == "gamingSet"
-            && let Some(options) = node["options"].as_array()
+    }
+    for (level_index, level) in data["levels"].as_array().into_iter().flatten().enumerate() {
+        let mut alternative_groups = HashSet::new();
+        for (index, declaration) in level["featChoices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
         {
+            let Some(target) = declaration["alternativeTo"].as_str() else {
+                continue;
+            };
+            let mut matching = level["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|group| group["id"] == target);
+            let single_explicit_choice = matching.next().is_some_and(|group| {
+                group["min"] == 1 && group["max"] == 1 && group["options"].is_array()
+            }) && matching.next().is_none();
+            if !single_explicit_choice || !alternative_groups.insert(target) {
+                report(
+                    format!("{root}/levels/{level_index}/featChoices/{index}/alternativeTo"),
+                    "L’alternativa richiede un solo gruppo esplicito dello stesso livello con minimo e massimo 1.",
+                );
+            }
+        }
+    }
+    walk(data, root, &mut |node, path| {
+        let linked_equipment = matches!(
+            node["kind"].as_str(),
+            Some("gamingSet" | "equipmentFromProficiency"),
+        );
+        if linked_equipment && let Some(options) = node["options"].as_array() {
             let mut proficiencies = HashSet::new();
             for (index, option) in options.iter().enumerate() {
                 if !proficiencies.insert(option["proficiency"]["target"].as_str()) {
                     report(
                         format!("{path}/options/{index}/proficiency"),
-                        "Una competenza può corrispondere a un solo set da gioco.",
+                        "Una competenza può corrispondere a un solo oggetto della dotazione.",
                     );
                 }
             }
@@ -367,7 +802,7 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             "replacements",
             "featChoices",
         ] {
-            if !(field == "options" && node["kind"] == "gamingSet")
+            if !(field == "options" && linked_equipment)
                 && let Some(rows) = node[field].as_array()
             {
                 let mut ids = HashSet::new();
@@ -388,6 +823,19 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
                     report(
                         format!("{path}/spellcasting/slots/{index}/level"),
                         "Un livello di slot può avere una sola progressione.",
+                    );
+                }
+            }
+        }
+        if let Some(gains) = node["spellcasting"]["knownRepertoire"]["unrestricted"].as_array() {
+            for (index, pair) in gains.windows(2).enumerate() {
+                if pair[0]["level"].as_u64() >= pair[1]["level"].as_u64() {
+                    report(
+                        format!(
+                            "{path}/spellcasting/knownRepertoire/unrestricted/{}/level",
+                            index + 1
+                        ),
+                        "I livelli delle eccezioni devono essere univoci e in ordine crescente.",
                     );
                 }
             }

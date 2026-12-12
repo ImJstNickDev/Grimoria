@@ -53,11 +53,13 @@
     try {
       const detail = await readEntry(campaignId, reference, language, request.signal);
       if (!request.current()) return;
-      const stats = detail.data.statBlock as { hitPoints?: number; armorClass?: number; movement?: { mode: string; feet: number }[] } | undefined;
+      const stats = detail.data.statBlock as { hitPoints?: number; armorClass?: number;
+        armorClassFormula?: { input: { kind: string } } } | undefined;
+      const armorInput = stats?.armorClassFormula?.input.kind;
       onPick({
         reference, name: detail.name, kind: 'enemy', quantity: 1,
         maxHp: stats?.hitPoints, armorClass: stats?.armorClass,
-        speedFeet: stats?.movement?.find(rate => rate.mode === 'walk')?.feet,
+        creatorBinding: armorInput === 'creatorAbility' || armorInput === 'creatorProficiency' ? false : undefined,
         visibility: { ...defaultVisibility },
       });
     } catch (reason) {

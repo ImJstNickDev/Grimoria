@@ -32,10 +32,41 @@ def snapshots():
             **requirements, "L4": [*requirements["L4"], "scope.unused-before"],
         }
         test.proofs[-1]["archives"] = {"test.foundry@1.1.0": "f" * 64}
+        representation, _ = test.represented_entity()
         current = test.audit()
+        represented = next(row for row in current["entities"] if row["entry"] == representation["entry"])
+        current["entities"].remove(represented)
+        test.pack["entries"].pop()
+        test.configuration["entityReviews"].pop()
         current["label"] = "Atelier corrente"
         current["provenance"] = {"date": "2026-12-04", "commit": "b" * 40, "dirty": True}
         expand(current, entries=202)
+        current["entities"][1] = represented
+        current["batchProgress"] = {"schemaVersion": 1, "scope": "source-review-queue", "assigned": 3,
+                                    "accepted": 1, "partial": 1, "pending": 1,
+                                    "entries": {"total": 8, "accepted": 3, "pending": 5}}
+
+        current["historicalReviewProgress"] = {"total": 12, "complete": 3, "partial": 2, "pending": 7}
+
+        current["historicalRegisterReconciliation"] = {
+            "total": 1, "reconciled": 1, "excluded": 0, "atoms": 2,
+            "resolutions": {"mapped": 1, "source-gap": 1}, "linkedQualifiedObligations": 0,
+            "sourceGaps": [{"claim": "atelier.history", "behavior": "Capienza della riserva",
+                            "remaining": "Verificare il limite sulla fonte."}],
+        }
+        linked = current["obligations"][0]["id"]
+        current["legacyRegister"] = [{
+            "id": "atelier.history", "mode": "interactive", "status": "reviewed",
+            "reason": "Confronto con la scheda della riserva.", "linkedObligations": [linked],
+            "reconciliation": {"scope": "Prima revisione della riserva.", "priorStatus": "partly-linked",
+                               "historicalLinkedObligations": [], "atoms": [
+                {"behavior": "Spesa della riserva", "resolution": "mapped",
+                 "correspondence": "Consumo collegato.", "remaining": "", "linkedObligations": [linked]},
+                {"behavior": "Capienza della riserva", "resolution": "source-gap",
+                 "correspondence": "Capienza precedente.", "remaining": "Verificare il limite sulla fonte.",
+                 "linkedObligations": []},
+            ]},
+        }]
 
         test.configuration["obligations"] = []
         test.configuration["sourceGaps"] = []

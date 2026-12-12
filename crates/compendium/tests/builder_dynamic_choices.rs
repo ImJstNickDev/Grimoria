@@ -4,7 +4,7 @@ use grimoria_compendium::{
     Relation,
     builder::{
         AbilityAssignment, AbilityMethod, Benefit, BuilderInput, CatalogEntry, ChoiceStep,
-        EntryRef, ReplacementInput, evaluate,
+        EntryRef, ReplacementInput, SpellSchoolChoice, evaluate, evaluate_advancement,
     },
 };
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ fn entry(id: &str, pack: &str, data: Value) -> CatalogEntry {
         dependencies: BTreeMap::new(),
         homebrew: false,
         selectable: true,
+        operational: Default::default(),
     }
 }
 
@@ -59,6 +60,471 @@ fn casting_track(name: &str, maximums: &[u8]) -> [CatalogEntry; 2] {
     let mut progression = track(&format!("progression.demo.{name}"), maximums);
     progression.data["resource"] = json!({"target": resource.reference.entry_id});
     [progression, resource]
+}
+
+#[test]
+fn school_exceptions_follow_the_acquired_slot_across_multiclass_levels_and_replacements() {
+    let keeper = entry(
+        "class.demo.keeper",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [{"level": 3, "subclasses": [{"target": "subclass.demo.indexer"}]}]}),
+    );
+    let indexer = entry(
+        "subclass.demo.indexer",
+        "demo.core",
+        json!({
+            "parent": {"target": keeper.reference.entry_id},
+            "levels": [{"level": 3}],
+            "spellcasting": {
+                "ability": "int",
+                "contribution": {"divisor": 3, "rounding": "down"},
+                "known": {"target": "progression.demo.known"},
+                "cantrips": {"target": "progression.demo.cantrips"},
+                "fixedCantrips": [{"target": "spell.demo.lantern"}],
+                "knownReplacement": true,
+                "knownRepertoire": {
+                    "schools": ["abjuration", "evocation"],
+                    "unrestricted": [{"level": 3, "count": 1}, {"level": 8, "count": 1}]
+                },
+                "list": {"class": {"target": "class.demo.scholar"}},
+                "slots": [
+                    {"level": 1, "progression": {"target": "progression.demo.slots"}},
+                    {"level": 2, "progression": {"target": "progression.demo.higher"}}
+                ]
+            }
+        }),
+    );
+    let scholar = entry(
+        "class.demo.scholar",
+        "demo.core",
+        json!({
+            "hitDie": "d6",
+            "spellcasting": {
+                "known": {"target": "progression.demo.scholar-known"},
+                "slots": [{"level": 1, "progression": {"target": "progression.demo.scholar-slots"}}],
+                "contribution": {"divisor": 1, "rounding": "down"}
+            }
+        }),
+    );
+    let assigned = |name, rank, school| {
+        let mut row = spell(name, rank, &scholar);
+        row.data["school"] = json!(school);
+        row
+    };
+    let shield = assigned("spell.demo.shield", 1, "abjuration");
+    let flare = assigned("spell.demo.flare", 1, "evocation");
+    let ember = assigned("spell.demo.ember", 1, "evocation");
+    let seal = assigned("spell.demo.seal", 1, "abjuration");
+    let mask = assigned("spell.demo.mask", 1, "illusion");
+    let mirage = assigned("spell.demo.mirage", 1, "illusion");
+    let wall = assigned("spell.demo.wall", 2, "abjuration");
+    let mut lantern = assigned("spell.demo.lantern", 0, "illusion");
+    lantern.reference.pack_id = "demo.core".into();
+    let lamp = assigned("spell.demo.lamp", 0, "evocation");
+    let later_lamp = assigned("spell.demo.later-lamp", 0, "illusion");
+    let mut revised_scholar = scholar.clone();
+    revised_scholar.reference.pack_version = "2.0.0".into();
+    let mut revised_flare = flare.clone();
+    revised_flare.reference.pack_version = "2.0.0".into();
+    revised_flare
+        .dependencies
+        .insert("demo.core".into(), "2.0.0".into());
+    let mut catalog = vec![
+        keeper.clone(),
+        indexer.clone(),
+        scholar.clone(),
+        revised_scholar,
+        shield.clone(),
+        flare.clone(),
+        revised_flare.clone(),
+        ember.clone(),
+        seal.clone(),
+        mask.clone(),
+        mirage.clone(),
+        wall.clone(),
+        lantern.clone(),
+        lamp.clone(),
+        later_lamp.clone(),
+    ];
+    catalog.extend(casting_track("slots", &[0, 0, 2, 3, 3, 3, 4, 4]));
+    catalog.extend(casting_track("higher", &[0, 0, 0, 0, 0, 0, 2, 2]));
+    catalog.extend(casting_track("scholar-slots", &[2, 3]));
+    catalog.extend([
+        track("progression.demo.known", &[0, 0, 3, 4, 4, 4, 5, 6]),
+        track("progression.demo.cantrips", &[0, 0, 2, 2, 2, 2, 3, 3]),
+        track("progression.demo.scholar-known", &[1, 1]),
+    ]);
+
+    let mut build = BuilderInput {
+        classes: [true, true, false, true, true, false, true, true, true, true]
+            .into_iter()
+            .map(|primary| if primary { &keeper } else { &scholar }.reference.clone())
+            .collect(),
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &build);
+    let scholar_choice = initial
+        .choices
+        .iter()
+        .find(|row| row.source == scholar.reference && row.step == ChoiceStep::Spells)
+        .unwrap();
+    build
+        .choices
+        .insert(scholar_choice.id.clone(), vec![mask.reference.key()]);
+    let subclass = initial.choices.iter().find(|row| row.subclass).unwrap();
+    build
+        .choices
+        .insert(subclass.id.clone(), vec![indexer.reference.key()]);
+    let result = evaluate(&catalog, &build);
+    let group = |level, school| {
+        result
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.spell_school_choice == Some(school))
+            .unwrap()
+    };
+    use SpellSchoolChoice::{Restricted, Unrestricted};
+    let normal = group(4, Restricted);
+    let free = group(4, Unrestricted);
+    let later = group(5, Restricted);
+    let has = |group: &grimoria_compendium::builder::ChoiceView, entry: &CatalogEntry| {
+        group
+            .options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&entry.reference))
+    };
+    assert_eq!(
+        (normal.min, free.min, later.min, group(10, Unrestricted).min),
+        (2, 1, 1, 1)
+    );
+    assert!(!has(normal, &mask));
+    assert!(!has(normal, &wall));
+    assert!(!has(normal, &revised_flare));
+    assert!(has(free, &mask));
+    assert!(has(group(9, Restricted), &wall));
+    assert!(result.replacements.iter().all(|rule| rule.level != 6));
+    let initial_cantrips = result
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.level == 4 && row.label == "Trucchetti")
+        .unwrap();
+    let later_cantrips = result
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.level == 9 && row.label == "Trucchetti")
+        .unwrap();
+    assert_eq!((initial_cantrips.min, later_cantrips.min), (1, 1));
+    assert!(
+        initial_cantrips
+            .options
+            .iter()
+            .any(|option| option.id == lantern.reference.key() && !option.available)
+    );
+
+    build.choices.insert(
+        normal.id.clone(),
+        vec![shield.reference.key(), mask.reference.key()],
+    );
+    let invalid_gain = evaluate(&catalog, &build);
+    assert_eq!(
+        invalid_gain.retained_choices[&normal.id],
+        [shield.reference.key()]
+    );
+    build.choices.insert(
+        normal.id.clone(),
+        vec![shield.reference.key(), flare.reference.key()],
+    );
+    build
+        .choices
+        .insert(free.id.clone(), vec![mask.reference.key()]);
+    build
+        .choices
+        .insert(initial_cantrips.id.clone(), vec![lamp.reference.key()]);
+    build
+        .choices
+        .insert(later_cantrips.id.clone(), vec![later_lamp.reference.key()]);
+    build
+        .choices
+        .insert(later.id.clone(), vec![ember.reference.key()]);
+    build
+        .choices
+        .insert(group(9, Restricted).id.clone(), vec![wall.reference.key()]);
+    build.choices.insert(
+        group(10, Unrestricted).id.clone(),
+        vec![mask.reference.key()],
+    );
+    let first = result
+        .replacements
+        .iter()
+        .find(|rule| rule.level == 5)
+        .unwrap();
+    let second = result
+        .replacements
+        .iter()
+        .find(|rule| rule.level == 7)
+        .unwrap();
+    let replace = |choice_id: &str, old: &CatalogEntry, new: &CatalogEntry| ReplacementInput {
+        choice_id: choice_id.to_owned(),
+        old_option: old.reference.key(),
+        new_option: new.reference.key(),
+    };
+    build
+        .replacements
+        .insert(first.id.clone(), replace(&normal.id, &shield, &mirage));
+    let invalid = evaluate(&catalog, &build);
+    assert!(!invalid.retained_replacements.contains_key(&first.id));
+    assert!(
+        invalid
+            .issues
+            .iter()
+            .any(|issue| issue.path == first.id && issue.code == "invalid_replacement")
+    );
+    build
+        .replacements
+        .insert(first.id.clone(), replace(&free.id, &mask, &seal));
+    build
+        .replacements
+        .insert(second.id.clone(), replace(&first.id, &seal, &mirage));
+
+    let mut before_reacquisition = build.clone();
+    before_reacquisition
+        .choices
+        .remove(&group(10, Unrestricted).id);
+    let before_reacquisition = evaluate(&catalog, &before_reacquisition);
+    let tracks = before_reacquisition.spell_selection_tracks;
+    assert!(tracks[scholar_choice.selection_track.as_ref().unwrap()].contains(&mask.reference));
+    assert!(!tracks[normal.selection_track.as_ref().unwrap()].contains(&mask.reference));
+
+    let advanced = evaluate_advancement(&catalog, &build, 8);
+    assert_eq!(advanced.retained_replacements.len(), 2);
+    let rule = advanced
+        .replacements
+        .iter()
+        .find(|rule| rule.id == second.id)
+        .unwrap();
+    let restriction = rule.school_restriction.as_ref().unwrap();
+    assert!(restriction.unrestricted_candidates[&first.id].contains(&seal.reference.key()));
+    assert!(
+        !restriction
+            .eligible_options
+            .contains(&mirage.reference.key())
+    );
+    let repertoire = &advanced.spell_selection_tracks[normal.selection_track.as_ref().unwrap()];
+    assert_eq!(repertoire.len(), 6);
+    assert!(repertoire.contains(&mirage.reference));
+    assert!(repertoire.contains(&mask.reference));
+    assert!(!repertoire.contains(&seal.reference));
+    assert!(advanced.references.contains(&seal.reference));
+    let cantrips =
+        &advanced.spell_selection_tracks[initial_cantrips.selection_track.as_ref().unwrap()];
+    assert_eq!(cantrips.len(), 3);
+    assert!(cantrips.contains(&lantern.reference));
+    assert_eq!(
+        advanced
+            .granted_spells
+            .iter()
+            .filter(|spell| spell.entry == lantern.reference)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn cantrip_replacement_preserves_fixed_spells_and_other_tracks_during_advancement() {
+    let primary = entry(
+        "class.demo.keeper",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [{"level": 3, "subclasses": [{"target": "subclass.demo.indexer"}]}]}),
+    );
+    let scholar = entry(
+        "class.demo.scholar",
+        "demo.core",
+        json!({"hitDie": "d6", "spellcasting": {"cantrips": {"target": "progression.demo.scholar-cantrips"}}}),
+    );
+    let indexer = entry(
+        "subclass.demo.indexer",
+        "demo.core",
+        json!({
+            "parent": {"target": primary.reference.entry_id},
+            "levels": [{"level": 3}],
+            "spellcasting": {
+                "ability": "int",
+                "cantrips": {"target": "progression.demo.cantrips"},
+                "cantripReplacement": true,
+                "fixedCantrips": [{"target": "spell.demo.lantern"}],
+                "prepared": {"target": "progression.demo.prepared"},
+                "preparedReplacement": true,
+                "list": {"class": {"target": scholar.reference.entry_id}},
+                "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+            }
+        }),
+    );
+    let mut lantern = spell("spell.demo.lantern", 0, &scholar);
+    lantern.reference.pack_id = "demo.core".into();
+    let old = spell("spell.demo.candle", 0, &scholar);
+    let new = spell("spell.demo.torch", 0, &scholar);
+    let ward = spell("spell.demo.ward", 1, &scholar);
+    let veil = spell("spell.demo.veil", 1, &scholar);
+    let mut retired_print = new.clone();
+    retired_print.reference.pack_version = "0.9.0".into();
+    retired_print.selectable = false;
+    let mut catalog = vec![
+        primary.clone(),
+        scholar.clone(),
+        indexer.clone(),
+        lantern.clone(),
+        old.clone(),
+        new.clone(),
+        ward.clone(),
+        veil.clone(),
+        retired_print.clone(),
+        track("progression.demo.cantrips", &[0, 0, 2, 2, 2]),
+        track("progression.demo.prepared", &[0, 0, 1, 1, 1]),
+        track("progression.demo.scholar-cantrips", &[1]),
+    ];
+    catalog.extend(casting_track("slots", &[0, 0, 2, 3, 3]));
+    let mut build = BuilderInput {
+        classes: [&primary, &primary, &primary, &scholar, &primary, &primary]
+            .into_iter()
+            .map(|class| class.reference.clone())
+            .collect(),
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(&catalog, &build);
+    let subclass = initial.choices.iter().find(|row| row.subclass).unwrap();
+    build
+        .choices
+        .insert(subclass.id.clone(), vec![indexer.reference.key()]);
+
+    let offered = evaluate(&catalog, &build);
+    let cantrips = offered
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.label == "Trucchetti")
+        .unwrap();
+    let prepared = offered
+        .choices
+        .iter()
+        .find(|row| row.source == indexer.reference && row.label == "Incantesimi preparati")
+        .unwrap();
+    let other = offered
+        .choices
+        .iter()
+        .find(|row| row.source == scholar.reference && row.label == "Trucchetti")
+        .unwrap();
+    assert_eq!(cantrips.min, 1);
+    for (choice, selection) in [(cantrips, &old), (prepared, &ward), (other, &old)] {
+        build
+            .choices
+            .insert(choice.id.clone(), vec![selection.reference.key()]);
+    }
+    let evaluated = evaluate(&catalog, &build);
+    let cantrip_track = cantrips.selection_track.as_ref();
+    let swap = evaluated
+        .replacements
+        .iter()
+        .find(|row| row.level == 5 && row.selection_track.as_ref() == cantrip_track)
+        .unwrap();
+    let swap_spells = evaluated
+        .replacements
+        .iter()
+        .find(|row| row.level == 5 && row.selection_track == prepared.selection_track)
+        .unwrap();
+    assert_eq!(
+        evaluated
+            .replacements
+            .iter()
+            .filter(|row| row.selection_track.as_ref() == cantrip_track)
+            .map(|row| row.level)
+            .collect::<Vec<_>>(),
+        [5, 6]
+    );
+    assert_eq!(swap.candidates.len(), 1);
+    assert_eq!(swap.candidates[0].id, cantrips.id);
+    assert_eq!(swap.candidates[0].options[0].id, old.reference.key());
+    assert!(
+        swap.options
+            .iter()
+            .any(|row| row.id == lantern.reference.key() && !row.available)
+    );
+    assert!(
+        swap.options
+            .iter()
+            .all(|row| row.spell_level == Some(0) && row.id != retired_print.reference.key())
+    );
+
+    let replace = |choice: &str, previous: &CatalogEntry, next: &CatalogEntry| ReplacementInput {
+        choice_id: choice.to_owned(),
+        old_option: previous.reference.key(),
+        new_option: next.reference.key(),
+    };
+    for denied in [
+        replace(&cantrips.id, &lantern, &new),
+        replace(&cantrips.id, &old, &lantern),
+        replace(&other.id, &old, &new),
+        replace(&cantrips.id, &old, &veil),
+        replace(&cantrips.id, &old, &retired_print),
+    ] {
+        let mut attempt = build.clone();
+        attempt.replacements.insert(swap.id.clone(), denied);
+        assert!(
+            !evaluate_advancement(&catalog, &attempt, 4)
+                .retained_replacements
+                .contains_key(&swap.id)
+        );
+    }
+
+    build
+        .replacements
+        .insert(swap.id.clone(), replace(&cantrips.id, &old, &new));
+    build
+        .replacements
+        .insert(swap_spells.id.clone(), replace(&prepared.id, &ward, &veil));
+    let changed = evaluate_advancement(&catalog, &build, 4);
+    let chosen = &changed.spell_selection_tracks[cantrip_track.unwrap()];
+    assert_eq!(
+        chosen,
+        &std::collections::BTreeSet::from([lantern.reference.clone(), new.reference.clone()])
+    );
+    assert!(
+        changed.spell_selection_tracks[other.selection_track.as_ref().unwrap()]
+            .contains(&old.reference)
+    );
+    for spell in [&old, &new, &ward, &veil, &lantern] {
+        assert!(changed.references.contains(&spell.reference));
+    }
+    assert_eq!(changed.applied_replacements.len(), 2);
+    let later = changed
+        .replacements
+        .iter()
+        .find(|row| row.level == 6 && row.selection_track.as_ref() == cantrip_track)
+        .unwrap();
+    build
+        .replacements
+        .insert(later.id.clone(), replace(&swap.id, &new, &old));
+    let replayed = evaluate_advancement(&catalog, &build, 5);
+    let chosen = &replayed.spell_selection_tracks[cantrip_track.unwrap()];
+    assert!(chosen.contains(&old.reference) && chosen.contains(&lantern.reference));
+    assert!(!chosen.contains(&new.reference));
+    assert_eq!(replayed.applied_replacements.len(), 3);
+
+    let old_definition = catalog
+        .iter_mut()
+        .find(|row| row.reference == indexer.reference)
+        .unwrap();
+    old_definition.data["spellcasting"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cantripReplacement");
+    let classic = evaluate(&catalog, &build);
+    assert!(
+        classic
+            .replacements
+            .iter()
+            .all(|row| row.selection_track.as_ref() != cantrip_track)
+    );
+    assert!(!classic.retained_replacements.contains_key(&swap.id));
+    assert!(classic.retained_replacements.contains_key(&swap_spells.id));
 }
 
 #[test]
@@ -1263,6 +1729,427 @@ fn a_new_release_does_not_make_an_existing_nonrepeatable_feat_available_again() 
     assert!(candidate(&distinct.reference).available);
 }
 
+fn feat_ability_fixture(
+    edition: &str,
+    data: Value,
+    strength: i32,
+) -> ([CatalogEntry; 2], BuilderInput) {
+    let mut class = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({
+            "hitDie": "d10",
+            "modifiers": [{"stat": "ability.str", "operation": "add", "value": strength - 18}],
+            "levels": [{"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}]
+        }),
+    );
+    let mut feat = entry("feat.demo.training", "demo.core", data);
+    class.edition = edition.into();
+    feat.edition = edition.into();
+    let mut input = BuilderInput {
+        classes: vec![class.reference.clone(); 2],
+        abilities: Some(AbilityAssignment {
+            method: AbilityMethod::PhysicalRolls,
+            scores: ["str", "dex", "con", "int", "wis", "cha"]
+                .into_iter()
+                .map(|name| (name.to_owned(), 18))
+                .collect(),
+        }),
+        ..BuilderInput::default()
+    };
+    let feat_key = feat.reference.key();
+    let catalog = [class, feat];
+    let result = evaluate(&catalog, &input);
+    let slot = result
+        .choices
+        .iter()
+        .find(|row| row.label == "Talento")
+        .unwrap();
+    input.choices.insert(slot.id.clone(), vec![feat_key]);
+    (catalog, input)
+}
+
+#[test]
+fn declared_feat_ability_cap_enforces_the_normal_choice_without_lowering_scores() {
+    let feat = json!({
+        "abilityIncreaseCap": 20,
+        "abilityOptions": [{"abilities": ["str", "dex"], "choose": 1, "increase": 1}]
+    });
+    assert!(grimoria_compendium::domain_schema::validate_data("feat", &feat, "").is_empty());
+    assert!(!grimoria_compendium::domain_schema::validate_data("background", &feat, "").is_empty());
+    for edition in ["2014", "2024"] {
+        for strength in [19, 20, 21] {
+            let (catalog, mut input) = feat_ability_fixture(edition, feat.clone(), strength);
+            let initial = evaluate(&catalog, &input);
+            let choice = initial
+                .choices
+                .iter()
+                .find(|row| row.id.ends_with("/ability-increase-1"))
+                .unwrap();
+            assert_eq!(
+                choice
+                    .options
+                    .iter()
+                    .find(|option| option.id == "str")
+                    .unwrap()
+                    .available,
+                strength == 19
+            );
+            input.choices.insert(choice.id.clone(), vec!["str".into()]);
+            let result = evaluate(&catalog, &input);
+            let accepted = strength == 19;
+            assert_eq!(
+                result.stats.values["ability.str"].value,
+                f64::from(if accepted { strength + 1 } else { strength })
+            );
+            assert_eq!(result.retained_choices.contains_key(&choice.id), accepted);
+            assert_eq!(
+                result
+                    .issues
+                    .iter()
+                    .any(|issue| issue.path == choice.id && issue.code == "ability_increase_cap"),
+                !accepted
+            );
+
+            input.choices.insert(choice.id.clone(), vec!["dex".into()]);
+            let changed = evaluate(&catalog, &input);
+            assert_eq!(
+                changed.stats.values["ability.str"].value,
+                f64::from(strength)
+            );
+            assert_eq!(changed.stats.values["ability.dex"].value, 19.0);
+            input.choices.remove(&choice.id);
+            let cleared = evaluate(&catalog, &input);
+            assert_eq!(cleared.stats.values["ability.dex"].value, 18.0);
+            assert!(!cleared.retained_choices.contains_key(&choice.id));
+        }
+    }
+    let mut epic = feat;
+    epic["abilityIncreaseCap"] = json!(30);
+    let (catalog, mut input) = feat_ability_fixture("2024", epic, 20);
+    let choice = evaluate(&catalog, &input)
+        .choices
+        .into_iter()
+        .find(|row| row.id.ends_with("/ability-increase-1"))
+        .unwrap();
+    input.choices.insert(choice.id, vec!["str".into()]);
+    assert_eq!(
+        evaluate(&catalog, &input).stats.values["ability.str"].value,
+        21.0
+    );
+}
+
+#[test]
+fn declared_feat_ability_cap_rejects_fixed_increases_and_supports_higher_printed_caps() {
+    let increase = json!({"stat": "ability.str", "operation": "add", "value": 1});
+    for (cap, start, allowed) in [
+        (Some(20), 19, true),
+        (Some(20), 20, false),
+        (Some(20), 21, false),
+        (Some(30), 20, true),
+        (Some(30), 29, true),
+        (Some(30), 30, false),
+        (None, 20, true),
+    ] {
+        let mut feat = json!({"modifiers": [increase.clone()]});
+        if let Some(cap) = cap {
+            feat["abilityIncreaseCap"] = json!(cap);
+        }
+        let (catalog, input) = feat_ability_fixture("2024", feat, start);
+        let slot = input.choices.keys().next().unwrap();
+        let result = evaluate(&catalog, &input);
+        assert_eq!(result.retained_choices.contains_key(slot), allowed);
+        assert_eq!(
+            result.stats.values["ability.str"].value,
+            f64::from(if allowed { start + 1 } else { start })
+        );
+        assert_eq!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.path == *slot && issue.code == "ability_increase_cap"),
+            !allowed
+        );
+    }
+    let (catalog, input) = feat_ability_fixture(
+        "2014",
+        json!({
+            "abilityIncreaseCap": 20,
+            "modifiers": [increase.clone()],
+            "grants": [{"kind": "modifier", "modifier": increase}]
+        }),
+        19,
+    );
+    let result = evaluate(&catalog, &input);
+    assert!(result.retained_choices.is_empty());
+    assert_eq!(result.stats.values["ability.str"].value, 19.0);
+}
+
+#[test]
+fn declared_feat_ability_cap_preserves_transcribed_acquisitions() {
+    let feat = json!({
+        "abilityIncreaseCap": 20,
+        "modifiers": [{"stat": "ability.str", "operation": "add", "value": 1}],
+        "abilityOptions": [{"abilities": ["dex", "con"], "choose": 1, "increase": 1}]
+    });
+    let (catalog, mut input) = feat_ability_fixture("2014", feat, 19);
+    let choice = evaluate(&catalog, &input)
+        .choices
+        .into_iter()
+        .find(|row| row.id.ends_with("/ability-increase-1"))
+        .unwrap();
+    input.choices.insert(choice.id.clone(), vec!["dex".into()]);
+    input.abilities = None;
+    input.transcribed_scores = ["str", "dex", "con", "int", "wis", "cha"]
+        .into_iter()
+        .zip([21, 21, 18, 18, 18, 18])
+        .map(|(name, score)| (name.to_owned(), score))
+        .collect();
+    let history = evaluate_advancement(&catalog, &input, 2);
+    assert_eq!(history.retained_choices, input.choices);
+    assert_eq!(history.stats.values["ability.str"].value, 21.0);
+    assert_eq!(history.stats.values["ability.dex"].value, 21.0);
+}
+
+#[test]
+fn linked_feat_prints_share_acquisition_without_sharing_prerequisites_or_benefits() {
+    let class = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({"hitDie": "d10", "levels": [
+            {"level": 1},
+            {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]},
+            {"level": 3, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let mut earlier = entry("feat.demo.keeper", "demo.core", json!({}));
+    let later = entry(
+        "feat.reprint.guardian",
+        "demo.reprint",
+        json!({"prerequisites": [{"kind": "level", "minimum": 3}]}),
+    );
+    earlier.dependencies.insert(
+        later.reference.pack_id.clone(),
+        later.reference.pack_version.clone(),
+    );
+    earlier.relations.push(Relation {
+        kind: "equivalentTo".into(),
+        target: later.reference.entry_id.clone(),
+    });
+    let mut unrelated = entry("feat.local.keeper", "demo.homebrew", json!({}));
+    unrelated.homebrew = true;
+    unrelated.dependencies.insert(
+        later.reference.pack_id.clone(),
+        later.reference.pack_version.clone(),
+    );
+    unrelated.relations.push(Relation {
+        kind: "variantOf".into(),
+        target: later.reference.entry_id.clone(),
+    });
+    let asi = entry(
+        "feat.demo.increase",
+        "demo.core",
+        json!({"repeatable": true}),
+    );
+    let catalog = [
+        class.clone(),
+        earlier.clone(),
+        later.clone(),
+        unrelated.clone(),
+        asi.clone(),
+    ];
+    let mut build = BuilderInput {
+        classes: vec![class.reference.clone(); 3],
+        ..BuilderInput::default()
+    };
+    let starting = evaluate(&catalog, &build);
+    let slot = |level| {
+        starting
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.label == "Talento")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let first = slot(2);
+    let second = slot(3);
+    assert!(
+        !starting
+            .choices
+            .iter()
+            .find(|row| row.id == first)
+            .unwrap()
+            .options
+            .iter()
+            .find(|option| option.entry.as_ref() == Some(&later.reference))
+            .unwrap()
+            .available
+    );
+    build.choices = BTreeMap::from([
+        (first, vec![earlier.reference.key()]),
+        (second.clone(), vec![later.reference.key()]),
+    ]);
+    // The usual prerequisite exception never waives the acquisition limit.
+    build.prerequisite_waivers.insert(later.reference.clone());
+    let result = evaluate(&catalog, &build);
+    let choices = &result
+        .choices
+        .iter()
+        .find(|row| row.id == second)
+        .unwrap()
+        .options;
+    let candidate = |reference: &EntryRef| {
+        choices
+            .iter()
+            .find(|option| option.entry.as_ref() == Some(reference))
+            .unwrap()
+    };
+    assert!(!candidate(&later.reference).available);
+    assert!(candidate(&unrelated.reference).available);
+    assert!(candidate(&asi.reference).available);
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|issue| issue.path == second && issue.code == "already_acquired")
+    );
+    assert!(result.grants.iter().any(
+        |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == &earlier.reference)
+    ));
+    assert!(!result.grants.iter().any(
+        |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == &later.reference)
+    ));
+
+    // An edition outside the declaring release's dependency is not treated as an alias.
+    let mut unlinked = catalog.clone();
+    unlinked[1]
+        .dependencies
+        .insert(later.reference.pack_id.clone(), "2.0.0".into());
+    assert_eq!(evaluate(&unlinked, &build).retained_choices, build.choices);
+
+    build
+        .choices
+        .insert(second, vec![unrelated.reference.key()]);
+    assert_eq!(evaluate(&catalog, &build).retained_choices, build.choices);
+}
+
+#[test]
+fn a_reprint_blocks_new_acquisition_after_multiclassing_but_preserves_recorded_choices() {
+    let primary = entry(
+        "class.demo.guard",
+        "demo.core",
+        json!({"hitDie": "d10", "levels": [
+            {"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let secondary = entry(
+        "class.demo.watcher",
+        "demo.core",
+        json!({"hitDie": "d8", "levels": [
+            {"level": 1}, {"level": 2, "featChoices": [{"id": "training", "anyEligible": true}]}
+        ]}),
+    );
+    let mut older = entry("feat.demo.guardian", "demo.core", json!({}));
+    let newer = entry("feat.reprint.keeper", "demo.reprint", json!({}));
+    let mut corrected = older.clone();
+    corrected.reference.pack_version = "2.0.0".into();
+    corrected.reference.revision = 2;
+    corrected.dependencies.insert(
+        newer.reference.pack_id.clone(),
+        newer.reference.pack_version.clone(),
+    );
+    corrected.relations.push(Relation {
+        kind: "revisionOf".into(),
+        target: newer.reference.entry_id.clone(),
+    });
+
+    let repeatable = entry(
+        "feat.demo.increase",
+        "demo.core",
+        json!({"repeatable": true}),
+    );
+    let mut build = BuilderInput {
+        classes: vec![
+            primary.reference.clone(),
+            primary.reference.clone(),
+            secondary.reference.clone(),
+            secondary.reference.clone(),
+        ],
+        ..BuilderInput::default()
+    };
+    let initial = evaluate(
+        &[
+            primary.clone(),
+            secondary.clone(),
+            older.clone(),
+            newer.clone(),
+        ],
+        &build,
+    );
+    let group = |level| {
+        initial
+            .choices
+            .iter()
+            .find(|row| row.level == level && row.label == "Talento")
+            .unwrap()
+            .id
+            .clone()
+    };
+    let original = group(2);
+    let advancement = group(4);
+    build
+        .choices
+        .insert(original.clone(), vec![older.reference.key()]);
+    build.historical_references.insert(older.reference.clone());
+    older.selectable = false;
+    let catalog = [
+        primary,
+        secondary,
+        older.clone(),
+        corrected,
+        newer.clone(),
+        repeatable.clone(),
+    ];
+    let after = evaluate_advancement(&catalog, &build, 3);
+    assert_eq!(after.retained_choices, build.choices);
+    let options = &after
+        .choices
+        .iter()
+        .find(|row| row.id == advancement)
+        .unwrap()
+        .options;
+    assert!(
+        options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&newer.reference) && !option.available)
+    );
+    assert!(
+        options
+            .iter()
+            .any(|option| option.entry.as_ref() == Some(&repeatable.reference) && option.available)
+    );
+
+    build
+        .choices
+        .insert(advancement.clone(), vec![newer.reference.key()]);
+    build.historical_references.insert(newer.reference.clone());
+    assert!(
+        !evaluate_advancement(&catalog, &build, 3)
+            .retained_choices
+            .contains_key(&advancement)
+    );
+    let recorded = evaluate_advancement(&catalog, &build, 4);
+    assert_eq!(recorded.retained_choices, build.choices);
+    for reference in [&older.reference, &newer.reference] {
+        assert!(
+            recorded.grants.iter().any(
+                |row| matches!(&row.benefit, Benefit::Entry { entry, .. } if entry == reference)
+            )
+        );
+    }
+}
+
 #[test]
 fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
     use grimoria_compendium::builder::preparation_options_with_modifier;
@@ -1309,4 +2196,316 @@ fn preparation_formula_uses_casting_ability_and_personal_class_slots() {
         .collect();
     assert_eq!(groups.len(), 1);
     assert_eq!((groups[0].level, groups[0].min), (2, 4));
+}
+
+#[test]
+fn unavailable_feat_grants_are_diagnosed_before_taking_the_feat() {
+    let class = entry(
+        "class.demo.channeler",
+        "demo.core",
+        json!({"hitDie":"d8","levels":[{"level":2,"featChoices":[
+            {"id":"training","anyEligible":true}
+        ]}]}),
+    );
+    let mut previous_spell = entry("spell.demo.older-healing", "demo.core", json!({"level":1}));
+    previous_spell.selectable = false;
+    let current_spell = entry(
+        "spell.demo.current-healing",
+        "demo.core",
+        json!({"level":1}),
+    );
+    let legacy_feat = entry(
+        "feat.demo.previous-gift",
+        "demo.core",
+        json!({"grants":[{"kind":"entry","entry":{"target":previous_spell.reference.entry_id}}]}),
+    );
+    let blocked_choice = entry(
+        "feat.demo.unavailable-spell-choice",
+        "demo.core",
+        json!({"choices":[{"id":"healing","min":1,"max":1,"options":[
+            {"id":"older","entry":{"target":previous_spell.reference.entry_id}}
+        ]}],"spellGrants":[
+            {"version":1,"targetChoice":"healing","minLevel":1,"edition":"2014",
+             "ability":"wis","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let mut optional_choice = entry(
+        "feat.demo.optional-spell-choice",
+        "demo.core",
+        blocked_choice.data.clone(),
+    );
+    optional_choice.data["choices"][0]["min"] = json!(0);
+    let usable = entry(
+        "feat.demo.current-gift",
+        "demo.core",
+        json!({"choices":[{"id":"healing","min":1,"max":1,"options":[
+            {"id":"older","entry":{"target":previous_spell.reference.entry_id}},
+            {"id":"current","entry":{"target":current_spell.reference.entry_id}}
+        ]}],"spellGrants":[
+            {"version":1,"targetChoice":"healing","minLevel":1,"edition":"2024",
+             "ability":"wis","castWithSlots":true,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let mut build = BuilderInput {
+        classes: vec![class.reference.clone(); 2],
+        ..Default::default()
+    };
+    let catalog = [
+        class.clone(),
+        previous_spell.clone(),
+        current_spell.clone(),
+        legacy_feat.clone(),
+        blocked_choice.clone(),
+        optional_choice.clone(),
+        usable.clone(),
+    ];
+    let initial = evaluate(&catalog, &build);
+    let picker = |report: &grimoria_compendium::builder::BuilderResult| {
+        report
+            .choices
+            .iter()
+            .find(|row| row.id.ends_with("/feat-training"))
+            .unwrap()
+            .clone()
+    };
+    let available = picker(&initial);
+    assert!(available.options.iter().any(|option| {
+        option.entry.as_ref() == Some(&optional_choice.reference) && option.available
+    }));
+    for unavailable in [&legacy_feat, &blocked_choice] {
+        assert!(available.options.iter().any(|option| {
+            option.entry.as_ref() == Some(&unavailable.reference)
+                && !option.available
+                && option
+                    .issues
+                    .iter()
+                    .any(|issue| issue.code == "feat_grant_unavailable")
+        }));
+        build
+            .choices
+            .insert(available.id.clone(), vec![unavailable.reference.key()]);
+        let rejected = evaluate(&catalog, &build);
+        assert!(!rejected.retained_choices.contains_key(&available.id));
+        assert!(
+            !rejected
+                .grants
+                .iter()
+                .any(|grant| grant.source == unavailable.reference)
+        );
+    }
+    build
+        .choices
+        .insert(available.id.clone(), vec![usable.reference.key()]);
+    let qualified = evaluate(&catalog, &build);
+    assert_eq!(
+        qualified.retained_choices[&available.id],
+        [usable.reference.key()]
+    );
+    let group = qualified
+        .choices
+        .iter()
+        .find(|group| group.id.ends_with("/healing"))
+        .unwrap();
+    assert_eq!(
+        group
+            .options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["current"]
+    );
+    build
+        .choices
+        .insert(group.id.clone(), vec!["current".into()]);
+    assert!(
+        evaluate(&catalog, &build)
+            .references
+            .contains(&current_spell.reference)
+    );
+
+    // The pinned release of a previously selected feat still owns its acquired spell.
+    build.choices.remove(&group.id);
+    build
+        .choices
+        .insert(available.id.clone(), vec![legacy_feat.reference.key()]);
+    build.historical_references.extend([
+        legacy_feat.reference.clone(),
+        previous_spell.reference.clone(),
+    ]);
+    let replayed = evaluate_advancement(&catalog, &build, 2);
+    assert_eq!(
+        replayed.retained_choices[&available.id],
+        [legacy_feat.reference.key()]
+    );
+    assert!(
+        replayed
+            .granted_spells
+            .iter()
+            .any(|grant| grant.source == legacy_feat.reference
+                && grant.entry == previous_spell.reference)
+    );
+}
+
+#[test]
+fn casting_feature_prerequisites_require_the_acquired_class_capability() {
+    let choices = json!([{"id":"training","anyEligible":true}]);
+    let levels = json!([
+        {"level":1,"featChoices":choices}, {"level":2,"featChoices":choices},
+        {"level":3,"featChoices":choices,"subclasses":[{"target":"subclass.demo.spellsword"}]},
+        {"level":4,"featChoices":choices}
+    ]);
+    let martial = entry(
+        "class.demo.martial",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels}),
+    );
+    let slots = json!([{"level":1,"progression":{"target":"progression.demo.spell-slots"}}]);
+    let paladin = entry(
+        "class.demo.paladin",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels,
+        "spellcasting":{"slots":slots}}),
+    );
+    let subclass = entry(
+        "subclass.demo.spellsword",
+        "demo.core",
+        json!({
+        "parent":{"target":martial.reference.entry_id},"levels":[{"level":3}],
+        "spellcasting":{"slots":slots}}),
+    );
+    let warlock = entry(
+        "class.demo.warlock",
+        "demo.core",
+        json!({"hitDie":"d8","levels":levels,
+        "spellcasting":{"pact":{"count":{"target":"progression.demo.pact-count"},
+          "level":{"target":"progression.demo.pact-rank"}}}}),
+    );
+    let spellcasting = json!({"kind":"castingFeature","feature":"spellcasting"});
+    let pact_magic = json!({"kind":"castingFeature","feature":"pactMagic"});
+    let book = entry(
+        "feat.demo.arcane-cards",
+        "demo.core",
+        json!({"prerequisites":[spellcasting]}),
+    );
+    let adept = entry(
+        "feat.demo.battle-mage",
+        "demo.core",
+        json!({"prerequisites":[
+            {"kind":"all","conditions":[{"kind":"level","minimum":4},{"kind":"any","conditions":[spellcasting,pact_magic]}]}
+        ]}),
+    );
+    let spell = entry("spell.demo.glow", "demo.core", json!({"level":0}));
+    let species = entry(
+        "species.demo.faerie",
+        "demo.core",
+        json!({"grants":[{"kind":"entry","entry":{"target":spell.reference.entry_id}}]}),
+    );
+    let item = entry(
+        "magic-item.demo.lantern",
+        "demo.core",
+        json!({"itemCasting":[
+            {"version":1,"target":spell.reference.entry_id,"ability":"cha","minLevel":1,"edition":"2024",
+            "castWithSlots":false,"freeComponents":"normal","freeConcentration":"normal"}
+        ]}),
+    );
+    let catalog: Vec<_> = [
+        martial.clone(),
+        paladin.clone(),
+        subclass.clone(),
+        warlock.clone(),
+        book.clone(),
+        adept.clone(),
+        spell.clone(),
+        species.clone(),
+        item.clone(),
+    ]
+    .into_iter()
+    .chain(casting_track("spell-slots", &[0, 2, 2, 3]))
+    .chain(casting_track("pact-count", &[1, 2, 2, 2]))
+    .chain(casting_track("pact-rank", &[1, 1, 2, 2]))
+    .collect();
+    for (class, level, wants_spellcasting, wants_war_caster) in [
+        (&martial, 4, false, false),
+        (&paladin, 1, false, false),
+        (&paladin, 2, true, false),
+        (&paladin, 4, true, true),
+        (&warlock, 4, false, true),
+    ] {
+        let input = BuilderInput {
+            classes: vec![class.reference.clone(); level],
+            species: Some(species.reference.clone()),
+            equipped: vec![item.reference.clone()],
+            ..Default::default()
+        };
+        let report = evaluate(&catalog, &input);
+        assert!(
+            report
+                .granted_spells
+                .iter()
+                .any(|grant| grant.source == species.reference && grant.entry == spell.reference)
+        );
+        let group = report
+            .choices
+            .iter()
+            .find(|row| row.level == level as u8 && row.id.ends_with("/feat-training"))
+            .unwrap();
+        for (feat, available) in [(&book, wants_spellcasting), (&adept, wants_war_caster)] {
+            let option = group
+                .options
+                .iter()
+                .find(|option| option.entry.as_ref() == Some(&feat.reference))
+                .unwrap();
+            assert_eq!(
+                option.available, available,
+                "{} at level {level} for {}",
+                class.name, feat.name
+            );
+            if !available {
+                assert!(
+                    option
+                        .issues
+                        .iter()
+                        .all(|issue| issue.code == "prerequisite")
+                );
+            }
+            let mut selected = input.clone();
+            selected
+                .choices
+                .insert(group.id.clone(), vec![option.id.clone()]);
+            let updated = evaluate(&catalog, &selected);
+            assert_eq!(updated.retained_choices.contains_key(&group.id), available);
+        }
+    }
+
+    let mut martial_build = BuilderInput {
+        classes: vec![martial.reference.clone(); 4],
+        ..Default::default()
+    };
+    let preview = evaluate(&catalog, &martial_build);
+    let lineage = preview
+        .choices
+        .iter()
+        .find(|row| {
+            row.options
+                .iter()
+                .any(|option| option.entry.as_ref() == Some(&subclass.reference))
+        })
+        .unwrap();
+    let spellsword = lineage
+        .options
+        .iter()
+        .find(|option| option.entry.as_ref() == Some(&subclass.reference))
+        .unwrap();
+    martial_build
+        .choices
+        .insert(lineage.id.clone(), vec![spellsword.id.clone()]);
+    let preview = evaluate(&catalog, &martial_build);
+    assert!(
+        preview
+            .choices
+            .iter()
+            .filter(|row| row.level == 4 && row.id.ends_with("/feat-training"))
+            .flat_map(|group| &group.options)
+            .any(|option| option.available && option.entry.as_ref() == Some(&adept.reference))
+    );
 }

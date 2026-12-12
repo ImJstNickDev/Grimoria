@@ -6,7 +6,7 @@ pub(super) async fn list(tx: &mut Tx<'_>, campaign: Uuid) -> Result<Vec<Value>> 
         .bind(campaign).fetch_all(&mut **tx).await?)
 }
 
-async fn stat_block(
+pub(super) async fn stat_block(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &game::GameActor,
@@ -56,6 +56,9 @@ pub(super) async fn save(
         if let Some(r) = &seed.reference {
             stat_block(tx, campaign, actor, r).await?;
         }
+        if let Some(progression) = &seed.creature_progression {
+            super::creature_focus::validate_progression(tx, campaign, progression).await?;
+        }
     }
     if rev == 1 {
         sqlx::query(
@@ -99,6 +102,13 @@ pub(super) async fn start(
     };
     d.check()?;
     let mut enc = Encounter::new(d.title, d.mode);
+    enc.revised_movement = sqlx::query_scalar::<_, bool>(
+        "SELECT ruleset = '2024' FROM grimoria.campaign_catalog_locks WHERE campaign_id = $1",
+    )
+    .bind(campaign)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or_default();
     enc.notes = d.notes;
     let chars: Vec<Uuid> = decode(c.payload.get("characters").cloned().unwrap_or(json!([])))?;
     if chars.len() > 100 || chars.iter().collect::<BTreeSet<_>>().len() != chars.len() {
@@ -123,6 +133,8 @@ pub(super) async fn start(
         definition_revision: rev,
         roll: None,
         enc,
+        object_characters: Default::default(),
+        bound_creature_controllers: Default::default(),
         settled_cast_effects: Vec::new(),
     })
 }
@@ -185,12 +197,30 @@ pub(super) async fn add_creatures(
     enc: &mut Encounter,
     seeds: Vec<Seed>,
 ) -> Result<()> {
+    add_creatures_with_provider(tx, campaign, actor, enc, seeds, None, None).await
+}
+
+pub(super) async fn add_creatures_with_provider(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    enc: &mut Encounter,
+    seeds: Vec<Seed>,
+    cast_level: Option<u8>,
+    mut pinned_block: Option<Value>,
+) -> Result<()> {
+    if pinned_block.is_some() && seeds.len() != 1 {
+        return Err(Problem::internal());
+    }
     let mut groups = BTreeMap::new();
     if seeds.len() > 150 {
         return Err(Problem::bad("Troppi partecipanti."));
     }
     for seed in seeds {
         seed.validate()?;
+        if let Some(progression) = &seed.creature_progression {
+            super::creature_focus::validate_progression(tx, campaign, progression).await?;
+        }
         if seed.quantity + enc.participants.len() > 150 {
             return Err(Problem::bad("Limite di 150 partecipanti raggiunto."));
         }
@@ -205,7 +235,9 @@ pub(super) async fn add_creatures(
                 joined_row = uid(controller, "rowId");
             }
         }
-        let block = if let Some(r) = &seed.reference {
+        let block = if let Some(block) = pinned_block.take() {
+            block
+        } else if let Some(r) = &seed.reference {
             stat_block(tx, campaign, actor, r).await?
         } else {
             json!({})
@@ -213,9 +245,23 @@ pub(super) async fn add_creatures(
         let hp = seed
             .max_hp
             .or(block["hitPoints"].as_i64())
+            .or(creature_stats::cast_hit_points(&block, cast_level)?)
             .filter(|v| *v > 0)
             .ok_or_else(|| Problem::bad("Indica i PF massimi della creatura."))?;
-        let ac = seed.armor_class.or(block["armorClass"].as_i64());
+        let ac = if let Some(value) = seed.armor_class {
+            Some(value)
+        } else {
+            let source = creature_stats::Source {
+                campaign,
+                actor,
+                reference: seed.reference.as_ref(),
+                creator: seed
+                    .controller
+                    .filter(|_| cast_level.is_some() || seed.creator_binding == Some(true)),
+                cast_level,
+            };
+            creature_stats::armor(tx, source, &block).await?
+        };
         let speed = seed.speed_feet.or_else(|| {
             block["movement"]
                 .as_array()?
@@ -246,7 +292,10 @@ pub(super) async fn add_creatures(
                     members: vec![pid],
                 });
             }
-            enc.participants.push(json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes}));
+            let mut member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes,"creatureProgression":seed.creature_progression});
+            member[super::creature_movement::WALK_OVERRIDE] = json!(seed.speed_feet.is_some());
+            creature_actions::validate(&member)?;
+            enc.participants.push(member);
         }
     }
     Ok(())
@@ -266,40 +315,133 @@ pub(super) async fn return_creature(
         .await?
         .filter(|s| s.enc.phase == Phase::Concluded)
         .ok_or_else(Problem::missing)?;
-    let mut creature = previous.enc.participant(participant)?.clone();
+    if super::bound_creature_calls::has_custody(tx, source, participant).await? {
+        return Err(Problem::conflict(
+            "Riprendi l’individuo dal pannello dei richiami legati.",
+        ));
+    }
+    let mut creature = if let Ok(row) = previous.enc.participant(participant) {
+        row.clone()
+    } else {
+        sqlx::query_scalar("SELECT state FROM grimoria.combat_creature_suspensions WHERE encounter_id=$1 AND participant_id=$2")
+            .bind(source).bind(participant).fetch_optional(&mut **tx).await?.ok_or_else(Problem::missing)?
+    };
     if creature["kind"] == "character" {
         return Err(Problem::bad("Aggiungi il personaggio dalla campagna."));
     }
-    crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
-    let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
-        VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(source).bind(participant)
-        .bind(current.enc.id).execute(&mut **tx).await?.rows_affected();
-    if claimed != 1 {
+    if uid(&creature, "summonId").is_some() {
         return Err(Problem::conflict(
-            "Questa partecipazione è già stata ripresa. Seleziona l’ultimo incontro della creatura.",
+            "Riprendi una creatura evocata dal pannello Evocazioni.",
         ));
     }
-    rules::new_encounter(&mut creature)?;
+    super::scene_branches::authorize_return(tx, scope, &creature).await?;
+    crate::platform::catalog::provenance::ensure_snapshot(tx, scope.campaign, &creature).await?;
+    claim_creature_return(tx, source, participant, current.enc.id).await?;
     let row = Uuid::new_v4();
     let name = creature["name"]
         .as_str()
         .ok_or_else(Problem::missing)?
         .to_owned();
-    creature["rowId"] = json!(row);
-    creature["visibility"] = json!(Visibility::default());
-    creature["presentationId"] = json!(Uuid::new_v4());
-    creature["controller"] = Value::Null;
-    creature
-        .as_object_mut()
-        .ok_or_else(Problem::missing)?
-        .remove("lastObservedHealth");
+    reset_returning_creature(&mut creature, row, None)?;
     current.enc.rows.push(Row {
         id: row,
         name,
         total: None,
         members: vec![participant],
     });
+    super::creature_focus::reconcile_return(tx, &mut creature, scope.campaign, current.enc.id)
+        .await?;
     current.enc.participants.push(creature);
     super::spell_effects::reconcile(tx, scope.campaign, current).await?;
     Ok(())
+}
+
+pub(super) async fn claim_creature_return(
+    tx: &mut Tx<'_>,
+    source: Uuid,
+    participant: Uuid,
+    encounter: Uuid,
+) -> Result<()> {
+    let claimed = sqlx::query("INSERT INTO grimoria.combat_creature_returns(source_encounter_id,participant_id,encounter_id)
+        VALUES($1,$2,$3) ON CONFLICT DO NOTHING").bind(source).bind(participant)
+        .bind(encounter).execute(&mut **tx).await?.rows_affected();
+    if claimed != 1 {
+        return Err(Problem::conflict(
+            "Questa partecipazione è già stata ripresa. Seleziona l’ultimo incontro della creatura.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn reset_returning_creature(
+    creature: &mut Value,
+    row: Uuid,
+    controller: Option<Uuid>,
+) -> Result<()> {
+    rules::new_encounter(creature)?;
+    creature["rowId"] = json!(row);
+    creature["visibility"] = json!(Visibility::default());
+    creature["presentationId"] = json!(Uuid::new_v4());
+    creature["controller"] = json!(controller);
+    creature
+        .as_object_mut()
+        .ok_or_else(Problem::missing)?
+        .remove("lastObservedHealth");
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+pub(in crate::platform) struct TrackedCastingTarget {
+    pub id: Uuid,
+    pub presentation_id: Uuid,
+    pub creature_type: String,
+    name: String,
+    encounter_name: String,
+}
+
+impl TrackedCastingTarget {
+    pub(in crate::platform) fn projection(&self) -> Value {
+        json!({"kind":"creature","id":self.presentation_id,"name":self.name,
+            "tracked":true,"encounterName":self.encounter_name})
+    }
+}
+
+/// The Dungeon Master may identify a previously recorded creature outside initiative.
+/// Prefer the last recorded state for individuals returned to successive encounters.
+pub(in crate::platform) async fn tracked_casting_targets(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+) -> Result<Vec<TrackedCastingTarget>> {
+    Ok(sqlx::query_as(
+        "WITH individuals AS (
+           SELECT e.ended_at, e.state->>'title' AS encounter_name, p.value AS individual
+           FROM grimoria.combat_encounters e
+           CROSS JOIN LATERAL jsonb_array_elements(e.state->'participants') p
+           WHERE e.campaign_id=$1 AND e.ended_at IS NOT NULL
+           UNION ALL
+           SELECT e.ended_at, e.state->>'title', s.state
+           FROM grimoria.combat_encounters e
+           JOIN grimoria.combat_creature_suspensions s ON s.encounter_id=e.id
+           WHERE e.campaign_id=$1 AND e.ended_at IS NOT NULL
+         ), last_seen AS (
+           SELECT DISTINCT ON (individual->>'id') individual, encounter_name
+           FROM individuals WHERE individual->>'kind' <> 'character'
+           ORDER BY individual->>'id', ended_at DESC
+         )
+         SELECT (individual->>'id')::uuid AS id,
+           (individual->>'presentationId')::uuid AS presentation_id,
+           individual #>> '{statBlock,type}' AS creature_type,
+           individual->>'name' AS name, encounter_name
+         FROM last_seen WHERE individual ? 'presentationId'
+           AND individual #>> '{statBlock,type}' IS NOT NULL
+           AND individual->'dead' IS DISTINCT FROM 'true'::jsonb
+           AND (individual->>'summonId' IS NULL OR EXISTS (
+               SELECT 1 FROM grimoria.combat_summons s
+               WHERE s.id=(individual->>'summonId')::uuid AND s.campaign_id=$1 AND s.ended_at IS NULL
+           ))
+         ORDER BY lower(individual->>'name'), encounter_name, id",
+    )
+    .bind(campaign)
+    .fetch_all(&mut **tx)
+    .await?)
 }

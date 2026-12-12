@@ -27,6 +27,8 @@ pub(super) fn diagnostic(path: &str, code: &str, message: impl Into<String>) -> 
 #[derive(Clone, sqlx::FromRow)]
 struct Target {
     ritual: bool,
+    grapple_action: bool,
+    grapple_condition: bool,
     entry_id: String,
     kind: String,
     revision: i32,
@@ -105,9 +107,9 @@ impl Prepared<'_> {
         .bind(&entries)
         .execute(&mut **tx)
         .await?;
-        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+        sqlx::query("INSERT INTO grimoria.catalog_entries(release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry,operational)
                      SELECT $1,$2,entry->>'id',entry->>'source',entry->>'kind',(entry->>'revision')::int,
-                            fingerprint,entry->>'visibility',entry
+                            fingerprint,entry->>'visibility',entry,grimoria.catalog_entry_operational(entry)
                      FROM jsonb_to_recordset($3) AS e(entry jsonb,fingerprint text)")
             .bind(c.id).bind(pack_key).bind(entries).execute(&mut **tx).await?;
         sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
@@ -327,7 +329,15 @@ async fn assess_verified<'a>(
     }
     let external: Vec<Target> = sqlx::query_as(
         "SELECT entry_id,kind,revision,release_id,r.pack_id,r.scope,
-                COALESCE(e.entry #> '{data,ritual}'='true'::jsonb,false) AS ritual FROM grimoria.catalog_entries e
+                COALESCE(e.entry #> '{data,ritual}'='true'::jsonb,false) AS ritual,
+                COALESCE(e.kind='action' AND e.entry #>> '{data,economy}'='action'
+                         AND NOT (e.entry->'data' ? 'grappleEscape'),false) AS grapple_action,
+                COALESCE(e.kind='condition' AND
+                         ((e.entry #>> '{data,effectLifecycle,condition,kind}'='grappled'
+                           AND e.entry #>> '{data,effectLifecycle,condition,edition}'='2014')
+                          OR (r.pack_id='official.phb-2014' AND e.entry_id='condition.phb-2014.condition-grappled'
+                              AND e.entry #> '{data,effectLifecycle,condition}' IS NULL)),false) AS grapple_condition
+         FROM grimoria.catalog_entries e
          JOIN grimoria.catalog_releases r ON r.id=e.release_id WHERE release_id=ANY($1)",
     )
     .bind(&candidate.dependencies)
@@ -358,6 +368,22 @@ async fn assess_verified<'a>(
     for (i, e) in pack.entries.iter().enumerate() {
         let local = Target {
             ritual: e.data["ritual"] == true,
+            grapple_action: e.kind == "action"
+                && e.data["economy"] == "action"
+                && e.data.get("grappleEscape").is_none(),
+            grapple_condition: e.kind == "condition"
+                && ((e
+                    .data
+                    .pointer("/effectLifecycle/condition/kind")
+                    .and_then(Value::as_str)
+                    == Some("grappled")
+                    && e.data
+                        .pointer("/effectLifecycle/condition/edition")
+                        .and_then(Value::as_str)
+                        == Some("2014"))
+                    || (m.id == "official.phb-2014"
+                        && e.id == "condition.phb-2014.condition-grappled"
+                        && e.data.pointer("/effectLifecycle/condition").is_none())),
             entry_id: e.id.clone(),
             kind: e.kind.clone(),
             revision: e.revision,
@@ -371,6 +397,38 @@ async fn assess_verified<'a>(
                 "identity_conflict",
                 "L’identità esiste anche nelle dipendenze.",
             ));
+        }
+    }
+    if !errors.is_empty() {
+        return Ok(Assessment::Invalid(errors));
+    }
+    for (index, entry) in pack.entries.iter().enumerate() {
+        let Some(profile) = entry.data.get("grappleEscape") else {
+            continue;
+        };
+        let grapple = profile["grappleAction"]["target"]
+            .as_str()
+            .and_then(|id| targets.get(id));
+        let condition = profile["condition"]["target"]
+            .as_str()
+            .and_then(|id| targets.get(id));
+        for (role, valid) in [
+            (
+                "grappleAction",
+                grapple.is_some_and(|target| target.grapple_action && target.entry_id != entry.id),
+            ),
+            (
+                "condition",
+                condition.is_some_and(|target| target.grapple_condition),
+            ),
+        ] {
+            if !valid {
+                errors.push(diagnostic(
+                    &format!("/entries/{index}/data/grappleEscape/{role}/target"),
+                    "invalid_grapple_escape_reference",
+                    "La fuga richiede l’azione iniziale e la condizione Afferrato nelle release esatte del pack.",
+                ));
+            }
         }
     }
     if !errors.is_empty() {
