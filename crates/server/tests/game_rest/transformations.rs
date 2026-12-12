@@ -179,7 +179,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let completion = ending.starts_with("complete");
     let object_target = matches!(
         ending,
-        "objectDestroyed" | "objectCharacter" | "objectSaved"
+        "objectDestroyed" | "objectCharacter" | "objectSaved" | "objectExternalSave"
     );
     let stored_item = Uuid::new_v4();
     let creature_target = matches!(
@@ -194,7 +194,9 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
 
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"none","focusTags":[]}}}),true).await;
     let mut field = None;
-    if ending.starts_with("suppressed") || ending == "completeSuppressed" {
+    if ending.starts_with("suppressed")
+        || matches!(ending, "completeSuppressed" | "objectDestroyed")
+    {
         field = Some(start_suppressor(&db, &table, &catalog, class, &cl).await);
     }
     let mut definition = json!({
@@ -381,12 +383,27 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             participant["creatureActionState"] =
                 json!({"recharge":{"spark":{"spent":1},"flash":{"spent":1}}});
         }
+        let mut combat = json!({
+            "id":encounter,"title":"Forma della creatura","notes":"","mode":"hidden","phase":"preparation",
+            "round":0,"rows":[],"participants":[participant],"discovered":[],
+            "cycle":0,"cursor":0,"frontier":0,"acted":[]
+        });
+        if ending == "objectDestroyed" {
+            let row = Uuid::new_v4();
+            combat["phase"] = json!("running");
+            combat["round"] = json!(1);
+            combat["currentRow"] = json!(row);
+            combat["turnMembers"] = json!([creature]);
+            combat["rows"] = json!([{"id":row,"name":"Originale","total":14,"members":[creature]}]);
+            let original = &mut combat["participants"][0];
+            original["rowId"] = json!(row);
+            original["statBlock"]["movement"] = json!([
+                {"mode":"walk","feet":30},{"mode":"fly","feet":60},{"mode":"hover","equals":"fly"}
+            ]);
+        }
         sqlx::query("INSERT INTO grimoria.combat_encounters (id,campaign_id,session_id,state) VALUES($1,$2,$3,$4)")
-            .bind(encounter).bind(table.campaign).bind(table.session).bind(json!({
-                "id":encounter,"title":"Forma della creatura","notes":"","mode":"hidden","phase":"preparation",
-                "round":0,"rows":[],"participants":[participant],"discovered":[],
-                "cycle":0,"cursor":0,"frontier":0,"acted":[]
-            })).execute(&db).await.unwrap();
+            .bind(encounter).bind(table.campaign).bind(table.session)
+            .bind(combat).execute(&db).await.unwrap();
         json!({"kind":"description","text":"Bersaglio sintetico"})
     } else {
         let target = &opts["targets"]
@@ -616,17 +633,19 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         check_mythic_creature(&db, &table, encounter, creature, hit_points).await;
         return;
     }
-    if let Some((source, field_caster)) = field {
+    if let Some((source, field_caster)) = &field
+        && ending != "objectDestroyed"
+    {
         if creature_target {
-            check_suppressed_creature(&table, creature, &applied["effectId"], &source).await;
+            check_suppressed_creature(&table, creature, &applied["effectId"], source).await;
         } else {
             check_suppressed_character(
                 &table,
                 recipient,
                 caster,
-                field_caster,
+                *field_caster,
                 &applied["effectId"],
-                &source,
+                source,
                 hit_points,
             )
             .await;
@@ -747,6 +766,35 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         assert!(target["transformation"].get("form").is_none());
         assert!(target.get("formOriginalBlock").is_none());
 
+        let (source, _) = field.as_ref().unwrap();
+        let suppress = |enabled| {
+            json!({"participantId":creature,"sourceId":source,
+                "target":effect_target(&applied["effectId"]),"enabled":enabled})
+        };
+        let spend_flight = json!({"participantId":creature,"poolId":"movement",
+            "operation":"spend","movementMode":"fly","amount":10});
+        assert!(target.get("creatureMovement").is_none());
+        assert_eq!(target["economy"]["canTrack"], false);
+
+        fight_command(&table, "magicSuppression", suppress(true)).await;
+        let suspended = &read_dm(&table, "/combat").await["active"]["participants"][0];
+        assert_eq!(suspended["transformation"]["suppressed"], true);
+        let flight = suspended["creatureMovement"]["speeds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|speed| speed["mode"] == "fly")
+            .unwrap();
+        assert_eq!(flight["feet"], 60.0);
+        assert_eq!(suspended["creatureMovement"]["hover"], true);
+        fight_command(&table, "economy", spend_flight).await;
+        fight_command(&table, "magicSuppression", suppress(false)).await;
+        let resumed = &read_dm(&table, "/combat").await["active"]["participants"][0];
+        assert_eq!(resumed["transformation"]["effectId"], applied["effectId"]);
+        assert_eq!(resumed["armorClass"], 17);
+        assert!(resumed.get("creatureMovement").is_none());
+        assert_eq!(resumed["economy"]["canTrack"], false);
+
         fight_command(
             &table,
             "creatureHp",
@@ -789,6 +837,20 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         assert_eq!(reverted["statBlock"]["type"], "humanoid");
         assert!(reverted["transformation"].is_null());
         assert_ne!(reverted["dead"], true);
+        let movement = reverted["economy"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["id"] == "movement")
+            .unwrap();
+        assert_eq!(movement["used"], 10);
+        let flight = movement["movementModes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mode| mode["mode"] == "fly")
+            .unwrap();
+        assert_eq!(flight["remaining"], 50);
         assert!(
             reverted["effects"]
                 .as_array()
