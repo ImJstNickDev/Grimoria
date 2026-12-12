@@ -45,7 +45,7 @@ const actors = [
   { id: holderId, rowId: 'row-custode', name: holderName, kind: 'enemy', turnActive: false, hp: 18, maxHp: 24 },
 ];
 
-export async function mockCombat(context, origin, role, scenario, lifecycle) {
+export async function mockCombat(context, origin, role, scenario, lifecycle, vehicleFixture) {
   const membershipEpoch = lifecycle && role === 'dm' ? '10000000-0000-4000-8000-000000000018' : epoch;
   const commands = [];
   const unexpected = [];
@@ -157,10 +157,15 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         bearer.grapples = [{ id: effectId, holderId, holderName, contest: true, canEscape: true, escapeSource }];
       }
     }
+    vehicleFixture?.project(role, active);
     return { membershipEpoch, sessionId: session, active };
   }
 
   function apply(command) {
+    if (vehicleFixture) {
+      if (vehicleFixture.apply(role, command, revision)) revision++;
+      return;
+    }
     switch (command.kind) {
       case 'economy':
         assert.equal(scenario, 'dash');
@@ -252,7 +257,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         reads.push({ search: url.search, view });
         return route.fulfill({ json: view });
       }
-      if (scenario === 'scene') {
+      if (scenario === 'scene' || vehicleFixture) {
         if (url.pathname === path + '/catalog/language') return route.fulfill({json:{language:'it'}});
         if (url.pathname === path + '/catalog/search') {
           return route.fulfill({json:{items:[sceneEntry], total:1,
@@ -267,7 +272,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
             unexpected.push('Scene request by ' + role);
             return route.fulfill({status:404,json:{error:{code:'not_found'}}});
           }
-          const branches = sceneChosen || !sceneAuthorized ? [] :
+          const branches = sceneChosen || !sceneAuthorized ? [] : vehicleFixture?.branches() ??
             [{sceneId:'paper-gate',branchId:'open-way',quantity:1,disposition:null}];
           return route.fulfill({json:{source:sceneReference,encounterId:id,revision,branches}});
         }
@@ -302,7 +307,10 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
       if (reply) {
         reply.observe(command);
         const status = await reply.release;
-        if (status !== 200) return route.fulfill({ status, json: { error: { code: 'fixture_failure' } } });
+        if (status !== 200) {
+          if (reply.commitBeforeStatus) apply(command);
+          return route.fulfill({ status, json: { error: { code: 'fixture_failure' } } });
+        }
       }
       if (lifecycle) {
         lifecycle.apply(role, command);
@@ -321,14 +329,15 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
     authorizeScene(allowed) { sceneAuthorized = allowed; },
+    advanceEncounterRevision() { revision++; },
     changeSurvivorStatus(status) { survivorStatus = status; revision++; },
     changeSurvivorSource() { survivorSource = { ...survivorSource, revision: survivorSource.revision + 1 }; },
 
     answer() { attempt.target = { kind: 'requestedRoll', rollId, status: 'answered', revision: 13 }; },
-    holdNextWrite() {
+    holdNextWrite(commitBeforeStatus = false) {
       const awaited = Promise.withResolvers();
       const gate = Promise.withResolvers();
-      nextReply = { observe: awaited.resolve, release: gate.promise };
+      nextReply = { observe: awaited.resolve, release: gate.promise, commitBeforeStatus };
       return { requested: awaited.promise, reply: (status = 200) => gate.resolve(status) };
     },
   };

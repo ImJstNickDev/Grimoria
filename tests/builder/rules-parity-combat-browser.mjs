@@ -12,6 +12,7 @@ import {
   mockCombat, privateCreature, sources, survivorName, survivorReference,
   sceneReference, sceneTitle,
 } from './fixtures/rules-parity-combat.mjs';
+import { createSceneVehicles, vehicleFixtures } from './fixtures/scene-vehicles.mjs';
 
 const web = fileURLToPath(new URL('../../apps/web/', import.meta.url));
 const desktop = { width: 1280, height: 900 };
@@ -43,9 +44,9 @@ after(async () => {
   if (temporary) await rm(temporary, { recursive: true, force: true });
 });
 
-async function setup(t, role, scenario, viewport, lifecycle) {
+async function setup(t, role, scenario, viewport, lifecycle, vehicleFixture) {
   const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  const api = await mockCombat(context, origin, role, scenario, lifecycle);
+  const api = await mockCombat(context, origin, role, scenario, lifecycle, vehicleFixture);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -61,7 +62,7 @@ async function setup(t, role, scenario, viewport, lifecycle) {
   }, { timeout: 15_000 });
   try {
     await Promise.all([
-      page.goto(origin + '/test/browser/rules-parity/?role=' + role + (scenario === 'scene' ? '&scene=1' : ''), {
+      page.goto(origin + '/test/browser/rules-parity/?role=' + role + (['scene', 'vehicle'].includes(scenario) ? '&scene=1' : ''), {
         waitUntil: 'domcontentloaded', timeout: 15_000,
       }),
       initialCombat,
@@ -123,6 +124,121 @@ test('A custodian offers an encounter branch only to the Dungeon Master and keep
   assert.equal(await player.page.getByRole('button',{name:'Rami della scena in Combattimento'}).count(),0);
   assert.deepEqual(player.api.sceneReads,[]);
   assert.deepEqual(player.api.commands,[]);
+});
+
+test('Veicoli del Dungeon Master dalla scena, danni ai componenti e azioni dell’arma fisica', async t => {
+  const fixture = createSceneVehicles(sceneReference);
+  const { page, api } = await setup(t, 'dm', 'vehicle', compact, undefined, fixture);
+  const [ferry, lock] = vehicleFixtures;
+  const vehicles = page.getByRole('region', {name:'Veicoli'});
+  await page.getByRole('button', {name:new RegExp(sceneTitle)}).click();
+  await page.getByRole('button', {name:'Rami della scena in Combattimento'}).click();
+  const branches = page.getByRole('region', {name:'Rami della scena · ' + sceneTitle});
+  await branches.getByLabel('Ramo', {exact:true}).waitFor();
+  assert.equal(await vehicles.count(), 0);
+  for (const [index, row] of vehicleFixtures.entries()) {
+    await branches.getByLabel('Ramo', {exact:true}).selectOption(row.sceneId + '/launch');
+    await branches.getByRole('button', {name:'Conferma il ramo'}).click();
+    await vehicles.getByRole('button', {name:new RegExp(row.name)}).waitFor();
+    checkEnvelope(api.commands[index], api, 40 + index, 'chooseSceneBranch', {
+      source:sceneReference, sceneId:row.sceneId, branchId:'launch',
+    });
+  }
+
+  const open = vehicles.getByRole('button', {name:new RegExp(ferry.name)});
+  await press(page, open);
+  const panel = page.getByRole('dialog', {name:ferry.name});
+  await panel.waitFor();
+  await assertFits(page, panel);
+  const hull = panel.getByRole('region', {name:'Scafo',exact:true});
+  const weapon = panel.getByRole('region', {name:'Deck bolt'});
+  assert.match(await hull.textContent(), /CA14.*Soglia12/su);
+  assert.match(await weapon.textContent(), /PF9\/9.*CA13/su);
+
+  const confirm = panel.getByRole('button', {name:'Conferma',exact:true});
+  async function damage(label, component, amount, revision) {
+    await panel.getByRole('button', {name:label,exact:true}).click();
+    assert.equal(await confirm.isDisabled(), true);
+    await panel.getByLabel('Danno finale 1').fill(String(amount));
+    await confirm.click();
+    await panel.getByRole('status').getByText('Operazione registrata.').waitFor();
+    checkEnvelope(api.commands.at(-1), api, revision, 'applyVehicleDamage', {
+      target:{vehicleId:ferry.id,component}, parts:[{type:'generic',amount}],
+    });
+  }
+  await damage('Danno allo scafo', {kind:'hull'}, 11, 42);
+  await hull.getByText('70/70', {exact:true}).waitFor();
+  await damage('Danno allo scafo', {kind:'hull'}, 12, 43);
+  await hull.getByText('58/70', {exact:true}).waitFor();
+  await damage('Danno all’arma', {kind:'siegeWeapon',weaponId:'deck-bolt'}, 2, 44);
+  await weapon.getByText('7/9', {exact:true}).waitFor();
+  await hull.getByText('58/70', {exact:true}).waitFor();
+
+  async function attestAction(crew) {
+    await panel.getByLabel('Equipaggio disponibile').fill(String(crew));
+    await panel.getByLabel('È stata spesa un’azione ordinaria').check();
+  }
+  await weapon.getByRole('button', {name:'Carica',exact:true}).click();
+  await attestAction(1);
+  assert.equal(await confirm.isDisabled(), true);
+  await attestAction(2);
+  const uncertain = api.holdNextWrite(true);
+  await confirm.click();
+  const requested = await uncertain.requested;
+  checkEnvelope(requested, api, 45, 'operateSiegeWeapon', {
+    vehicleId:ferry.id, weaponId:'deck-bolt', availableCrew:2, actionAttested:true, operation:{kind:'load'},
+  });
+  uncertain.reply(503);
+  await panel.getByRole('button', {name:'Verifica l’operazione'}).click();
+  await weapon.getByRole('button', {name:'Mira',exact:true}).waitFor();
+  assert.deepEqual(api.commands.at(-1), requested);
+  assert.equal(api.commands.length, 7);
+
+  await weapon.getByRole('button', {name:'Mira',exact:true}).click();
+  await attestAction(2);
+  await panel.getByLabel('Bersaglio', {exact:true}).selectOption(lock.id);
+  api.advanceEncounterRevision();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:combat-changed')));
+  await panel.getByText(/L’incontro è cambiato/u).waitFor();
+  assert.equal(await confirm.isDisabled(), true);
+  await panel.getByRole('button', {name:'Torna al veicolo'}).click();
+  await weapon.getByRole('button', {name:'Mira',exact:true}).click();
+  await attestAction(2);
+  await panel.getByLabel('Bersaglio', {exact:true}).selectOption(lock.id);
+  await confirm.click();
+  await weapon.getByRole('button', {name:'Fai fuoco',exact:true}).waitFor();
+  checkEnvelope(api.commands.at(-1), api, 47, 'operateSiegeWeapon', {
+    vehicleId:ferry.id, weaponId:'deck-bolt', availableCrew:2, actionAttested:true,
+    operation:{kind:'aim',target:{vehicleId:lock.id,component:{kind:'hull'}}},
+  });
+
+  await weapon.getByRole('button', {name:'Fai fuoco',exact:true}).click();
+  await attestAction(2);
+  await panel.getByLabel('Distanza in piedi').fill('81');
+  assert.equal(await confirm.isDisabled(), true);
+  await panel.getByLabel('Distanza in piedi').fill('80');
+  await panel.getByLabel('Primo d20 fisico').fill('17');
+  assert.equal(await confirm.isDisabled(), true);
+  await panel.getByLabel('Secondo d20 fisico').fill('12');
+  await panel.getByLabel('Totale dei dadi di danno').fill('13');
+  await record(page, 'vehicle-physical-compact');
+  await confirm.click();
+  await weapon.getByRole('button', {name:'Carica',exact:true}).waitFor();
+  checkEnvelope(api.commands.at(-1), api, 48, 'operateSiegeWeapon', {
+    vehicleId:ferry.id, weaponId:'deck-bolt', availableCrew:2, actionAttested:true,
+    operation:{kind:'fire',distanceFeet:80,attackDice:[17,12],damageTotal:13,otherAdvantage:false,otherDisadvantage:false},
+  });
+  await hull.getByText('58/70', {exact:true}).waitFor();
+  await panel.getByRole('button', {name:'Chiudi',exact:true}).click();
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes('Traghetto di carta'));
+  const damaged = vehicles.getByRole('button', {name:/Chiusa di vetro/u});
+  assert.match(await damaged.textContent(), /57\/70 PF/u);
+
+  const player = await setup(t, 'player', 'vehicle-player', compact, undefined, fixture);
+  assert.equal(await player.page.getByRole('region', {name:'Veicoli'}).count(), 0);
+  assert.doesNotMatch(await player.page.locator('body').textContent(), /Traghetto di carta|Chiusa di vetro|Deck bolt/u);
+  assert.ok(player.api.reads.every(({view}) => view.active.vehicles === undefined));
+  assert.deepEqual(player.api.commands, []);
 });
 
 async function press(page, target) {
