@@ -435,6 +435,7 @@ impl Stat {
 pub enum Operation {
     Add,
     Minimum,
+    MultiplyPercent,
     Advantage,
     Grant,
 }
@@ -550,6 +551,11 @@ impl Definition {
                         && expr
                             .constant_value()
                             .is_some_and(|minimum| (1..=30).contains(&minimum)) =>
+                {
+                    ()
+                }
+                (Operation::MultiplyPercent, Stat::AllSpeeds, Some(Expr::Constant { value }))
+                    if self.trigger == Trigger::EffectApplied && (1..=300).contains(value) =>
                 {
                     ()
                 }

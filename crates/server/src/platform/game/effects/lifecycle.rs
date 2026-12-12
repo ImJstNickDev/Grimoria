@@ -17,6 +17,8 @@ pub(super) struct Lifecycle {
     version: u8,
     armor_class: Option<ArmorFormula>,
     on_end: Option<EndRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) additional_action: Option<AdditionalAction>,
     physical_roll_bonus: Option<PhysicalBonus>,
     casting_restriction: Option<CastingRestriction>,
     recovery_restriction: Option<RecoveryRestriction>,
@@ -44,11 +46,42 @@ pub(super) struct GrantedCondition {
     pub(super) edition: Edition,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum AdditionalActionChoice {
+    AttackOnce,
+    Dash,
+    Disengage,
+    Dodge,
+    Hide,
+    Utilize,
+}
+
+impl AdditionalActionChoice {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::AttackOnce => "attackOnce",
+            Self::Dash => "dash",
+            Self::Disengage => "disengage",
+            Self::Dodge => "dodge",
+            Self::Hide => "hide",
+            Self::Utilize => "utilize",
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AdditionalAction {
+    pub(super) choices: Vec<AdditionalActionChoice>,
+}
+
 impl Lifecycle {
     pub(super) fn condition_only(&self) -> bool {
         self.condition.is_some()
             && self.armor_class.is_none()
             && self.on_end.is_none()
+            && self.additional_action.is_none()
             && self.physical_roll_bonus.is_none()
             && self.casting_restriction.is_none()
             && self.recovery_restriction.is_none()
@@ -287,6 +320,7 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && (definition.condition.is_none() || definition.on_end.is_some())
         || (definition.armor_class.is_none()
             && definition.on_end.is_none()
+            && definition.additional_action.is_none()
             && definition.physical_roll_bonus.is_none()
             && definition.casting_restriction.is_none()
             && definition.recovery_restriction.is_none()
@@ -299,6 +333,10 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && !definition.has_defenses())
         || repeated(&definition.damage_resistances)
         || repeated(&definition.saving_throw_advantages)
+        || definition
+            .additional_action
+            .as_ref()
+            .is_some_and(|action| action.choices.is_empty() || repeated(&action.choices))
         || definition
             .armor_class
             .as_ref()

@@ -68,13 +68,14 @@ impl Effect {
             .flat_map(|def| &def.contributions)
             .filter_map(|row| {
                 let amount = row.value.as_ref()?.constant_value()?;
-                match row.stat {
-                    Stat::ArmorClass if row.operation == Operation::Minimum => {
-                        Some(Modifier::ArmorFloor { amount })
+                match (row.stat, row.operation) {
+                    (Stat::ArmorClass, Operation::Minimum) => Some(Modifier::ArmorFloor { amount }),
+                    (Stat::ArmorClass, _) => Some(Modifier::ArmorClass { amount }),
+                    (Stat::Walk, _) => Some(Modifier::Walk { amount }),
+                    (Stat::AllSpeeds, Operation::MultiplyPercent) => {
+                        Some(Modifier::SpeedFactor { amount })
                     }
-                    Stat::ArmorClass => Some(Modifier::ArmorClass { amount }),
-                    Stat::Walk => Some(Modifier::Walk { amount }),
-                    Stat::AllSpeeds => Some(Modifier::Speed { amount }),
+                    (Stat::AllSpeeds, _) => Some(Modifier::Speed { amount }),
                     _ => None,
                 }
             })
@@ -131,7 +132,13 @@ impl Applied {
             | Stat::WeaponProficiency
             | Stat::DefenseArmorClass => false,
         };
-        matches.then_some((self.operation, f64::from(self.amount)))
+        let value = f64::from(self.amount);
+        let amount = if self.operation == ModifierOperation::Multiply {
+            value / 100.0
+        } else {
+            value
+        };
+        matches.then_some((self.operation, amount))
     }
 }
 
@@ -176,6 +183,7 @@ pub(super) fn evaluate(
                     operation: match row.operation {
                         Operation::Add => ModifierOperation::Add,
                         Operation::Minimum => ModifierOperation::Minimum,
+                        Operation::MultiplyPercent => ModifierOperation::Multiply,
                         Operation::Advantage => ModifierOperation::Advantage,
                         Operation::Grant => {
                             return Err(Problem::conflict(

@@ -4,7 +4,7 @@
   import Icon from '../ui/Icon.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import { movementLabels, movementText, parseMovement } from './presentation';
-  import type { CombatParticipant, EconomyPool, MovementMode } from './model';
+  import type { AdditionalActionChoice, CombatParticipant, EconomyPool, MovementMode } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { participant, session, isDm = false, onDialog }: {
@@ -20,6 +20,7 @@
   let confirm = $state(false);
   let dash = $state(false);
   let dashMode = $state<MovementMode | ''>('');
+  let actionChoice = $state<AdditionalActionChoice | ''>('');
   let viewMode = $state<RuleMode>('automatic');
   let extraKind = $state<EconomyPool['kind']>('capacity');
   let extraName = $state('');
@@ -33,11 +34,17 @@
   const movement = $derived(selected?.kind === 'movement');
   const creatureMovement = $derived(livePool?.movementModes !== undefined);
   const canRecordDash = $derived(livePool?.canDash === true);
+  const actionChoices = $derived(livePool?.actionChoices);
+  const actionLabels = {
+    attackOnce: 'Un attacco', dash: 'Scatto', disengage: 'Disimpegno', dodge: 'Schivata',
+    hide: 'Nascondersi', utilize: 'Utilizzo',
+  } satisfies Record<AdditionalActionChoice, string>;
+  const validActionChoice = $derived(!!actionChoice && actionChoices?.includes(actionChoice));
   const dashOptions = $derived(participant.economy?.dashModes);
-  const selectedDash = $derived(canRecordDash && dash);
+  const selectedDash = $derived(canRecordDash && (dash || validActionChoice && actionChoice === 'dash'));
   const liveDashMode = $derived(selectedDash ? dashOptions?.find(option => option.mode === dashMode) : undefined);
   const dashRestrictions = $derived(liveDashMode ? participant.economy?.dashRestrictions ?? [] : []);
-  const correction = $derived(isDm && !selectedDash && (!creatureMovement || correctMovement));
+  const correction = $derived(isDm && !validActionChoice && !selectedDash && (!creatureMovement || correctMovement));
   const liveMode = $derived(livePool?.movementModes?.find(option => option.mode === movementMode));
   const requiresConfirmation = $derived(participant.economy?.mode === 'assisted'
     || !!livePool?.restrictions?.length || !!liveMode?.restriction || !!liveDashMode?.restriction || dashRestrictions.length > 0);
@@ -47,6 +54,10 @@
   const amount = $derived(movement ? (correction && metricInput === '0' ? 0 : parseMovement(metricInput)) : quantity);
   const permissions = $derived(participant.economy?.canTrack && !session.busy && !session.uncertain);
   const close = () => { selected = undefined; configuring = false; onDialog?.(false); };
+
+  $effect(() => {
+    if (selected?.actionChoices && !livePool && !session.busy && !session.uncertain) close();
+  });
 
   function counter(pool: EconomyPool) {
     if (pool.movementModes) return movementText(Math.max(0, ...pool.movementModes.map(option => option.remaining)));
@@ -70,6 +81,7 @@
     confirm = false;
     dash = false;
     dashMode = '';
+    actionChoice = '';
     editingRevision = isDm ? session.view?.active?.revision : participant.economy?.revision;
   }
 
@@ -77,6 +89,13 @@
     dash = enabled;
     dashMode = enabled ? dashOptions?.[0]?.mode ?? '' : '';
     quantity = enabled || !isDm ? 1 : livePool?.used;
+    confirm = false;
+  }
+
+  function chooseAction(choice: AdditionalActionChoice | '') {
+    actionChoice = choice;
+    dashMode = choice === 'dash' ? dashOptions?.[0]?.mode ?? '' : '';
+    quantity = choice || !isDm ? 1 : livePool?.used;
     confirm = false;
   }
 
@@ -110,7 +129,7 @@
       amount,
       reason: reason.trim() || undefined,
       confirm: confirm || undefined,
-      choice: selectedDash ? 'dash' : undefined,
+      choice: validActionChoice ? actionChoice : selectedDash ? 'dash' : undefined,
     }, editingRevision)) close();
   }
 
@@ -183,7 +202,16 @@
         </label>
       {/if}
       {#if livePool.options?.length}<p class="shell-hint">{livePool.options.join(' · ')}</p>{/if}
-      {#if canRecordDash}
+      {#if actionChoices}
+        <label class="shell-field">Uso dell’azione aggiuntiva
+          <select value={actionChoice} required={!isDm} onchange={({ currentTarget }) => chooseAction(currentTarget.value as AdditionalActionChoice | '')}>
+            <option value="">{isDm ? 'Correggi il conteggio' : 'Scegli un uso'}</option>
+            {#each actionChoices as choice (choice)}
+              <option value={choice}>{actionLabels[choice]}</option>
+            {/each}
+          </select>
+        </label>
+      {:else if canRecordDash}
         <label class="cb-check"><input type="checkbox" checked={dash} onchange={({ currentTarget }) => chooseDash(currentTarget.checked)} /> Registra uno Scatto</label>
       {/if}
       {#if selectedDash && dashOptions}
@@ -209,7 +237,7 @@
       {#if movement}
         <label class="shell-field">{creatureMovement ? 'Metri di movimento spesi' : 'Metri percorsi'} <input required inputmode="decimal" bind:value={metricInput} /></label>
         {#if metricInput && amount === undefined}<p class="shell-hint">Indica una distanza equivalente a piedi interi (1 piede = 0,3 m).</p>{/if}
-      {:else if !(selectedDash && dashOptions) && (isDm || livePool.maximum > 1)}
+      {:else if !validActionChoice && !(selectedDash && dashOptions) && (isDm || livePool.maximum > 1)}
         <label class="shell-field">{isDm ? 'Quantità utilizzata' : 'Quantità'}
           <input required type="number" min={isDm ? 0 : 1} max={isDm ? livePool.maximum : livePool.remaining} step="1" bind:value={quantity} />
         </label>
@@ -221,6 +249,7 @@
       {/if}
       {#if !correction && !available}<p class="shell-hint" role="status">L’utilizzo non è disponibile in questa finestra del turno.</p>{/if}
       <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || amount === undefined || !correction && !available
+        || !!(actionChoices && !correction && !validActionChoice)
         || !!(selectedDash && dashMode && !liveDashMode)
         || amount > limit
         || (correction ? !reason.trim() : requiresConfirmation && !confirm)}>
