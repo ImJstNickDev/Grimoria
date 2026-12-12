@@ -33,7 +33,7 @@ fn mode<'a>(view: &'a Value, mode: &str) -> &'a Value {
         .unwrap()
 }
 
-async fn setup(db: &PgPool) -> Fixture {
+async fn setup(db: &PgPool, source_edition: &str) -> Fixture {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(f.dm.id)
@@ -57,7 +57,7 @@ async fn setup(db: &PgPool) -> Fixture {
         {"mode":"walk","feet":40}, {"mode":"walk","feet":20}
     ]);
     pack["entries"].as_array_mut().unwrap().push(ambiguous);
-    pack["manifest"]["sources"][0]["edition"] = json!("2024");
+    pack["manifest"]["sources"][0]["edition"] = json!(source_edition);
     let installed = call(
         &f.app,
         &f.dm,
@@ -122,7 +122,7 @@ async fn setup(db: &PgPool) -> Fixture {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditions(db: PgPool) {
-    let f = setup(&db).await;
+    let f = setup(&db, "2024").await;
     let dm = &f.dm;
     let controller = &f.players[0];
     let observer = &f.players[1];
@@ -258,4 +258,85 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
     let resumed = snapshot(&f, dm).await;
     assert_eq!(pool(&resumed)["used"], 30);
     assert_eq!(mode(&resumed, "fly")["remaining"], 30);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revised_dash_choices_use_the_pinned_table_and_one_movement_ledger(db: PgPool) {
+    let f = setup(&db, "2014").await;
+    let dm = &f.dm;
+    let controller = &f.players[0];
+    let observer = &f.players[1];
+    let view = snapshot(&f, dm).await;
+    let id = participant(&view)["id"].clone();
+    assert!(
+        participant(&view)["economy"]["dashModes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|option| option["mode"] == "fly" && option["feet"] == 60)
+    );
+    let dash = |pool, mode, confirm| {
+        json!({"participantId":id,"poolId":pool,
+        "operation":"spend","amount":1,"choice":"dash","dashMode":mode,"confirm":confirm})
+    };
+    let other = snapshot(&f, observer).await;
+    let attempt = command(&other, "economy", dash("action", "fly", true));
+    assert_eq!(
+        send(&f, observer, &attempt).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    for (mode, confirm) in [("burrow", true), ("fly", false)] {
+        let attempt = command(&view, "economy", dash("action", mode, confirm));
+        assert_eq!(send(&f, dm, &attempt).await.status(), StatusCode::CONFLICT);
+    }
+    let owned = snapshot(&f, controller).await;
+    let mut request = command(&owned, "economy", dash("action", "fly", true));
+    request["expectedRevision"] = participant(&owned)["economy"]["revision"].clone();
+    let first = send(&f, controller, &request).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let repeated = send(&f, controller, &request).await;
+    assert_eq!(repeated.status(), StatusCode::OK);
+    assert_eq!(body(first).await, body(repeated).await);
+    let view = snapshot(&f, dm).await;
+    assert_eq!(mode(&view, "fly")["maximum"], 120);
+    assert_eq!(mode(&view, "fly")["dashBonusAtTable"], false);
+    assert_eq!(mode(&view, "walk")["maximum"], 30);
+    assert_eq!(mode(&view, "walk")["dashBonusAtTable"], true);
+    apply(&f, dm, "configureEconomy", json!({"participantId":id,"reason":"Secondo Scatto",
+        "pools":[{"id":"extra","kind":"action","label":"Azione aggiuntiva","maximum":1,"reset":"startTurn"}]})).await;
+    apply(&f, dm, "economy", dash("extra", "swim", true)).await;
+    apply(
+        &f,
+        dm,
+        "economy",
+        json!({"participantId":id,"poolId":"movement","operation":"spend",
+        "movementMode":"fly","amount":35,"confirm":true}),
+    )
+    .await;
+    let view = snapshot(&f, dm).await;
+    assert_eq!(pool(&view)["used"], 35);
+    assert_eq!(mode(&view, "fly")["remaining"], 85);
+    assert_eq!(mode(&view, "swim")["remaining"], 5);
+    assert_eq!(mode(&view, "walk")["remaining"], 0);
+    apply(
+        &f,
+        dm,
+        "economy",
+        json!({"participantId":id,"poolId":"extra","operation":"restore",
+        "amount":1,"reason":"Correzione del secondo Scatto"}),
+    )
+    .await;
+    apply(&f, dm, "economy", dash("extra", "atTable", true)).await;
+    let unresolved = snapshot(&f, dm).await;
+    assert_eq!(mode(&unresolved, "fly")["remaining"], 85);
+    assert_eq!(mode(&unresolved, "swim")["maximum"], 20);
+    assert_eq!(mode(&unresolved, "fly")["dashBonusAtTable"], true);
+    for _ in unresolved["active"]["rows"].as_array().unwrap() {
+        apply(&f, dm, "nextTurn", json!({})).await;
+    }
+    let new_turn = snapshot(&f, dm).await;
+    assert_eq!(pool(&new_turn)["used"], 0);
+    assert_eq!(mode(&new_turn, "fly")["remaining"], 60);
+    assert_eq!(mode(&new_turn, "fly")["dashBonusAtTable"], false);
 }

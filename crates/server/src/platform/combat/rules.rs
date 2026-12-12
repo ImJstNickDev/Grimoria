@@ -34,6 +34,7 @@ pub(super) struct Context<'a> {
     pub actor: &'a GameActor,
     pub command_id: Option<Uuid>,
     pub running: bool,
+    pub revised_movement: bool,
     pub frontier: i32,
     pub turn_members: Vec<Uuid>,
 }
@@ -1481,6 +1482,7 @@ impl Mechanics {
             running: context.running,
             own_turn: uid(participant, "id").is_some_and(|id| context.turn_members.contains(&id)),
             playable: self.playable,
+            revised_movement: context.revised_movement,
             speed: self.stat("movement.walk").unwrap_or_default(),
             speed_without_effects: self.sheet.as_ref().map_or_else(
                 || number(participant, "speedFeet").unwrap_or_default(),

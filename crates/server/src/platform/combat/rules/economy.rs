@@ -97,6 +97,7 @@ mod tests {
             running: true,
             own_turn: true,
             playable: true,
+            revised_movement: false,
             speed: 30,
             speed_without_effects: 30,
             creature_speeds: None,
@@ -183,6 +184,7 @@ mod tests {
             running: true,
             own_turn: false,
             playable: true,
+            revised_movement: false,
             speed: 30,
             speed_without_effects: 30,
             creature_speeds: None,
@@ -201,6 +203,7 @@ mod tests {
             confirm: false,
             choice: None,
             movement_mode: None,
+            dash_mode: None,
         };
         assert!(
             economy
@@ -236,6 +239,7 @@ mod tests {
             running: true,
             own_turn: true,
             playable: true,
+            revised_movement: false,
             speed: 0,
             speed_without_effects: 0,
             creature_speeds: Some(&speeds),
@@ -254,6 +258,7 @@ mod tests {
             confirm: false,
             choice: None,
             movement_mode,
+            dash_mode: None,
         };
         assert!(economy.apply(spend(None), &window, true).is_err());
         assert!(
@@ -323,6 +328,7 @@ mod tests {
             running: true,
             own_turn: true,
             playable: true,
+            revised_movement: false,
             speed: 0,
             speed_without_effects: 30,
             creature_speeds: None,
@@ -355,9 +361,140 @@ mod tests {
             confirm,
             choice: None,
             movement_mode: None,
+            dash_mode: None,
         };
         assert!(economy.apply(movement(false), &window, false).is_err());
         economy.apply(movement(true), &window, false).unwrap();
+    }
+
+    #[test]
+    fn revised_dash_choices_keep_known_and_attested_quotas_separate() {
+        let speeds = BTreeMap::from([
+            (
+                MovementMode::Walk,
+                Speed {
+                    base: 30.0,
+                    current: 30.0,
+                },
+            ),
+            (
+                MovementMode::Fly,
+                Speed {
+                    base: 60.0,
+                    current: 60.0,
+                },
+            ),
+            (
+                MovementMode::Swim,
+                Speed {
+                    base: 20.0,
+                    current: 20.0,
+                },
+            ),
+        ]);
+        let tags = Tags::default();
+        let options = ["Scatto".to_owned()];
+        let window = Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            revised_movement: true,
+            speed: 30,
+            speed_without_effects: 30,
+            creature_speeds: Some(&speeds),
+            can_hover: false,
+            movement_has_notes: false,
+            tags: &tags,
+            surge: None,
+            bonus_options: &options,
+        };
+        let spend = |pool, mode, amount, choice| -> Movement {
+            serde_json::from_value(json!({"participantId":Uuid::nil(), "poolId":pool,
+                "operation":"spend", "amount":amount, "dashMode":mode, "choice":choice}))
+            .unwrap()
+        };
+        let mut economy = Economy::default();
+        economy
+            .apply(spend("action", "fly", 1, "dash"), &window, false)
+            .unwrap();
+        assert_eq!(
+            economy.mode_capacity(&window, MovementMode::Fly, 30),
+            Some(120)
+        );
+        economy
+            .apply(spend("bonusAction", "atTable", 1, "dash"), &window, false)
+            .unwrap();
+        let flight: Movement =
+            serde_json::from_value(json!({"participantId":Uuid::nil(), "poolId":"movement",
+            "operation":"spend", "amount":35, "movementMode":"fly"}))
+            .unwrap();
+        economy.apply(flight, &window, false).unwrap();
+        let mut participant = json!({});
+        economy.store(&mut participant);
+        let mut economy = Economy::read(&participant).unwrap();
+        let adjusted = BTreeMap::from([
+            (
+                MovementMode::Walk,
+                Speed {
+                    base: 30.0,
+                    current: 30.0,
+                },
+            ),
+            (
+                MovementMode::Fly,
+                Speed {
+                    base: 60.0,
+                    current: 45.0,
+                },
+            ),
+            (
+                MovementMode::Swim,
+                Speed {
+                    base: 20.0,
+                    current: 20.0,
+                },
+            ),
+        ]);
+        let window = Window {
+            creature_speeds: Some(&adjusted),
+            ..window
+        };
+        let current = economy.view(&window);
+        let movement = current["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "movement")
+            .unwrap();
+        assert_eq!(movement["used"], 35);
+        assert_eq!(movement["movementModes"][0]["maximum"], 30);
+        assert_eq!(movement["movementModes"][1]["remaining"], 55);
+        assert_eq!(movement["movementModes"][1]["dashBonusAtTable"], true);
+        let correction = || -> Movement {
+            serde_json::from_value(json!({"participantId":Uuid::nil(), "poolId":"bonusAction",
+            "operation":"restore", "amount":1, "reason":"Correzione"}))
+            .unwrap()
+        };
+        assert!(economy.apply(correction(), &window, false).is_err());
+        economy.apply(correction(), &window, true).unwrap();
+        assert!(!economy.dash_bonus_at_table(MovementMode::Fly));
+        assert!(economy.dash_bonus_at_table(MovementMode::Walk));
+        economy.reset_start();
+        assert_eq!(
+            economy.mode_capacity(&window, MovementMode::Fly, 30),
+            Some(45)
+        );
+        assert!(!economy.dash_bonus_at_table(MovementMode::Walk));
+        let historical = Window {
+            revised_movement: false,
+            ..window
+        };
+        assert!(
+            economy
+                .apply(spend("action", "fly", 1, "dash"), &historical, false)
+                .is_err()
+        );
+        assert!(economy.view(&historical).get("dashModes").is_none());
     }
 }
 
@@ -435,6 +572,9 @@ pub(super) struct Economy {
     pools: Vec<Pool>,
     used: BTreeMap<String, u32>,
     dash: BTreeMap<String, u32>,
+    // Positions in the pool's Dash count let corrections remove the most recent choices.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    dash_modes: BTreeMap<String, BTreeMap<u32, DashChoice>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     recorded_payments: BTreeMap<String, (Uuid, i32)>,
 }
@@ -464,6 +604,19 @@ enum Operation {
     Correct,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum UnresolvedDash {
+    AtTable,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(untagged)]
+enum DashChoice {
+    Mode(MovementMode),
+    Unresolved(UnresolvedDash),
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Movement {
@@ -476,6 +629,7 @@ pub(super) struct Movement {
     confirm: bool,
     choice: Option<String>,
     movement_mode: Option<MovementMode>,
+    dash_mode: Option<DashChoice>,
 }
 
 impl Configuration {
@@ -513,6 +667,7 @@ pub(super) struct Window<'a> {
     pub running: bool,
     pub own_turn: bool,
     pub playable: bool,
+    pub revised_movement: bool,
     pub speed: u32,
     pub speed_without_effects: u32,
     pub creature_speeds: Option<&'a BTreeMap<MovementMode, Speed>>,
@@ -568,6 +723,7 @@ impl Economy {
                 .any(|pool| pool.id == *id && pool.reset == Reset::StartTurn)
         });
         self.dash.clear();
+        self.dash_modes.clear();
         self.changed();
     }
 
@@ -587,7 +743,9 @@ impl Economy {
         let movement = if dead || active && tags.no_movement {
             0
         } else {
-            let dash = self.dash.values().copied().fold(0_u32, u32::saturating_add);
+            let dash = self
+                .legacy_dashes()
+                .saturating_add(self.dashes_for(MovementMode::Walk));
             speed.saturating_mul(1_u32.saturating_add(dash))
         };
         let mut pools = vec![
@@ -668,6 +826,20 @@ impl Economy {
         }
     }
 
+    fn dash_speed(&self, window: &Window<'_>, mode: MovementMode) -> Option<u32> {
+        let speed = window.creature_speeds?.get(&mode)?;
+        if !window.playable
+            || self.mode != Mode::Manual && window.tags.prone && mode != MovementMode::Walk
+        {
+            return None;
+        }
+        Some(if self.mode != Mode::Manual && window.tags.no_movement {
+            0
+        } else {
+            self.feet_for_budget(speed)
+        })
+    }
+
     fn mode_capacity(&self, window: &Window<'_>, mode: MovementMode, walking: u32) -> Option<u32> {
         let speed = window.creature_speeds?.get(&mode)?;
         if mode == MovementMode::Walk {
@@ -678,13 +850,38 @@ impl Economy {
         {
             return Some(0);
         }
-        Some(self.feet_for_budget(speed))
+        Some(
+            self.feet_for_budget(speed)
+                .saturating_mul(1_u32.saturating_add(self.dashes_for(mode))),
+        )
+    }
+
+    fn legacy_dashes(&self) -> u32 {
+        self.dash.iter().fold(0_u32, |total, (pool, count)| {
+            let assigned = self
+                .dash_modes
+                .get(pool)
+                .map_or(0, |modes| modes.len() as u32);
+            total.saturating_add(count.saturating_sub(assigned))
+        })
+    }
+
+    fn dashes_for(&self, mode: MovementMode) -> u32 {
+        self.dash_modes
+            .values()
+            .flat_map(BTreeMap::values)
+            .filter(|&&saved| matches!(saved, DashChoice::Mode(chosen) if chosen == mode))
+            .count() as u32
     }
 
     fn dash_bonus_at_table(&self, mode: MovementMode) -> bool {
         self.mode != Mode::Manual
-            && mode != MovementMode::Walk
-            && self.dash.values().any(|&count| count > 0)
+            && (mode != MovementMode::Walk && self.legacy_dashes() > 0
+                || self
+                    .dash_modes
+                    .values()
+                    .flat_map(BTreeMap::values)
+                    .any(|&choice| !matches!(choice, DashChoice::Mode(chosen) if chosen == mode)))
     }
 
     fn flight_restriction(&self, window: &Window<'_>, mode: MovementMode) -> Option<&'static str> {
@@ -842,6 +1039,7 @@ impl Economy {
                 confirm: true,
                 choice: None,
                 movement_mode: None,
+                dash_mode: None,
             },
             window,
             false,
@@ -876,6 +1074,7 @@ impl Economy {
                 confirm: true,
                 choice: None,
                 movement_mode: None,
+                dash_mode: None,
             },
             window,
             false,
@@ -939,7 +1138,7 @@ impl Economy {
                 .creature_speeds
                 .is_some_and(|speeds| speeds.keys().any(|&mode| self.dash_bonus_at_table(mode)))
             {
-                restrictions.push("Scatto registrato · la quota aggiuntiva delle velocità speciali si risolve al tavolo.");
+                restrictions.push("Scatto · Verifica al tavolo la quota non determinata per le modalità di movimento.");
             }
             if window.tags.revised_incapacitated
                 && !window.can_hover
@@ -951,8 +1150,22 @@ impl Economy {
                     .push("Incapacitato · verifica al tavolo se la creatura resta in aria.");
             }
         }
-        json!({"revision":self.revision,"canTrack":window.running && window.playable,"mode":self.mode,
-            "pools":rows,"restrictions":restrictions})
+        let mut view = json!({"revision":self.revision,"canTrack":window.running && window.playable,"mode":self.mode,
+            "pools":rows,"restrictions":restrictions});
+        if window.revised_movement
+            && let Some(speeds) = window.creature_speeds
+        {
+            let options: Vec<_> = speeds
+                .keys()
+                .filter_map(|&mode| {
+                    Some(json!({"mode":mode,"feet":self.dash_speed(window, mode)?,
+                    "restriction":self.flight_restriction(window, mode)}))
+                })
+                .collect();
+            view["dashModes"] = json!(options);
+            view["dashRestrictions"] = json!(self.creature_movement_restrictions(window));
+        }
+        view
     }
 
     pub fn configure(&mut self, input: Configuration) -> Result<Value> {
@@ -973,6 +1186,7 @@ impl Economy {
                 !self.pools.iter().any(|prior| prior.id == *id)
                     || pools.iter().any(|new| new.id == *id)
             });
+            self.dash_modes.retain(|id, _| self.dash.contains_key(id));
             self.pools = pools;
         }
         if let Some(mode) = mode {
@@ -1000,6 +1214,7 @@ impl Economy {
             confirm,
             choice,
             movement_mode,
+            dash_mode,
         } = input;
         if movement_mode.is_some()
             && (pool_id != "movement" || !matches!(operation, Operation::Spend))
@@ -1007,6 +1222,24 @@ impl Economy {
             return Err(Problem::bad(
                 "La modalità si sceglie quando si registra il movimento.",
             ));
+        }
+        if let Some(selection) = dash_mode {
+            if choice.as_deref() != Some("dash")
+                || !matches!(operation, Operation::Spend)
+                || amount != 1
+            {
+                return Err(Problem::bad(
+                    "Scegli una modalità per il singolo Scatto registrato.",
+                ));
+            }
+            if !window.revised_movement
+                || window.creature_speeds.is_none()
+                || matches!(selection, DashChoice::Mode(mode) if self.dash_speed(window, mode).is_none())
+            {
+                return Err(Problem::conflict(
+                    "Questa modalità di Scatto non è disponibile.",
+                ));
+            }
         }
         let pools = self.resolve(
             self.speed(window),
@@ -1031,6 +1264,13 @@ impl Economy {
             if let Some(restriction) =
                 movement_mode.and_then(|mode| self.flight_restriction(window, mode))
             {
+                pool.restrictions.push(restriction.into());
+            }
+        }
+        if let Some(DashChoice::Mode(mode)) = dash_mode {
+            pool.restrictions
+                .extend(self.creature_movement_restrictions(window));
+            if let Some(restriction) = self.flight_restriction(window, mode) {
                 pool.restrictions.push(restriction.into());
             }
         }
@@ -1101,16 +1341,32 @@ impl Economy {
                     "Conferma al tavolo una fonte per Scatto come azione bonus.",
                 ));
             }
-            *self.dash.entry(pool_id.clone()).or_default() += amount;
+            let count = self.dash.entry(pool_id.clone()).or_default();
+            *count += amount;
+            if let Some(mode) = dash_mode {
+                self.dash_modes
+                    .entry(pool_id.clone())
+                    .or_default()
+                    .insert(*count, mode);
+            }
         }
         if let Some(dash) = self.dash.get_mut(&pool_id) {
             *dash = (*dash).min(new);
+            if let Some(modes) = self.dash_modes.get_mut(&pool_id) {
+                modes.retain(|&position, _| position <= *dash);
+                if modes.is_empty() {
+                    self.dash_modes.remove(&pool_id);
+                }
+            }
         }
         self.used.insert(pool_id.clone(), new);
         self.changed();
         let mut detail = json!({"poolId":pool_id,"before":used,"after":new,"reason":reason});
         if let Some(mode) = movement_mode {
             detail["movementMode"] = json!(mode);
+        }
+        if let Some(mode) = dash_mode {
+            detail["dashMode"] = json!(mode);
         }
         if pool_id == "movement" && matches!(operation, Operation::Spend) && confirm {
             detail["movementConfirmedAtTable"] = json!(true);

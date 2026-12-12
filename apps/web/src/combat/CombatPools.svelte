@@ -19,6 +19,7 @@
   let reason = $state('');
   let confirm = $state(false);
   let dash = $state(false);
+  let dashMode = $state<MovementMode | ''>('');
   let viewMode = $state<RuleMode>('automatic');
   let extraKind = $state<EconomyPool['kind']>('capacity');
   let extraName = $state('');
@@ -31,10 +32,16 @@
   const livePool = $derived(participant.economy?.pools.find(pool => pool.id === selected?.id));
   const movement = $derived(selected?.kind === 'movement');
   const creatureMovement = $derived(livePool?.movementModes !== undefined);
-  const correction = $derived(isDm && (!creatureMovement || correctMovement));
+  const canRecordDash = $derived(livePool?.kind === 'action' || livePool?.kind === 'bonusAction' &&
+    (participant.economy?.mode !== 'automatic' || livePool.options?.some(option => option.includes('Scatto'))));
+  const dashOptions = $derived(participant.economy?.dashModes);
+  const selectedDash = $derived(canRecordDash && dash);
+  const liveDashMode = $derived(selectedDash ? dashOptions?.find(option => option.mode === dashMode) : undefined);
+  const dashRestrictions = $derived(liveDashMode ? participant.economy?.dashRestrictions ?? [] : []);
+  const correction = $derived(isDm && !selectedDash && (!creatureMovement || correctMovement));
   const liveMode = $derived(livePool?.movementModes?.find(option => option.mode === movementMode));
   const requiresConfirmation = $derived(participant.economy?.mode === 'assisted'
-    || !!livePool?.restrictions?.length || !!liveMode?.restriction);
+    || !!livePool?.restrictions?.length || !!liveMode?.restriction || !!liveDashMode?.restriction || dashRestrictions.length > 0);
   const remaining = $derived(creatureMovement ? liveMode?.remaining ?? 0 : livePool?.remaining ?? 0);
   const available = $derived(creatureMovement ? liveMode?.available === true : livePool?.available === true);
   const limit = $derived(correction ? creatureMovement ? 100_000 : livePool?.maximum ?? 0 : remaining);
@@ -63,7 +70,15 @@
     reason = '';
     confirm = false;
     dash = false;
+    dashMode = '';
     editingRevision = isDm ? session.view?.active?.revision : participant.economy?.revision;
+  }
+
+  function chooseDash(enabled: boolean) {
+    dash = enabled;
+    dashMode = enabled ? dashOptions?.[0]?.mode ?? '' : '';
+    quantity = enabled || !isDm ? 1 : livePool?.used;
+    confirm = false;
   }
 
   function configure() {
@@ -92,10 +107,11 @@
       poolId: selected.id,
       operation: correction ? 'correct' : 'spend',
       movementMode: creatureMovement && !correction ? movementMode : undefined,
+      dashMode: selectedDash && dashOptions ? liveDashMode?.mode ?? 'atTable' : undefined,
       amount,
       reason: reason.trim() || undefined,
       confirm: confirm || undefined,
-      choice: dash ? 'dash' : undefined,
+      choice: selectedDash ? 'dash' : undefined,
     }, editingRevision)) close();
   }
 
@@ -168,21 +184,33 @@
         </label>
       {/if}
       {#if livePool.options?.length}<p class="shell-hint">{livePool.options.join(' · ')}</p>{/if}
-      {#if !isDm && (livePool.kind === 'action' || livePool.kind === 'bonusAction' &&
-        (participant.economy?.mode !== 'automatic' || livePool.options?.some(option => option.includes('Scatto'))))}
-        <label class="cb-check"><input type="checkbox" bind:checked={dash} /> Registra uno Scatto</label>
+      {#if canRecordDash}
+        <label class="cb-check"><input type="checkbox" checked={dash} onchange={({ currentTarget }) => chooseDash(currentTarget.checked)} /> Registra uno Scatto</label>
+      {/if}
+      {#if selectedDash && dashOptions}
+        <label class="shell-field">Velocità per questo Scatto
+          <select bind:value={dashMode} onchange={() => { confirm = false; }}>
+            {#each dashOptions as option (option.mode)}
+              <option value={option.mode}>{movementLabels[option.mode]} · {movementText(option.feet)}</option>
+            {/each}
+            <option value="">Determina la quota al tavolo</option>
+          </select>
+        </label>
+        {#if dashMode && !liveDashMode}<p class="shell-hint" role="status">La velocità selezionata non è più disponibile.</p>{/if}
       {/if}
       {#if livePool.source}<p class="shell-hint">{livePool.source}</p>{/if}
-      {#if livePool.restrictions?.length || !correction && liveMode?.restriction}
+      {#if livePool.restrictions?.length || !correction && liveMode?.restriction || liveDashMode?.restriction || dashRestrictions.length}
         <ul class="cb-restrictions">
           {#each livePool.restrictions ?? [] as item}<li>{item}</li>{/each}
           {#if !correction && liveMode?.restriction}<li>{liveMode.restriction}</li>{/if}
+          {#each dashRestrictions as item}<li>{item}</li>{/each}
+          {#if liveDashMode?.restriction}<li>{liveDashMode.restriction}</li>{/if}
         </ul>
       {/if}
       {#if movement}
         <label class="shell-field">{creatureMovement ? 'Metri di movimento spesi' : 'Metri percorsi'} <input required inputmode="decimal" bind:value={metricInput} /></label>
         {#if metricInput && amount === undefined}<p class="shell-hint">Indica una distanza equivalente a piedi interi (1 piede = 0,3 m).</p>{/if}
-      {:else if isDm || livePool.maximum > 1}
+      {:else if !(selectedDash && dashOptions) && (isDm || livePool.maximum > 1)}
         <label class="shell-field">{isDm ? 'Quantità utilizzata' : 'Quantità'}
           <input required type="number" min={isDm ? 0 : 1} max={isDm ? livePool.maximum : livePool.remaining} step="1" bind:value={quantity} />
         </label>
@@ -194,6 +222,7 @@
       {/if}
       {#if !correction && !available}<p class="shell-hint" role="status">L’utilizzo non è disponibile in questa finestra del turno.</p>{/if}
       <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || amount === undefined || !correction && !available
+        || !!(selectedDash && dashMode && !liveDashMode)
         || amount > limit
         || (correction ? !reason.trim() : requiresConfirmation && !confirm)}>
         {correction ? 'Salva correzione' : 'Registra utilizzo'}
