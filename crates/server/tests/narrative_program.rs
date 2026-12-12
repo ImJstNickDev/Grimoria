@@ -16,6 +16,7 @@ mod creature_movement;
 mod d20_substitution;
 #[path = "narrative_program/engine.rs"]
 mod engine;
+mod grapple_contest;
 #[path = "narrative_program/hit_reactions.rs"]
 mod hit_reactions;
 #[path = "narrative_program/interactions.rs"]

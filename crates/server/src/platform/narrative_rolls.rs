@@ -657,6 +657,43 @@ pub(in crate::platform) async fn request_fixed_save(
     serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
 }
 
+pub(in crate::platform) async fn request_grapple_check(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    character: Uuid,
+    stat: &str,
+) -> Result<Uuid> {
+    let response = create_tx(
+        tx,
+        campaign,
+        actor,
+        NewRoll {
+            protocol_version: 1,
+            command_id: Uuid::new_v4(),
+            expected_membership_epoch: actor.membership_epoch,
+            recipients: vec![character],
+            kind: "skill".to_owned(),
+            stat: Some(stat.to_owned()),
+            label: "Fuga dalla presa".to_owned(),
+            instructions: "Tira fisicamente e registra il totale della prova.".to_owned(),
+            mode: "normal".to_owned(),
+            dc: None,
+            help_context: None,
+            attack_context: None,
+            end_effect_id: None,
+            effect_save_window_id: None,
+            expected_session_id: None,
+            public_dc: false,
+            adjustment: 0,
+            deadline: None,
+            notice: NoticePolicy::default(),
+        },
+    )
+    .await?;
+    serde_json::from_value(response["id"].clone()).map_err(|_| Problem::internal())
+}
+
 pub(in crate::platform) async fn answered_item_save_total(
     tx: &mut Tx<'_>,
     campaign: Uuid,

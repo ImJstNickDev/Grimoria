@@ -107,6 +107,15 @@ pub(super) async fn apply(
         "escapeCreatureGrapple" => {
             detail = grapples::escape(tx, scope, s, p.clone()).await?;
         }
+        "bindClassicGrapple" => {
+            detail = grapples::classic::bind(tx, scope, s, p.clone()).await?;
+        }
+        "beginClassicGrappleEscape" => {
+            detail = grapples::classic::begin(tx, scope, s, p.clone()).await?;
+        }
+        "resolveClassicGrappleEscape" => {
+            detail = grapples::classic::resolve(tx, scope, s, p.clone()).await?;
+        }
         "prepareItemAttackReplacement" => {
             detail = item_attack_replacement::prepare(tx, scope, s, p.clone()).await?;
         }

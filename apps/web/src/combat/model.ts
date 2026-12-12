@@ -109,7 +109,15 @@ export type CreaturePhysicalAttack = {name: string; modifier: number; mode: 'mel
   damage: CreatureDamageDice[]};
 export type CreatureSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
 export type CreatureGrappleAttack = {rule: CreaturePhysicalAttack; rangeFeet: number; maximumSize: CreatureSize};
-export type CreatureGrapple = {id: string; holderId: string; holderName: string; escapeDc: number; canEscape: boolean};
+type GrappleLink = {id: string; holderId: string; holderName: string; canEscape: boolean};
+export type CreatureGrapple = GrappleLink & {escapeDc: number; contest?: never};
+export type ClassicGrappleLink = GrappleLink & {contest: true};
+export type ClassicGrappleSource = {releaseId: string; revision: number};
+type ClassicCheck = {kind: 'physicalTotal'} |
+  {kind: 'requestedRoll'; status: string; revision?: number};
+export type ClassicGrapple = {eligibleEffects: string[]; attempt: {
+  id: string; effectId: string; check: 'athletics' | 'acrobatics'; target: ClassicCheck; holder: ClassicCheck;
+} | null};
 export type PhysicalSaveMode = 'normal' | 'advantage' | 'disadvantage';
 export type PhysicalSaveOffer = {
   mode: PhysicalSaveMode;
@@ -232,7 +240,8 @@ export type CombatParticipant = {
   typedHitAttacksAgainstAdvantage?: boolean;
   typedHitAttackDisadvantage?: boolean;
   webs?: CreatureWeb[];
-  grapples?: CreatureGrapple[];
+  grapples?: (CreatureGrapple | ClassicGrappleLink)[];
+  classicGrapple?: ClassicGrapple;
   statBlock?: Record<string, unknown>;
   creatureMovement?: CreatureMovement;
   reference?: CreatureSeed['reference'];
@@ -296,6 +305,7 @@ export type Encounter = {
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];
   helpSources?: HelpSource[];
+  classicGrappleSources?: {grapple: ClassicGrappleSource; escape: ClassicGrappleSource};
   help?: { id: string; helper: string; allies: string[]; scope: HelpScope; secret: boolean }[];
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];

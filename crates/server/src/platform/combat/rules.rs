@@ -942,6 +942,20 @@ pub(super) async fn end_linked_condition(
     effect_id: Uuid,
     condition: &str,
 ) -> Result<()> {
+    end_effect_when(tx, context, member, effect_id, |effects| {
+        effects.condition_code(effect_id).as_deref() == Some(condition)
+    })
+    .await
+    .map(|_| ())
+}
+
+pub(super) async fn end_effect_when(
+    tx: &mut Tx<'_>,
+    context: &Context<'_>,
+    member: &mut Value,
+    effect_id: Uuid,
+    still_linked: impl FnOnce(&Effects) -> bool,
+) -> Result<bool> {
     let (effects, revision) = if let Some(character) = uid(member, "characterId") {
         let sheet = sheets(tx, context.campaign, &[character], true, None)
             .await?
@@ -951,10 +965,11 @@ pub(super) async fn end_linked_condition(
     } else {
         (Effects::read(member.get("ruleEffects"))?, None)
     };
-    if effects.condition_code(effect_id).as_deref() == Some(condition) {
-        edit_effect(tx, context, member, Edit::End(effect_id), revision).await?;
+    if !still_linked(&effects) {
+        return Ok(false);
     }
-    Ok(())
+    edit_effect(tx, context, member, Edit::End(effect_id), revision).await?;
+    Ok(true)
 }
 
 pub(super) async fn edit_effect(
