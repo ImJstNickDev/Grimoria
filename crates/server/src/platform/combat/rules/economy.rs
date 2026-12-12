@@ -90,6 +90,171 @@ mod tests {
         assert!(pools.iter().all(|pool| pool.id != "haste"));
     }
 
+    fn action_window<'a>(tags: &'a Tags, surge: Option<&'a Surge>) -> Window<'a> {
+        Window {
+            running: true,
+            own_turn: true,
+            playable: true,
+            revised_movement: false,
+            speed: 30,
+            speed_without_effects: 30,
+            creature_speeds: None,
+            can_hover: false,
+            movement_has_notes: false,
+            tags,
+            surge,
+            bonus_options: &[],
+        }
+    }
+
+    fn spend_action(pool_id: &str, choice: Option<&str>) -> Movement {
+        Movement {
+            participant_id: Uuid::nil(),
+            pool_id: pool_id.into(),
+            operation: Operation::Spend,
+            amount: 1,
+            reason: None,
+            confirm: true,
+            choice: choice.map(str::to_owned),
+            movement_mode: None,
+            dash_mode: None,
+        }
+    }
+
+    #[test]
+    fn haste_spends_remain_at_the_table_and_never_pay_for_casting() {
+        let tags = Tags {
+            haste: true,
+            ..Tags::default()
+        };
+        let window = action_window(&tags, None);
+        let mut economy = Economy::default();
+        let receipt = Uuid::new_v4();
+
+        assert_eq!(spend_action("haste", None).recordable_pool(), None);
+        for commit in [false, true] {
+            assert!(
+                economy
+                    .payment(
+                        Uuid::nil(),
+                        "haste",
+                        None,
+                        2,
+                        &window,
+                        commit,
+                        PaymentPurpose::Cast
+                    )
+                    .is_err()
+            );
+        }
+        economy
+            .apply(spend_action("haste", Some("dash")), &window, false)
+            .unwrap();
+        assert_eq!(economy.used.get("haste"), Some(&1));
+
+        // Even a receipt inserted by an older writer could not authorize this pool.
+        economy.record_payment("haste", Some(receipt), 2);
+        for commit in [false, true] {
+            assert!(
+                economy
+                    .payment(
+                        Uuid::nil(),
+                        "haste",
+                        Some(receipt),
+                        2,
+                        &window,
+                        commit,
+                        PaymentPurpose::Cast
+                    )
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn slow_respects_the_action_category_across_extra_pools() {
+        let slow = Tags {
+            slow: true,
+            ..Tags::default()
+        };
+        let both = Tags {
+            slow: true,
+            haste: true,
+            ..Tags::default()
+        };
+        let surge = Surge {
+            maximum: 1,
+            ..Surge::default()
+        };
+        let window = action_window(&both, Some(&surge));
+        let mut economy = Economy::default();
+
+        economy
+            .apply(spend_action("haste", Some("dash")), &window, false)
+            .unwrap();
+        let expired = action_window(&slow, None);
+        let bonus = spend_action("bonusAction", None);
+        for current in [&window, &expired] {
+            let (preview, _) = economy
+                .payment(
+                    Uuid::nil(),
+                    "bonusAction",
+                    None,
+                    2,
+                    current,
+                    false,
+                    PaymentPurpose::Cast,
+                )
+                .unwrap();
+            assert_eq!(preview["available"], false);
+        }
+        assert!(economy.apply(bonus, &window, false).is_err());
+
+        economy.reset_start();
+        economy
+            .apply(spend_action("bonusAction", None), &window, false)
+            .unwrap();
+        for pool in ["action", "haste", "actionSurge"] {
+            assert!(
+                economy
+                    .apply(spend_action(pool, None), &window, false)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn slow_distinguishes_current_custom_spends_from_their_persistent_balance() {
+        let tags = Tags {
+            slow: true,
+            ..Tags::default()
+        };
+        let window = action_window(&tags, None);
+        let mut economy = Economy::default();
+        let mut custom = Pool::core("extra", Kind::Action, "Azione del tavolo", 2);
+        custom.reset = Reset::Encounter;
+        economy.pools.push(custom);
+
+        economy
+            .apply(spend_action("extra", None), &window, false)
+            .unwrap();
+        let mut participant = json!({});
+        economy.store(&mut participant);
+        let mut economy = Economy::read(&participant).unwrap();
+        assert!(!economy.bonus_available(&window));
+        economy.reset_start();
+        assert!(economy.bonus_available(&window));
+        assert_eq!(economy.used.get("extra"), Some(&1));
+        economy
+            .apply(spend_action("bonusAction", None), &window, false)
+            .unwrap();
+        assert!(
+            economy
+                .apply(spend_action("extra", None), &window, false)
+                .is_err()
+        );
+    }
+
     #[test]
     fn an_ability_uses_its_own_pool_and_can_claim_a_recorded_payment_once() {
         let tags = Tags::default();
@@ -571,6 +736,9 @@ pub(super) struct Economy {
     mode: Mode,
     pools: Vec<Pool>,
     used: BTreeMap<String, u32>,
+    // Encounter and manual counters retain their total across turns.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    persistent_spends_this_turn: BTreeMap<String, u32>,
     dash: BTreeMap<String, u32>,
     // Positions in the pool's Dash count let corrections remove the most recent choices.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -722,6 +890,7 @@ impl Economy {
                 .iter()
                 .any(|pool| pool.id == *id && pool.reset == Reset::StartTurn)
         });
+        self.persistent_spends_this_turn.clear();
         self.dash.clear();
         self.dash_modes.clear();
         self.changed();
@@ -754,18 +923,6 @@ impl Economy {
             Pool::core("reaction", Kind::Reaction, "Reazione", reaction),
             Pool::core("movement", Kind::Movement, "Movimento", movement),
         ];
-        if active && tags.slow {
-            let used = |id| self.used.get(id).copied().unwrap_or_default();
-            if used("action") > 0 {
-                pools[1].maximum = 0;
-            }
-            if used("bonusAction") > 0 {
-                pools[0].maximum = 0;
-            }
-            let restriction = "Lentezza · azione o azione bonus nello stesso turno";
-            pools[0].restrictions.push(restriction.into());
-            pools[1].restrictions.push(restriction.into());
-        }
         if active && tags.haste {
             let mut haste = Pool::core("haste", Kind::Action, "Azione aggiuntiva", available);
             haste.source = Some("Velocità".into());
@@ -803,7 +960,45 @@ impl Economy {
             }
             pool
         }));
+        if active && tags.slow {
+            self.restrict_slow_actions(&mut pools);
+        }
         pools
+    }
+
+    fn restrict_slow_actions(&self, pools: &mut [Pool]) {
+        let used = |id: &str| self.used.get(id).copied().unwrap_or_default() > 0;
+        // A spent extra action still counts if its source expired in mid-turn.
+        let used_core_action = ["action", "haste", "actionSurge"].into_iter().any(used);
+        let used = |kind, core| {
+            core || self.pools.iter().any(|pool| {
+                let spends = if pool.reset == Reset::StartTurn {
+                    &self.used
+                } else {
+                    &self.persistent_spends_this_turn
+                };
+                pool.kind == kind && spends.get(&pool.id).is_some_and(|&amount| amount > 0)
+            })
+        };
+        let action = used(Kind::Action, used_core_action);
+        let bonus = used(
+            Kind::BonusAction,
+            self.used
+                .get("bonusAction")
+                .is_some_and(|&amount| amount > 0),
+        );
+        for pool in pools {
+            let blocked = match pool.kind {
+                Kind::Action => bonus,
+                Kind::BonusAction => action,
+                _ => continue,
+            };
+            if blocked {
+                pool.maximum = 0;
+            }
+            pool.restrictions
+                .push("Lentezza · azione o azione bonus nello stesso turno".into());
+        }
     }
 
     fn speed(&self, window: &Window<'_>) -> u32 {
@@ -1187,6 +1382,14 @@ impl Economy {
                     || pools.iter().any(|new| new.id == *id)
             });
             self.dash_modes.retain(|id, _| self.dash.contains_key(id));
+            self.persistent_spends_this_turn.retain(|id, _| {
+                let previous = self.pools.iter().find(|pool| pool.id == *id);
+                pools.iter().any(|pool| {
+                    pool.id == *id
+                        && previous
+                            .is_some_and(|old| (old.kind, old.reset) == (pool.kind, pool.reset))
+                })
+            });
             self.pools = pools;
         }
         if let Some(mode) = mode {
@@ -1356,6 +1559,19 @@ impl Economy {
                 modes.retain(|&position, _| position <= *dash);
                 if modes.is_empty() {
                     self.dash_modes.remove(&pool_id);
+                }
+            }
+        }
+        if pool.reset != Reset::StartTurn && matches!(pool.kind, Kind::Action | Kind::BonusAction) {
+            if matches!(operation, Operation::Spend) {
+                *self
+                    .persistent_spends_this_turn
+                    .entry(pool_id.clone())
+                    .or_default() += amount;
+            } else if let Some(amount) = self.persistent_spends_this_turn.get_mut(&pool_id) {
+                *amount = amount.saturating_sub(used.saturating_sub(new));
+                if *amount == 0 {
+                    self.persistent_spends_this_turn.remove(&pool_id);
                 }
             }
         }

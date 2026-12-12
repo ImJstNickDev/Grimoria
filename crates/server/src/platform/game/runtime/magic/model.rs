@@ -230,6 +230,16 @@ impl OptionView {
             _ => None,
         }
     }
+
+    pub fn requires_continuous_casting(&self) -> bool {
+        self.mode == Mode::Ritual
+            || matches!(
+                self.casting_time["unit"].as_str(),
+                Some("round" | "minute" | "hour" | "day")
+            )
+            || self.casting_time["unit"] == "action"
+                && self.casting_time["amount"].as_u64().unwrap_or(1) > 1
+    }
 }
 
 pub(super) fn core_edition(report: &Value, source: Edition) -> Edition {
