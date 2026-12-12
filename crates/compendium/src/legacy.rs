@@ -217,6 +217,13 @@ static WAVE_12_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(
     .expect("validated alpha.12 rest-feature-bindings")
 });
 
+static WAVE_13_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.13.consolidated.1.json"
+    ))
+    .expect("validated alpha.13 rest-feature-bindings")
+});
+
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
     json!({
         "pack": "official.tasha",
@@ -302,6 +309,7 @@ pub fn rest_feature_revision(pack: &str, version: &str, entry: &str, selected: i
     let scoped = match version {
         PARITY_WAVE_11_CONSOLIDATED_1 => &*WAVE_11_REST_FEATURE_BINDINGS,
         PARITY_WAVE_12 => &*WAVE_12_REST_FEATURES,
+        PARITY_WAVE_13 => &*WAVE_13_REST_FEATURES,
         _ => return revision(pack, version, entry, selected),
     };
     bound_revision(scoped, pack, entry, selected)
@@ -528,6 +536,33 @@ mod tests {
             equipment_revision("official.dmg", "1.6.0-alpha.12", item, 1),
             None
         );
+    }
+
+    #[test]
+    fn wave_13_rest_feature_bindings_qualify_only_the_three_acquired_printings() {
+        let version = "1.6.0-alpha.13.consolidated.1";
+        for feature in [
+            "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+            "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+            "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence",
+        ] {
+            assert_eq!(
+                rest_feature_revision("official.phb-2024", version, feature, 17),
+                Some(3)
+            );
+            assert_eq!(
+                rest_feature_revision("official.phb-2024", version, feature, 16),
+                None
+            );
+            assert_eq!(
+                rest_feature_revision("homebrew.atelier", version, feature, 17),
+                None
+            );
+            assert_eq!(
+                rest_feature_revision("official.phb-2024", "1.6.0-alpha.13", feature, 17),
+                None
+            );
+        }
     }
 
     #[test]
