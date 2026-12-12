@@ -200,8 +200,9 @@ impl Effects {
         tx: &mut Tx<'_>,
         request: CatalogEffect<'_>,
         has_form: bool,
+        cast_outcome_attested: bool,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request, has_form, None, false).await?;
+        let effect = exact_effect(tx, request, has_form, None, cast_outcome_attested).await?;
         if effect
             .lifecycle
             .as_ref()
@@ -214,7 +215,7 @@ impl Effects {
         if effect
             .lifecycle
             .as_ref()
-            .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+            .is_some_and(lifecycle::Lifecycle::has_next_general_save_bonus)
         {
             return Err(Problem::conflict(
                 "Registra al tavolo i dadi monouso dei tiri salvezza di questa creatura.",

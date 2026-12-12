@@ -63,6 +63,15 @@ pub(super) async fn project(tx: &mut Tx<'_>, campaign: Uuid, rolls: &mut [Value]
             continue;
         };
         for person in roll["recipients"].as_array_mut().into_iter().flatten() {
+            if let Some(effects) = person
+                .as_object_mut()
+                .and_then(|row| row.remove("_physicalDiceEffects"))
+                && let Some(offer) =
+                    next_physical_dice(Some(&effects), CheckScope::Concentration, id)?
+            {
+                person["physicalDice"] = json!(offer);
+            }
+
             if let Some(scope) = eligible(
                 &kind,
                 person["status"] == "pending",

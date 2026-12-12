@@ -1827,3 +1827,221 @@ async fn creature_flaming_sphere_requires_homebrew_action_and_exact_classic_gran
         1
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_concentration_spends_physical_dice_only_for_the_exact_subject_and_final_damage(
+    db: PgPool,
+) {
+    let f = Fixture::new(&db).await;
+    let release = installed(&db, f.campaign).await;
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,effectLifecycle}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(SPELL_A).bind(json!({"version":1,"damageResistances":["psychic"],
+            "physicalRollBonus":{"scopes":["concentration"],"sign":"subtract","count":1,"sides":4,
+            "consume":"nextEligibleRoll"}}))
+        .execute(&db).await.unwrap();
+    let opened = call(
+        &f.app,
+        &f.dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    let creature = |name| {
+        json!({"name":name,"kind":"ally","group":"Compagni","quantity":1,
+        "maxHp":36,"armorClass":10,"controller":f.players[0].character})
+    };
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({
+            "title":"Tre soggetti sintetici","mode":"hidden",
+            "characters":[f.players[0].character,f.players[1].character],
+            "creatures":[creature("Fonte"),creature("Primo"),creature("Secondo")]
+        }),
+    )
+    .await;
+    let started = snapshot(&f, &f.dm).await;
+    for (name, total) in [("Fonte", 20), ("Viandante 0", 11), ("Viandante 1", 10)] {
+        apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({
+                "rowId":participant(&started, name)["rowId"],"total":total
+            }),
+        )
+        .await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let initial = snapshot(&f, &f.dm).await;
+    let caster = &participant(&initial, "Fonte")["id"];
+    let first = &participant(&initial, "Primo")["id"];
+    let second = &participant(&initial, "Secondo")["id"];
+    for (subject, spell) in [(caster, SPELL_A), (first, SPELL_B), (second, SPELL_B)] {
+        apply(
+            &f,
+            &f.dm,
+            "startCreatureConcentration",
+            declaration(subject, Value::Null, spell),
+        )
+        .await;
+    }
+    let before = snapshot(&f, &f.dm).await;
+    let caster_focus = &participant(&before, "Fonte")["concentration"]["id"];
+    let second_focus = &participant(&before, "Secondo")["concentration"]["id"];
+    apply(&f, &f.dm, "applyCreatureConcentration", json!({
+        "participantId":caster,"concentrationId":caster_focus,"targetParticipantIds":[first,second]
+    })).await;
+
+    apply(&f, &f.dm, "creatureHp", json!({
+        "participantId":first,"operation":{"kind":"damage","basis":"original","parts":[{"type":"psychic","amount":48}]}
+    })).await;
+    let requests = rolls(&f, &f.dm).await;
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request["dc"], 12);
+    assert_eq!(request["recipients"][0]["participantId"], *first);
+    assert_eq!(
+        request["recipients"][0]["physicalDice"]["dice"],
+        json!([{"count":1,"sides":4,"sign":"subtract"}])
+    );
+    let token = &request["recipients"][0]["physicalDice"]["token"];
+    assert!(token.is_string());
+    let owner = rolls(&f, &f.players[0]).await;
+    assert!(owner[0]["dc"].is_null());
+    assert_eq!(owner[0]["recipients"][0]["physicalDice"]["token"], *token);
+    assert!(rolls(&f, &f.players[1]).await.is_empty());
+
+    let request_path = format!("/rolls/{}", request["id"].as_str().unwrap());
+    let subject_path = format!("{request_path}/{}", first.as_str().unwrap());
+    let wrong_path = format!("{request_path}/{}", second.as_str().unwrap());
+    let player = snapshot(&f, &f.players[0]).await;
+    let input = |expected_token: &Value| {
+        json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
+            "expectedRevision":1,"action":"answer","total":11,"expectedPhysicalDice":expected_token
+        })
+    };
+    let missing = f
+        .api(&f.players[0], Method::PUT, &wrong_path, Some(input(token)))
+        .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let stale = f
+        .api(
+            &f.players[0],
+            Method::PUT,
+            &subject_path,
+            Some(input(&json!("stale"))),
+        )
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        rolls(&f, &f.dm).await[0]["recipients"][0]["physicalDice"]["token"],
+        *token
+    );
+
+    let answered = input(token);
+    let response = f
+        .api(
+            &f.players[0],
+            Method::PUT,
+            &subject_path,
+            Some(answered.clone()),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let receipt = body(response).await;
+    let retried = f
+        .api(&f.players[0], Method::PUT, &subject_path, Some(answered))
+        .await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(body(retried).await, receipt);
+    let answered = f.api(&f.players[0], Method::GET, &request_path, None).await;
+    assert_eq!(answered.status(), StatusCode::OK);
+    let answered = body(answered).await;
+    assert_eq!(answered["recipients"][0]["total"], 11);
+    assert_eq!(answered["recipients"][0]["concentrationOutcome"], "lost");
+    assert_eq!(
+        answered["recipients"][0]["bonusDice"],
+        json!([{"count":1,"sides":4,"sign":"subtract"}])
+    );
+    let after = snapshot(&f, &f.dm).await;
+    assert!(participant(&after, "Primo")["concentration"].is_null());
+    assert_eq!(
+        participant(&after, "Secondo")["concentration"]["id"],
+        *second_focus
+    );
+
+    apply(&f, &f.dm, "creatureHp", json!({
+        "participantId":second,"operation":{"kind":"configureRules","mode":"assisted","defenses":[]}
+    })).await;
+    apply(
+        &f,
+        &f.dm,
+        "requestCreatureConcentrationCheck",
+        json!({
+            "participantId":second,"concentrationId":second_focus,"dc":10
+        }),
+    )
+    .await;
+    let remaining = rolls(&f, &f.dm).await;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["recipients"][0]["participantId"], *second);
+    assert!(remaining[0]["recipients"][0]["physicalDice"]["token"].is_string());
+    assert_ne!(
+        remaining[0]["recipients"][0]["physicalDice"]["token"],
+        *token
+    );
+    let second_token = &remaining[0]["recipients"][0]["physicalDice"]["token"];
+    let second_path = format!(
+        "/rolls/{}/{}",
+        remaining[0]["id"].as_str().unwrap(),
+        second.as_str().unwrap()
+    );
+    let response = f
+        .api(
+            &f.players[0],
+            Method::PUT,
+            &second_path,
+            Some(input(second_token)),
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "{}",
+        body(response).await
+    );
+    let projected = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&projected, "Secondo")["concentration"]["id"],
+        *second_focus
+    );
+    let decision = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":projected["membershipEpoch"],"expectedRevision":2,
+        "action":"correct","total":11,"concentrationOutcome":"retained"});
+    let recorded = f
+        .api(&f.dm, Method::PUT, &second_path, Some(decision.clone()))
+        .await;
+    assert_eq!(recorded.status(), StatusCode::OK);
+    let decision_receipt = body(recorded).await;
+    let retry = f
+        .api(&f.dm, Method::PUT, &second_path, Some(decision))
+        .await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, decision_receipt);
+    apply(
+        &f,
+        &f.dm,
+        "requestCreatureConcentrationCheck",
+        json!({
+            "participantId":second,"concentrationId":second_focus,"dc":10
+        }),
+    )
+    .await;
+    assert!(rolls(&f, &f.dm).await[0]["recipients"][0]["physicalDice"].is_null());
+}

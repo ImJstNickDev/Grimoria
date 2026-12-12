@@ -662,6 +662,7 @@ async fn attach(
                         willing_attested: false,
                     },
                     false,
+                    false,
                 )
                 .await?;
             if let Some(code) = active.condition_code(effect)

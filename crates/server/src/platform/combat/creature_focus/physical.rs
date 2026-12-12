@@ -290,7 +290,6 @@ pub(in crate::platform) async fn change_roll(
     if input.attack_hit.is_some()
         || input.attack_critical.is_some()
         || input.expected_help_id.is_some()
-        || input.expected_physical_dice.is_some()
     {
         return Err(Problem::bad("Questo tiro verifica la concentrazione."));
     }
@@ -347,6 +346,20 @@ pub(in crate::platform) async fn change_roll(
     if !actor.is_dm {
         notices::allow_communication(tx, campaign).await?;
     }
+    let previous = stored.clone();
+    let physical_dice = if active && row.status == "pending" && input.total.is_some() {
+        let index = creature_index(&stored.enc.participants, participant)?;
+        let member = &mut stored.enc.participants[index];
+        super::super::physical_save_dice::consume_creature(
+            member,
+            effects::CheckScope::Concentration,
+            roll,
+            input.expected_physical_dice.as_deref(),
+        )?
+    } else {
+        effects::verify_physical_dice(None, input.expected_physical_dice.as_deref())?;
+        Vec::new()
+    };
     let decision = if active {
         input.concentration_outcome.or_else(|| match input.total {
             None => Some(game::concentration::Decision::Retained),
@@ -376,7 +389,6 @@ pub(in crate::platform) async fn change_roll(
         notices::retire(tx, campaign, owner, "roll", roll, false).await?;
     }
     if matches!(decision, Some(game::concentration::Decision::Lost)) {
-        let previous = stored.clone();
         let scope = Scope {
             campaign,
             actor,
@@ -393,15 +405,31 @@ pub(in crate::platform) async fn change_roll(
         )
         .await?;
         end_incapacitated(tx, &context, &mut stored.enc.participants).await?;
+    }
+    if !physical_dice.is_empty() || matches!(decision, Some(game::concentration::Decision::Lost)) {
         stored.persist(tx).await?;
         projection::notify(tx, campaign, Some(&previous), Some(&stored)).await?;
     }
-    game::record_event(tx,campaign,actor,game::GameEvent {
-        kind:"combat.creature_concentration_check", session_id:Some(stored.session), character_id:None,
-        command_id:Some(meta.command_id), before:json!({"status":row.status,"total":row.total,"outcome":row.outcome}),
-        after:json!({"_dmDetails":true,"encounterId":encounter,"participantId":participant,"rollId":roll,
-            "status":next,"total":input.total,"concentrationOutcome":outcome}), disclosure:None,
-    }).await?;
+    let mut after = json!({"_dmDetails":true,"encounterId":encounter,"participantId":participant,"rollId":roll,
+        "status":next,"total":input.total,"concentrationOutcome":outcome});
+    if !physical_dice.is_empty() {
+        after["physicalDice"] = json!(physical_dice);
+    }
+    game::record_event(
+        tx,
+        campaign,
+        actor,
+        game::GameEvent {
+            kind: "combat.creature_concentration_check",
+            session_id: Some(stored.session),
+            character_id: None,
+            command_id: Some(meta.command_id),
+            before: json!({"status":row.status,"total":row.total,"outcome":row.outcome}),
+            after,
+            disclosure: None,
+        },
+    )
+    .await?;
     let done = json!({"id":roll,"revision":revision});
     game::complete(tx, campaign, actor, &meta, &done).await?;
     refresh_roll(tx, campaign, row.account_id).await?;

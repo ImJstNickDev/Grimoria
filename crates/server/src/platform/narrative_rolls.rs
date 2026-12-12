@@ -766,6 +766,15 @@ async fn projected(
                 AND NOT EXISTS (SELECT FROM grimoria.narrative_run_audience p WHERE (p.run_id,p.character_id)=(e.run_id,e.character_id)))))
     ), creature_visible AS NOT MATERIALIZED (
         SELECT q.*,n.delivered_at,n.opened_at,
+          (SELECT member->'ruleEffects' FROM jsonb_array_elements(e.state->'participants') member
+           WHERE member->>'id'=q.participant_id::text) AS physical_effects,
+          (SELECT ev.after_state->'physicalDice' FROM grimoria.game_events ev
+           WHERE ev.campaign_id=q.campaign_id AND ev.kind='combat.creature_concentration_check'
+             AND ev.after_state->>'encounterId'=q.encounter_id::text
+             AND ev.after_state->>'rollId'=q.roll_id::text
+             AND ev.after_state->>'participantId'=q.participant_id::text
+             AND ev.after_state ? 'physicalDice'
+           ORDER BY ev.occurred_at DESC,ev.id DESC LIMIT 1) AS recorded_physical_dice,
           q.retired_at IS NULL AND e.ended_at IS NULL AND r.session_id = (
             SELECT id FROM grimoria.game_sessions WHERE campaign_id=$1 AND ended_at IS NULL) concentration_active
         FROM grimoria.creature_concentration_checks q
@@ -831,6 +840,9 @@ async fn projected(
                 'revision',q.revision,'modifier',q.modifier,'sheetRevision',null,
                 'deliveredAt',q.delivered_at,'readAt',q.opened_at,'status',q.status,'total',q.total,
                 'concentrationOutcome',q.outcome,'concentrationActive',q.concentration_active)
+                || CASE WHEN q.status='pending' AND q.concentration_active
+                    AND q.physical_effects IS NOT NULL THEN jsonb_build_object('_physicalDiceEffects',q.physical_effects) ELSE '{}'::jsonb END
+                || CASE WHEN q.recorded_physical_dice IS NOT NULL THEN jsonb_build_object('bonusDice',q.recorded_physical_dice) ELSE '{}'::jsonb END
                 || CASE WHEN $3 AND q.trigger='environment' THEN jsonb_build_object('concentrationTrigger','environment') ELSE '{}'::jsonb END
                 || CASE WHEN $3 AND q.status='answered' AND q.total IS NOT NULL THEN jsonb_build_object('suggestedSuccess',q.total>=r.dc) ELSE '{}'::jsonb END),
               q.status='pending',q.status='answered',true,NULL::text

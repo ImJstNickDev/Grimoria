@@ -347,6 +347,12 @@ impl Lifecycle {
             .is_some_and(|rule| rule.consume.is_some())
     }
 
+    pub(super) fn has_next_general_save_bonus(&self) -> bool {
+        self.physical_roll_bonus
+            .as_ref()
+            .is_some_and(|rule| rule.consume.is_some() && rule.scopes.contains(&CheckScope::Save))
+    }
+
     pub(super) fn requires_unarmored(&self) -> bool {
         self.armor_class
             .as_ref()

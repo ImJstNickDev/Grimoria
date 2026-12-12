@@ -922,6 +922,7 @@ async fn apply(
                     concentration,
                     whole_target_inside: input.whole_target_inside,
                     willing_attested,
+                    cast_outcome_attested: input.attested_outcome.is_some(),
                     origin,
                 },
                 cast.transformation

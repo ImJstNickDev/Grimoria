@@ -23,6 +23,7 @@ pub(in crate::platform) struct CastCreatureEffect<'a> {
     pub duration: Option<Duration>,
     pub whole_target_inside: bool,
     pub willing_attested: bool,
+    pub cast_outcome_attested: bool,
     pub origin: Option<Origin>,
 }
 
@@ -319,6 +320,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
                 willing_attested: effect.willing_attested,
             },
             form.is_some(),
+            effect.cast_outcome_attested,
         )
         .await?;
     if let Some(code) = effects.condition_code(effect.command)

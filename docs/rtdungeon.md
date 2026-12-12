@@ -59,6 +59,8 @@ Una fonte qualificata può aggiungere o sottrarre dadi fisici una sola volta al 
 
 Il Dungeon Master può richiedere da Magic il tiro salvezza del destinatario dichiarato e poi collegare la risposta registrata in RTDungeon. Magic conserva l’identità della richiesta, il totale già confermato e la modalità effettiva del tiro, anche quando vantaggio e svantaggio si annullano. La trascrizione manuale resta disponibile. Il collegamento e la trascrizione lasciano intatti i dadi monouso. Nel pannello PF il tiro salvezza contro morte consuma i dadi ancora disponibili per tutti i TS soltanto alla registrazione. Il d20 naturale conserva i suoi esiti speciali.
 
+Per le creature dell’incontro i dadi monouso dedicati alla concentrazione si confermano nel tiro della creatura interessata. La CD da danno usa i PF persi dopo le difese. La modalità assistita lascia la decisione al Dungeon Master.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

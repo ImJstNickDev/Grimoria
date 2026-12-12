@@ -18,6 +18,7 @@ mod item_cleansing;
 mod library;
 pub(in crate::platform) use library::{TrackedCastingTarget, tracked_casting_targets};
 mod model;
+pub(in crate::platform) mod physical_save_dice;
 mod projection;
 mod retaliations;
 mod rules;
