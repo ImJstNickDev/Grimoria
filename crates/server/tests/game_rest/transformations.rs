@@ -97,6 +97,24 @@ async fn losing_concentration_and_stabilizing_are_mutually_exclusive(db: PgPool)
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn massive_damage_before_stabilization_keeps_the_caster_unplayable(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeFatalDamageFirst").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn nonfatal_incapacitation_before_stabilization_invalidates_the_focus(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeDowningDamageFirst").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn stabilization_before_massive_damage_keeps_the_same_transformation(db: PgPool) {
+    exercise(db, "retainedTemporary", "completeStabilizeFirst").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn creature_stabilization_keeps_the_same_effect_and_can_be_dispelled(db: PgPool) {
     exercise(db, "retainedTemporary", "completeCreature").await;
 }
@@ -760,47 +778,152 @@ async fn check_completion(db: &PgPool, table: &Table, test: CompletionTest<'_>) 
                 attempt,
                 table.request(&second, Method::POST, &caster_path, Some(&second_input))
             );
-            if first.0 == 200 {
-                assert_eq!(second_result.0, 409, "{second_result:?}");
+            let (winner, winning_input, won, loser, lost) = if first.0 == 200 {
+                (&table.dm, &input, first, &second, second_result)
+            } else {
+                (&second, &second_input, second_result, &table.dm, first)
+            };
+            assert_eq!(won.0, 200, "{won:?}");
+            assert_eq!(lost.0, 409, "{lost:?}");
+            assert_eq!(lost.1["error"]["code"], "revision_conflict");
+            assert_eq!(
+                table
+                    .request(winner, Method::POST, &caster_path, Some(winning_input))
+                    .await,
+                won
+            );
+
+            let (status, refreshed) = table.request(loser, Method::GET, &caster_path, None).await;
+            assert_eq!(status, 200, "{refreshed}");
+            let (status, stale_focus) = table
+                .request(
+                    loser,
+                    Method::POST,
+                    &caster_path,
+                    Some(&command(&refreshed, completion(600, true))),
+                )
+                .await;
+            assert_eq!(status, 409, "{stale_focus}");
+            assert_eq!(stale_focus["error"]["code"], "concentration_changed");
+            won
+        }
+        "completeInterrupt"
+        | "completeFatalDamageFirst"
+        | "completeDowningDamageFirst"
+        | "completeStabilizeFirst" => {
+            let hp = format!("/characters/{}/hp", test.caster);
+            let downing = test.ending == "completeDowningDamageFirst";
+            // The caster starts with 15 HP and 2 temporary HP. Damage of 17
+            // incapacitates without setting the lifecycle to death pending.
+            let amount = if downing { 17 } else { 100 };
+            let damage_input = command(&read_dm(table, &hp).await, damage(amount));
+            let hit = table.request(&table.dm, Method::POST, &hp, Some(&damage_input));
+            let (completed, hit) = match test.ending {
+                "completeFatalDamageFirst" | "completeDowningDamageFirst" => {
+                    let hit = hit.await;
+                    assert_eq!(hit.0, 200, "{hit:?}");
+                    (attempt.await, hit)
+                }
+                "completeStabilizeFirst" => {
+                    let completed = attempt.await;
+                    assert_eq!(completed.0, 200, "{completed:?}");
+                    (completed, hit.await)
+                }
+                "completeInterrupt" => tokio::join!(attempt, hit),
+                _ => unreachable!(),
+            };
+            let rejected = if hit.0 == 200 {
+                let (life, status, code, refreshed_status, refreshed_code) = if downing {
+                    (
+                        "dying",
+                        409,
+                        "revision_conflict",
+                        409,
+                        "concentration_changed",
+                    )
+                } else {
+                    ("pending", 403, "forbidden", 403, "forbidden")
+                };
+                assert_eq!(hit.1["life"]["state"], life);
+                assert_eq!(completed.0, status, "{completed:?}");
+                assert_eq!(completed.1["error"]["code"], code);
+                assert!(completed.1.get("revision").is_none());
+                assert!(completed.1.get("effectId").is_none());
+                assert_eq!(
+                    table
+                        .request(&table.dm, Method::POST, &hp, Some(&damage_input))
+                        .await,
+                    hit
+                );
+                let refreshed = read_dm(table, &caster_path).await;
+                let (status, rejected) = table
+                    .request(
+                        &table.dm,
+                        Method::POST,
+                        &caster_path,
+                        Some(&command(&refreshed, completion(rounds_required, true))),
+                    )
+                    .await;
+                assert_eq!(status, refreshed_status, "{rejected}");
+                assert_eq!(rejected["error"]["code"], refreshed_code);
+
+                assert!(read_dm(table, &target_path).await["transformation"].is_null());
+                &input
+            } else {
+                assert_eq!(hit.0, 409, "{hit:?}");
+                assert_eq!(hit.1["error"]["code"], "revision_conflict");
+                assert_eq!(completed.0, 200, "{completed:?}");
+                assert_eq!(completed.1["effectId"], *test.effect);
+                let current_hp = read_dm(table, &hp).await;
+                assert_eq!(
+                    current_hp["hitPoints"],
+                    json!({"current":15,"maximum":24,"temporary":2})
+                );
+                let applied_damage = effect_command(table, &hp, damage(amount)).await;
+                assert_eq!(applied_damage["life"]["state"], "pending");
                 assert_eq!(
                     table
                         .request(&table.dm, Method::POST, &caster_path, Some(&input))
                         .await,
-                    first
+                    completed
                 );
-                first
-            } else {
-                assert_eq!(first.0, 409, "{first:?}");
-                assert_eq!(second_result.0, 200, "{second_result:?}");
-                assert_eq!(
-                    table
-                        .request(&second, Method::POST, &caster_path, Some(&second_input))
-                        .await,
-                    second_result
-                );
-                second_result
-            }
-        }
-        "completeInterrupt" => {
-            let hp = format!("/characters/{}/hp", test.caster);
-            let damage_input = command(&read_dm(table, &hp).await, damage(100));
-            let (completed, hit) = tokio::join!(
-                attempt,
-                table.request(&table.dm, Method::POST, &hp, Some(&damage_input))
-            );
-            if hit.0 == 200 {
-                assert_eq!(completed.0, 409, "{completed:?}");
-                assert!(read_dm(table, &target_path).await["transformation"].is_null());
-            } else {
-                assert_eq!(hit.0, 409, "{hit:?}");
-                assert_eq!(completed.0, 200, "{completed:?}");
-                effect_command(table, &hp, damage(100)).await;
-                assert_eq!(
-                    read_dm(table, &target_path).await["transformation"]["untilDispelled"],
-                    true
-                );
-            }
+                let target = read_dm(table, &target_path).await;
+                assert_eq!(target["transformation"]["effectId"], *test.effect);
+                assert_eq!(target["transformation"]["untilDispelled"], true);
+                &damage_input
+            };
             assert!(read_dm(table, &caster_path).await["concentration"].is_null());
+            let rejected_id: Uuid = serde_json::from_value(rejected["commandId"].clone()).unwrap();
+            let untouched: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT FROM grimoria.game_command_receipts WHERE campaign_id=$1 AND command_id=$2)
+                    AND NOT EXISTS (SELECT FROM grimoria.game_events WHERE campaign_id=$1 AND command_id=$2)",
+            ).bind(table.campaign).bind(rejected_id).fetch_one(db).await.unwrap();
+            assert!(
+                untouched,
+                "Il comando respinto non produce ricevute o eventi."
+            );
+            let (completions, endings): (i64, Vec<String>) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE kind='character.form_concentration_completed'),
+                    COALESCE(array_agg(after_state->>'reason') FILTER (
+                        WHERE kind='character.concentration_ended' AND before_state->>'concentrationId'=$2
+                    ), ARRAY[]::text[])
+                 FROM grimoria.game_events WHERE campaign_id=$1",
+            )
+            .bind(table.campaign)
+            .bind(focus.as_str().unwrap())
+            .fetch_one(db)
+            .await
+            .unwrap();
+            let stabilized = completed.0 == 200;
+            assert_eq!(completions, i64::from(stabilized));
+            assert_eq!(
+                endings,
+                [if stabilized {
+                    "maintainedDuration"
+                } else {
+                    "incapacitated"
+                }]
+            );
             return;
         }
         _ => {
