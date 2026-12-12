@@ -331,9 +331,18 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
           description:'Synthetic profile.', data:{}, links:[]} });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/inventory') {
-        if (scenario === 'grip') return route.fulfill({ json: { items: [{ id:itemId, name:'Asta di prova', revision:7,
-          gear:{equipped:true,weapon:{gripRequirement:{hands:2,whileMounted:1},minimumHands:mounted ? 1 : 2,
-            otherHandsUnverified:true,options:[{attackMode:'melee'}]}} }] } });
+        if (scenario === 'grip') {
+          const damage = [{formula:'1d10',damageType:'piercing'}];
+          const minimumHands = mounted ? 1 : 2;
+          const item = {id:itemId,name:'Asta di prova',description:'Asta sintetica con impugnatura condizionale.',
+            revision:7,quantity:1,properties:[],gear:{kind:'weapon',equipped:true,weapon:{
+              abilities:['strength'],proficient:true,attackBonus:5,damage,properties:[],mastery:null,
+              rangeFeet:null,longRangeFeet:null,gripRequirement:{hands:2,whileMounted:1},gripAttackMode:'melee',
+              minimumHands,otherHandsUnverified:true,options:[{ability:'strength',attackMode:'melee',grip:'standard',
+                attackBonus:5,damage,available:true,requiredHands:minimumHands}]
+            }}};
+          return route.fulfill({json:{items:[item]}});
+        }
         return route.fulfill({ json: { items: [] } });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/runtime') {
