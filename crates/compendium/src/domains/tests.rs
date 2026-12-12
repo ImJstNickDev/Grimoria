@@ -390,6 +390,58 @@ fn restorative_casts_require_an_instantaneous_touch_without_concentration() {
 }
 
 #[test]
+fn replacing_a_summon_requires_one_instantaneous_spell_without_concentration() {
+    let spell = json!({
+        "level":2,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":30},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "summon":{"version":1,"initiative":"withController","rangeFeet":30,
+            "maxActive":1,"recast":"replaceActive","persistsBetweenEncounters":true,
+            "statBlock":{"packId":"homebrew.lantern-atlas","packVersion":"1.0.0",
+                "entryId":"creature.lantern.folded-runner","revision":1}}
+    });
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (field, value) in [
+        ("/summon/maxActive", json!(2)),
+        ("/summon/recast", json!("restoreIdentity")),
+        ("/summon/concentrationEnd", json!("dismiss")),
+        ("/summon/durationMinutes", json!(10)),
+        ("/summon/itemActivation", json!({"action":"action"})),
+        ("/concentration", json!(true)),
+        (
+            "/duration",
+            json!({"kind":"timed","amount":1,"unit":"minute"}),
+        ),
+    ] {
+        let mut bad = spell.clone();
+        let (object, key) = field.rsplit_once('/').unwrap();
+        bad.pointer_mut(object).unwrap()[key] = value;
+        invalid("spell", &bad);
+    }
+    let mut missing_limit = spell.clone();
+    missing_limit["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("maxActive");
+    invalid("spell", &missing_limit);
+
+    let mut pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/summon.fixture.json"
+    ))
+    .unwrap();
+    let entry = &mut pack["entries"][2];
+    assert_eq!(entry["id"], "spell.brasswork.pinwheel");
+    entry["data"] = spell;
+    entry["data"]["summon"]["statBlock"] = json!({
+        "packId":"demo.brasswork", "packVersion":"1.0.0",
+        "entryId":"creature.brasswork.messenger", "revision":1
+    });
+    let pack = parse_pack(&pack).expect("importable source-owned replacement policy");
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+}
+
+#[test]
 fn creature_action_profiles_validate_recovery_states_and_mythic_references() {
     let mut data = atlas()
         .entries

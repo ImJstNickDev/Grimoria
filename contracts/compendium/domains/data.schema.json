@@ -5608,6 +5608,7 @@
             "minimum": 1,
             "maximum": 20
           },
+          "recast": {"const": "replaceActive"},
           "rangeFeet": {
             "type": "integer",
             "minimum": 0,
@@ -5729,6 +5730,14 @@
         ],
         "oneOf": [{"required": ["statBlock"]}, {"required": ["variants"]}],
         "allOf": [
+          {
+            "if": {"required": ["recast"]},
+            "then": {
+              "required": ["maxActive"],
+              "properties": {"maxActive": {"const": 1}},
+              "not": {"anyOf": [{"required": ["itemActivation"]}, {"required": ["concentrationEnd"]}, {"required": ["durationMinutes"]}]}
+            }
+          },
           {
             "if": {"required": ["sharesResistance"], "properties": {"sharesResistance": {"const": true}}},
             "then": {

@@ -920,6 +920,16 @@ async fn command(
                 encounter_id=COALESCE($5,encounter_id),turn_number=COALESCE($6,turn_number),turn_cast=COALESCE($7,turn_cast) WHERE id=$1 RETURNING revision")
                 .bind(intent_id).bind(status).bind(updated).bind((!result.is_null()).then_some(result))
                 .bind(turn.map(|v|v.0)).bind(turn.map(|v|v.1)).bind(turn.map(|v|DbJson(v.2))).fetch_one(&mut *tx).await?;
+            if newly_confirmed {
+                crate::platform::combat::confirm_recast(
+                    &mut tx,
+                    &actor,
+                    campaign,
+                    *intent_id,
+                    meta.command_id,
+                )
+                .await?;
+            }
             if newly_confirmed && row.selection.mode == Mode::Item {
                 if sentient::after_wielder_cast(
                     &mut tx,

@@ -140,6 +140,7 @@ pub(in crate::platform) async fn materialize(
         variants: Vec::new(),
         initiative: form.profile.initiative,
         max_active: None,
+        recast: None,
         range_feet: form.range_feet,
         requires_visible_space: false,
         shares_resistance: false,

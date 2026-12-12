@@ -24,7 +24,7 @@ mod retaliations;
 mod rules;
 mod spell_effects;
 mod summons;
-pub(in crate::platform) use summons::available_variant_ids;
+pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};
 pub(in crate::platform) mod suppression;
 mod turns;
 mod webs;

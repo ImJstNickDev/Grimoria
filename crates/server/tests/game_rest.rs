@@ -27,6 +27,8 @@ mod slot_recovery;
 #[path = "game_rest/spell_saves.rs"]
 mod spell_saves;
 
+#[path = "game_rest/summon_recast.rs"]
+mod summon_recast;
 #[path = "game_rest/summon_timer.rs"]
 mod summon_timer;
 #[path = "game_rest/summon_variants.rs"]

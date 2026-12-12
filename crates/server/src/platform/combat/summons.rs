@@ -154,6 +154,7 @@ async fn casts(
          JOIN grimoria.accounts a ON a.id=m.account_id
          WHERE v.campaign_id=$1 AND v.session_id=$2 AND (v.encounter_id IS NULL OR v.encounter_id=$3)
            AND ($4::uuid IS NULL OR v.id=$4) AND v.status IN ('confirmed','resolved')
+           AND v.summon_superseded_by IS NULL
            AND v.selection->>'reactionId' IS NULL
            AND NOT v.preview ? 'sentientCasting'
            AND (v.target_use_outcome IS NULL OR v.target_use_outcome='eligible')
@@ -718,6 +719,7 @@ pub(super) async fn create_phase(
         variants: Vec::new(),
         initiative: Initiative::AfterController,
         max_active: None,
+        recast: None,
         range_feet: declaration.range_feet,
         requires_visible_space: false,
         shares_resistance: false,
@@ -1191,6 +1193,53 @@ async fn retire_parked(
             },
         )
         .await?;
+    }
+    Ok(())
+}
+
+/// Called during successful spell confirmation while the campaign concentration
+/// lease and any active encounter row are locked by the Magic command.
+pub(in crate::platform) async fn confirm_recast(
+    tx: &mut Tx<'_>,
+    actor: &game::GameActor,
+    campaign: Uuid,
+    cast: Uuid,
+    command: Uuid,
+) -> Result<()> {
+    let replaced: Vec<(Uuid, bool)> = sqlx::query_as(include_str!("summons/recast.sql"))
+        .bind(campaign)
+        .bind(cast)
+        .fetch_all(&mut **tx)
+        .await?;
+    let scope = Scope {
+        campaign,
+        actor,
+        cmd: Some(command),
+    };
+    let mut parked_changed = false;
+    let mut active = Vec::new();
+    for (id, is_parked) in replaced {
+        if is_parked {
+            let saved = parked(tx, campaign, id).await?;
+            retire_parked(tx, &scope, &saved, id, "replaced").await?;
+            parked_changed = true;
+        } else {
+            active.push(id);
+        }
+    }
+    if !active.is_empty() {
+        let mut stored = load(tx, campaign, None, false)
+            .await?
+            .ok_or_else(Problem::internal)?;
+        let before = stored.clone();
+        for id in active {
+            retire(tx, &scope, &mut stored, id, "replaced", false).await?;
+        }
+        grapples::reconcile(tx, &scope, &mut stored).await?;
+        stored.persist(tx).await?;
+        projection::notify(tx, campaign, Some(&before), Some(&stored)).await?;
+    } else if parked_changed {
+        events::changed_for_dms(tx, campaign, "combat.changed").await?;
     }
     Ok(())
 }

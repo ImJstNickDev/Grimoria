@@ -42,6 +42,12 @@ pub enum DurationAnchor {
     Caster,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Recast {
+    ReplaceActive,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Variations {
@@ -83,6 +89,8 @@ pub struct Definition {
     pub variants: Vec<SummonVariant>,
     pub initiative: Initiative,
     pub max_active: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recast: Option<Recast>,
     pub range_feet: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requires_visible_space: bool,
@@ -202,6 +210,17 @@ impl Definition {
                 });
         source
             && providers
+            && (self.recast.is_none()
+                || (kind == "spell"
+                    && !concentrated
+                    && self.max_active == Some(1)
+                    && self.duration_minutes.is_none()
+                    && data["duration"]["kind"] == "instantaneous"
+                    && data["castDurationSteps"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .all(|step| step["duration"]["kind"] == "instantaneous")))
             && (self.duration_anchor.is_none()
                 || (kind == "spell"
                     && self.stat_block.is_some()
