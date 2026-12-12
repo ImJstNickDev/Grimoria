@@ -7162,6 +7162,12 @@
       "additionalProperties": false
     },
     "encounterSceneBranch": {
+      "oneOf": [
+        {"$ref": "#/$defs/encounterCreatureBranch"},
+        {"$ref": "#/$defs/encounterVehicleBranch"}
+      ]
+    },
+    "encounterCreatureBranch": {
       "type": "object",
       "properties": {
         "kind": {"const": "introduceCreature"},
@@ -7181,6 +7187,92 @@
         "disposition": {"enum": ["enemy", "ally", "neutral"]}
       },
       "required": ["kind", "statBlock"],
+      "additionalProperties": false
+    },
+    "encounterVehicleBranch": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "introduceVehicle"},
+        "vehicle": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "pattern": "^vehicle\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+              "x-target-kinds": ["vehicle"]
+            }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "disposition": {"enum": ["enemy", "ally", "neutral"]}
+      },
+      "required": ["kind", "vehicle"],
+      "additionalProperties": false
+    },
+    "vehicle": {
+      "type": "object",
+      "properties": {
+        "crewComplement": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "hull": {
+          "type": "object",
+          "properties": {
+            "armorClass": {"$ref": "#/$defs/vehicleArmorClass"},
+            "hitPoints": {"$ref": "#/$defs/vehicleHitPoints"},
+            "damageThreshold": {"type": "integer", "minimum": 0, "maximum": 1000000}
+          },
+          "required": ["armorClass", "hitPoints", "damageThreshold"],
+          "additionalProperties": false
+        },
+        "siegeWeapons": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {"$ref": "#/$defs/encounterSceneKey"},
+          "additionalProperties": {"$ref": "#/$defs/vehicleSiegeWeapon"}
+        }
+      },
+      "required": ["crewComplement", "hull"],
+      "additionalProperties": false
+    },
+    "vehicleArmorClass": {"type": "integer", "minimum": 1, "maximum": 40},
+    "vehicleHitPoints": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "vehicleSiegeWeapon": {
+      "type": "object",
+      "properties": {
+        "crew": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "armorClass": {"$ref": "#/$defs/vehicleArmorClass"},
+        "hitPoints": {"$ref": "#/$defs/vehicleHitPoints"},
+        "actionCycle": {"const": "loadAimFire"},
+        "attack": {
+          "type": "object",
+          "properties": {
+            "modifier": {"type": "integer", "minimum": -100, "maximum": 100},
+            "normalRangeFeet": {"type": "integer", "minimum": 1, "maximum": 1000000},
+            "longRangeFeet": {"type": "integer", "minimum": 1, "maximum": 1000000},
+            "averageDamage": {"type": "integer", "minimum": 0, "maximum": 50000},
+            "damage": {
+              "type": "array", "minItems": 1, "maxItems": 1,
+              "items": {
+                "allOf": [
+                  {"$ref": "#/$defs/damage"},
+                  {"required": ["dice"], "properties": {
+                    "dice": {"properties": {
+                      "count": {"maximum": 100}, "sides": {"maximum": 100},
+                      "bonus": {"minimum": -10000, "maximum": 10000}
+                    }},
+                    "type": {"properties": {"target": {
+                      "pattern": "\\.damagetype-(bludgeoning|piercing|slashing)$"
+                    }}}
+                  }}
+                ]
+              }
+            }
+          },
+          "required": ["modifier", "normalRangeFeet", "longRangeFeet", "averageDamage", "damage"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["crew", "armorClass", "hitPoints", "actionCycle", "attack"],
       "additionalProperties": false
     },
     "damage-type": {

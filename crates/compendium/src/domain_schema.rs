@@ -34,6 +34,7 @@ pub const KINDS: &[&str] = &[
     "equipment",
     "magic-item",
     "creature",
+    "vehicle",
     "npc",
     "action",
     "condition",
@@ -564,6 +565,9 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         .collect();
     if errors.is_empty() {
         check_semantics(data, path, &mut errors);
+        if kind == "vehicle" {
+            check_vehicle(data, path, &mut errors);
+        }
         if kind == "table"
             && let Err(issue) = crate::physical_lookup::PhysicalLookup::from_data(data, path)
         {
@@ -571,6 +575,19 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
         }
     }
     errors
+}
+
+fn check_vehicle(data: &Value, path: &str, errors: &mut Vec<ValidationError>) {
+    for (id, weapon) in data["siegeWeapons"].as_object().into_iter().flatten() {
+        let attack = &weapon["attack"];
+        if attack["normalRangeFeet"].as_u64() > attack["longRangeFeet"].as_u64() {
+            errors.push(ValidationError::new(
+                format!("{path}/siegeWeapons/{id}/attack/longRangeFeet"),
+                "domain_value",
+                "La gittata lunga deve comprendere la gittata normale.",
+            ));
+        }
+    }
 }
 
 fn pointer_child(parent: &str, key: &str) -> String {

@@ -16,6 +16,8 @@ mod combat_bound_service;
 mod combat_journeys;
 #[path = "narrative_program/combat_scene_branches.rs"]
 mod combat_scene_branches;
+#[path = "narrative_program/combat_scene_vehicles.rs"]
+mod combat_scene_vehicles;
 #[path = "narrative_program/combat_summons.rs"]
 mod combat_summons;
 #[path = "narrative_program/combat_visibility.rs"]

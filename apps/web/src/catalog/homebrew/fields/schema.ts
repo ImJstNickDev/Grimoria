@@ -34,7 +34,7 @@ const kinds: Record<string, string> = {
   feature: 'Privilegio', option: 'Opzione', species: 'Specie', lineage: 'Lignaggio',
   trait: 'Tratto', background: 'Background', feat: 'Talento', spell: 'Incantesimo', currency: 'Valuta',
   item: 'Oggetto', equipment: 'Equipaggiamento', weapon: 'Arma', armor: 'Armatura',
-  shield: 'Scudo', 'magic-item': 'Oggetto magico', creature: 'Creatura', npc: 'PNG',
+  shield: 'Scudo', 'magic-item': 'Oggetto magico', creature: 'Creatura', vehicle: 'Veicolo', npc: 'PNG',
   action: 'Azione', condition: 'Condizione', effect: 'Effetto', table: 'Tabella',
   rule: 'Regola', setting: 'Ambientazione', adventure: 'Avventura', lore: 'Lore',
   'damage-type': 'Tipo di danno', language: 'Lingua', skill: 'Abilità', proficiency: 'Competenza',

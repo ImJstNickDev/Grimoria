@@ -41,6 +41,7 @@
               "equipment",
               "magic-item",
               "creature",
+              "vehicle",
               "npc",
               "action",
               "condition",

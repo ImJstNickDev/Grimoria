@@ -154,6 +154,8 @@ pub(super) struct Encounter {
     pub help: Vec<super::help::Help>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scene_choices: Vec<super::scene_branches::Choice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vehicles: Vec<super::vehicles::Vehicle>,
     pub rows: Vec<Row>,
     pub participants: Vec<Value>,
     pub discovered: BTreeSet<Uuid>,
@@ -179,6 +181,7 @@ impl Encounter {
             legendary_window: None,
             help: Vec::new(),
             scene_choices: Vec::new(),
+            vehicles: Vec::new(),
             rows: vec![],
             participants: vec![],
             discovered: BTreeSet::new(),

@@ -32,6 +32,40 @@ fn fixture(file: &str) -> Value {
 
 const ALMANAC: &str = include_str!("../../../contracts/compendium/fixtures/multisource.json");
 const SUPPLEMENT: &str = include_str!("../../../contracts/compendium/fixtures/supplement.json");
+const VEHICLE: &str =
+    include_str!("../../../contracts/compendium/domains/vehicle-scene.fixture.json");
+
+#[test]
+fn a_vehicle_scene_import_requires_the_exact_vehicle_and_weapon_damage_type() {
+    let data = fixture(VEHICLE);
+    let pack = parse_pack(&data).expect("importable vehicle and custodian");
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+
+    let mut broken = data.clone();
+    broken["entries"][2]["data"]["encounterScenes"]["south-berth"]["branches"]["introduce"]["vehicle"]
+        ["target"] = json!("creature.paper-tides.paper-ferry");
+    assert!(parse_pack(&broken).is_err());
+
+    let mut broken = data.clone();
+    broken["entries"][2]["data"]["encounterScenes"]["south-berth"]["branches"]["introduce"]["vehicle"]
+        ["target"] = json!("vehicle.paper-tides.missing-ferry");
+    let absent = parse_pack(&broken).expect("a missing target still has the right shape");
+    assert!(
+        validate_relations(&absent, &BTreeMap::new())
+            .iter()
+            .any(|e| e.code == "unresolved_reference")
+    );
+
+    let mut broken = data.clone();
+    broken["entries"][1]["data"]["siegeWeapons"]["deck-bolt"]["attack"]["longRangeFeet"] =
+        json!(39);
+    assert!(parse_pack(&broken).is_err());
+
+    let mut broken = data;
+    broken["entries"][1]["data"]["siegeWeapons"]["deck-bolt"]["attack"]["damage"][0]["type"]["target"] =
+        json!("damage-type.paper-tides.damagetype-psychic");
+    assert!(parse_pack(&broken).is_err());
+}
 
 #[test]
 fn editions_keep_distinct_ids_and_errata_keep_the_original_id() {

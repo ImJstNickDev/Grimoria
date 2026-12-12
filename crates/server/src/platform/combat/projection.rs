@@ -413,6 +413,9 @@ pub(super) async fn read(
         if !s.enc.scene_choices.is_empty() {
             result["sceneChoices"] = json!(s.enc.scene_choices);
         }
+        if include_mechanics && !s.enc.vehicles.is_empty() {
+            result["vehicles"] = json!(s.enc.vehicles);
+        }
         if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
             result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
         }

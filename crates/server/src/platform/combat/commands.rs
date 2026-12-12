@@ -76,6 +76,12 @@ pub(super) async fn apply(
         "chooseSceneBranch" => {
             detail = scene_branches::choose(tx, scope, &mut s.enc, p.clone()).await?;
         }
+        "applyVehicleDamage" => {
+            detail = vehicles::damage(tx, scope, &mut s.enc, p.clone()).await?;
+        }
+        "operateSiegeWeapon" => {
+            detail = vehicles::operate(tx, scope, &mut s.enc, p.clone()).await?;
+        }
         "grantHelp" => {
             detail = help::grant(tx, scope, s, p.clone()).await?;
         }
