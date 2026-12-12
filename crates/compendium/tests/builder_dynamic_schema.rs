@@ -71,10 +71,14 @@ fn cantrip_replacement_requires_a_typed_progression_and_list() {
         "cantrips": {"target": "progression.demo.cantrips"},
         "list": {"class": {"target": "class.demo.scholar"}}
     });
-    assert!(validate_data("class", &json!({"spellcasting": legacy}), "/data").is_empty());
+    let mut class = json!({"levels": [{"level": 1}], "spellcasting": legacy});
+    assert!(validate_data("class", &class, "/data").is_empty());
+    class["spellcasting"]["cantripReplacement"] = json!(true);
+    assert!(validate_data("class", &class, "/data").is_empty());
 
     let mut definition = json!({
         "parent": {"target": "class.demo.keeper"},
+        "levels": [{"level": 3}],
         "spellcasting": legacy
     });
     definition["spellcasting"]["cantripReplacement"] = json!(true);
