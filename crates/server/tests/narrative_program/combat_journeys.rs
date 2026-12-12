@@ -1247,6 +1247,7 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     let classic = "action.codex.creature-help-classic";
     let revised = "action.codex.creature-help-revised";
     let owl = "creature.codex.perceptive-owl";
+    let horse = "creature.codex.riding-horse";
     sqlx::query(
         "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
                  VALUES ($1,'classic','Codice classico','2014','demo')",
@@ -1277,6 +1278,12 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
             json!({"statBlock":{"hitPoints":5,"armorClass":11,
             "skills":[{"name":"Perception","bonus":3}]}}),
         ),
+        (
+            horse,
+            "creature",
+            "codex",
+            json!({"statBlock":{"type":"beast","size":"large","hitPoints":13,"armorClass":10}}),
+        ),
     ] {
         sqlx::query(
             "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
@@ -1299,20 +1306,23 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     let ally = &f.players[0];
     let ally_character = ally.character.unwrap();
     let familiar = "Famiglio attento";
+    let mount = "Cavallo da sella";
     let enemy = "Custode";
     let reference = |entry| json!({"entryId":entry,"releaseId":release,"revision":1});
     apply(&f, &f.dm, "startEncounter", json!({
         "title":"Il varco","mode":"hidden","characters":[ally_character],
         "creatures":[
             {"name":familiar,"kind":"familiar","quantity":1,"controller":ally_character,"reference":reference(owl)},
+            {"name":mount,"kind":"ally","quantity":1,"reference":reference(horse)},
             {"name":enemy,"kind":"enemy","quantity":1,"maxHp":8,"armorClass":11}
         ]
     })).await;
     let prep = snapshot(&f, &f.dm).await;
     let helper = participant(&prep, familiar)["id"].clone();
+    let mount_id = participant(&prep, mount)["id"].clone();
     let target = participant(&prep, enemy)["id"].clone();
     let ally_id = participant(&prep, "Viandante 0")["id"].clone();
-    for (name, total) in [(familiar, 20), ("Viandante 0", 14), (enemy, 6)] {
+    for (name, total) in [(familiar, 20), (mount, 17), ("Viandante 0", 14), (enemy, 6)] {
         apply(
             &f,
             &f.dm,
@@ -1404,26 +1414,13 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     )
     .await;
 
-    apply(
-        &f,
-        &f.dm,
-        "attestMountedPosition",
-        json!({"riderId":ally_id,"mountId":helper}),
-    )
-    .await;
-    deny(&f.dm, skill("skill.perception"), StatusCode::CONFLICT).await;
-    let mut controlled = skill("skill.perception");
-    controlled["mountControl"] = json!("controlled");
-    deny(&f.dm, controlled, StatusCode::CONFLICT).await;
-    let mut independent = skill("skill.perception");
-    independent["mountControl"] = json!("independent");
     let before = snapshot(&f, &f.dm).await;
     assert_eq!(
         participant(&before, familiar)["economy"]["pools"][0]["remaining"],
         1
     );
     assert!(before["active"]["help"].as_array().unwrap().is_empty());
-    let request = command(&before, "grantHelp", independent);
+    let request = command(&before, "grantHelp", skill("skill.perception"));
     let granted = send(&f, &f.dm, &request).await;
     assert_eq!(granted.status(), StatusCode::OK, "{}", body(granted).await);
     assert_eq!(send(&f, &f.dm, &request).await.status(), StatusCode::OK);
@@ -1463,6 +1460,28 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
             .unwrap()
             .is_empty()
     );
+    apply(&f, &f.dm, "nextTurn", json!({})).await;
+    apply(
+        &f,
+        &f.dm,
+        "attestMountedPosition",
+        json!({"riderId":ally_id,"mountId":mount_id}),
+    )
+    .await;
+    let mut mounted_help = attack(true, true, true);
+    mounted_help["participantId"] = mount_id.clone();
+    deny(&f.dm, mounted_help.clone(), StatusCode::CONFLICT).await;
+    mounted_help["mountControl"] = json!("controlled");
+    deny(&f.dm, mounted_help.clone(), StatusCode::CONFLICT).await;
+    mounted_help["mountControl"] = json!("independent");
+    let independent = apply(&f, &f.dm, "grantHelp", mounted_help).await;
+    apply(
+        &f,
+        &f.dm,
+        "withdrawHelp",
+        json!({"participantId":mount_id,"helpId":independent["helpId"]}),
+    )
+    .await;
     apply(
         &f,
         &f.dm,
@@ -1536,7 +1555,7 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
         )
         .await;
     assert_eq!(result.status(), StatusCode::OK, "{}", body(result).await);
-    for _ in 0..3 {
+    for _ in 0..4 {
         apply(&f, &f.dm, "nextTurn", json!({})).await;
     }
     assert!(
@@ -1563,7 +1582,7 @@ async fn creature_help_uses_its_own_turn_printed_skill_and_attack_attestations(d
     .await;
     let pending = help_roll_detail(&f, ally, &task).await;
     assert_eq!(pending["recipients"][0]["helpId"], task_help["helpId"]);
-    for _ in 0..3 {
+    for _ in 0..4 {
         apply(&f, &f.dm, "nextTurn", json!({})).await;
     }
     let expired = help_roll_detail(&f, ally, &task).await;
