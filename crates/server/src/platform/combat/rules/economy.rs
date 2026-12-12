@@ -98,7 +98,7 @@ mod tests {
             revised_movement: false,
             speed: 30,
             speed_without_effects: 30,
-            creature_speeds: None,
+            movement_speeds: None,
             can_hover: false,
             movement_has_notes: false,
             tags,
@@ -265,7 +265,7 @@ mod tests {
             revised_movement: false,
             speed: 30,
             speed_without_effects: 30,
-            creature_speeds: None,
+            movement_speeds: None,
             can_hover: false,
             movement_has_notes: false,
             tags: &tags,
@@ -352,7 +352,7 @@ mod tests {
             revised_movement: false,
             speed: 30,
             speed_without_effects: 30,
-            creature_speeds: None,
+            movement_speeds: None,
             can_hover: false,
             movement_has_notes: false,
             tags: &tags,
@@ -407,7 +407,7 @@ mod tests {
             revised_movement: false,
             speed: 0,
             speed_without_effects: 0,
-            creature_speeds: Some(&speeds),
+            movement_speeds: Some(&speeds),
             can_hover: false,
             movement_has_notes: false,
             tags: &tags,
@@ -478,8 +478,7 @@ mod tests {
             economy.mode_capacity(&window, MovementMode::Fly, 0),
             Some(60)
         );
-        assert!(economy.dash_bonus_at_table(MovementMode::Fly));
-        assert!(!economy.dash_bonus_at_table(MovementMode::Walk));
+        assert!(!economy.dash_bonus_at_table(&window));
     }
 
     #[test]
@@ -496,7 +495,7 @@ mod tests {
             revised_movement: false,
             speed: 0,
             speed_without_effects: 30,
-            creature_speeds: None,
+            movement_speeds: None,
             can_hover: false,
             movement_has_notes: false,
             tags: &tags,
@@ -566,7 +565,7 @@ mod tests {
             revised_movement: true,
             speed: 30,
             speed_without_effects: 30,
-            creature_speeds: Some(&speeds),
+            movement_speeds: Some(&speeds),
             can_hover: false,
             movement_has_notes: false,
             tags: &tags,
@@ -621,7 +620,7 @@ mod tests {
             ),
         ]);
         let window = Window {
-            creature_speeds: Some(&adjusted),
+            movement_speeds: Some(&adjusted),
             ..window
         };
         let current = economy.view(&window);
@@ -642,14 +641,13 @@ mod tests {
         };
         assert!(economy.apply(correction(), &window, false).is_err());
         economy.apply(correction(), &window, true).unwrap();
-        assert!(!economy.dash_bonus_at_table(MovementMode::Fly));
-        assert!(economy.dash_bonus_at_table(MovementMode::Walk));
+        assert!(!economy.dash_bonus_at_table(&window));
         economy.reset_start();
         assert_eq!(
             economy.mode_capacity(&window, MovementMode::Fly, 30),
             Some(45)
         );
-        assert!(!economy.dash_bonus_at_table(MovementMode::Walk));
+        assert!(!economy.dash_bonus_at_table(&window));
         let historical = Window {
             revised_movement: false,
             ..window
@@ -838,7 +836,7 @@ pub(super) struct Window<'a> {
     pub revised_movement: bool,
     pub speed: u32,
     pub speed_without_effects: u32,
-    pub creature_speeds: Option<&'a BTreeMap<MovementMode, Speed>>,
+    pub movement_speeds: Option<&'a BTreeMap<MovementMode, Speed>>,
     pub can_hover: bool,
     pub movement_has_notes: bool,
     pub tags: &'a Tags,
@@ -1002,7 +1000,7 @@ impl Economy {
     }
 
     fn speed(&self, window: &Window<'_>) -> u32 {
-        if let Some(speeds) = window.creature_speeds {
+        if let Some(speeds) = window.movement_speeds {
             speeds
                 .get(&MovementMode::Walk)
                 .map_or(0, |speed| self.feet_for_budget(speed))
@@ -1022,7 +1020,7 @@ impl Economy {
     }
 
     fn dash_speed(&self, window: &Window<'_>, mode: MovementMode) -> Option<u32> {
-        let speed = window.creature_speeds?.get(&mode)?;
+        let speed = window.movement_speeds?.get(&mode)?;
         if !window.playable
             || self.mode != Mode::Manual && window.tags.prone && mode != MovementMode::Walk
         {
@@ -1036,7 +1034,7 @@ impl Economy {
     }
 
     fn mode_capacity(&self, window: &Window<'_>, mode: MovementMode, walking: u32) -> Option<u32> {
-        let speed = window.creature_speeds?.get(&mode)?;
+        let speed = window.movement_speeds?.get(&mode)?;
         if mode == MovementMode::Walk {
             return Some(walking);
         }
@@ -1069,14 +1067,14 @@ impl Economy {
             .count() as u32
     }
 
-    fn dash_bonus_at_table(&self, mode: MovementMode) -> bool {
-        self.mode != Mode::Manual
-            && (mode != MovementMode::Walk && self.legacy_dashes() > 0
-                || self
-                    .dash_modes
-                    .values()
-                    .flat_map(BTreeMap::values)
-                    .any(|&choice| !matches!(choice, DashChoice::Mode(chosen) if chosen == mode)))
+    fn dash_bonus_at_table(&self, window: &Window<'_>) -> bool {
+        window.revised_movement
+            && self.mode != Mode::Manual
+            && self
+                .dash_modes
+                .values()
+                .flat_map(BTreeMap::values)
+                .any(|choice| matches!(choice, DashChoice::Unresolved(UnresolvedDash::AtTable)))
     }
 
     fn flight_restriction(&self, window: &Window<'_>, mode: MovementMode) -> Option<&'static str> {
@@ -1087,9 +1085,9 @@ impl Economy {
             .then_some("Incapacitato · Conferma che una regola permette alla creatura di volare.")
     }
 
-    fn creature_movement_restrictions(&self, window: &Window<'_>) -> Vec<String> {
+    fn movement_restrictions(&self, window: &Window<'_>) -> Vec<String> {
         let mut restrictions = Vec::new();
-        if self.mode != Mode::Manual && window.creature_speeds.is_some() {
+        if self.mode != Mode::Manual && window.movement_speeds.is_some() {
             if window.tags.prone && !window.tags.no_movement {
                 restrictions.push("Prono · registra il costo per rialzarsi o strisciare.".into());
             }
@@ -1278,6 +1276,7 @@ impl Economy {
     }
 
     pub fn view(&self, window: &Window<'_>) -> Value {
+        let dash_bonus_at_table = self.dash_bonus_at_table(window);
         let rows: Vec<_> = self
             .resolve(
                 self.speed(window),
@@ -1295,22 +1294,21 @@ impl Economy {
                 if pool.id == "bonusAction" && !window.bonus_options.is_empty() {
                     row["options"] = json!(window.bonus_options);
                 }
-                if pool.id == "movement" && let Some(speeds) = window.creature_speeds {
+                if pool.id == "movement" && let Some(speeds) = window.movement_speeds {
                     let used = self.used.get("movement").copied().unwrap_or_default();
                     let modes: Vec<_> = speeds
                         .keys()
                         .filter_map(|&mode| {
                             let mut scoped = pool.clone();
                             scoped.maximum = self.mode_capacity(window, mode, pool.maximum)?;
-                            let dash_bonus_at_table = scoped.maximum > 0 && self.dash_bonus_at_table(mode);
                             Some(json!({"mode":mode,"maximum":scoped.maximum,
                                 "remaining":scoped.maximum.saturating_sub(used),
-                                "dashBonusAtTable":dash_bonus_at_table,"available":self.can_spend(&scoped, window),
+                                "dashBonusAtTable":scoped.maximum > 0 && dash_bonus_at_table,"available":self.can_spend(&scoped, window),
                                 "restriction":self.flight_restriction(window, mode)}))
                         })
                         .collect();
                     row["movementModes"] = json!(modes);
-                    row["restrictions"] = json!(self.creature_movement_restrictions(window));
+                    row["restrictions"] = json!(self.movement_restrictions(window));
                 }
                 row
             })
@@ -1329,16 +1327,13 @@ impl Economy {
             if window.tags.prone && !window.tags.no_movement {
                 restrictions.push("Prono · registra il costo per rialzarsi o strisciare.");
             }
-            if window
-                .creature_speeds
-                .is_some_and(|speeds| speeds.keys().any(|&mode| self.dash_bonus_at_table(mode)))
-            {
-                restrictions.push("Scatto · Verifica al tavolo la quota non determinata per le modalità di movimento.");
+            if window.movement_speeds.is_some() && dash_bonus_at_table {
+                restrictions.push("Scatto · Determina al tavolo la modalità e la quota dello Scatto lasciato in sospeso.");
             }
             if window.tags.revised_incapacitated
                 && !window.can_hover
                 && window
-                    .creature_speeds
+                    .movement_speeds
                     .is_some_and(|speeds| speeds.contains_key(&MovementMode::Fly))
             {
                 restrictions
@@ -1348,7 +1343,7 @@ impl Economy {
         let mut view = json!({"revision":self.revision,"canTrack":window.running && window.playable,"mode":self.mode,
             "pools":rows,"restrictions":restrictions});
         if window.revised_movement
-            && let Some(speeds) = window.creature_speeds
+            && let Some(speeds) = window.movement_speeds
         {
             let options: Vec<_> = speeds
                 .keys()
@@ -1358,7 +1353,7 @@ impl Economy {
                 })
                 .collect();
             view["dashModes"] = json!(options);
-            view["dashRestrictions"] = json!(self.creature_movement_restrictions(window));
+            view["dashRestrictions"] = json!(self.movement_restrictions(window));
         }
         view
     }
@@ -1436,7 +1431,7 @@ impl Economy {
                 ));
             }
             if !window.revised_movement
-                || window.creature_speeds.is_none()
+                || window.movement_speeds.is_none()
                 || matches!(selection, DashChoice::Mode(mode) if self.dash_speed(window, mode).is_none())
             {
                 return Err(Problem::conflict(
@@ -1462,8 +1457,7 @@ impl Economy {
                 })?;
         }
         if pool_id == "movement" {
-            pool.restrictions
-                .extend(self.creature_movement_restrictions(window));
+            pool.restrictions.extend(self.movement_restrictions(window));
             if let Some(restriction) =
                 movement_mode.and_then(|mode| self.flight_restriction(window, mode))
             {
@@ -1471,8 +1465,7 @@ impl Economy {
             }
         }
         if let Some(DashChoice::Mode(mode)) = dash_mode {
-            pool.restrictions
-                .extend(self.creature_movement_restrictions(window));
+            pool.restrictions.extend(self.movement_restrictions(window));
             if let Some(restriction) = self.flight_restriction(window, mode) {
                 pool.restrictions.push(restriction.into());
             }

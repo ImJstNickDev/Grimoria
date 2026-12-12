@@ -1400,10 +1400,8 @@ struct Mechanics {
     effects: Effects,
     tags: Tags,
     statistics: RuntimeStatistics,
-    movement: Option<(
-        creature_movement::Profile,
-        BTreeMap<creature_movement::Mode, creature_movement::Speed>,
-    )>,
+    creature_profile: Option<creature_movement::Profile>,
+    movement_speeds: Option<BTreeMap<creature_movement::Mode, creature_movement::Speed>>,
     sheet: Option<CombatRuntime>,
     surge: Option<Surge>,
     playable: bool,
@@ -1441,7 +1439,8 @@ impl Mechanics {
                     effects: Effects::read(None)?,
                     tags: Tags::default(),
                     statistics: RuntimeStatistics::default(),
-                    movement: None,
+                    creature_profile: None,
+                    movement_speeds: None,
                     sheet: None,
                     surge: None,
                     playable: false,
@@ -1462,11 +1461,20 @@ impl Mechanics {
                     .is_none_or(|hp| hp > 0);
             let (surge, class_bonus) = action_sources(tx, character, &sheet).await?;
             bonus_options.extend(class_bonus);
+            let movement_speeds = if context.revised_movement {
+                creature_movement::character_speeds(
+                    &statistics,
+                    sheet.movement_without_effects.unwrap_or_default(),
+                )
+            } else {
+                None
+            };
             return Ok(Self {
                 effects,
                 tags,
                 statistics,
-                movement: None,
+                creature_profile: None,
+                movement_speeds,
                 sheet: Some(sheet),
                 surge,
                 playable,
@@ -1476,16 +1484,16 @@ impl Mechanics {
         let effects = Self::body_effects(participant, "ruleEffects")?;
         let tags = effects.tags();
         let object_form = game::transformation::object::is_effective(participant);
-        let (statistics, movement) = if object_form {
+        let (statistics, creature_profile, movement_speeds) = if object_form {
             let statistics =
                 Effects::read(None)?.statistics(number(participant, "armorClass"), [])?;
-            (statistics, None)
+            (statistics, None, None)
         } else {
             let profile = creature_movement::Profile::read(participant);
             let statistics =
                 effects.statistics(number(participant, "armorClass"), profile.statistics())?;
             let speeds = profile.speeds(&statistics);
-            (statistics, Some((profile, speeds)))
+            (statistics, Some(profile), Some(speeds))
         };
         let playable = super::suppression::present(participant)
             && !object_form
@@ -1495,7 +1503,8 @@ impl Mechanics {
             effects,
             tags,
             statistics,
-            movement,
+            creature_profile,
+            movement_speeds,
             sheet: None,
             surge: None,
             playable,
@@ -1514,12 +1523,12 @@ impl Mechanics {
                 || number(participant, "speedFeet").unwrap_or_default(),
                 |sheet| sheet.movement_without_effects.unwrap_or_default() as u32,
             ),
-            creature_speeds: self.movement.as_ref().map(|(_, speeds)| speeds),
+            movement_speeds: self.movement_speeds.as_ref(),
             can_hover: self
-                .movement
+                .creature_profile
                 .as_ref()
-                .is_some_and(|(profile, _)| profile.can_hover()),
-            movement_has_notes: self.movement.is_some()
+                .is_some_and(creature_movement::Profile::can_hover),
+            movement_has_notes: self.creature_profile.is_some()
                 && creature_movement::table_notes(participant).next().is_some(),
             tags: &self.tags,
             surge: self.surge.as_ref(),
@@ -1596,7 +1605,9 @@ pub(super) async fn project(
         fields["effects"] = json!(projected);
         fields["armorClass"] = json!(mechanics.stat("armor.class"));
         fields["speedFeet"] = json!(mechanics.stat("movement.walk"));
-        if let Some((profile, speeds)) = &mechanics.movement {
+        if let (Some(profile), Some(speeds)) =
+            (&mechanics.creature_profile, &mechanics.movement_speeds)
+        {
             fields["creatureMovement"] =
                 profile.view(speeds, participant, mechanics.tags.no_movement);
         }

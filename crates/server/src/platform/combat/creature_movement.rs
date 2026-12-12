@@ -49,6 +49,33 @@ pub(super) const WALK_OVERRIDE: &str = "movementWalkOverride";
 const MODE_COUNT: usize = 5;
 const MODES: [Mode; MODE_COUNT] = [Mode::Walk, Mode::Fly, Mode::Climb, Mode::Swim, Mode::Burrow];
 
+pub(super) fn character_speeds(
+    statistics: &RuntimeStatistics,
+    walk_without_effects: f64,
+) -> Option<BTreeMap<Mode, Speed>> {
+    let speeds: BTreeMap<_, _> = MODES
+        .into_iter()
+        .filter_map(|mode| {
+            let value = statistics.values.get(mode.stat())?;
+            (mode == Mode::Walk || value.base > 0.0 || value.value > 0.0).then_some((
+                mode,
+                Speed {
+                    base: if mode == Mode::Walk {
+                        walk_without_effects
+                    } else {
+                        value.base
+                    },
+                    current: value.value,
+                },
+            ))
+        })
+        .collect();
+    speeds
+        .keys()
+        .any(|&mode| mode != Mode::Walk)
+        .then_some(speeds)
+}
+
 #[derive(Default)]
 pub(super) struct Profile {
     base: BTreeMap<Mode, f64>,

@@ -246,7 +246,7 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
     let after_dash = snapshot(&f, dm).await;
     assert_eq!(mode(&after_dash, "walk")["remaining"], 35);
     assert_eq!(mode(&after_dash, "fly")["remaining"], 35);
-    assert_eq!(mode(&after_dash, "fly")["dashBonusAtTable"], true);
+    assert_eq!(mode(&after_dash, "fly")["dashBonusAtTable"], false);
     apply(
         &f,
         dm,
@@ -302,7 +302,7 @@ async fn revised_dash_choices_use_the_pinned_table_and_one_movement_ledger(db: P
     assert_eq!(mode(&view, "fly")["maximum"], 120);
     assert_eq!(mode(&view, "fly")["dashBonusAtTable"], false);
     assert_eq!(mode(&view, "walk")["maximum"], 30);
-    assert_eq!(mode(&view, "walk")["dashBonusAtTable"], true);
+    assert_eq!(mode(&view, "walk")["dashBonusAtTable"], false);
     apply(&f, dm, "configureEconomy", json!({"participantId":id,"reason":"Secondo Scatto",
         "pools":[{"id":"extra","kind":"action","label":"Azione aggiuntiva","maximum":1,"reset":"startTurn"}]})).await;
     apply(&f, dm, "economy", dash("extra", "swim", true)).await;
@@ -339,4 +339,144 @@ async fn revised_dash_choices_use_the_pinned_table_and_one_movement_ledger(db: P
     assert_eq!(pool(&new_turn)["used"], 0);
     assert_eq!(mode(&new_turn, "fly")["remaining"], 60);
     assert_eq!(mode(&new_turn, "fly")["dashBonusAtTable"], false);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn character_dash_2024_extends_only_the_selected_mode(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let dm = &f.dm;
+    let player = &f.players[0];
+    let character = player.character.unwrap();
+    let feet = |value| json!({"base":value,"value":value,"unit":"feet","contributions":[]});
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state,evaluation)
+                 VALUES($1,$2,$3,'transcription','{}',$4,$5)")
+        .bind(character)
+        .bind(f.campaign)
+        .bind(player.id)
+        .bind(json!({"effects":[{"id":Uuid::new_v4(),"name":"Volo della prova","operational":true,
+            "declaredModifiers":[{"kind":"fly","amount":60}]}]}))
+        .bind(json!({"stats":{"values":{"movement.walk":feet(30),"movement.swim":feet(20)}}}))
+        .execute(&db)
+        .await
+        .unwrap();
+    let opened = call(
+        &f.app,
+        dm,
+        Method::POST,
+        &format!("{}/sessions", f.base),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+
+    for revised in [false, true] {
+        if revised {
+            let lock = call(
+                &f.app,
+                dm,
+                Method::PUT,
+                &format!("{}/catalog/lock", f.base),
+                Some(json!({"ruleset":"2024","releaseIds":[],"expectedReleaseIds":[]})),
+            )
+            .await;
+            assert_eq!(lock.status(), StatusCode::OK, "{}", body(lock).await);
+        }
+        apply(
+            &f,
+            dm,
+            "startEncounter",
+            json!({"title":"Scatto del personaggio","mode":"public","characters":[character]}),
+        )
+        .await;
+        let current = snapshot(&f, dm).await;
+        let id = current["active"]["participants"][0]["id"].clone();
+        let row = &current["active"]["rows"][0]["id"];
+        apply(&f, dm, "initiative", json!({"rowId":row,"total":15})).await;
+        apply(&f, dm, "startTurns", json!({})).await;
+
+        let dash = |pool, mode: Option<&str>| {
+            let mut input = json!({"participantId":id,"poolId":pool,"operation":"spend","amount":1,"choice":"dash","confirm":true});
+            if let Some(mode) = mode {
+                input["dashMode"] = json!(mode);
+            }
+            input
+        };
+        let movement = |mode, amount| {
+            json!({"participantId":id,"poolId":"movement","operation":"spend",
+            "movementMode":mode,"amount":amount,"confirm":true})
+        };
+        let movement_pool = |view: &Value| {
+            view["active"]["participants"][0]["economy"]["pools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|pool| pool["id"] == "movement")
+                .unwrap()
+                .clone()
+        };
+        let current = snapshot(&f, dm).await;
+        let economy = &current["active"]["participants"][0]["economy"];
+        if !revised {
+            assert!(economy.get("dashModes").is_none());
+            assert!(movement_pool(&current).get("movementModes").is_none());
+            let invalid = command(&current, "economy", dash("action", Some("fly")));
+            assert_eq!(send(&f, dm, &invalid).await.status(), StatusCode::CONFLICT);
+            apply(&f, dm, "economy", dash("action", None)).await;
+            assert_eq!(movement_pool(&snapshot(&f, dm).await)["maximum"], 60);
+            apply(&f, dm, "conclude", json!({})).await;
+            continue;
+        }
+
+        assert!(
+            economy["dashModes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["mode"] == "fly" && entry["feet"] == 60)
+        );
+        apply(&f, dm, "economy", movement("fly", 5)).await;
+        let controller = snapshot(&f, player).await;
+        let mut request = command(&controller, "economy", dash("action", Some("fly")));
+        request["expectedRevision"] =
+            controller["active"]["participants"][0]["economy"]["revision"].clone();
+        let first = send(&f, player, &request).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let repeated = send(&f, player, &request).await;
+        assert_eq!(repeated.status(), StatusCode::OK);
+        assert_eq!(body(first).await, body(repeated).await);
+
+        let budget = |pool: &Value, mode: &str| {
+            pool["movementModes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["mode"] == mode)
+                .unwrap()
+                .clone()
+        };
+        let after_dash = movement_pool(&snapshot(&f, dm).await);
+        assert_eq!(budget(&after_dash, "fly")["remaining"], 115);
+        assert_eq!(budget(&after_dash, "walk")["remaining"], 25);
+        assert_eq!(budget(&after_dash, "walk")["dashBonusAtTable"], false);
+        apply(&f, dm, "economy", movement("fly", 30)).await;
+        let current = snapshot(&f, dm).await;
+        assert_eq!(budget(&movement_pool(&current), "walk")["remaining"], 0);
+        let attempted_walk = command(&current, "economy", movement("walk", 1));
+        assert_eq!(
+            send(&f, dm, &attempted_walk).await.status(),
+            StatusCode::CONFLICT
+        );
+
+        apply(&f, dm, "configureEconomy", json!({"participantId":id,"reason":"Secondo Scatto",
+            "pools":[{"id":"extra","kind":"action","label":"Azione aggiuntiva","maximum":1,"reset":"startTurn"}]})).await;
+        apply(&f, dm, "economy", dash("extra", Some("swim"))).await;
+        let after_second = movement_pool(&snapshot(&f, dm).await);
+        assert_eq!(after_second["used"], 35);
+        assert_eq!(budget(&after_second, "fly")["remaining"], 85);
+        assert_eq!(budget(&after_second, "swim")["remaining"], 5);
+        assert_eq!(budget(&after_second, "walk")["remaining"], 0);
+        assert_eq!(budget(&after_second, "fly")["dashBonusAtTable"], false);
+        assert_eq!(budget(&after_second, "swim")["dashBonusAtTable"], false);
+    }
 }
