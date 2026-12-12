@@ -279,6 +279,28 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 48
+        },
+        "recording": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "class", "copy", "backup"],
+          "properties": {
+            "version": {"const": 1},
+            "class": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["target"],
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "pattern": "^class\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                  "x-target-kinds": ["class"]
+                }
+              }
+            },
+            "copy": {"$ref": "#/$defs/spellbookRecordingRate"},
+            "backup": {"$ref": "#/$defs/spellbookRecordingRate"}
+          }
         }
       },
       "required": [
@@ -289,6 +311,18 @@
         "charges",
         "extendsClassList"
       ]
+    },
+    "spellbookRecordingRate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minutesPerLevel", "costPerLevel"],
+      "properties": {
+        "minutesPerLevel": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "costPerLevel": {
+          "$ref": "#/$defs/cost",
+          "properties": {"amount": {"type": "integer", "minimum": 1}}
+        }
+      }
     },
     "grappleEscape": {
       "type": "object",
