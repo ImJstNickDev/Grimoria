@@ -65,6 +65,10 @@ Le prove di runtime sintetiche verificano il comportamento attraverso scheda, co
 
 La release `1.6.0-alpha.10.consolidated.1` usa tabelle proprie per gli adattatori storici e le correzioni dell’equipaggiamento. Il confronto con il lock misto `alpha.9` ammette una corrispondenza quando la definizione, il pacchetto sorgente e le definizioni dei riferimenti risultano equivalenti negli archivi verificati. Il resolver richiede l’identità della fonte, la versione esatta del pacchetto e la revisione registrata nella tabella. [Adattatori storici](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.10.consolidated.1.json) · [Correzioni dell’equipaggiamento](../contracts/rules/equipment-errata.v1-1.6.0-alpha.10.consolidated.1.json)
 
+La release `1.6.0-alpha.11.consolidated.1` ripete il confronto sulle corrispondenze ammesse della release precedente. Ogni nuova emissione con versioni dei pacchetti diverse richiede le tabelle rigenerate sulle fonti verificate prima di compilare il binario di qualifica. [Adattatori storici alpha.11](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.11.consolidated.1.json) · [Correzioni dell’equipaggiamento alpha.11](../contracts/rules/equipment-errata.v1-1.6.0-alpha.11.consolidated.1.json)
+
+Il recupero di Ispirazione Bardica, Fonte d’Ispirazione e Rinascita Selvaggia usa una tabella dedicata ai riposi. Il confronto verifica l’intera definizione di ogni privilegio e conferma che le sole differenze nelle classi di appartenenza esprimono in oro lo stesso valore delle dotazioni iniziali. I recuperi continuano a richiedere i privilegi acquisiti sulla scheda e i pin della campagna. [Corrispondenze dei privilegi di riposo](../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.11.consolidated.1.json)
+
 La corrispondenza consente l’uso dell’adattatore per la revisione verificata. La qualifica del comportamento richiede prove eseguite sui digest del lock selezionato.
 
 ## Riprodurre l’audit

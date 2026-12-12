@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::{
     FULL_LONG, FULL_SHORT, ONE_SHORT, Pool, Recovery, RecoveryKind, RestKind, SheetReference,
-    WILD_SHAPE, acquired, pack_reference, same_reference,
+    WILD_SHAPE, acquired, pack_reference, rest_feature_reference, same_reference,
 };
 
 const LEGACY_SORCERY_POINTS: &str = "resource.phb-2014.sorcerer-sorcery-points-1-1";
@@ -29,14 +29,13 @@ pub(super) fn qualified_recoveries(
         "custom" => {}
         _ => return &[],
     }
-    let Some(reference) = reference.filter(|reference| {
-        Some(reference.entry_id.as_str()) == key && reference.legacy_revision().is_some()
-    }) else {
+    let Some(reference) = reference.filter(|reference| Some(reference.entry_id.as_str()) == key)
+    else {
         return &[];
     };
     let pack = reference.pack_id.as_str();
     let has_feature = |entry| {
-        pack_reference(references, pack, entry, 3)
+        rest_feature_reference(references, pack, entry, 3)
             .and_then(|pin| acquired(pin, report))
             .is_some()
     };

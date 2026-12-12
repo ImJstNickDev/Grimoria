@@ -2,11 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{builder::EntryRef, hit_points::HitPoints};
+use crate::{builder::EntryRef, hit_points::HitPoints, legacy::rest_feature_revision};
 
 /// Returns the Font of Inspiration that extends a qualified Bardic Inspiration pool.
 pub fn bardic_inspiration_font(inspiration: &EntryRef) -> Option<&'static str> {
-    if inspiration.legacy_revision() != Some(3) {
+    if rest_feature_revision(
+        &inspiration.pack_id,
+        &inspiration.pack_version,
+        &inspiration.entry_id,
+        inspiration.revision,
+    ) != Some(3)
+    {
         return None;
     }
     match (inspiration.pack_id.as_str(), inspiration.entry_id.as_str()) {
@@ -82,33 +88,41 @@ pub fn long_rest_hit_points(points: HitPoints) -> HitPoints {
 #[cfg(test)]
 #[test]
 fn consolidated_bardic_inspiration_retains_its_short_rest_source() {
-    for (pack, entry, font, revision) in [
+    for (pack, entry, font, revisions) in [
         (
             "official.phb-2014",
             "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
             "feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration",
-            12,
+            [12, 13],
         ),
         (
             "official.phb-2024",
             "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
             "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
-            14,
+            [14, 15],
         ),
     ] {
-        let inspiration = EntryRef {
-            pack_id: pack.into(),
-            pack_version: "1.6.0-alpha.10.consolidated.1".into(),
-            entry_id: entry.into(),
-            revision,
-        };
-        assert_eq!(bardic_inspiration_font(&inspiration), Some(font));
-        assert_eq!(
-            bardic_inspiration_font(&EntryRef {
-                revision: revision - 1,
-                ..inspiration
-            }),
-            None
-        );
+        for (version, revision) in [
+            "1.6.0-alpha.10.consolidated.1",
+            "1.6.0-alpha.11.consolidated.1",
+        ]
+        .into_iter()
+        .zip(revisions)
+        {
+            let inspiration = EntryRef {
+                pack_id: pack.into(),
+                pack_version: version.into(),
+                entry_id: entry.into(),
+                revision,
+            };
+            assert_eq!(bardic_inspiration_font(&inspiration), Some(font));
+            assert_eq!(
+                bardic_inspiration_font(&EntryRef {
+                    revision: revision - 1,
+                    ..inspiration
+                }),
+                None
+            );
+        }
     }
 }

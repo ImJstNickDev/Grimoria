@@ -1794,57 +1794,64 @@ mod tests {
 
     #[test]
     fn bardic_inspiration_capacity_uses_qualified_grant_and_charisma() {
-        for (pack, feature) in [
+        for (pack, feature, wave_11_revision) in [
             (
                 "official.phb-2014",
                 "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
+                13,
             ),
             (
                 "official.phb-2024",
                 "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+                15,
             ),
         ] {
-            let mut entry = catalog_entry(pack, feature, serde_json::json!({}));
-            entry.reference.pack_version = "1.3.0".into();
-            entry.reference.revision = 3;
-            let grant = AppliedGrant {
-                source: entry.reference.clone(),
-                level: 1,
-                also_granted_by: Vec::new(),
-                benefit: Benefit::Entry {
-                    entry: entry.reference.clone(),
-                    quantity: 1,
-                },
-            };
-            let rows = [entry];
-            let catalog = Catalog::new(&rows);
-            let evaluate = |charisma, grants| {
-                let abilities = evaluate_abilities(&assignment(
-                    AbilityMethod::PhysicalRolls,
-                    [10, 10, 10, 10, 10, charisma],
-                ));
-                derive_statistics(
-                    &catalog,
-                    &BuilderInput::default(),
-                    Some(&abilities),
-                    ProgressionStatsInput {
-                        classes: &[],
-                        baseline: 0,
+            for (version, revision) in [
+                ("1.3.0", 3),
+                ("1.6.0-alpha.11.consolidated.1", wave_11_revision),
+            ] {
+                let mut entry = catalog_entry(pack, feature, serde_json::json!({}));
+                entry.reference.pack_version = version.into();
+                entry.reference.revision = revision;
+                let grant = AppliedGrant {
+                    source: entry.reference.clone(),
+                    level: 1,
+                    also_granted_by: Vec::new(),
+                    benefit: Benefit::Entry {
+                        entry: entry.reference.clone(),
+                        quantity: 1,
                     },
-                    None,
-                    grants,
-                    &BTreeMap::new(),
-                )
-            };
-            for (charisma, expected) in [(7, 1), (18, 4)] {
-                let stats = evaluate(charisma, std::slice::from_ref(&grant));
-                assert_eq!(stats.resources.len(), 1);
-                let resource = &stats.resources[0];
-                assert_eq!(resource.key, feature);
-                assert_eq!(resource.entry.as_ref(), Some(&rows[0].reference));
-                assert_eq!(resource.maximum, expected);
+                };
+                let rows = [entry];
+                let catalog = Catalog::new(&rows);
+                let evaluate = |charisma, grants| {
+                    let abilities = evaluate_abilities(&assignment(
+                        AbilityMethod::PhysicalRolls,
+                        [10, 10, 10, 10, 10, charisma],
+                    ));
+                    derive_statistics(
+                        &catalog,
+                        &BuilderInput::default(),
+                        Some(&abilities),
+                        ProgressionStatsInput {
+                            classes: &[],
+                            baseline: 0,
+                        },
+                        None,
+                        grants,
+                        &BTreeMap::new(),
+                    )
+                };
+                for (charisma, expected) in [(7, 1), (18, 4)] {
+                    let stats = evaluate(charisma, std::slice::from_ref(&grant));
+                    assert_eq!(stats.resources.len(), 1);
+                    let resource = &stats.resources[0];
+                    assert_eq!(resource.key, feature);
+                    assert_eq!(resource.entry.as_ref(), Some(&rows[0].reference));
+                    assert_eq!(resource.maximum, expected);
+                }
+                assert!(evaluate(18, &[]).resources.is_empty());
             }
-            assert!(evaluate(18, &[]).resources.is_empty());
         }
     }
 

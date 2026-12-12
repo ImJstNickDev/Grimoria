@@ -310,14 +310,25 @@ mod tests {
     #[test]
     fn consolidated_equipment_projection_applies_only_the_recorded_errata() {
         let dmg = "official.dmg";
-        let version = "1.6.0-alpha.10.consolidated.1";
+        let consolidated = "1.6.0-alpha.10.consolidated.1";
+        let wave_11 = "1.6.0-alpha.11.consolidated.1";
         let staff = "magic-item.dmg.staff-of-power";
         assert!(matches!(
-            EquipmentRule::for_entry(dmg, version, staff, 15),
+            EquipmentRule::for_entry(dmg, consolidated, staff, 15),
             Some(EquipmentRule::StaffOfPower)
         ));
-        assert!(EquipmentRule::for_entry(dmg, version, staff, 14).is_none());
+        assert!(EquipmentRule::for_entry(dmg, consolidated, staff, 14).is_none());
         assert!(EquipmentRule::for_entry(dmg, "1.6.0-alpha.10", staff, 15).is_none());
+        assert!(EquipmentRule::for_entry(dmg, wave_11, staff, 16).is_none());
+
+        let ioun_stone = "magic-item.dmg.ioun-stone-protection";
+        assert!(matches!(
+            EquipmentRule::for_entry(dmg, wave_11, ioun_stone, 16),
+            Some(EquipmentRule::DeferredArmorBonus(1))
+        ));
+        assert!(EquipmentRule::for_entry(dmg, wave_11, ioun_stone, 15).is_none());
+        assert!(EquipmentRule::for_entry("official.phb-2024", wave_11, ioun_stone, 16).is_none());
+        assert!(EquipmentRule::for_entry(dmg, "1.6.0-alpha.11", ioun_stone, 16).is_none());
     }
 
     #[test]

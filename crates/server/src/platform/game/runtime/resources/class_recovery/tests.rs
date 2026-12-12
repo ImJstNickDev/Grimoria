@@ -1,5 +1,5 @@
 use super::{
-    super::{entry_reference, visible_pools},
+    super::{WILD_RESURGENCE, active_capability, entry_reference, visible_pools},
     LEGACY_KI, LEGACY_KI_POINTS, LEGACY_SORCEROUS_RESTORATION, LEGACY_SORCERY_POINTS, RestKind,
     SheetReference,
 };
@@ -85,33 +85,58 @@ fn legacy_sorcerous_restoration_refreshes_up_to_four_points_only_when_acquired_a
 
 #[test]
 fn bardic_inspiration_requires_the_acquired_font_for_short_rests_in_each_edition() {
-    for (pack, inspiration, font) in [
+    for (pack, inspiration, font, wave_11_revision) in [
         (
             "official.phb-2014",
             "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
             "feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration",
+            13,
         ),
         (
             "official.phb-2024",
             "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
             "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+            15,
         ),
     ] {
-        let pins = [reference(pack, inspiration, 3), reference(pack, font, 3)];
-        let sheet = state(&pins[0], 1, 4);
-        let base = acquired_feature(&pins[0], 1);
-        let report = json!({"grants": [base]});
-        let pools = visible_pools(&sheet, &report, &pins);
-        assert_eq!(pools[0].rest_recovery(RestKind::Long), 3);
-        assert_eq!(pools[0].rest_recovery(RestKind::Short), 0);
+        for (version, revision) in [
+            ("1.3.0", 3),
+            ("1.6.0-alpha.11.consolidated.1", wave_11_revision),
+        ] {
+            let pins = [inspiration, font].map(|entry| SheetReference {
+                pack_version: version.into(),
+                ..reference(pack, entry, revision)
+            });
+            let sheet = state(&pins[0], 1, 4);
+            let base = acquired_feature(&pins[0], 1);
+            let report = json!({"grants": [base]});
+            let pools = visible_pools(&sheet, &report, &pins);
+            assert_eq!(pools[0].rest_recovery(RestKind::Long), 3);
+            assert_eq!(pools[0].rest_recovery(RestKind::Short), 0);
 
-        let report = json!({"grants": [base, acquired_feature(&pins[1], 5)]});
-        let pools = visible_pools(&sheet, &report, &pins);
-        assert_eq!(pools[0].rest_recovery(RestKind::Long), 3);
-        assert_eq!(pools[0].rest_recovery(RestKind::Short), 3);
-        let pools = visible_pools(&sheet, &report, &pins[..1]);
-        assert_eq!(pools[0].rest_recovery(RestKind::Short), 0);
+            let report = json!({"grants": [base, acquired_feature(&pins[1], 5)]});
+            let pools = visible_pools(&sheet, &report, &pins);
+            assert_eq!(pools[0].rest_recovery(RestKind::Long), 3);
+            assert_eq!(pools[0].rest_recovery(RestKind::Short), 3);
+            let pools = visible_pools(&sheet, &report, &pins[..1]);
+            assert_eq!(pools[0].rest_recovery(RestKind::Short), 0);
+        }
     }
+}
+
+#[test]
+fn wave_11_wild_resurgence_requires_the_exact_acquired_feature() {
+    let pins = [SheetReference {
+        pack_version: "1.6.0-alpha.11.consolidated.1".into(),
+        ..reference("official.phb-2024", WILD_RESURGENCE, 15)
+    }];
+    let mut grant = acquired_feature(&pins[0], 5);
+    let report = json!({"grants": [grant]});
+    assert!(active_capability(&report, &pins, WILD_RESURGENCE).is_some());
+    assert!(active_capability(&json!({}), &pins, WILD_RESURGENCE).is_none());
+    grant["benefit"]["entry"]["revision"] = json!(14);
+    let stale = json!({"grants": [grant]});
+    assert!(active_capability(&stale, &pins, WILD_RESURGENCE).is_none());
 }
 
 #[test]

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
 const PARITY_CONSOLIDATED_1: &str = "1.6.0-alpha.10.consolidated.1";
+const PARITY_WAVE_11_CONSOLIDATED_1: &str = "1.6.0-alpha.11.consolidated.1";
 
 static BUILDER_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
@@ -91,6 +92,21 @@ static PARITY_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyL
     .expect("validated consolidated Rules Parity adapter bindings")
 });
 
+static PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> =
+    LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.11.consolidated.1.json"
+        ))
+        .expect("validated consolidated Rules Parity alpha.11 adapter bindings")
+    });
+
+static WAVE_11_REST_FEATURE_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.11.consolidated.1.json"
+    ))
+    .expect("validated consolidated alpha.11 rest feature bindings")
+});
+
 static EQUIPMENT_ALPHA_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.1.json"
@@ -154,6 +170,14 @@ static EQUIPMENT_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = La
     .expect("validated consolidated equipment errata bindings")
 });
 
+static EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS: LazyLock<Vec<(String, i32, i32)>> =
+    LazyLock::new(|| {
+        serde_json::from_str(include_str!(
+            "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.11.consolidated.1.json"
+        ))
+        .expect("validated consolidated alpha.11 equipment errata bindings")
+    });
+
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
     json!({
         "pack": "official.tasha",
@@ -207,6 +231,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         "1.6.0-alpha.8" => &PARITY_ALPHA_8_BINDINGS,
         "1.6.0-alpha.9" => &PARITY_ALPHA_9_BINDINGS,
         PARITY_CONSOLIDATED_1 => &PARITY_CONSOLIDATED_1_BINDINGS,
+        PARITY_WAVE_11_CONSOLIDATED_1 => &PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -224,9 +249,21 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         "1.6.0-alpha.8" => &EQUIPMENT_ALPHA_8_BINDINGS,
         "1.6.0-alpha.9" => &EQUIPMENT_ALPHA_9_BINDINGS,
         PARITY_CONSOLIDATED_1 => &EQUIPMENT_CONSOLIDATED_1_BINDINGS,
+        PARITY_WAVE_11_CONSOLIDATED_1 => &EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
+}
+
+/// Resolves exact acquired features whose rest mechanics are still qualified.
+pub fn rest_feature_revision(pack: &str, version: &str, entry: &str, selected: i32) -> Option<i32> {
+    if version == PARITY_WAVE_11_CONSOLIDATED_1
+        && let Some(historical) =
+            bound_revision(&WAVE_11_REST_FEATURE_BINDINGS, pack, entry, selected)
+    {
+        return Some(historical);
+    }
+    revision(pack, version, entry, selected)
 }
 
 fn bound_revision(
@@ -260,28 +297,83 @@ impl EntryRef {
 
 #[cfg(test)]
 mod tests {
-    use super::{PARITY_CONSOLIDATED_1, equipment_revision, revision};
+    use super::{
+        PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, equipment_revision,
+        rest_feature_revision, revision,
+    };
 
     #[test]
     fn consolidated_lock_keeps_declarative_sources_out_of_the_historical_tables() {
-        let version = PARITY_CONSOLIDATED_1;
         let phb = "official.phb-2024";
-        for (entry, selected) in [
-            ("condition.phb-2024.condition-charmed", 2),
-            (
-                "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-3-portent",
-                14,
-            ),
+        for (version, portent, shield) in [
+            (PARITY_CONSOLIDATED_1, 14, 15),
+            (PARITY_WAVE_11_CONSOLIDATED_1, 15, 16),
         ] {
-            assert_eq!(revision(phb, version, entry, selected), None);
+            for (entry, selected) in [
+                ("condition.phb-2024.condition-charmed", 2),
+                (
+                    "feature.phb-2024.subclassfeature-wizard-xphb-diviner-xphb-3-portent",
+                    portent,
+                ),
+            ] {
+                assert_eq!(revision(phb, version, entry, selected), None);
+            }
+            assert_eq!(
+                equipment_revision(
+                    "official.dmg",
+                    version,
+                    "magic-item.dmg.arrow-catching-shield",
+                    shield,
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn wave_11_consolidated_bindings_require_the_qualified_pack_version_and_revision() {
+        let version = PARITY_WAVE_11_CONSOLIDATED_1;
+        let pack = "official.phb-2024";
+        for (entry, selected, historical) in [
+            ("resource.phb-2024.cleric-channel-divinity-1-1", 1, 1),
+            ("resource.phb-2024.fighter-psi-warrior-number-1-2", 1, 1),
+        ] {
+            assert_eq!(revision(pack, version, entry, selected), Some(historical));
+            assert_eq!(
+                revision("official.phb-2014", version, entry, selected),
+                None
+            );
+            assert_eq!(revision(pack, version, entry, selected + 1), None);
+            assert_eq!(
+                revision(pack, "1.6.0-alpha.11.consolidated.2", entry, selected),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn wave_11_rest_features_match_only_their_exact_scope() {
+        let version = PARITY_WAVE_11_CONSOLIDATED_1;
+        let pack = "official.phb-2024";
+        for entry in [
+            "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+            "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+            "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence",
+        ] {
+            assert_eq!(rest_feature_revision(pack, version, entry, 15), Some(3));
+            assert_eq!(revision(pack, version, entry, 15), None);
+            assert_eq!(
+                rest_feature_revision("official.phb-2014", version, entry, 15),
+                None
+            );
+            assert_eq!(rest_feature_revision(pack, version, entry, 14), None);
+            assert_eq!(
+                rest_feature_revision(pack, "1.6.0-alpha.11.consolidated.2", entry, 15),
+                None
+            );
         }
         assert_eq!(
-            equipment_revision(
-                "official.dmg",
-                version,
-                "magic-item.dmg.arrow-catching-shield",
-                15
-            ),
+            rest_feature_revision(pack, version, "spell.phb-2024.n-3-haste", 15),
             None
         );
     }

@@ -1,5 +1,6 @@
 use grimoria_compendium::{
     builder::{DerivedResource, EntryRef},
+    legacy::{rest_feature_revision, revision},
     rests::RestKind,
 };
 use serde::{Deserialize, Serialize};
@@ -157,7 +158,7 @@ pub(super) fn active_capability<'a>(
         _ => return None,
     };
     acquired(
-        pack_reference(references, "official.phb-2024", entry_id, revision)?,
+        rest_feature_reference(references, "official.phb-2024", entry_id, revision)?,
         report,
     )
 }
@@ -166,17 +167,38 @@ pub(super) fn pack_reference<'a>(
     references: &'a [SheetReference],
     pack: &str,
     entry: &str,
-    revision: i32,
+    historical_revision: i32,
+) -> Option<&'a SheetReference> {
+    find_pack_reference(references, pack, entry, historical_revision, revision)
+}
+
+fn rest_feature_reference<'a>(
+    references: &'a [SheetReference],
+    pack: &str,
+    entry: &str,
+    historical_revision: i32,
+) -> Option<&'a SheetReference> {
+    find_pack_reference(
+        references,
+        pack,
+        entry,
+        historical_revision,
+        rest_feature_revision,
+    )
+}
+
+fn find_pack_reference<'a>(
+    references: &'a [SheetReference],
+    pack: &str,
+    entry: &str,
+    historical_revision: i32,
+    resolve_revision: fn(&str, &str, &str, i32) -> Option<i32>,
 ) -> Option<&'a SheetReference> {
     references.iter().find(|reference| {
         reference.entry_id == entry
             && reference.pack_id == pack
-            && grimoria_compendium::legacy::revision(
-                pack,
-                &reference.pack_version,
-                entry,
-                reference.revision,
-            ) == Some(revision)
+            && resolve_revision(pack, &reference.pack_version, entry, reference.revision)
+                == Some(historical_revision)
     })
 }
 
