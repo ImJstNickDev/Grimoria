@@ -220,7 +220,10 @@ async fn legacy_asi_policy_gates_new_feats_and_preserves_acquired_benefits(db: P
     assert_eq!(group["max"], 1);
     let mut candidates = option_ids(group);
     candidates.sort_unstable();
-    assert_eq!(candidates, [INCREASE, second.as_str(), first.as_str()]);
+    assert_eq!(
+        candidates,
+        [INCREASE, second.as_str(), first.as_str(), modern.as_str()]
+    );
     assert!(
         group["options"]
             .as_array()
@@ -300,7 +303,7 @@ async fn legacy_asi_policy_gates_new_feats_and_preserves_acquired_benefits(db: P
     let group_eight = asi(&advance_options, 8)["id"].as_str().unwrap().to_owned();
     let options = option_ids(asi(&advance_options, 8));
     assert!(options.contains(&second.as_str()));
-    assert!(!options.contains(&modern.as_str()));
+    assert!(options.contains(&modern.as_str()));
     let advance_with = |ids: &[&str]| {
         let mut input = intent.clone();
         input["build"]["choices"][&group_eight] = json!(ids);

@@ -59,6 +59,8 @@ struct OptionRule {
     #[serde(skip)]
     specialization: Option<proficiencies::Selection>,
     #[serde(skip)]
+    authorized_printing: bool,
+    #[serde(skip)]
     ability_increase_cap: Option<u8>,
     exclude_track: Option<String>,
     requires_track: Option<String>,
@@ -80,6 +82,13 @@ impl OptionRule {
             .iter()
             .any(|grant| grant["entry"]["target"] == id)
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ChoiceKind {
+    Ordinary,
+    Subclass,
+    LegacyAsi,
 }
 
 struct Choice<'a> {
@@ -799,9 +808,8 @@ impl<'a> Evaluation<'a> {
             && row.data["repeatable"] != true
             && self.acquired.iter().any(|reference| {
                 reference != &row.reference
-                    && self
-                        .catalog
-                        .share_feat_acquisition(reference, &row.reference)
+                    && self.catalog.feat_identity(reference)
+                        == self.catalog.feat_identity(&row.reference)
             })
     }
 
@@ -1234,11 +1242,16 @@ impl<'a> Evaluation<'a> {
                     definition,
                     allow_fresh,
                     confirmed,
+                    &self.input.legacy_feat_printing_overrides,
                 )
             } else {
                 None
             };
-            self.add_choice(source, scope, expanded.as_ref().unwrap_or(definition));
+            if let Some(expanded) = expanded {
+                self.add_choice_with_kind(source, scope, &expanded, ChoiceKind::LegacyAsi);
+            } else {
+                self.add_choice(source, scope, definition);
+            }
         }
         for (index, definition) in values(row, "abilityOptions").iter().enumerate() {
             let Some(amount) = definition["increase"].as_u64() else {
@@ -1261,7 +1274,7 @@ impl<'a> Evaluation<'a> {
     }
 
     fn add_choice(&mut self, source: &'a CatalogEntry, scope: &str, definition: &Value) {
-        self.add_choice_with_kind(source, scope, definition, false);
+        self.add_choice_with_kind(source, scope, definition, ChoiceKind::Ordinary);
     }
 
     fn add_choice_with_kind(
@@ -1269,7 +1282,7 @@ impl<'a> Evaluation<'a> {
         source: &'a CatalogEntry,
         scope: &str,
         definition: &Value,
-        subclass: bool,
+        kind: ChoiceKind,
     ) {
         match serde_json::from_value::<Group>(definition.clone()) {
             Ok(mut rule)
@@ -1322,6 +1335,12 @@ impl<'a> Evaluation<'a> {
                 }
                 for option in &mut rule.options {
                     option.ability_increase_cap = rule.ability_increase_cap;
+                    option.authorized_printing = kind == ChoiceKind::LegacyAsi
+                        && option.resolved_entry.as_ref().is_some_and(|reference| {
+                            self.input
+                                .legacy_feat_printing_overrides
+                                .contains(reference)
+                        });
                 }
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
@@ -1339,7 +1358,7 @@ impl<'a> Evaluation<'a> {
                         id,
                         source,
                         level: self.level,
-                        subclass,
+                        subclass: kind == ChoiceKind::Subclass,
                         rule,
                         presentation,
                         parent: parent.cloned(),
@@ -1489,6 +1508,7 @@ impl<'a> Evaluation<'a> {
         }
         if let Some(row) = self.option_target(source, option) {
             if !self.catalog.is_selectable(&row.reference)
+                && !option.authorized_printing
                 && self.level > self.baseline
                 && !self.input.historical_references.contains(&row.reference)
             {
@@ -2525,7 +2545,7 @@ impl<'a> Evaluation<'a> {
             && let Some(definition) =
                 progression::subclass_choice(self.catalog, class, step.class_level)
         {
-            self.add_choice_with_kind(class, &scope, &definition, true);
+            self.add_choice_with_kind(class, &scope, &definition, ChoiceKind::Subclass);
             self.round(first);
         }
 

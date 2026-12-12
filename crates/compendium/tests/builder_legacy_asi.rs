@@ -108,10 +108,10 @@ fn legacy_asi_and_feat_share_one_group_and_one_benefit() {
             .any(|row| row.entry.as_ref() == Some(&barred.reference) && !row.available)
     );
     assert!(
-        !folded
+        folded
             .options
             .iter()
-            .any(|row| row.entry.as_ref() == Some(&modern.reference))
+            .any(|row| row.entry.as_ref() == Some(&modern.reference) && row.available)
     );
     assert!(has_grant(&enabled, &feat.reference));
     assert_eq!(enabled.stats.values["ability.str"].value, 17.0);
@@ -151,6 +151,113 @@ fn legacy_asi_and_feat_share_one_group_and_one_benefit() {
     assert!(has_grant(&duplicate, &feat.reference));
     assert!(!duplicate.retained_choices.contains_key(&allocation));
     assert_eq!(duplicate.stats.values["ability.str"].value, 19.0);
+}
+
+#[test]
+fn legacy_asi_prefers_authorized_reprints_and_limits_a_printing_override_to_its_group() {
+    let level = |n| {
+        let mut row = legacy_level(n);
+        row["featChoices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("anyEligible");
+        row["featChoices"][0]["categories"] = json!(["general"]);
+        row
+    };
+    let class = entry(
+        "class.legacy.warden",
+        "2014",
+        json!({
+            "hitDie":"d8", "levels":[{"level":1}, level(2), level(3), {"level":4,
+                "featChoices":[{"id":"ordinary","anyEligible":true}]}]
+        }),
+    );
+    let mut earlier = entry("feat.classic.warden", "2014", json!({"category":"general"}));
+    let mut newer = entry("feat.modern.keep", "2024", json!({"category":"general"}));
+    newer.relations.push(grimoria_compendium::Relation {
+        kind: "revisionOf".into(),
+        target: earlier.reference.entry_id.clone(),
+    });
+    let mut independent = entry("feat.local.keep", "system", json!({"category":"general"}));
+    independent.homebrew = true;
+    independent.name.clone_from(&newer.name);
+    let barred = entry("feat.local.other", "2014", json!({"category":"origin"}));
+    let catalog = [
+        class.clone(),
+        earlier.clone(),
+        newer.clone(),
+        independent.clone(),
+        barred.clone(),
+    ];
+    let mut build = base_build(vec![class.reference.clone(); 4]);
+    build.legacy_asi_feats = true;
+    let first = evaluate(&catalog, &build);
+    let options = group(&first, 2, "/ability-package");
+    let id = options.id.clone();
+    let states = |view: &ChoiceView, target: &EntryRef| {
+        view.options
+            .iter()
+            .find(|row| row.entry.as_ref() == Some(target))
+            .map(|row| row.available)
+    };
+    assert_eq!(states(options, &earlier.reference), None);
+    assert_eq!(states(options, &newer.reference), Some(true));
+    assert_eq!(states(options, &independent.reference), Some(true));
+    assert_eq!(states(options, &barred.reference), None);
+
+    earlier.selectable = false;
+    let catalog = [
+        class,
+        earlier.clone(),
+        newer.clone(),
+        independent,
+        barred.clone(),
+    ];
+    build
+        .legacy_feat_printing_overrides
+        .insert(earlier.reference.clone());
+    build
+        .legacy_feat_printing_overrides
+        .insert(barred.reference.clone());
+    let permitted = evaluate(&catalog, &build);
+    let optional = group(&permitted, 2, "/ability-package");
+    assert_eq!(states(optional, &earlier.reference), Some(true));
+    assert_eq!(states(optional, &barred.reference), None);
+    assert_ne!(
+        states(group(&permitted, 4, "/feat-ordinary"), &earlier.reference),
+        Some(true)
+    );
+    build.choices.insert(id, vec![earlier.reference.key()]);
+    let acquired = evaluate(&catalog, &build);
+    assert!(has_grant(&acquired, &earlier.reference));
+    assert!(!has_grant(&acquired, &newer.reference));
+    assert_eq!(
+        states(group(&acquired, 3, "/ability-package"), &newer.reference),
+        Some(false)
+    );
+
+    build
+        .confirmed_legacy_asi_choices
+        .clone_from(&build.choices);
+    build
+        .historical_references
+        .insert(earlier.reference.clone());
+    build.legacy_feat_printing_overrides.clear();
+    let historical = evaluate_advancement(&catalog, &build, 2);
+    assert!(has_grant(&historical, &earlier.reference));
+    assert_eq!(
+        states(
+            group(&historical, 3, "/ability-package"),
+            &earlier.reference
+        ),
+        None
+    );
+    assert!(
+        serde_json::from_value::<BuilderInput>(
+            json!({"legacyFeatPrintingOverrides":[earlier.reference]})
+        )
+        .is_err()
+    );
 }
 
 #[test]
