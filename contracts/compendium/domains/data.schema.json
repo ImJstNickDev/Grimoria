@@ -5599,6 +5599,7 @@
             "minimum": 1,
             "maximum": 10080
           },
+          "durationAnchor": {"const": "caster"},
           "dismissAction": {
             "enum": [
               "action",
@@ -5693,11 +5694,22 @@
           "rangeFeet"
         ],
         "oneOf": [{"required": ["statBlock"]}, {"required": ["variants"]}],
-        "if": {"required": ["sharesResistance"], "properties": {"sharesResistance": {"const": true}}},
-        "then": {
-          "required": ["variants", "durationMinutes", "concentrationEnd"],
-          "properties": {"concentrationEnd": {"const": "dismiss"}}
-        },
+        "allOf": [
+          {
+            "if": {"required": ["sharesResistance"], "properties": {"sharesResistance": {"const": true}}},
+            "then": {
+              "required": ["variants", "durationMinutes", "concentrationEnd"],
+              "properties": {"concentrationEnd": {"const": "dismiss"}}
+            }
+          },
+          {
+            "if": {"required": ["durationAnchor"]},
+            "then": {
+              "required": ["statBlock", "durationMinutes", "concentrationEnd"],
+              "properties": {"concentrationEnd": {"const": "dismiss"}}
+            }
+          }
+        ],
         "additionalProperties": false
       },
     "abilityText": {

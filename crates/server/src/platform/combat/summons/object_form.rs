@@ -147,6 +147,7 @@ pub(in crate::platform) async fn materialize(
         ends_on_death: true,
         persists_between_encounters: true,
         duration_minutes: None,
+        duration_anchor: None,
         dismiss_action: None,
         concentration_end: Some(ConcentrationEnd::Dismiss),
         item_activation: None,

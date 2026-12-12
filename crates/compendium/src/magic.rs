@@ -298,6 +298,35 @@ pub fn duration_at(data: &serde_json::Value, level: u8) -> (&serde_json::Value, 
     (&source["duration"], source["concentration"] == true)
 }
 
+/// Convert a finite spell duration to combat rounds.
+pub fn timed_duration_rounds(duration: &serde_json::Value) -> Option<u32> {
+    if duration["kind"] != "timed" {
+        return None;
+    }
+    let count = u32::try_from(duration["amount"].as_u64()?).ok()?;
+    let unit = match duration["unit"].as_str()? {
+        "round" => 1,
+        "minute" => 10,
+        "hour" => 600,
+        "day" => 14_400,
+        "week" => 100_800,
+        // A turn is a boundary-relative duration, and calendar years vary.
+        _ => return None,
+    };
+    (count > 0).then(|| count.checked_mul(unit)).flatten()
+}
+
+pub(crate) fn timed_concentration_rounds(duration: &serde_json::Value) -> Option<u32> {
+    let ends = duration["endsOn"].as_array()?;
+    if ends.iter().any(|cause| cause == "elapsed")
+        && ends.iter().any(|cause| cause == "concentration-lost")
+    {
+        timed_duration_rounds(duration)
+    } else {
+        None
+    }
+}
+
 /// Records only the facts relevant to the edition's limit on a single turn.
 /// Reactions taken on someone else's turn use that turn's separate history.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

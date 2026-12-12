@@ -36,6 +36,12 @@ pub enum ConcentrationEnd {
     KeepControl,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DurationAnchor {
+    Caster,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Variations {
@@ -89,6 +95,8 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub persists_between_encounters: bool,
     pub duration_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_anchor: Option<DurationAnchor>,
     pub dismiss_action: Option<Action>,
     pub concentration_end: Option<ConcentrationEnd>,
     pub item_activation: Option<ItemActivation>,
@@ -146,6 +154,29 @@ impl Definition {
         }
     }
 
+    pub fn tracks_caster_duration(&self) -> bool {
+        self.duration_minutes.is_some()
+            && self.concentration_end == Some(ConcentrationEnd::Dismiss)
+            && (!self.variants.is_empty() || self.duration_anchor == Some(DurationAnchor::Caster))
+    }
+
+    fn matches_cast_duration(&self, data: &serde_json::Value) -> bool {
+        let Some(expected) = self
+            .duration_minutes
+            .and_then(|minutes| minutes.checked_mul(10))
+        else {
+            return false;
+        };
+        let duration_matches = |record: &serde_json::Value| {
+            record["concentration"] == true
+                && crate::magic::timed_concentration_rounds(&record["duration"]) == Some(expected)
+        };
+        duration_matches(data)
+            && data["castDurationSteps"]
+                .as_array()
+                .is_none_or(|steps| steps.iter().all(duration_matches))
+    }
+
     pub(crate) fn valid_source(&self, kind: &str, data: &serde_json::Value) -> bool {
         let concentrated = data["concentration"] == true
             || data["castDurationSteps"]
@@ -171,6 +202,11 @@ impl Definition {
                 });
         source
             && providers
+            && (self.duration_anchor.is_none()
+                || (kind == "spell"
+                    && self.stat_block.is_some()
+                    && self.tracks_caster_duration()
+                    && self.matches_cast_duration(data)))
             && (!self.shares_resistance
                 || (!self.variants.is_empty()
                     && self.duration_minutes.is_some()

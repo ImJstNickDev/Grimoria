@@ -23,6 +23,8 @@ mod rest_song;
 #[path = "game_rest/slot_recovery.rs"]
 mod slot_recovery;
 
+#[path = "game_rest/summon_timer.rs"]
+mod summon_timer;
 #[path = "game_rest/summon_variants.rs"]
 mod summon_variants;
 
@@ -42,6 +44,17 @@ struct Table {
 }
 
 impl Table {
+    fn router(db: &PgPool, web: &tempfile::TempDir) -> Router {
+        grimoria_server::http::router(
+            grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {
+                version: "0.5.2".into(),
+                revision: "synthetic".into(),
+            }),
+            db.clone(),
+            web.path(),
+        )
+    }
+
     async fn new(db: &PgPool) -> Self {
         grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
             .await
@@ -78,14 +91,7 @@ impl Table {
         .await
         .unwrap();
         let web = tempfile::tempdir().unwrap();
-        let app = grimoria_server::http::router(
-            grimoria_server::application::StatusService::new(grimoria_protocol::ReleaseInfo {
-                version: "0.5.2".into(),
-                revision: "synthetic".into(),
-            }),
-            db.clone(),
-            web.path(),
-        );
+        let app = Self::router(db, &web);
         Self {
             app,
             campaign,

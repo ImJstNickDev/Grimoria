@@ -234,6 +234,7 @@
     "creatureSummon": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",
+      "durationAnchor": "caster",
       "owner": "Combat, Magic and Effects",
       "documentation": "../../docs/combat-encounters.md"
     },

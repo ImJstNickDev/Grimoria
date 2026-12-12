@@ -511,3 +511,99 @@ fn an_always_prepared_grant_uses_the_revised_preparation_rule() {
         assert!(!validate(malformed).is_empty(), "{field}");
     }
 }
+
+#[test]
+fn fixed_summon_caster_clock_matches_the_spell_duration() {
+    let source = json!({
+        "level":4,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "concentration":true,"duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+        "summon":{
+            "version":1,"initiative":"afterController","rangeFeet":60,
+            "statBlock":{"packId":"demo.brasswork","packVersion":"1.0.0",
+                         "entryId":"creature.brasswork.fixture-spirit","revision":1},
+            "durationMinutes":60,"durationAnchor":"caster","concentrationEnd":"dismiss",
+            "persistsBetweenEncounters":true
+        }
+    });
+    let issues = validate_data("spell", &source, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+
+    let mut equivalent = source.clone();
+    equivalent["castDurationSteps"] = json!([{
+        "at":5,"concentration":true,"duration":{"kind":"timed","amount":60,"unit":"minute","endsOn":["elapsed","concentration-lost"]}
+    }]);
+    let issues = validate_data("spell", &equivalent, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+
+    for (pointer, value) in [
+        ("/duration", json!({"kind":"instantaneous"})),
+        (
+            "/duration",
+            json!({"kind":"timed","amount":60,"unit":"turn","endsOn":["elapsed","concentration-lost"]}),
+        ),
+        ("/duration/amount", json!(2)),
+        ("/duration/endsOn", json!(["elapsed"])),
+        ("/concentration", json!(false)),
+        ("/summon/concentrationEnd", json!("loseControl")),
+        ("/summon/durationMinutes", json!(30)),
+        ("/summon/durationAnchor", json!("encounter")),
+    ] {
+        let mut malformed = source.clone();
+        *malformed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            !validate_data("spell", &malformed, "/data").is_empty(),
+            "{pointer}"
+        );
+    }
+
+    let mut malformed = equivalent;
+    malformed["castDurationSteps"][0]["concentration"] = json!(false);
+    assert!(!validate_data("spell", &malformed, "/data").is_empty());
+    malformed["castDurationSteps"][0]["concentration"] = json!(true);
+    malformed["castDurationSteps"][0]["duration"]["amount"] = json!(1);
+    assert!(!validate_data("spell", &malformed, "/data").is_empty());
+
+    let mut missing_duration = source.clone();
+    missing_duration["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationMinutes");
+    assert!(!validate_data("spell", &missing_duration, "/data").is_empty());
+
+    let mut variant = source.clone();
+    let provider = variant["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("statBlock")
+        .unwrap();
+    variant["summon"]["variants"] =
+        json!([{"id":"one","name":"Variante sintetica","statBlock":provider}]);
+    assert!(!validate_data("spell", &variant, "/data").is_empty());
+    variant["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationAnchor");
+    assert!(validate_data("spell", &variant, "/data").is_empty());
+
+    let item = json!({"rarity":"uncommon","summon":source["summon"]});
+    assert!(!validate_data("magic-item", &item, "/data").is_empty());
+
+    let mut legacy = source;
+    legacy["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationAnchor");
+    legacy["duration"]["amount"] = json!(2);
+    let issues = validate_data("spell", &legacy, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+    let profile: grimoria_compendium::summons::Definition =
+        serde_json::from_value(legacy["summon"].clone()).unwrap();
+    assert!(!profile.tracks_caster_duration());
+    assert!(
+        serde_json::to_value(profile)
+            .unwrap()
+            .get("durationAnchor")
+            .is_none()
+    );
+}

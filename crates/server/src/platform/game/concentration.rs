@@ -381,22 +381,7 @@ pub(in crate::platform) async fn finish(
     Ok(Some(event))
 }
 
-pub(in crate::platform) fn rounds(duration: &Value) -> Option<u32> {
-    if duration["kind"] != "timed" {
-        return None;
-    }
-    let count = u32::try_from(duration["amount"].as_u64()?).ok()?;
-    let unit = match duration["unit"].as_str()? {
-        "round" => 1,
-        "minute" => 10,
-        "hour" => 600,
-        "day" => 14_400,
-        "week" => 100_800,
-        // A turn is a boundary-relative duration, and calendar years vary.
-        _ => return None,
-    };
-    (count > 0).then(|| count.checked_mul(unit)).flatten()
-}
+pub(in crate::platform) use grimoria_compendium::magic::timed_duration_rounds as rounds;
 
 #[derive(sqlx::FromRow)]
 struct TimedConcentration {

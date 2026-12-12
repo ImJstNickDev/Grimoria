@@ -128,13 +128,6 @@ struct Authorized {
     profile: Definition,
 }
 
-fn tracks_caster_duration(profile: &Definition) -> bool {
-    !profile.variants.is_empty()
-        && profile.duration_minutes.is_some()
-        && profile.concentration_end
-            == Some(grimoria_compendium::summons::ConcentrationEnd::Dismiss)
-}
-
 fn unavailable() -> Problem {
     Problem::conflict("Questa evocazione non è disponibile.")
 }
@@ -432,7 +425,7 @@ pub(super) async fn create(
         ));
     }
     let index = participant_index(tx, scope, s, source.caster).await?;
-    if tracks_caster_duration(profile) {
+    if profile.tracks_caster_duration() {
         let caster = required(&s.enc.participants[index], "id")?;
         game::concentration::bind_summon_duration(
             tx,
@@ -597,7 +590,7 @@ pub(super) async fn create(
     .bind(
         profile
             .duration_minutes
-            .filter(|_| !tracks_caster_duration(profile))
+            .filter(|_| !profile.tracks_caster_duration())
             .map(|minutes| s.enc.cycle.max(1).saturating_add(minutes as i32 * 10)),
     )
     .execute(&mut **tx)
@@ -732,6 +725,7 @@ pub(super) async fn create_phase(
         ends_on_death: false,
         persists_between_encounters: false,
         duration_minutes: None,
+        duration_anchor: None,
         dismiss_action: None,
         concentration_end: None,
         item_activation: None,
@@ -1053,15 +1047,17 @@ async fn despawn_focus(
 }
 
 pub(super) async fn conclude(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    // Creation and restoration persist a separate deadline only for finite summons
+    // that do not use the caster's concentration clock.
     sqlx::query(
         "UPDATE grimoria.combat_summons SET parked_at=clock_timestamp(),
          remaining_rounds=CASE
-           WHEN profile ? 'variants' AND profile->>'durationMinutes' IS NOT NULL AND profile->>'concentrationEnd'='dismiss' THEN
+           WHEN expires_cycle IS NOT NULL THEN GREATEST(expires_cycle-$2,0)
+           WHEN profile->>'durationMinutes' IS NOT NULL AND concentration_id IS NOT NULL THEN
              (SELECT (focus.duration->>'roundsRemaining')::integer
               FROM grimoria.character_concentrations focus
               WHERE focus.campaign_id=combat_summons.campaign_id AND focus.id=combat_summons.concentration_id
-                AND focus.character_id=combat_summons.creator_id AND focus.ended_at IS NULL)
-           WHEN expires_cycle IS NOT NULL THEN GREATEST(expires_cycle-$2,0) END,
+                AND focus.character_id=combat_summons.creator_id AND focus.ended_at IS NULL) END,
          expires_cycle=NULL
          WHERE encounter_id=$1 AND ended_at IS NULL AND parked_at IS NULL
            AND profile->'persistsBetweenEncounters'='true'::jsonb",
@@ -1156,7 +1152,7 @@ async fn retire_parked(
     despawn_focus(tx, scope, &mut previous, summon).await?;
     end_parked_row(tx, summon, reason).await?;
     inventory::object_form::notify_returns(tx, scope.campaign, &[summon]).await?;
-    if (saved.object_form || reason == "expired" && tracks_caster_duration(&saved.profile.0))
+    if (saved.object_form || reason == "expired" && saved.profile.0.tracks_caster_duration())
         && let Some(id) = saved.concentration_id
     {
         let session = game::live_session(tx, scope.campaign).await?;
@@ -1235,7 +1231,7 @@ pub(super) async fn restore(
     let owner_row = owner_index
         .map(|index| required(&s.enc.participants[index], "rowId"))
         .transpose()?;
-    if tracks_caster_duration(profile) {
+    if profile.tracks_caster_duration() {
         let caster = required(
             &s.enc.participants[owner_index.ok_or_else(unavailable)?],
             "id",
@@ -1298,7 +1294,7 @@ pub(super) async fn restore(
     .bind(s.enc.id)
     .bind(
         remaining
-            .filter(|_| !tracks_caster_duration(profile))
+            .filter(|_| !profile.tracks_caster_duration())
             .map(|rounds| s.enc.cycle.max(1).saturating_add(rounds)),
     )
     .execute(&mut **tx)
