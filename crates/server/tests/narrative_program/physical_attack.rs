@@ -937,6 +937,22 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
     .await;
     assert_eq!(armor_class().await, 14.0);
 
+    // An intersection suspends the item's magic while its turn allocation stays in effect.
+    let contact = json!({"magicSuppression":{"items":{(item.as_str().unwrap()):[Uuid::new_v4()]}}});
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(attacker.character)
+        .bind(contact)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(armor_class().await, 12.0);
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state - 'magicSuppression' WHERE character_id=$1")
+        .bind(attacker.character)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(armor_class().await, 14.0);
+
     let too_late = attack_request(Some(0)).await;
     assert_eq!(
         f.api(&f.dm, Method::POST, "/rolls", Some(too_late))

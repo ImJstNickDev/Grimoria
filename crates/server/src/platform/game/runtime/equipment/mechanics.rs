@@ -124,7 +124,7 @@ impl CombatItem {
     fn allocated_armor(&self) -> Option<u8> {
         let (armor, held) = self.allocation?;
         let rule = weapon_allocation::definition(&self.definition)?;
-        (armor > 0 && self.attuned && (!rule.requires_held() || (self.equipped && held)))
+        (armor > 0 && self.magic_available() && (!rule.requires_held() || (self.equipped && held)))
             .then_some(armor)
     }
 }
