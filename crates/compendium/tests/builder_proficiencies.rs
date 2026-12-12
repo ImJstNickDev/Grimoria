@@ -483,6 +483,139 @@ fn a_later_fixed_acquisition_reserves_the_training_of_a_shared_feature() {
 }
 
 #[test]
+fn distinct_feature_choices_keep_fixed_training_and_provenance_in_either_class_order() {
+    let martial = "proficiency.demo.martial-weapons";
+    let medium = "proficiency.demo.medium-armor";
+    let heavy = "proficiency.demo.heavy-armor";
+    let bulwark = row(
+        "feature.demo.bulwark",
+        json!({"grants":[proficiency(martial),proficiency(heavy)]}),
+    );
+    let scout = row(
+        "feature.demo.scout",
+        json!({"grants":[proficiency(martial),proficiency(medium)]}),
+    );
+    let explicit_prerequisite = row(
+        "feature.demo.sage",
+        json!({"prerequisites":[{"kind":"ability","ability":"wis","minimum":20}],
+               "grants":[proficiency(martial),proficiency(medium)]}),
+    );
+    let order = |id: &str, feature: &CatalogEntry| {
+        json!({"id":id,"min":1,"max":1,"options":[
+            {"id":"training","entry":{"target":feature.reference.entry_id}},
+            {"id":"sage","entry":{"target":explicit_prerequisite.reference.entry_id}}
+        ]})
+    };
+    let defender = row(
+        "class.demo.defender",
+        json!({"hitDie":"d10","levels":[{"level":1,"grants":[proficiency(medium)],
+        "choices":[order("defender-order",&bulwark),
+          {"id":"extra-weapon","min":0,"max":1,"options":[
+            {"id":"martial","grants":[proficiency(martial)]}
+          ]}]}]}),
+    );
+    let explorer = row(
+        "class.demo.explorer",
+        json!({"hitDie":"d8","levels":[{"level":1,"choices":[order("explorer-order",&scout)]}]}),
+    );
+    let catalog = [
+        defender.clone(),
+        explorer.clone(),
+        bulwark.clone(),
+        scout.clone(),
+        explicit_prerequisite,
+        row(martial, json!({})),
+        row(medium, json!({})),
+        row(heavy, json!({})),
+    ];
+    for (first, second, first_group, second_group, first_feature, second_feature) in [
+        (
+            &defender,
+            &explorer,
+            "defender-order",
+            "explorer-order",
+            &bulwark,
+            &scout,
+        ),
+        (
+            &explorer,
+            &defender,
+            "explorer-order",
+            "defender-order",
+            &scout,
+            &bulwark,
+        ),
+    ] {
+        let mut input = BuilderInput {
+            classes: vec![first.reference.clone()],
+            ..Default::default()
+        };
+        let initial = evaluate(&catalog, &input);
+        select(&mut input, &initial, first_group, &["training"]);
+        input.classes.push(second.reference.clone());
+        let preview = evaluate_advancement(&catalog, &input, 1);
+        assert!(option(&preview, second_group, "training").available);
+        assert!(
+            option(&preview, second_group, "sage")
+                .issues
+                .iter()
+                .any(|issue| issue.code == "prerequisite")
+        );
+        select(&mut input, &preview, second_group, &["training"]);
+
+        for result in [
+            evaluate(&catalog, &input),
+            evaluate_advancement(&catalog, &input, 1),
+        ] {
+            assert_eq!(result.retained_choices, input.choices);
+            let proficiencies = &result.stats.proficiencies;
+            let row = |id| proficiencies.iter().find(|row| row.key == id).unwrap();
+            assert_eq!(proficiencies.len(), 3);
+            let mut martial_sources = [
+                first_feature.reference.clone(),
+                second_feature.reference.clone(),
+            ];
+            martial_sources.sort();
+            assert_eq!(row(martial).sources, martial_sources);
+            assert_eq!(row(heavy).sources, [bulwark.reference.clone()]);
+            assert!(row(medium).sources.contains(&scout.reference));
+            let grant = result
+                .grants
+                .iter()
+                .find(|entry| {
+                    matches!(&entry.benefit, Benefit::Proficiency { entry } if entry.entry_id == martial)
+                })
+                .unwrap();
+            assert_eq!(
+                (grant.source.clone(), grant.level),
+                (first_feature.reference.clone(), 1)
+            );
+            assert_eq!(grant.also_granted_by.len(), 1);
+            assert_eq!(
+                (
+                    grant.also_granted_by[0].source.clone(),
+                    grant.also_granted_by[0].level
+                ),
+                (second_feature.reference.clone(), 2)
+            );
+        }
+
+        let qualified = evaluate(&catalog, &input);
+        select(&mut input, &qualified, "extra-weapon", &["martial"]);
+        let rejected = evaluate(&catalog, &input);
+        let extra = choice(&rejected, "extra-weapon");
+        assert!(!rejected.retained_choices.contains_key(&extra.id));
+        assert!(
+            rejected
+                .issues
+                .iter()
+                .any(|issue| issue.path == extra.id && issue.code == "duplicate_proficiency")
+        );
+        assert_eq!(rejected.retained_choices, qualified.retained_choices);
+    }
+}
+
+#[test]
 fn a_pinned_competence_reserves_the_same_catalog_identity_after_release_upgrade() {
     let mut species = row(
         "species.demo.traveller",
