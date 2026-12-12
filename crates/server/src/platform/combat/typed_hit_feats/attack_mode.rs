@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::super::{Stored, Tx, creature_action_results::PhysicalAttack, rules};
+use super::super::{Stored, Tx, rules};
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,20 +125,20 @@ pub(in crate::platform::combat) async fn validate(
     context: &rules::Context<'_>,
     stored: &Stored,
     attacker_id: Uuid,
-    roll: &PhysicalAttack,
+    target_id: Uuid,
+    natural: u8,
+    recorded_within: Option<bool>,
+    evidence: Option<&Evidence>,
 ) -> Result<Option<Value>> {
-    if roll.mode_validated_by_reaction {
-        return Ok(None);
-    }
     let attacker = stored.enc.participant(attacker_id)?;
-    let target = stored.enc.participant(roll.target_participant_id)?;
+    let target = stored.enc.participant(target_id)?;
     let attacker_conditions =
         crate::platform::game::effects::attacks::Conditions::read(attacker.get("ruleEffects"))?;
     let target_conditions =
         crate::platform::game::effects::attacks::Conditions::read(target.get("ruleEffects"))?;
     let required = attacker_conditions.typed_attack_disadvantage()
         || target_conditions.typed_attacks_against_advantage();
-    let Some(evidence) = &roll.mode_evidence else {
+    let Some(evidence) = evidence else {
         return if required {
             Err(Problem::bad(
                 "Verifica la modalità e attesta tutti i d20 fisici richiesti.",
@@ -147,14 +147,14 @@ pub(in crate::platform::combat) async fn validate(
             Ok(None)
         };
     };
-    let (attacker, target) = participants(stored, attacker_id, roll.target_participant_id)?;
+    let (attacker, target) = participants(stored, attacker_id, target_id)?;
     let mode = mode(
         tx,
         context,
         attacker,
         target,
         &evidence.circumstances,
-        roll.within_five_feet,
+        recorded_within,
     )
     .await?;
     if mode != evidence.expected_mode {
@@ -162,7 +162,7 @@ pub(in crate::platform::combat) async fn validate(
             "La modalità del tiro è cambiata. Verifica le attestazioni.",
         ));
     }
-    if choose(mode, &evidence.dice) != Some(roll.natural) {
+    if choose(mode, &evidence.dice) != Some(natural) {
         return Err(Problem::bad(
             "Attesta i d20 fisici e il risultato selezionato con la modalità calcolata.",
         ));

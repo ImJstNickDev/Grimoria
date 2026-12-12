@@ -56,7 +56,7 @@
     && (choice.kind === 'damageReaction' ? choice.eligibleTargets.includes(p.id)
       : (p.id !== participantId || (choice.kind === 'save' && choice.rule.canTargetSource))
         && (choice.kind !== 'disruption' || p.grapples?.some(grapple => grapple.holderId === participantId)))));
-  const modeRequired = $derived(choice.kind === 'attack' && !!targetId
+  const modeRequired = $derived((choice.kind === 'attack' || choice.kind === 'web') && !!targetId
     && (session.view?.active?.participants.find(row => row.id === participantId)?.typedHitAttackDisadvantage
       || participants.find(row => row.id === targetId)?.typedHitAttacksAgainstAdvantage));
   const circumstances = $derived({
@@ -182,7 +182,7 @@
       concentrationDisruption: {targetParticipantId: targetId, damage: limits.map((_, index) => damage[index])},
     } : choice.kind === 'web' ? {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit,
-      physicalWeb: {targetParticipantId: targetId, natural, hit},
+      physicalWeb: {targetParticipantId: targetId, natural, hit, modeEvidence},
     } : {
       operation: 'useRecharge', actionId: choice.id, visit: choice.visit, confirmed: true,
       physicalSave,
@@ -223,7 +223,7 @@
       {/if}
       {#if choice.kind !== 'disruption'}
         {#if modeRequired}
-          {#if distanceFeet === undefined && choice.kind === 'attack' && choice.rangeFeet === undefined && !choice.grapple}
+          {#if choice.kind === 'web' || (choice.kind === 'attack' && choice.rangeFeet === undefined && !choice.grapple)}
             <FiveFeetAttestation bind:value={withinFiveFeet} />
           {/if}
           <label><input type="checkbox" bind:checked={tableAdvantage} /> Vantaggio attestato al tavolo</label>

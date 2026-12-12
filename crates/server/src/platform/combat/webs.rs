@@ -38,6 +38,7 @@ pub(super) struct WebAttack {
     target_participant_id: Uuid,
     natural: u8,
     hit: bool,
+    mode_evidence: Option<super::typed_hit_feats::attack_mode::Evidence>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -120,6 +121,17 @@ pub(super) async fn attack(
             "Seleziona un altro partecipante come bersaglio.",
         ));
     }
+    let mode_evidence = super::typed_hit_feats::attack_mode::validate(
+        tx,
+        context,
+        stored,
+        source,
+        roll.target_participant_id,
+        roll.natural,
+        None,
+        roll.mode_evidence.as_ref(),
+    )
+    .await?;
     let member = stored
         .enc
         .participants
@@ -132,8 +144,11 @@ pub(super) async fn attack(
         ));
     }
     let total = i32::from(roll.natural) + i32::from(recipe.modifier);
-    let common =
+    let mut common =
         json!({"targetId":roll.target_participant_id,"natural":roll.natural,"total":total});
+    if let Some(evidence) = mode_evidence {
+        common["physicalMode"] = evidence;
+    }
     let status = |outcome: &str| {
         let mut detail = common.clone();
         detail["outcome"] = json!(outcome);

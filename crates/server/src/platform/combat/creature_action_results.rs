@@ -378,8 +378,21 @@ pub(super) async fn attack(
     }
     let target = target(stored, roll.target_participant_id)?;
     let attacker = stored.enc.participant(source)?;
-    let mode_evidence =
-        super::typed_hit_feats::attack_mode::validate(tx, context, stored, source, &roll).await?;
+    let mode_evidence = if roll.mode_validated_by_reaction {
+        None
+    } else {
+        super::typed_hit_feats::attack_mode::validate(
+            tx,
+            context,
+            stored,
+            source,
+            roll.target_participant_id,
+            roll.natural,
+            roll.within_five_feet,
+            roll.mode_evidence.as_ref(),
+        )
+        .await?
+    };
     let rule = definition.action(&attacker["statBlock"]);
     let total = i32::from(roll.natural) + i32::from(definition.modifier);
     let critical = roll.hit && (roll.natural == 20 || roll.critical);
