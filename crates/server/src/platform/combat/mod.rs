@@ -79,6 +79,10 @@ pub(super) fn routes() -> Router<PgPool> {
         .merge(physical_save_dice::routes())
         .route("/api/v1/campaigns/{campaign}/combat/{id}", get(encounter))
         .route(
+            "/api/v1/campaigns/{campaign}/combat/scene-branches",
+            get(scene_branches::list_current),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/combat/{id}/scene-branches",
             get(scene_branches::list),
         )

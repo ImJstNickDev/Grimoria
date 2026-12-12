@@ -58,6 +58,22 @@ async fn select_lock(fixture: &Fixture, releases: Value) {
     .await;
 }
 
+async fn install(f: &Fixture, pack: Value) -> Value {
+    checked(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            "/api/v1/admin/catalog/install",
+            Some(pack),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await["releaseId"]
+        .clone()
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
@@ -87,19 +103,7 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
             creature(AVAILABLE, 22, 16),
         ],
     });
-    let installed = checked(
-        call(
-            &f.app,
-            &f.dm,
-            Method::POST,
-            "/api/v1/admin/catalog/install",
-            Some(pack),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let release = &installed["releaseId"];
+    let release = install(&f, pack.clone()).await;
     select_lock(&f, json!([release])).await;
     for actor in [&f.dm, &f.players[0]] {
         let query = format!(
@@ -296,6 +300,92 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
         StatusCode::CONFLICT,
     )
     .await;
+
+    let mut revised = pack.clone();
+    revised["manifest"]["version"] = json!("1.1.0");
+    revised["entries"][0]["revision"] = json!(2);
+    revised["entries"][0]["translations"]["en"]["name"] = json!("Revised Field Notes");
+    let revised_release = install(&f, revised).await;
+    select_lock(&f, json!([revised_release])).await;
+    let same_custodian = json!({"releaseId":revised_release,"entryId":SOURCE,"revision":2});
+    let active_path = |release: &Value, revision: u8| {
+        format!(
+            "/combat/scene-branches?releaseId={}&entryId={SOURCE}&revision={revision}",
+            release.as_str().unwrap(),
+        )
+    };
+    let result = checked(
+        campaign(
+            &f,
+            &f.dm,
+            Method::GET,
+            &active_path(&revised_release, 2),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["encounterId"], encounter["id"]);
+    assert_eq!(result["branches"], json!([]));
+    let view = snapshot(&f, &f.dm).await;
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(
+                &view,
+                "chooseSceneBranch",
+                json!({
+                    "source":same_custodian,"sceneId":"at-the-door","branchId":"watch",
+                }),
+            ),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let mut distinct = pack;
+    distinct["manifest"]["id"] = json!("synthetic.other-paper-scenes");
+    let different_release = install(&f, distinct).await;
+    select_lock(&f, json!([different_release])).await;
+    let different_custodian = json!({"releaseId":different_release,"entryId":SOURCE,"revision":1});
+    let result = checked(
+        campaign(
+            &f,
+            &f.dm,
+            Method::GET,
+            &active_path(&different_release, 1),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["branches"].as_array().unwrap().len(), 3);
+    apply(
+        &f,
+        &f.dm,
+        "chooseSceneBranch",
+        json!({
+            "source":different_custodian,"sceneId":"at-the-door","branchId":"watch",
+        }),
+    )
+    .await;
+    let view = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        view["active"]["sceneChoices"][0]["origin"]["source"],
+        source
+    );
+    assert_eq!(
+        view["active"]["sceneChoices"][2]["origin"]["source"],
+        different_custodian
+    );
+    assert_ne!(
+        view["active"]["sceneChoices"][0]["sourcePackKey"],
+        view["active"]["sceneChoices"][2]["sourcePackKey"]
+    );
     sqlx::query(
         "UPDATE grimoria.memberships SET role='player' WHERE campaign_id=$1 AND account_id=$2",
     )

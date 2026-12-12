@@ -61,6 +61,8 @@ struct Origin {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Choice {
     origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_pack_key: Option<Uuid>,
     account_id: Uuid,
     command_id: Uuid,
     disposition: Disposition,
@@ -69,6 +71,7 @@ pub(super) struct Choice {
 
 #[derive(sqlx::FromRow)]
 struct Opportunity {
+    source_pack_key: Uuid,
     scene_id: String,
     branch_id: String,
     definition: DbJson<Branch>,
@@ -102,10 +105,41 @@ impl Opportunity {
     }
 }
 
-fn chosen(enc: &Encounter, source: &Reference, scene: &str) -> bool {
-    enc.scene_choices.iter().any(|choice| {
-        choice.origin.source.entry_id == source.entry_id && choice.origin.scene_id == scene
-    })
+async fn consumed_scenes<'a>(
+    tx: &mut Tx<'_>,
+    enc: &'a Encounter,
+    source: &Reference,
+    pack_key: Uuid,
+) -> Result<BTreeSet<&'a str>> {
+    let relevant = enc
+        .scene_choices
+        .iter()
+        .filter(|choice| choice.origin.source.entry_id == source.entry_id);
+    let legacy: Vec<_> = relevant
+        .clone()
+        .filter(|choice| choice.source_pack_key.is_none())
+        .map(|choice| choice.origin.source.release_id)
+        .collect();
+    let legacy: Vec<Uuid> = if legacy.is_empty() {
+        Vec::new()
+    } else {
+        // Earlier encounter states carried the release pin alone.
+        sqlx::query_scalar(
+            "SELECT id FROM grimoria.catalog_releases WHERE id=ANY($1) AND pack_key=$2",
+        )
+        .bind(legacy)
+        .bind(pack_key)
+        .fetch_all(&mut **tx)
+        .await?
+    };
+    Ok(relevant
+        .filter(|choice| {
+            choice.source_pack_key == Some(pack_key)
+                || choice.source_pack_key.is_none()
+                    && legacy.contains(&choice.origin.source.release_id)
+        })
+        .map(|choice| choice.origin.scene_id.as_str())
+        .collect())
 }
 
 async fn options_for(
@@ -154,11 +188,30 @@ pub(super) async fn list(
     Query(source): Query<Reference>,
     headers: HeaderMap,
 ) -> Result<Json<Value>> {
-    let (mut tx, actor) = game::begin_mechanics(&db, &headers, campaign).await?;
+    list_for(&db, &headers, campaign, Some(encounter), source).await
+}
+
+pub(super) async fn list_current(
+    State(db): State<PgPool>,
+    Path(campaign): Path<Uuid>,
+    Query(source): Query<Reference>,
+    headers: HeaderMap,
+) -> Result<Json<Value>> {
+    list_for(&db, &headers, campaign, None, source).await
+}
+
+async fn list_for(
+    db: &PgPool,
+    headers: &HeaderMap,
+    campaign: Uuid,
+    encounter: Option<Uuid>,
+    source: Reference,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = game::begin_mechanics(db, headers, campaign).await?;
     if !actor.is_dm {
         return Err(Problem::missing());
     }
-    let active = read_stored(&mut tx, campaign, Some(encounter), false)
+    let active = read_stored(&mut tx, campaign, encounter, false)
         .await?
         .filter(|stored| stored.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
@@ -171,19 +224,24 @@ pub(super) async fn list(
         cmd: None,
     };
     let mut branches = Vec::new();
-    for row in options_for(&mut tx, &scope, &source, None, false).await? {
-        if chosen(&active.enc, &source, &row.scene_id) {
-            continue;
-        }
-        let (quantity, disposition) = row.recipe()?;
-        branches.push(
-            json!({"sceneId":row.scene_id,"branchId":row.branch_id,"quantity":quantity,
+    let available = options_for(&mut tx, &scope, &source, None, false).await?;
+    if let Some(first) = available.first() {
+        let consumed =
+            consumed_scenes(&mut tx, &active.enc, &source, first.source_pack_key).await?;
+        for row in available {
+            if consumed.contains(row.scene_id.as_str()) {
+                continue;
+            }
+            let (quantity, disposition) = row.recipe()?;
+            branches.push(
+                json!({"sceneId":row.scene_id,"branchId":row.branch_id,"quantity":quantity,
                             "disposition":disposition}),
-        );
+            );
+        }
     }
     tx.commit().await?;
     Ok(Json(
-        json!({"source":source,"revision":active.revision,"branches":branches}),
+        json!({"source":source,"encounterId":active.enc.id,"revision":active.revision,"branches":branches}),
     ))
 }
 
@@ -201,7 +259,10 @@ pub(super) async fn choose(
     } = decode(payload)?;
     let command_id = scope.cmd.ok_or_else(Problem::internal)?;
     let opportunity = exact(tx, scope, &source, &scene_id, &branch_id, true).await?;
-    if chosen(encounter, &source, &scene_id) {
+    if consumed_scenes(tx, encounter, &source, opportunity.source_pack_key)
+        .await?
+        .contains(scene_id.as_str())
+    {
         return Err(Problem::conflict(
             "È già stato scelto il ramo di questa scena.",
         ));
@@ -256,6 +317,7 @@ pub(super) async fn choose(
     }
     let choice = Choice {
         origin,
+        source_pack_key: Some(opportunity.source_pack_key),
         account_id: scope.actor.account_id,
         command_id,
         disposition,

@@ -1,4 +1,5 @@
-SELECT scene.key AS scene_id, branch.key AS branch_id, branch.value AS definition,
+SELECT custodian.pack_key AS source_pack_key,
+       scene.key AS scene_id, branch.key AS branch_id, branch.value AS definition,
        provider.release_id, provider.entry_id, provider.revision,
        CASE WHEN $8::boolean THEN provider.entry #> '{data,statBlock}' END AS stat_block,
        CASE WHEN $8::boolean THEN (
