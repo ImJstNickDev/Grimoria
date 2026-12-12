@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "operational_disclosure.rs"]
+mod disclosure;
+
 fn entry(kind: &str, source: &str, slug: &str, name: &str, data: Value) -> Value {
     let mut entry = rule(source, slug, name);
     entry["id"] = json!(format!("{kind}.{source}.{slug}"));

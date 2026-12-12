@@ -27,6 +27,23 @@ export function unlockLevel(campaignId: string, characterId: string, revision: n
   return api<Sheet>(`${characterPath(campaignId, characterId)}/advancement/unlock`, {method: 'POST', body: {revision}});
 }
 
+type GrantPin = {releaseId: string; entryId: string; revision: number};
+export type OperationalGrant = {
+  source: GrantPin; target: GrantPin; sourceName: string; targetName: string;
+  path: string; available: boolean; revealed: boolean;
+};
+export type OperationalGrants = {
+  characterId: string; sheetRevision: number; recipientEpoch: string; grants: OperationalGrant[];
+};
+export const readOperationalGrants = (campaignId: string, characterId: string, signal?: AbortSignal) =>
+  api<OperationalGrants>(`${characterPath(campaignId, characterId)}/catalog/operational-grants`, {signal});
+
+export const setOperationalGrant = (campaignId: string, characterId: string, page: OperationalGrants, grant: OperationalGrant) =>
+  api<{receiptId: string | null; revealed: boolean}>(`${characterPath(campaignId, characterId)}/catalog/operational-grants`, {
+    method: 'PUT', body: {source: grant.source, target: grant.target, path: grant.path,
+      revealed: !grant.revealed, expectedSheetRevision: page.sheetRevision, expectedRecipientEpoch: page.recipientEpoch},
+  });
+
 export function previewMigration(campaignId: string, characterId: string, pair: MigrationPair, signal: AbortSignal) {
   return api<MigrationPreview>(`${characterPath(campaignId, characterId)}/migration/preview`, {method: 'POST', body: pair, signal});
 }

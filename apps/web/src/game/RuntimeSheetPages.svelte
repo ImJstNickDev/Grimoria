@@ -5,6 +5,7 @@
   import { builderError, referenceKey, type Sheet } from '../builder/api';
   import Backstory from '../builder/Backstory.svelte';
   import MigrationControls from '../builder/MigrationControls.svelte';
+  import OperationalGrantControls from '../builder/OperationalGrantControls.svelte';
   import { formatProfileDetail, profileDetails, profileLocale, profileNotes } from '../builder/profile';
   import { saveTranscribedDefinition } from '../builder/transcription';
   import type { People } from '../campaigns/api';
@@ -742,6 +743,9 @@
     {/if}
     {#if isDm}
       <MigrationControls {campaignId} {characterId} revision={sheet.revision} references={sheet.references} {isDm} {onUpdate} />
+      {#if sheet.status === 'active'}
+        <OperationalGrantControls {campaignId} {characterId} revision={sheet.revision} {onUpdate} />
+      {/if}
     {/if}
     {#if !rest}{@render recovery()}{/if}
   </div>

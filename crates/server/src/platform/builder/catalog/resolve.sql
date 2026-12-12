@@ -137,12 +137,12 @@ WITH RECURSIVE visible AS MATERIALIZED (
     WHERE e.operational
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
 ), grant_edges AS MATERIALIZED (
-    SELECT r.release_id,r.entry_id,r.target_release_id,r.target_entry_id
+    SELECT r.release_id,r.entry_id,r.kind AS grant_path,r.target_release_id,r.target_entry_id
     FROM operational_providers provider JOIN grimoria.catalog_relations r
       ON (provider.release_id,provider.entry_id)=(r.target_release_id,r.target_entry_id)
     WHERE r.kind='grants' OR r.kind ~ '/grants/[0-9]+/entry/target$'
     UNION
-    SELECT r.release_id,r.entry_id,r.target_release_id,r.target_entry_id
+    SELECT r.release_id,r.entry_id,r.kind AS grant_path,r.target_release_id,r.target_entry_id
     FROM operational_providers provider JOIN grimoria.catalog_relations r USING(release_id,entry_id)
     WHERE r.kind='grants' OR r.kind ~ '/grants/[0-9]+/entry/target$'
 ), approved_edges AS MATERIALIZED (
@@ -161,13 +161,15 @@ WITH RECURSIVE visible AS MATERIALIZED (
     UNION
     SELECT a.target_release_id,a.target_entry_id,o.historical
     FROM operation_context o JOIN approved_edges a USING(release_id,entry_id)
-    WHERE grimoria.catalog_dependency_visible($1,$2,$3,a.target_release_id,a.target_entry_id,a.visibility,o.historical)
+    WHERE grimoria.catalog_operational_grant_visible($1,$2,$3,$4,a.release_id,a.entry_id,a.grant_path,
+          a.target_release_id,a.target_entry_id,a.visibility,o.historical)
 ), operational_bindings AS (
     SELECT a.release_id,a.entry_id,jsonb_object_agg(a.target_entry_id,jsonb_build_object(
         'entryId',a.target_entry_id,'packId',a.pack_id,'packVersion',a.version,'revision',a.revision)) AS grants
     FROM (SELECT DISTINCT release_id,entry_id,historical FROM operation_context) o
     JOIN approved_edges a USING(release_id,entry_id)
-    WHERE grimoria.catalog_dependency_visible($1,$2,$3,a.target_release_id,a.target_entry_id,a.visibility,o.historical)
+    WHERE grimoria.catalog_operational_grant_visible($1,$2,$3,$4,a.release_id,a.entry_id,a.grant_path,
+          a.target_release_id,a.target_entry_id,a.visibility,o.historical)
     GROUP BY a.release_id,a.entry_id
 ), resolved AS (
     SELECT * FROM ordinary_resolved

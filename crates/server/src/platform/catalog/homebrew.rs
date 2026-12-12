@@ -18,6 +18,8 @@ use crate::platform::{
 
 #[path = "homebrew_assets.rs"]
 mod assets;
+#[path = "operational_grants.rs"]
+mod operational_grants;
 #[path = "homebrew_publish.rs"]
 mod release;
 
@@ -54,6 +56,10 @@ pub(super) fn routes() -> Router<PgPool> {
         .route(
             "/api/v1/campaigns/{campaign}/catalog/entries/{entry}/revelations/{account}",
             put(reveal).delete(conceal),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/characters/{character}/catalog/operational-grants",
+            get(operational_grants::list).put(operational_grants::set),
         )
 }
 
@@ -466,6 +472,13 @@ async fn conceal(
     Query(body): Query<RevealRelease>,
 ) -> Result<StatusCode> {
     let (mut tx, actor) = dm_transaction_with_lock(&pool, campaign, &headers, true).await?;
+    let operational: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM grimoria.catalog_entries e JOIN grimoria.catalog_releases r ON r.id=e.release_id
+         WHERE (e.release_id,e.entry_id)=($1,$2) AND (r.campaign_id IS NULL OR r.campaign_id=$3) AND e.operational)",
+    ).bind(body.release_id).bind(&entry).bind(campaign).fetch_one(&mut *tx).await?;
+    if operational {
+        return Err(Problem::missing());
+    }
     let removed = sqlx::query(
         "DELETE FROM grimoria.catalog_entry_revelations WHERE campaign_id=$1 AND account_id=$2 AND release_id=$3 AND entry_id=$4",
     ).bind(campaign).bind(account).bind(body.release_id).bind(entry).execute(&mut *tx).await?;
