@@ -467,6 +467,7 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     let wizard = "class.test.study-wizard";
     let pact = "class.test.study-pact";
     let unrelated = "spell.test.unrelated";
+    let unrelated_track = "progression.test.unrelated";
     for (entry, kind, data) in [
         (
             wizard,
@@ -505,6 +506,11 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
             json!({"levels":[{"level":1,"maximum":1},{"level":3,"maximum":2}]}),
         ),
         (unrelated, "spell", json!({"level":1})),
+        (
+            unrelated_track,
+            "progression",
+            json!({"levels":[{"level":1,"maximum":9}]}),
+        ),
     ] {
         sqlx::query(
             "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
@@ -551,6 +557,24 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     .await
     .unwrap();
     sqlx::query(
+        "UPDATE grimoria.catalog_entries
+         SET entry=jsonb_set(entry,'{data,levels,0,maximum}','0')
+         WHERE release_id=$1 AND entry_id='progression.test.first-slot'",
+    )
+    .bind(CURRENT_RELEASE)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries
+         SET entry=jsonb_set(entry,'{data,levels,1,maximum}','4')
+         WHERE release_id=$1 AND entry_id='progression.test.pact-level'",
+    )
+    .bind(CURRENT_RELEASE)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
         "INSERT INTO grimoria.catalog_references
             (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
          SELECT gen_random_uuid(),$1,$2,$3,'character:' || $3::uuid,e.release_id,e.entry_id,e.revision
@@ -563,6 +587,50 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     .execute(&db)
     .await
     .unwrap();
+    let pact_pack = Uuid::from_u128(12);
+    let pact_release = Uuid::from_u128(13);
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_packs (id,pack_id) VALUES ($1,'synthetic.study-dependency')",
+    )
+    .bind(pact_pack)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_releases (id,pack_key,pack_id,version,name,manifest,digest)
+         VALUES ($1,$2,'synthetic.study-dependency','1.0.0','Seconda fonte sintetica','{}',repeat('0',64))",
+    ).bind(pact_release).bind(pact_pack).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_sources (release_id,source_id,name,edition,family)
+         VALUES ($1,'test','Seconda fonte sintetica','2024','phb')",
+    )
+    .bind(pact_release)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+         SELECT $1,entry_id,revision,fingerprint FROM grimoria.catalog_entries WHERE release_id=$2 AND entry_id=$3",
+    ).bind(pact_pack).bind(HISTORICAL_RELEASE).bind(pact).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_entries (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+         SELECT $1,$2,entry_id,source_id,kind,revision,fingerprint,visibility,entry
+         FROM grimoria.catalog_entries WHERE release_id=$3 AND entry_id=$4",
+    ).bind(pact_release).bind(pact_pack).bind(HISTORICAL_RELEASE).bind(pact).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_translations (release_id,entry_id,language,name,description,aliases)
+         SELECT $1,entry_id,language,name,description,aliases FROM grimoria.catalog_translations WHERE release_id=$2 AND entry_id=$3",
+    ).bind(pact_release).bind(HISTORICAL_RELEASE).bind(pact).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO grimoria.catalog_dependencies (release_id,dependency_release_id) VALUES ($1,$2)")
+        .bind(pact_release).bind(HISTORICAL_RELEASE).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_relations (release_id,entry_id,kind,target_release_id,target_entry_id)
+         SELECT $1,entry_id,kind,target_release_id,target_entry_id FROM grimoria.catalog_relations WHERE release_id=$2 AND entry_id=$3",
+    ).bind(pact_release).bind(HISTORICAL_RELEASE).bind(pact).execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_references (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+         VALUES (gen_random_uuid(),$1,$2,$3,'character:' || $3::uuid,$4,$5,1)",
+    ).bind(CAMPAIGN).bind(ACCOUNT).bind(CHARACTER).bind(pact_release).bind(pact).execute(&db).await.unwrap();
     sqlx::query(
         "INSERT INTO grimoria.campaign_catalog_packs (campaign_id,pack_id,release_id)
          VALUES ($1,'synthetic.pin',$2)",
@@ -588,7 +656,10 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     };
     let historic = class(wizard, "1.0.0", 1);
     let current = class(wizard, "2.0.0", 2);
-    let pact = class(pact, "1.0.0", 1);
+    let pact = EntryRef {
+        pack_id: "synthetic.study-dependency".into(),
+        ..class(pact, "1.0.0", 1)
+    };
     let classes = BTreeMap::from([
         (historic.clone(), 1),
         (current.clone(), 3),
@@ -621,18 +692,72 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     );
     assert!(
         scoped
-            .entries()
             .iter()
-            .all(|entry| entry.reference.entry_id != unrelated)
+            .all(|entry| ![unrelated, unrelated_track].contains(&entry.reference.entry_id.as_str()))
     );
-    assert!(scoped.entries().len() < full.entries().len());
+    assert!(scoped.len() < full.entries().len());
     let before = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
         .await
         .unwrap();
     assert_eq!(before, compare(&full));
     assert_eq!(
         before,
-        BTreeMap::from([(historic, 1), (current, 2), (pact.clone(), 2)])
+        BTreeMap::from([
+            (historic.clone(), 1),
+            (current.clone(), 2),
+            (pact.clone(), 2)
+        ])
+    );
+    tx.commit().await.unwrap();
+
+    let other_campaign = Uuid::from_u128(11);
+    sqlx::query(
+        "INSERT INTO grimoria.campaigns (id,name,owner_id) VALUES ($1,'Altro tavolo sintetico',$2)",
+    )
+    .bind(other_campaign)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.memberships (campaign_id,account_id,role) VALUES ($1,$2,'player')",
+    )
+    .bind(other_campaign)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.campaign_catalog_locks (campaign_id,ruleset) VALUES ($1,'2024')",
+    )
+    .bind(other_campaign)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.campaign_catalog_packs (campaign_id,pack_id,release_id) VALUES ($1,'synthetic.pin',$2)")
+        .bind(other_campaign).bind(CURRENT_RELEASE).execute(&db).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    assert!(
+        study_ranks(&mut tx, other_campaign, ACCOUNT, CHARACTER, &classes)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    tx.commit().await.unwrap();
+
+    sqlx::query("UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id='progression.test.first-slot'")
+        .bind(CURRENT_RELEASE).execute(&db).await.unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let restricted = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
+        .await
+        .unwrap();
+    let full = with_pins(&mut tx, CAMPAIGN, ACCOUNT, false, CHARACTER)
+        .await
+        .unwrap();
+    assert_eq!(restricted, compare(&full));
+    assert_eq!(
+        restricted,
+        BTreeMap::from([(historic, 0), (current, 2), (pact.clone(), 2)])
     );
     tx.commit().await.unwrap();
 
@@ -664,5 +789,23 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     assert_eq!(after_withdrawal, compare(&unavailable));
     // Neither revision of the concealed Wizard can supply a rank. The Pact
     // class remains public and usable for this member.
-    assert_eq!(after_withdrawal, BTreeMap::from([(pact, 2)]));
+    let public = BTreeMap::from([(pact, 2)]);
+    assert_eq!(after_withdrawal, public);
+    tx.commit().await.unwrap();
+
+    reveal(&db, CURRENT_RELEASE, wizard).await;
+    sqlx::query(
+        "UPDATE grimoria.memberships SET joined_at=joined_at + interval '1 second'
+         WHERE campaign_id=$1 AND account_id=$2",
+    )
+    .bind(CAMPAIGN)
+    .bind(ACCOUNT)
+    .execute(&db)
+    .await
+    .unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let rejoined = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
+        .await
+        .unwrap();
+    assert_eq!(rejoined, public);
 }

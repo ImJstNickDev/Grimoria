@@ -290,16 +290,56 @@ pub(super) async fn spell_progressions(
     account: Uuid,
     character: Uuid,
     classes: &[EntryRef],
-) -> Result<ResolvedCatalog> {
-    resolve(
-        tx,
-        campaign,
-        account,
-        false,
-        Selection::SpellProgressions(character, classes),
-        false,
-    )
-    .await
+) -> Result<Vec<CatalogEntry>> {
+    let rows =
+        sqlx::query_as::<_, SpellProgressionRow>(include_str!("catalog/spell_progressions.sql"))
+            .bind(campaign)
+            .bind(account)
+            .bind(character)
+            .bind(SqlJson(classes))
+            .fetch_all(&mut **tx)
+            .await?;
+    let mut resolved = BTreeSet::new();
+    rows.into_iter()
+        .map(|row| {
+            let reference = EntryRef {
+                pack_id: row.pack_id,
+                pack_version: row.version,
+                entry_id: row.entry_id,
+                revision: row.revision,
+            };
+            if !resolved.insert((reference.clone(), row.selectable)) {
+                return Err(Problem::internal());
+            }
+            Ok(CatalogEntry {
+                reference,
+                kind: row.kind,
+                name: row.name,
+                edition: row.edition,
+                homebrew: row.homebrew,
+                data: row.data,
+                relations: Vec::new(),
+                dependencies: row.dependencies.0,
+                selectable: row.selectable,
+                operational: Default::default(),
+            })
+        })
+        .collect()
+}
+
+#[derive(FromRow)]
+struct SpellProgressionRow {
+    pack_id: String,
+    version: String,
+    entry_id: String,
+    revision: i32,
+    kind: String,
+    name: String,
+    edition: String,
+    homebrew: bool,
+    data: Value,
+    dependencies: SqlJson<BTreeMap<String, String>>,
+    selectable: bool,
 }
 
 enum Selection<'a> {
@@ -307,7 +347,6 @@ enum Selection<'a> {
     Printings(Option<Uuid>, &'a [legacy_printing::Pin]),
     Exact(Option<Uuid>, &'a [EntryRef]),
     SkillOrTool(Option<Uuid>),
-    SpellProgressions(Uuid, &'a [EntryRef]),
 }
 
 pub(in crate::platform) async fn proficiency_catalog(
@@ -409,9 +448,6 @@ async fn resolve(
         Selection::Exact(character, references) => (character, &[][..], references, &[][..]),
         Selection::SkillOrTool(character) => {
             (character, &["skill", "equipment"][..], &[][..], &[][..])
-        }
-        Selection::SpellProgressions(character, classes) => {
-            (Some(character), &["progression"][..], classes, &[][..])
         }
     };
     let sql = performance::phase("catalog_sql");

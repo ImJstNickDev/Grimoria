@@ -36,9 +36,8 @@ pub(in crate::platform) async fn study_ranks(
         return Ok(BTreeMap::new());
     }
     let class_references: Vec<_> = classes.keys().cloned().collect();
-    let entries = catalog::spell_progressions(tx, campaign, account, character, &class_references)
-        .await?
-        .entries();
+    let entries =
+        catalog::spell_progressions(tx, campaign, account, character, &class_references).await?;
     Ok(classes
         .iter()
         .filter_map(|(class, level)| {
