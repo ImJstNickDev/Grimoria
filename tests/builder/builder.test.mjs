@@ -8,7 +8,7 @@ import { guidedExitJourney } from './exit-journey.mjs';
 import { rulesRuntimeJourney } from './rules-runtime-journey.mjs';
 import { campaignNavigationJourney, offlineThemeJourney, playerPreferencesJourney } from './workspace-journey.mjs';
 import {
-  conditionalOriginsJourney, confirmLegacySheet, guidedJourney, preparedGuidedJourney, previewRaceJourney,
+  conditionalOriginsJourney, confirmLegacySheet, guidedJourney, legacyPrintingJourney, preparedGuidedJourney, previewRaceJourney,
   publishDefinition, publishedDraftJourney, responsiveSheets, resumeLegacyGuidedJourney,
   selectionCardsJourney, simpleGuidedJourney, thumbnailJourney, v042DraftJourney, wizardProgressJourney,
 } from './journey.mjs';
@@ -240,5 +240,9 @@ test('Character Builder con PostgreSQL e pack sintetici', { timeout: 240_000 }, 
 
   await t.test('Aiutare, Focus e tiri salvezza automatici con personaggi sintetici', { timeout: 45_000 }, async t => {
     await rulesRuntimeJourney(browser, environment.owner, t);
+  });
+
+  await t.test('deroghe ASI 2014 per bozza e avanzamento nello stesso catalogo misto', { timeout: 45_000 }, async () => {
+    await legacyPrintingJourney(environment);
   });
 });
