@@ -14,7 +14,7 @@
   let rows = $derived(Array.isArray(data.rows) ? data.rows : []);
   let rowSchema = $derived(schema.properties?.rows?.items);
   let rowProperties = $derived(rowSchema ? resolveSchema(rowSchema).properties : undefined);
-  let physicalLookup = $derived(record(data.physicalLookup).version === 1);
+  let physicalLookup = $derived([1, 2].includes(Number(record(data.physicalLookup).version)));
 
   function text(value: unknown) {
     return typeof value === 'string' ? value : '';
@@ -45,6 +45,25 @@
     });
   }
 
+  function toggleLookup(enabled: boolean) {
+    if (enabled) {
+      onChange({ ...data, physicalLookup: {version: 1} });
+      return;
+    }
+    const table = updateProperty(data, 'physicalLookup', undefined);
+    onChange({ ...table, rows: rows.map(row => updateProperty(record(row), 'referenceOnly', undefined)) });
+  }
+
+  function setReferenceOnly(index: number, enabled: boolean) {
+    const next = rows.map((row, i) => {
+      if (i !== index) return row;
+      const item = record(row);
+      if (!enabled) return updateProperty(item, 'referenceOnly', undefined);
+      return { ...updateProperty(updateProperty(item, 'bounds', undefined), 'roll', undefined), referenceOnly: true };
+    });
+    onChange({ ...data, physicalLookup: {version: 2}, rows: next });
+  }
+
   function updateCell(index: number, column: number, value: string) {
     updateRow(index, 'cells', columns.map((_, current) => current === column ? value : cell(rows[index], current)));
   }
@@ -62,7 +81,7 @@
 
 {#if schema.properties?.physicalLookup}
   <label class="inline"><input type="checkbox" checked={physicalLookup}
-    onchange={(event) => onChange(updateProperty(data, 'physicalLookup', event.currentTarget.checked ? {version:1} : undefined))} />
+    onchange={(event) => toggleLookup(event.currentTarget.checked)} />
     Consulta per totale fisico</label>
 {/if}
 
@@ -107,7 +126,13 @@
           </label>
         {/each}
       </div>
-      {#if physicalLookup}
+      {#if physicalLookup && rowProperties?.referenceOnly}
+        <label class="inline"><input type="checkbox" checked={record(row).referenceOnly === true}
+          disabled={!!record(row).houseRuleBounds || !!record(row).magicSuppressionZone}
+          onchange={(event) => setReferenceOnly(index, event.currentTarget.checked)} />
+          Riga di sola consultazione</label>
+      {/if}
+      {#if physicalLookup && record(row).referenceOnly !== true}
         <div class="columns">
           <div class="column">
             <label>Totale minimo <input type="number" step="1" min="-2147483648" max="2147483647"
@@ -122,7 +147,7 @@
               onchange={(event) => exclusive(index, 'maxExclusive', event.currentTarget.checked)} />Escludi il massimo</label>
           </div>
         </div>
-      {:else if rowProperties?.roll}
+      {:else if !physicalLookup && rowProperties?.roll}
         <Field field="roll" schema={rowProperties.roll} value={record(row).roll} {references}
           onChange={(value) => updateRow(index, 'roll', value)} />
       {/if}

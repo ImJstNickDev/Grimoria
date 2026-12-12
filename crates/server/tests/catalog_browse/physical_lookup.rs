@@ -19,12 +19,17 @@ async fn physical_table_lookup_keeps_revision_scope_intervals_and_private_rows(d
     let mut fixture = fixture;
     fixture["entries"][0]["data"]["rows"][2]["houseRuleBounds"] = json!({"min":0,"max":0});
     let release = install(&app, &owner, fixture.clone()).await;
+    let mixed_pack: Value = serde_json::from_str(include_str!(
+        "../../../../contracts/compendium/domains/table-reference.fixture.json"
+    ))
+    .unwrap();
+    let mixed_release = install(&app, &owner, mixed_pack).await;
     let (status, lock) = request(
         &app,
         &owner,
         Method::PUT,
         &format!("{path}/lock"),
-        json!({"ruleset":"2024","releaseIds":[release]}),
+        json!({"ruleset":"2024","releaseIds":[release, mixed_release]}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{lock}");
@@ -111,6 +116,40 @@ async fn physical_table_lookup_keeps_revision_scope_intervals_and_private_rows(d
         .0,
         StatusCode::BAD_REQUEST
     );
+    let mixed = format!(
+        "{path}/entries/table.patrol.stations?releaseId={mixed_release}&revision=1&lang=en"
+    );
+    let display = get(&app, &player, &mixed).await;
+    assert_eq!(display["data"]["rows"][0]["referenceOnly"], true);
+    assert!(!display.to_string().contains("Cancello"));
+    assert_eq!(
+        request(
+            &app,
+            &player,
+            Method::GET,
+            &format!("{mixed}&physicalTotal=1"),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    for (total, row) in [
+        (0, None),
+        (1, Some(1)),
+        (2, Some(1)),
+        (3, Some(2)),
+        (4, Some(2)),
+        (5, None),
+    ] {
+        let response = get(&app, &owner, &format!("{mixed}&physicalTotal={total}")).await;
+        assert_eq!(
+            response["physicalLookupResult"],
+            json!({"total":total,"rowIndex":row})
+        );
+        assert_eq!(response["data"]["rows"][0]["cells"][1], "Cancello");
+    }
+
     let mut conflicting = fixture;
     conflicting["entries"][0]["data"]["rows"][0]["bounds"]
         .as_object_mut()

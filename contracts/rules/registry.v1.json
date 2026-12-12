@@ -320,7 +320,9 @@
       "documentation": "../../docs/combat-encounters.md"
     },
     "physicalTableLookup": {
-      "version": 1,
+      "version": 2,
+      "supportedVersions": [1, 2],
+      "referenceOnlyRowsSince": 2,
       "schema": "../compendium/domains/data.schema.json#/$defs/table/properties/physicalLookup",
       "owner": "Compendium",
       "input": "physicalTotal",

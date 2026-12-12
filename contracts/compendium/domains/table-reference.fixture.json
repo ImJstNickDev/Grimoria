@@ -1,0 +1,103 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.patrol-table",
+    "name": "Tavola sintetica delle ronde",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "patrol",
+        "name": "Percorsi sintetici",
+        "edition": "system",
+        "family": "demo"
+      }
+    ],
+    "languages": [
+      "en",
+      "it"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "table.patrol.stations",
+      "kind": "table",
+      "source": "patrol",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Patrol stations",
+          "description": "All scouts start at the gate and visit a station chosen by a physical die."
+        },
+        "it": {
+          "name": "Stazioni di ronda",
+          "description": "La ronda parte dal cancello. Il dado al tavolo indica quale stazione visitare."
+        }
+      },
+      "data": {
+        "columns": [
+          "d4",
+          "Stazione"
+        ],
+        "physicalLookup": {
+          "version": 2
+        },
+        "rows": [
+          {
+            "cells": [
+              "—",
+              "Cancello"
+            ],
+            "referenceOnly": true,
+            "references": [
+              {
+                "target": "rule.patrol.patrol-gate"
+              }
+            ]
+          },
+          {
+            "cells": [
+              "1–2",
+              "Ponte"
+            ],
+            "bounds": {
+              "min": 1,
+              "max": 2
+            }
+          },
+          {
+            "cells": [
+              "3–4",
+              "Torre"
+            ],
+            "bounds": {
+              "min": 3,
+              "max": 4
+            }
+          }
+        ]
+      },
+      "relations": []
+    },
+    {
+      "id": "rule.patrol.patrol-gate",
+      "kind": "rule",
+      "source": "patrol",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {
+          "name": "Sealed gate",
+          "description": "A synthetic private outcome."
+        },
+        "it": {
+          "name": "Varco sigillato",
+          "description": "Un esito sintetico riservato."
+        }
+      },
+      "data": {},
+      "relations": []
+    }
+  ]
+}

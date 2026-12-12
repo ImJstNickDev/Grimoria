@@ -65,8 +65,8 @@ impl PhysicalLookup {
         };
         let profile = serde_json::from_value::<Profile>(profile.clone())
             .ok()
-            .filter(|profile| profile.version == 1);
-        let (Some(_), Some(rows)) = (profile, data["rows"].as_array()) else {
+            .filter(|profile| matches!(profile.version, 1 | 2));
+        let (Some(profile), Some(rows)) = (profile, data["rows"].as_array()) else {
             return Err(ValidationError::new(
                 format!("{path}/physicalLookup"),
                 "invalid_physical_lookup",
@@ -75,6 +75,21 @@ impl PhysicalLookup {
         };
         let mut intervals = Vec::new();
         for (index, row) in rows.iter().enumerate() {
+            if let Some(reference_only) = row.get("referenceOnly") {
+                if profile.version != 2
+                    || reference_only.as_bool() != Some(true)
+                    || ["bounds", "houseRuleBounds", "roll", "magicSuppressionZone"]
+                        .iter()
+                        .any(|key| row.get(key).is_some())
+                {
+                    return Err(ValidationError::new(
+                        format!("{path}/rows/{index}/referenceOnly"),
+                        "invalid_reference_only_row",
+                        "Una riga di sola consultazione richiede il profilo v2 ed esclude intervalli ed effetti.",
+                    ));
+                }
+                continue;
+            }
             for (field, value) in [
                 ("bounds", Some(&row["bounds"])),
                 ("houseRuleBounds", row.get("houseRuleBounds")),
@@ -97,6 +112,13 @@ impl PhysicalLookup {
                     field,
                 });
             }
+        }
+        if profile.version == 2 && intervals.is_empty() {
+            return Err(ValidationError::new(
+                format!("{path}/rows"),
+                "missing_physical_outcome",
+                "La tabella richiede almeno una riga con un intervallo fisico.",
+            ));
         }
         intervals.sort_unstable_by_key(|row| (row.min, row.max, row.index));
         if let Some(pair) = intervals.windows(2).find(|pair| pair[0].max >= pair[1].min) {
@@ -184,6 +206,37 @@ mod tests {
         assert!(!table.resolve(6).unwrap().house_rule);
         assert!(table.resolve(9).is_none());
         data["rows"][0]["houseRuleBounds"]["max"] = json!(6);
+        assert!(PhysicalLookup::from_data(&data, "/data").is_err());
+    }
+
+    #[test]
+    fn reference_rows_preserve_printed_indices_and_have_no_total() {
+        let reference = json!({"cells":["—", "Default"], "referenceOnly":true});
+        let mut data = json!({"physicalLookup":{"version":2}, "rows":[
+            reference.clone(), {"bounds":{"min":1,"max":2}}, reference.clone(), {"bounds":{"min":3,"max":4}}
+        ]});
+        let table = PhysicalLookup::from_data(&data, "/data").unwrap().unwrap();
+        for (total, expected) in [
+            (0, None),
+            (1, Some(1)),
+            (2, Some(1)),
+            (3, Some(3)),
+            (4, Some(3)),
+            (5, None),
+        ] {
+            assert_eq!(table.locate(total), expected);
+        }
+        for field in ["bounds", "houseRuleBounds", "roll", "magicSuppressionZone"] {
+            data["rows"][0][field] = json!({"min":0});
+            assert!(PhysicalLookup::from_data(&data, "/data").is_err());
+            data["rows"][0].as_object_mut().unwrap().remove(field);
+        }
+        data["physicalLookup"]["version"] = json!(1);
+        assert!(PhysicalLookup::from_data(&data, "/data").is_err());
+        data["physicalLookup"]["version"] = json!(2);
+        data["rows"] = json!([reference]);
+        assert!(PhysicalLookup::from_data(&data, "/data").is_err());
+        data["rows"] = json!([{"cells":["missing"]},{"bounds":{"min":1}}]);
         assert!(PhysicalLookup::from_data(&data, "/data").is_err());
     }
 

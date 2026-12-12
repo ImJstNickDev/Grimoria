@@ -6850,6 +6850,7 @@
     "tableRow": {
       "type": "object",
       "properties": {
+        "referenceOnly": {"const": true},
         "magicSuppressionZone": {"$ref": "#/$defs/magicSuppressionZone"},
         "cells": {
           "type": "array",
@@ -6925,7 +6926,7 @@
         },
         "physicalLookup": {
           "type": "object",
-          "properties": {"version": {"const": 1}},
+          "properties": {"version": {"enum": [1, 2]}},
           "required": ["version"],
           "additionalProperties": false
         },
@@ -6942,9 +6943,25 @@
       "allOf": [{
         "if": {"properties": {"rows": {"contains": {"required": ["magicSuppressionZone"]}}}},
         "then": {"required": ["physicalLookup"]}
+      }, {
+        "if": {"properties": {"rows": {"contains": {"required": ["referenceOnly"]}}}},
+        "then": {
+          "required": ["physicalLookup"],
+          "properties": {"physicalLookup": {"properties": {"version": {"const": 2}}}}
+        }
       }],
       "if": {"required": ["physicalLookup"]},
-      "then": {"properties": {"rows": {"items": {"required": ["bounds"]}}}},
+      "then": {"properties": {"rows": {
+        "contains": {"required": ["bounds"]},
+        "items": {
+          "if": {"required": ["referenceOnly"]},
+          "then": {"not": {"anyOf": [
+            {"required": ["bounds"]}, {"required": ["houseRuleBounds"]},
+            {"required": ["roll"]}, {"required": ["magicSuppressionZone"]}
+          ]}},
+          "else": {"required": ["bounds"]}
+        }
+      }}},
       "else": {"properties": {"rows": {"items": {"not": {"required": ["houseRuleBounds"]}}}}}
     },
     "physicalLookupBounds": {
