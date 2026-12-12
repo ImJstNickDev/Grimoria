@@ -794,6 +794,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             true
         );
         assert_eq!(armor(read_dm(&table, &sheet).await), body_armor);
+        assert_eq!(
+            read_dm(&table, &path).await["hitPoints"],
+            json!({"current":12,"maximum":12,"temporary":2})
+        );
         effect_command(&table, &effects, suppress(false)).await;
         assert_eq!(
             read_dm(&table, &effects).await["transformation"]["effectId"],

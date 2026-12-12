@@ -55,9 +55,9 @@ impl Active {
                 self.owns_temporary = false;
             }
         }
+        state["transformation"] = json!(self);
         let effective = effects::exhaustion::hit_points(state)?;
         state["hitPoints"]["current"] = json!(effective.current);
-        state["transformation"] = json!(self);
         Ok(())
     }
 }
