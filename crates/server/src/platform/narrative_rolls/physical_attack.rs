@@ -90,6 +90,29 @@ impl Prepared {
     }
 }
 
+async fn require_character_target(tx: &mut Tx<'_>, campaign: Uuid, character: Uuid) -> Result<()> {
+    if game::transformation::object::character_effective(tx, campaign, character).await? {
+        return Err(Problem::conflict(
+            "L’attacco richiede un bersaglio creatura.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn require_character_target_from_snapshot(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    context: Option<&Value>,
+) -> Result<()> {
+    if let Some(Target::Character { character_id }) = context
+        .and_then(|value| value.get("target"))
+        .and_then(|target| serde_json::from_value::<Target>(target.clone()).ok())
+    {
+        require_character_target(tx, campaign, character_id).await?;
+    }
+    Ok(())
+}
+
 impl Context {
     pub(super) fn snapshot(&self, attack: &Prepared) -> Value {
         let mut context = json!(self);
@@ -249,6 +272,7 @@ impl Context {
         };
         let (target_name, target, armor) = match effective_target {
             Target::Character { character_id } if character_id != attacker => {
+                require_character_target(tx, campaign, character_id).await?;
                 let (name, effects): (String, Option<Value>) = sqlx::query_as(
                     "SELECT c.name,s.state->'effects' FROM grimoria.characters c
                      LEFT JOIN grimoria.character_sheets s ON (s.campaign_id,s.character_id)=(c.campaign_id,c.id)

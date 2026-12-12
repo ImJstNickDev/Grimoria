@@ -349,8 +349,22 @@ impl Cast {
         cast: Uuid,
         index: usize,
     ) -> Result<Option<super::reports::CastSave>> {
+        self.saving_throw_context(tx, campaign, cast, index, false)
+            .await
+    }
+
+    async fn saving_throw_context(
+        &self,
+        tx: &mut Tx<'_>,
+        campaign: Uuid,
+        cast: Uuid,
+        index: usize,
+        existing: bool,
+    ) -> Result<Option<super::reports::CastSave>> {
         use grimoria_compendium::builder::Ability;
-        if self.status != "confirmed" || !self.legal_target() {
+        if (self.status != "confirmed" && !(existing && self.status == "resolved"))
+            || !self.legal_target()
+        {
             return Ok(None);
         }
         let Some(ability) = self
@@ -378,17 +392,18 @@ impl Cast {
             match effect["save"].as_str() {
                 Some("automaticSuccess") => return Ok(None),
                 Some("disadvantageFirst")
-                    if self
-                        .result
-                        .as_ref()
-                        .and_then(|result| result["entries"].as_array())
-                        .is_some_and(|rows| {
-                            rows.iter().any(|entry| {
-                                entry["kind"] == "saveTotal"
-                                    && (entry["targetIndex"].is_null()
-                                        || entry["targetIndex"] == json!(index))
-                            })
-                        }) =>
+                    if !existing
+                        && self
+                            .result
+                            .as_ref()
+                            .and_then(|result| result["entries"].as_array())
+                            .is_some_and(|rows| {
+                                rows.iter().any(|entry| {
+                                    entry["kind"] == "saveTotal"
+                                        && (entry["targetIndex"].is_null()
+                                            || entry["targetIndex"] == json!(index))
+                                })
+                            }) =>
                 {
                     return Ok(None);
                 }
@@ -764,7 +779,21 @@ async fn apply(
                 "Attesta un solo profilo, il bersaglio entro portata e il consenso o un tiro salvezza fallito.",
             ));
         }
-        if cast.selection.targets.len() > 1 || cast.object_save_succeeded() {
+        let mut blocked_by_roll = false;
+        if let Some(saving_throw) = cast
+            .saving_throw_context(&mut tx, campaign, id, 0, true)
+            .await?
+        {
+            blocked_by_roll = super::reports::recorded_save_blocks_failed_attestation(
+                &mut tx,
+                campaign,
+                id,
+                session,
+                &saving_throw,
+            )
+            .await?;
+        }
+        if cast.selection.targets.len() > 1 || cast.object_save_succeeded() || blocked_by_roll {
             return Err(Problem::conflict(
                 "La forma oggetto richiede un solo bersaglio e un esito compatibile con il lancio registrato.",
             ));

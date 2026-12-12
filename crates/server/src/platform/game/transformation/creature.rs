@@ -224,12 +224,16 @@ fn apply_body(participant: &mut Value, body: &Value) -> Result<()> {
     for field in ["statBlock", "armorClass", "speedFeet"] {
         row.insert(field.into(), body[field].clone());
     }
-    let timer = crate::platform::combat::TEMPORARY_DURATION;
-    if let Some(duration) = body.get(timer) {
-        if duration.is_null() {
-            row.remove(timer);
-        } else {
-            row.insert(timer.into(), duration.clone());
+    for key in [
+        crate::platform::combat::TEMPORARY_DURATION,
+        crate::platform::combat::TEMPORARY_ORIGIN,
+    ] {
+        if let Some(value) = body.get(key) {
+            if value.is_null() {
+                row.remove(key);
+            } else {
+                row.insert(key.into(), value.clone());
+            }
         }
     }
     // Older in-progress forms lack a saved action state. Keep their live balances.
@@ -246,9 +250,13 @@ fn apply_body(participant: &mut Value, body: &Value) -> Result<()> {
 fn swap_body(participant: &mut Value) -> Result<()> {
     let other = take_body(participant)?;
     let mut current = body_snapshot(participant);
-    let timer = crate::platform::combat::TEMPORARY_DURATION;
-    if other.get(timer).is_some() {
-        current[timer] = participant[timer].clone();
+    for key in [
+        crate::platform::combat::TEMPORARY_DURATION,
+        crate::platform::combat::TEMPORARY_ORIGIN,
+    ] {
+        if other.get(key).is_some() {
+            current[key] = participant[key].clone();
+        }
     }
     if other.get(ACTION_STATE).is_none() {
         current

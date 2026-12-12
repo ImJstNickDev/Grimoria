@@ -41,13 +41,16 @@ use model::{Encounter, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
 pub(in crate::platform) use creature_action_results::{
     Recipient as CreatureActionRecipient, register as register_creature_action_damage,
 };
-pub(in crate::platform) use creature_actions::{TEMPORARY_DURATION, clear_temporary_duration};
+pub(in crate::platform) use creature_actions::{
+    TEMPORARY_DURATION, TEMPORARY_ORIGIN, clear_temporary_duration,
+};
 pub(in crate::platform) use spell_effects::{
     CastAttackCreature, CastCreatureEffect, CreatureFormChoice, apply_cast_creature_effect,
     cast_creature_effect_targets, lock_concentration_forms, reselect_creature_forms,
@@ -97,6 +100,7 @@ struct Stored {
     definition_revision: Option<i32>,
     roll: Option<Uuid>,
     enc: Encounter,
+    object_characters: BTreeSet<Uuid>,
     settled_cast_effects: Vec<Uuid>,
 }
 struct Scope<'a> {
@@ -134,6 +138,44 @@ impl Scope<'_> {
     }
 }
 impl Stored {
+    fn is_object(&self, id: Uuid) -> bool {
+        self.enc.participant(id).is_ok_and(|member| {
+            game::transformation::object::is_effective(member)
+                || model::uid(member, "characterId")
+                    .is_some_and(|id| self.object_characters.contains(&id))
+        })
+    }
+
+    fn is_acting(&self, id: Uuid) -> bool {
+        self.enc.is_acting(id) && !self.is_object(id)
+    }
+
+    async fn refresh_object_turns(&mut self, tx: &mut Tx<'_>, campaign: Uuid) -> Result<()> {
+        self.object_characters.clear();
+        let characters: Vec<_> = self
+            .enc
+            .participants
+            .iter()
+            .filter_map(|row| model::uid(row, "characterId"))
+            .collect();
+        if !characters.is_empty() {
+            self.object_characters = sqlx::query_scalar(
+                "SELECT character_id FROM grimoria.character_sheets
+                 WHERE campaign_id=$1 AND character_id=ANY($2)
+                   AND state#>'{transformation,object}' IS NOT NULL AND state#>'{transformation,suspended}' IS NULL",
+            ).bind(campaign).bind(characters).fetch_all(&mut **tx).await?.into_iter().collect();
+        }
+        if self
+            .enc
+            .legendary_window
+            .as_ref()
+            .is_some_and(|window| self.is_object(window.participant))
+        {
+            self.enc.legendary_window = None;
+        }
+        Ok(())
+    }
+
     fn context<'a>(&self, s: &Scope<'a>) -> rules::Context<'a> {
         rules::Context {
             campaign: s.campaign,
@@ -147,7 +189,7 @@ impl Stored {
                 .turn_members
                 .iter()
                 .copied()
-                .filter(|id| self.enc.is_acting(*id))
+                .filter(|id| self.is_acting(*id))
                 .collect(),
             frontier: self.enc.frontier,
         }
@@ -164,7 +206,7 @@ impl Stored {
         if reconcile_suppression {
             suppression::reconcile(tx, campaign, self).await?;
         }
-        Ok(())
+        self.refresh_object_turns(tx, campaign).await
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.revision = sqlx::query_scalar(
@@ -230,6 +272,7 @@ async fn load_inner(
                 definition_revision,
                 roll,
                 enc,
+                object_characters: BTreeSet::new(),
                 settled_cast_effects: Vec::new(),
             },
         );

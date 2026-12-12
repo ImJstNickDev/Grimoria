@@ -373,6 +373,7 @@ struct HpContext<'a> {
     state: Value,
     transformation: Option<Active>,
     life: Life,
+    object_body_life: Option<Life>,
     rules: Rules,
 }
 
@@ -404,7 +405,7 @@ impl<'a> HpContext<'a> {
         } else {
             "FOR SHARE OF c, s"
         };
-        let (account_id, active, revision, DbJson(mut hit_points), state): (
+        let (account_id, active, revision, DbJson(hit_points), state): (
             Uuid, bool, i32, DbJson<HitPoints>, Value,
         ) = sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT c.account_id, c.status = 'active', s.revision, s.state -> 'hitPoints',
@@ -443,10 +444,15 @@ impl<'a> HpContext<'a> {
         .fetch_one(&mut *tx)
         .await?;
         let base_maximum = hit_points.maximum;
-        hit_points.maximum =
-            super::effects::exhaustion::maximum(base_maximum, state.get("effects"))?;
-        hit_points.current = hit_points.current.min(hit_points.maximum);
-        let life = Life::from_status(hit_points, &status, stable, successes as u8, failures as u8);
+        let hit_points = super::effects::exhaustion::hit_points(&state)?;
+        let transformation = Active::read(state.get("transformation"))?;
+        let read_life =
+            |points| Life::from_status(points, &status, stable, successes as u8, failures as u8);
+        let life = read_life(hit_points);
+        let object_body_life = transformation
+            .as_ref()
+            .and_then(Active::object_original_points)
+            .map(read_life);
         Ok(Self {
             tx,
             actor,
@@ -460,9 +466,10 @@ impl<'a> HpContext<'a> {
             revision,
             hit_points,
             base_maximum,
-            transformation: Active::read(state.get("transformation"))?,
+            transformation,
             state,
             life,
+            object_body_life,
             rules: rules.map(|DbJson(rules)| rules).unwrap_or_default(),
         })
     }
@@ -529,7 +536,12 @@ impl<'a> HpContext<'a> {
             } else {
                 HealthChange::default()
             };
-            return Ok((resolution, self.life, form));
+            let life = if form.ended {
+                self.object_body_life.unwrap_or(self.life)
+            } else {
+                self.life
+            };
+            return Ok((resolution, life, form));
         }
         let mut resolution = match operation {
             Operation::DeathSave { natural, total, .. } => {
@@ -668,10 +680,12 @@ impl<'a> HpContext<'a> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
         let pending = life.state == life::State::Pending;
-        if pending
-            || stable != previous_stable
-            || life.successes != self.life.successes
-            || life.failures != self.life.failures
+        let object_active = transformation::object::is_effective(&self.state);
+        if !object_active
+            && (pending
+                || stable != previous_stable
+                || life.successes != self.life.successes
+                || life.failures != self.life.failures)
         {
             sqlx::query(
                 "INSERT INTO grimoria.character_sheet_lifecycle
@@ -711,10 +725,10 @@ impl<'a> HpContext<'a> {
             )
             .await?;
         }
-        let incapacitated = self.life.state == life::State::Healthy
+        let incapacitated = !object_active
+            && self.life.state == life::State::Healthy
             && matches!(life.state, life::State::Dying | life::State::Pending);
-        let damaged = !transformation::object::is_effective(&self.state)
-            && resolution.is_some_and(|value| value.total_damage > 0);
+        let damaged = !object_active && resolution.is_some_and(|value| value.total_damage > 0);
         let (mut effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
             self.state.get("effects")
             && (incapacitated || damaged || form.ended)

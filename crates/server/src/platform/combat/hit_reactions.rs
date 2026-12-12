@@ -4,7 +4,10 @@ use super::{
     model::{Encounter, decode, uid},
     rules,
 };
-use crate::platform::{Problem, Result, game::effects::attacks::Circumstances};
+use crate::platform::{
+    Problem, Result,
+    game::{self, effects::attacks::Circumstances},
+};
 use grimoria_compendium::rules::AttackMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -172,6 +175,18 @@ impl NarrativeAttack {
         Ok(self.state.0.participant(id).ok())
     }
 
+    pub(in crate::platform) fn require_creature_target(&self) -> Result<()> {
+        if self
+            .target()?
+            .is_some_and(game::transformation::object::is_effective)
+        {
+            return Err(Problem::conflict(
+                "L’attacco richiede un bersaglio creatura.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::platform) fn passive_witness(&self) -> Result<Option<Value>> {
         if self.visit() == 0 || self.mode() != Some(AttackMode::Melee) {
             return Ok(None);
@@ -294,6 +309,7 @@ impl Pending {
         };
         Ok(super::suppression::present(target)
             && target["dead"] != true
+            && !game::transformation::object::is_effective(target)
             && creature_actions::can_act(source)?
             && creature_actions::hit_reactions(source)?.contains(&self.profile.0))
     }

@@ -225,8 +225,12 @@ pub(in crate::platform) fn start_creature(
         form,
     )?;
     let mut original = creature::body_snapshot(participant);
-    original[crate::platform::combat::TEMPORARY_DURATION] =
-        participant[crate::platform::combat::TEMPORARY_DURATION].clone();
+    for key in [
+        crate::platform::combat::TEMPORARY_DURATION,
+        crate::platform::combat::TEMPORARY_ORIGIN,
+    ] {
+        original[key] = participant[key].clone();
+    }
     participant["formOriginalBlock"] = original;
     creature::project_body(participant, block)?;
     crate::platform::combat::clear_temporary_duration(participant);
@@ -255,6 +259,37 @@ pub(in crate::platform) fn is_effective(state: &Value) -> bool {
         && state.pointer("/transformation/suspended").is_none()
 }
 
+pub(in crate::platform) async fn character_effective(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    character: Uuid,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT state#>'{transformation,object}' IS NOT NULL AND state#>'{transformation,suspended}' IS NULL
+         FROM grimoria.character_sheets WHERE (campaign_id,character_id)=($1,$2) FOR SHARE",
+    )
+    .bind(campaign)
+    .bind(character)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false))
+}
+
+pub(in crate::platform) async fn participant_effective(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    participant: &Value,
+) -> Result<bool> {
+    if let Some(character) = participant["characterId"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+    {
+        character_effective(tx, campaign, character).await
+    } else {
+        Ok(is_effective(participant))
+    }
+}
+
 pub(in crate::platform) fn expire_sheltered_temporary(participant: &mut Value) -> Result<()> {
     let key = crate::platform::combat::TEMPORARY_DURATION;
     if !is_effective(participant) || participant["formOriginalBlock"][key] != true {
@@ -266,5 +301,6 @@ pub(in crate::platform) fn expire_sheltered_temporary(participant: &mut Value) -
     reserve.temporary = Some(0);
     participant["transformation"] = json!(active);
     participant["formOriginalBlock"][key] = Value::Null;
+    participant["formOriginalBlock"][crate::platform::combat::TEMPORARY_ORIGIN] = Value::Null;
     Ok(())
 }

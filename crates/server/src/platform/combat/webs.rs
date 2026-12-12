@@ -201,7 +201,7 @@ pub(super) async fn command(
     }
     if kind == "escapeCreatureWeb" {
         let input: Escape = decode(value)?;
-        if !stored.enc.is_acting(input.participant_id) || stored.enc.legendary_window.is_some() {
+        if !stored.is_acting(input.participant_id) || stored.enc.legendary_window.is_some() {
             return Err(Problem::conflict(
                 "Il bersaglio può tentare di liberarsi nel proprio turno.",
             ));

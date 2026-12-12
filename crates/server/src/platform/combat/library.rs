@@ -126,6 +126,7 @@ pub(super) async fn start(
         definition_revision: rev,
         roll: None,
         enc,
+        object_characters: Default::default(),
         settled_cast_effects: Vec::new(),
     })
 }

@@ -28,6 +28,7 @@ pub(super) async fn record_boundary(
         sqlx::query_as(
             "SELECT character_id,state->'effects' FROM grimoria.character_sheets
              WHERE campaign_id=$1 AND character_id=ANY($2)
+               AND (state#>'{transformation,object}' IS NULL OR state#>'{transformation,suspended}' IS NOT NULL)
                AND jsonb_path_exists(state,'$.effects[*].lifecycle.endOnSave ? (@.type() == \"object\")')
              FOR SHARE",
         )
@@ -38,7 +39,7 @@ pub(super) async fn record_boundary(
     };
     let mut created = Vec::new();
     for (participant, row) in acting {
-        if row["dead"] == true {
+        if row["dead"] == true || crate::platform::game::transformation::object::is_effective(row) {
             continue;
         }
         let character = uid(row, "characterId");

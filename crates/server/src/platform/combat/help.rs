@@ -183,7 +183,7 @@ pub(super) async fn grant(
     let input: Grant = decode(payload)?;
     if !input.confirm
         || !stored.enc.active_visit()
-        || !stored.enc.is_acting(input.participant_id)
+        || !stored.is_acting(input.participant_id)
         || stored.enc.legendary_window.is_some()
         || stored.enc.help.len() >= 150
     {

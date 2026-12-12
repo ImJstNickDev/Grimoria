@@ -67,7 +67,7 @@ async fn boundary_members(
                 .iter()
                 .filter_map(|row| {
                     let participant = uid(row, "id")?;
-                    (members.contains(&participant))
+                    (members.contains(&participant) && !s.is_object(participant))
                         .then_some((uid(row, "characterId")?, participant))
                 })
                 .collect();
@@ -90,11 +90,7 @@ async fn boundary_members(
             help::expire(tx, scope, s, &members).await?;
             let discoverable: Vec<_> = members
                 .into_iter()
-                .filter(|id| {
-                    s.enc
-                        .participant(*id)
-                        .is_ok_and(|member| !game::transformation::object::is_effective(member))
-                })
+                .filter(|id| !s.is_object(*id) && s.enc.participant(*id).is_ok())
                 .collect();
             s.enc.discovered.extend(discoverable);
         }
@@ -109,7 +105,7 @@ pub(super) async fn join_current(
     controller: Uuid,
     participant: Uuid,
 ) -> Result<()> {
-    if !s.enc.active_visit() || !s.enc.is_acting(controller) {
+    if !s.enc.active_visit() || !s.is_acting(controller) {
         return Ok(());
     }
     boundary_members(tx, scope, s, &[participant], rules::Boundary::Start).await?;
@@ -127,7 +123,8 @@ pub(super) async fn open_legendary_window(
     s: &mut Stored,
     participant: Uuid,
 ) -> Result<Value> {
-    if !creature_actions::eligible_ends(&s.enc)?.contains(&participant) {
+    if s.is_object(participant) || !creature_actions::eligible_ends(&s.enc)?.contains(&participant)
+    {
         return Err(Problem::conflict(
             "Nessuna azione leggendaria disponibile alla fine di questo turno.",
         ));

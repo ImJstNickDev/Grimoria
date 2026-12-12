@@ -510,6 +510,30 @@ async fn recorded_save(
     .await?)
 }
 
+pub(super) async fn recorded_save_blocks_failed_attestation(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    cast: Uuid,
+    session: Uuid,
+    context: &CastSave,
+) -> Result<bool> {
+    let save = recorded_save(
+        tx,
+        context,
+        Slot {
+            campaign,
+            cast,
+            session,
+            target_index: 0,
+        },
+    )
+    .await?;
+    Ok(save.is_some_and(|save| {
+        save.status == "pending"
+            || !save.automatic_failure && save.total.is_some_and(|total| total >= context.dc)
+    }))
+}
+
 pub(super) struct SaveLink<'a> {
     pub campaign: Uuid,
     pub cast: Uuid,

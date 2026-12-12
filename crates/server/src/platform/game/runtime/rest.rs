@@ -425,7 +425,9 @@ async fn declare(
         let sheet = &mut candidate.sheet;
         let selection = selected[&sheet.character_id];
         require_revision(sheet.revision, selection.expected_revision)?;
-        if !sheet.playable(&mut tx).await?.playable() {
+        if super::super::transformation::object::is_effective(&sheet.state)
+            || !sheet.playable(&mut tx).await?.playable()
+        {
             return Err(conflict(
                 "rest_unavailable",
                 "Il personaggio non può partecipare al riposo.",
@@ -1125,6 +1127,12 @@ async fn resolve(
     let access = sheet.playable(&mut tx).await?;
     if actor.account_id != sheet.account_id || !access.playable() || actor.is_dm {
         return Err(Problem::forbidden());
+    }
+    if super::super::transformation::object::is_effective(&sheet.state) {
+        return Err(conflict(
+            "rest_unavailable",
+            "Il personaggio non può completare il riposo in forma di oggetto.",
+        ));
     }
     require_enrollment(&actor, input.expected_membership_epoch)?;
     let mut row = progress(

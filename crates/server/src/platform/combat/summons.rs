@@ -435,7 +435,7 @@ pub(super) async fn create(
             source.concentration.ok_or_else(unavailable)?,
             s.enc.id,
             caster,
-            s.enc.phase == Phase::Running && s.enc.is_acting(caster),
+            s.enc.phase == Phase::Running && s.is_acting(caster),
             0,
         )
         .await?;
@@ -1326,7 +1326,7 @@ pub(super) async fn restore(
             saved.concentration_id.ok_or_else(unavailable)?,
             s.enc.id,
             caster,
-            s.enc.phase == Phase::Running && s.enc.is_acting(caster),
+            s.enc.phase == Phase::Running && s.is_acting(caster),
             input.elapsed_minutes.ok_or_else(unavailable)?,
         )
         .await?;

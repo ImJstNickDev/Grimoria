@@ -348,7 +348,7 @@ pub(super) async fn apply(
             detail = rules::command(tx, &context, &mut s.enc.participants, kind, p.clone()).await?;
             if kind == "economy" && p["operation"] == "spend" {
                 let participant = required(p, "participantId")?;
-                if s.enc.is_acting(participant)
+                if s.is_acting(participant)
                     && let Some(member) = s
                         .enc
                         .participants

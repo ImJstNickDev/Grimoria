@@ -258,7 +258,7 @@ pub(super) async fn escape(
         return Err(Problem::forbidden());
     }
     if !stored.enc.active_visit()
-        || !stored.enc.is_acting(input.participant_id)
+        || !stored.is_acting(input.participant_id)
         || stored.enc.legendary_window.is_some()
     {
         return Err(Problem::conflict(

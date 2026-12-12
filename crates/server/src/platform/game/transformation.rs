@@ -372,6 +372,18 @@ impl Active {
         view
     }
 
+    pub(super) fn object_original_points(&self) -> Option<HitPoints> {
+        if self.object.is_none() || self.suspended() {
+            return None;
+        }
+        let points = self.original?;
+        Some(HitPoints {
+            current: points.current,
+            maximum: points.maximum,
+            temporary: points.temporary.unwrap_or(0),
+        })
+    }
+
     pub(super) fn defenses(&self) -> Vec<Defense> {
         [
             (DefenseKind::Immunity, &self.profile.defenses.immunities),

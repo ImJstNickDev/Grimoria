@@ -113,7 +113,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
             };
             let mut item = json!({"id":projected_id, "name":name, "rowId":row.id, "kind":kind});
             if s.enc.phase == Phase::Running {
-                item["turnActive"] = json!(s.enc.is_acting(*pid));
+                item["turnActive"] = json!(s.is_acting(*pid));
             }
             if own {
                 item["own"] = json!(true);
@@ -148,7 +148,7 @@ pub(super) fn player(s: &Stored, v: &Viewer, names: &BTreeMap<Uuid, String>) -> 
                 if let Some(h) = health(p) {
                     item["health"] = json!(h);
                 }
-                if p["visibility"]["conditions"] == true {
+                if p["visibility"]["conditions"] == true && !s.is_object(*pid) {
                     item["conditions"] = json!(rules::condition_names(p));
                 }
             }
@@ -315,7 +315,7 @@ pub(super) async fn read(
                 .into_iter()
                 .filter_map(|id| {
                     let member = s.enc.participant(id).ok()?;
-                    Some(json!({"id":id,"name":member["name"]}))
+                    (!s.is_object(id)).then_some(json!({"id":id,"name":member["name"]}))
                 })
                 .collect()
         } else {
@@ -332,7 +332,7 @@ pub(super) async fn read(
             Vec::new()
         };
         let retaliations = if include_mechanics {
-            super::retaliations::pending(tx, s.enc.id).await?
+            super::retaliations::pending(tx, s).await?
         } else {
             Vec::new()
         };

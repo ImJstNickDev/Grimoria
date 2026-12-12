@@ -324,6 +324,9 @@ pub(super) async fn contact(
     }
     let defender = stored.enc.participant(input.participant_id)?;
     let attacker = stored.enc.participant(input.other_participant_id)?;
+    if stored.is_object(input.participant_id) || stored.is_object(input.other_participant_id) {
+        return Err(Problem::conflict("La rappresaglia richiede due creature."));
+    }
     if !super::suppression::present(defender)
         || !super::suppression::present(attacker)
         || attacker["dead"] == true
@@ -374,6 +377,9 @@ pub(super) async fn resolve(
          WHERE id=$1 AND encounter_id=$2 AND source_participant_id=$3 AND damage_result_id IS NULL FOR UPDATE")
         .bind(input.retaliation_id).bind(context.encounter).bind(input.participant_id)
         .fetch_optional(&mut **tx).await?.ok_or_else(|| Problem::conflict("La rappresaglia non è disponibile."))?;
+    if stored.is_object(input.participant_id) || stored.is_object(selected.target_participant_id) {
+        return Err(Problem::conflict("La rappresaglia richiede due creature."));
+    }
     let target = stored.enc.participant(selected.target_participant_id)?;
     if !super::suppression::present(target) {
         return Err(Problem::missing());
@@ -405,15 +411,23 @@ pub(super) async fn resolve(
     )
 }
 
-pub(super) async fn pending(tx: &mut Tx<'_>, encounter: Uuid) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar(
+pub(super) async fn pending(tx: &mut Tx<'_>, stored: &Stored) -> Result<Vec<Value>> {
+    let rows: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',r.id,'sourceId',r.source_participant_id,'targetId',r.target_participant_id,
                    'title',r.title,'damage',r.damage,'visit',r.visit,'originKind',r.origin_kind)
          FROM grimoria.combat_creature_retaliations r JOIN grimoria.combat_encounters e ON e.id=r.encounter_id
          WHERE r.encounter_id=$1 AND e.ended_at IS NULL AND r.damage_result_id IS NULL
            AND EXISTS (SELECT FROM jsonb_array_elements(e.state->'participants') p WHERE p->>'id'=r.target_participant_id::text)
          ORDER BY r.visit,r.id")
-        .bind(encounter).fetch_all(&mut **tx).await?)
+        .bind(stored.enc.id).fetch_all(&mut **tx).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            ["sourceId", "targetId"]
+                .into_iter()
+                .all(|key| uid(row, key).is_none_or(|id| !stored.is_object(id)))
+        })
+        .collect())
 }
 
 pub(super) async fn unapplied_hits(

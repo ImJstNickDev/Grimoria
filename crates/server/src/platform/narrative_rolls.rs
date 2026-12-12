@@ -13,6 +13,7 @@ use game::effects::combat::{
     EffectSave, EffectSaveResult, prepare_effect_save, resolve_effect_save, stale_effect_save,
 };
 use game::effects::{BonusDie, CheckScope, bonus_dice};
+use game::transformation::object;
 use grimoria_compendium::builder::{
     DerivedValue, EntryRef, ModifierOperation, ProficiencyRank, RuntimeStatistics,
 };
@@ -214,6 +215,7 @@ async fn modifier(
     let Some(key) = key else {
         return Ok(RollStatistics::freeform(Some(f64::from(adjustment))));
     };
+    require_creature_roller(tx, campaign, character).await?;
     if let Some(tool) = tool
         && !builder::visible_tool(tx, campaign, owner, character, tool).await?
     {
@@ -1122,6 +1124,15 @@ struct LockedTarget {
     roller_active: bool,
 }
 
+async fn require_creature_roller(tx: &mut Tx<'_>, campaign: Uuid, character: Uuid) -> Result<()> {
+    if object::character_effective(tx, campaign, character).await? {
+        return Err(Problem::conflict(
+            "Il tiro richiede un personaggio in forma di creatura.",
+        ));
+    }
+    Ok(())
+}
+
 async fn change(
     State(db): State<PgPool>,
     Path((campaign, id, character)): Path<(Uuid, Uuid, Uuid)>,
@@ -1154,7 +1165,7 @@ async fn change(
     {
         game::concentration::lock(&mut tx, campaign).await?;
     }
-    let physical_attack = if actor.is_dm && input.action == "resolveAttack" {
+    let physical_attack = if input.action != "cancel" {
         super::combat::hit_reactions::lock_narrative_attack(&mut tx, campaign, id, character)
             .await?
     } else {
@@ -1278,6 +1289,20 @@ async fn change(
         return Err(Problem::conflict(
             "Il tiro è già collegato a un lancio confermato.",
         ));
+    }
+    if input.action != "cancel" && roll_kind != "custom" {
+        require_creature_roller(&mut tx, campaign, character).await?;
+        if attack {
+            if let Some(target) = physical_attack.as_ref() {
+                target.require_creature_target()?;
+            }
+            physical_attack::require_character_target_from_snapshot(
+                &mut tx,
+                campaign,
+                help_attack.as_ref(),
+            )
+            .await?;
+        }
     }
     let session = game::live_session(&mut tx, campaign).await?;
     if attack && input.action != "cancel" && session != session_id {

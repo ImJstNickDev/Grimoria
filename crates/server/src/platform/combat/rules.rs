@@ -528,6 +528,18 @@ pub(super) async fn command(
         "condition" => {
             let input: ConditionInput = decode(payload)?;
             let index = participant_index(participants, input.participant_id)?;
+            if !matches!(input.operation, ConditionOperation::End)
+                && game::transformation::object::participant_effective(
+                    tx,
+                    context.campaign,
+                    &participants[index],
+                )
+                .await?
+            {
+                return Err(Problem::conflict(
+                    "Questa condizione richiede un bersaglio creatura.",
+                ));
+            }
             let needs_reason = input.override_immunity || input.defense_attestation.is_some();
             if needs_reason && !context.actor.is_dm {
                 return Err(Problem::forbidden());
@@ -1475,7 +1487,10 @@ pub(super) async fn project(
         } else if uid(participant, "characterId").is_none() {
             fields["hpRules"] = json!(health::rules(participant)?);
             fields["dead"] = json!(is_dead(participant));
-            if context.running && !is_dead(participant) && super::suppression::present(participant)
+            if context.running
+                && !game::transformation::object::is_effective(participant)
+                && !is_dead(participant)
+                && super::suppression::present(participant)
             {
                 let windows =
                     effect_saves::creature_windows(tx, context, participant, &mechanics.effects)

@@ -74,7 +74,7 @@ impl AbilityCombat {
         if let Some(participant) = uid(member, "id")
             && self.encounter.enc.phase == Phase::Running
             && self.encounter.enc.frontier == self.encounter.enc.cursor
-            && self.encounter.enc.is_acting(participant)
+            && self.encounter.is_acting(participant)
         {
             Duration::new(
                 self.encounter.enc.id,
@@ -144,7 +144,6 @@ impl AbilityCombat {
     pub(in crate::platform) fn own_cast_round(&self) -> Option<(Uuid, i32)> {
         let (encounter, _) = self.casting_boundary()?;
         self.encounter
-            .enc
             .is_acting(self.turn().participant_id)
             .then_some((encounter, self.encounter.enc.round))
     }

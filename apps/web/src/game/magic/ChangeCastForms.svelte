@@ -24,7 +24,7 @@
   function key(target: CastEffectRecipient) {
     return 'characterId' in target ? target.characterId : target.participantId;
   }
-  const targets = $derived([...options.targets, ...(options.creatures ?? [])].filter(target => target.activeForm
+  const targets = $derived([...options.targets, ...(options.creatures ?? [])].filter(target => target.activeForm?.form
     && (options.formReselection?.rule.targets !== 'caster'
       || 'characterId' in target && target.characterId === options.formReselection.casterId)));
   const target = $derived(targets.length === 1 ? targets[0] : targets.find(candidate => key(candidate) === picked));
@@ -33,7 +33,7 @@
 
   $effect(() => {
     const recipient = target;
-    if (!recipient?.activeForm) return;
+    if (!recipient?.activeForm?.form) return;
     const controller = new AbortController();
     const current = referenceKey(recipient.activeForm.form);
     const query = search.trim();

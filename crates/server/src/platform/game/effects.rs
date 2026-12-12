@@ -1154,6 +1154,7 @@ async fn view(
         Vec::new()
     };
     let turn_saves = if actor.is_dm
+        && !super::transformation::object::is_effective(&sheet.state)
         && effects.iter().any(|effect| {
             effect
                 .lifecycle
@@ -1787,6 +1788,15 @@ async fn command(
                 "Conferma l’azione bonus del destinatario al tavolo.",
             ));
         }
+    }
+    if matches!(
+        &input.operation,
+        Operation::Apply { .. } | Operation::Correct { .. }
+    ) && super::transformation::object::is_effective(&sheet.state)
+    {
+        return Err(Problem::conflict(
+            "Questo effetto richiede un bersaglio creatura.",
+        ));
     }
     let mut effects = decode_effects(sheet.state.get("effects"))?;
     let mut suppression_presence = None;

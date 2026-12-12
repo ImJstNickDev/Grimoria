@@ -155,6 +155,12 @@ async fn creature_to_object_rejects_conflicting_exact_save_result(db: PgPool) {
     exercise(db, "formWithOverflow", "objectSaved").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_to_object_checks_requested_save_before_import(db: PgPool) {
+    exercise(db, "formWithOverflow", "objectExternalSave").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -487,6 +493,72 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             .0,
         403
     );
+    if ending == "objectExternalSave" {
+        let saves = format!(
+            "/magic/{}/saving-throw-receipts",
+            cast["intentId"].as_str().unwrap()
+        );
+        let (status, requested) = table.request(&table.dm, Method::POST, &saves, Some(&json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":table.session,
+            "expectedMembershipEpoch":panel["membershipEpoch"],"castRevision":cast["intentRevision"],"targetIndex":0
+        }))).await;
+        assert_eq!(status, 200, "{requested}");
+        let roll = format!(
+            "/narrative/rolls/{}/{recipient}",
+            requested["rollId"].as_str().unwrap()
+        );
+        let before = read_dm(&table, &format!("/characters/{recipient}/effects")).await;
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &route, Some(&application))
+                .await
+                .0,
+            409
+        );
+        let (_, owner) = table
+            .request(
+                &table.other,
+                Method::GET,
+                &format!("/characters/{recipient}/hp"),
+                None,
+            )
+            .await;
+        let (status, answered) = table
+            .request(
+                &table.other,
+                Method::PUT,
+                &roll,
+                Some(&json!({
+                    "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+                    "expectedMembershipEpoch":owner["membershipEpoch"],"action":"answer","total":30
+                })),
+            )
+            .await;
+        assert_eq!(status, 200, "{answered}");
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &route, Some(&application))
+                .await
+                .0,
+            409
+        );
+        assert_eq!(
+            read_dm(&table, &format!("/characters/{recipient}/effects")).await,
+            before
+        );
+        return;
+    }
+    let roller = if ending == "objectCharacter" {
+        let input = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":panel["membershipEpoch"],
+            "recipients":[recipient],"label":"Tiro sospeso dalla forma","kind":"save","stat":"wis","mode":"normal"});
+        let (status, request) = table
+            .request(&table.dm, Method::POST, "/narrative/rolls", Some(&input))
+            .await;
+        assert_eq!(status, 200, "{request}");
+        Some((input, request))
+    } else {
+        None
+    };
     let (status, applied) = table
         .request(&table.dm, Method::POST, &route, Some(&application))
         .await;
@@ -561,6 +633,33 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         );
         assert_eq!(active["transformation"]["effectId"], applied["effectId"]);
         assert!(active["transformation"].get("form").is_none());
+        let (mut roll_input, roll) = roller.unwrap();
+        roll_input["commandId"] = json!(Uuid::new_v4());
+        assert_eq!(
+            table
+                .request(
+                    &table.dm,
+                    Method::POST,
+                    "/narrative/rolls",
+                    Some(&roll_input)
+                )
+                .await
+                .0,
+            409
+        );
+        let roll_route = format!(
+            "/narrative/rolls/{}/{recipient}",
+            roll["id"].as_str().unwrap()
+        );
+        let recorded = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+            "expectedMembershipEpoch":active["membershipEpoch"],"action":"answer","total":8});
+        assert_eq!(
+            table
+                .request(&table.other, Method::PUT, &roll_route, Some(&recorded))
+                .await
+                .0,
+            409
+        );
         let inventory_view = read_dm(&table, &inventory).await;
         let item = &inventory_view["items"][0];
         assert_eq!(item["id"], stored_item.to_string());
@@ -610,6 +709,10 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         let restored = read_dm(&table, &effects).await;
         assert!(restored["transformation"].is_null());
         assert_eq!(restored["effects"][0]["id"], original_effect.to_string());
+        let (status, answer) = table
+            .request(&table.other, Method::PUT, &roll_route, Some(&recorded))
+            .await;
+        assert_eq!(status, 200, "{answer}");
         let item = &read_dm(&table, &inventory).await["items"][0];
         assert_eq!(item["id"], stored_item.to_string());
         assert_eq!(item["quantity"], 2);

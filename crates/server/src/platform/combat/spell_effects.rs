@@ -394,6 +394,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         transformation::creature::reconcile(target, false)?;
     }
     rules::advance_action_revision(target)?;
+    stored.refresh_object_turns(tx, effect.campaign).await?;
     let scope = Scope {
         campaign: effect.campaign,
         actor,
@@ -527,7 +528,7 @@ pub(in crate::platform) async fn retire_concentration(
                 .position(|row| uid(row, "id") == Some(participant))
         {
             let duration = if stored.enc.phase == Phase::Running {
-                let current = stored.enc.is_acting(participant);
+                let current = stored.is_acting(participant);
                 Duration::new(
                     stored.enc.id,
                     participant,
