@@ -584,11 +584,64 @@ async fn magic_suppression_keeps_independent_sources_private_and_recovers_throug
             .0,
         409
     );
+    let runtime = format!("/characters/{target}/runtime");
+    let resource = async || {
+        let view = get(&table, &table.dm, &runtime).await;
+        let key = format!("item-charge.{item}");
+        view["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    let pool = resource().await;
+    let spend = json!({"kind":"spendResource","resourceId":pool["id"],"amount":1});
+    let blocked = command(
+        &table,
+        &get(&table, &table.dm, &runtime).await,
+        spend.clone(),
+    );
+    let (status, error) = table
+        .request(&table.dm, Method::POST, &runtime, Some(&blocked))
+        .await;
+    assert_eq!(status, 409, "{error}");
+    assert_eq!(
+        error["error"]["message"],
+        "Le proprietà magiche dell’oggetto sono soppresse."
+    );
+    assert_eq!(resource().await, pool);
+    effect_command(
+        &table,
+        &runtime,
+        json!({"kind":"correctResource","resourceId":pool["id"],"current":1,"maximum":3}),
+    )
+    .await;
+    effect_command(
+        &table,
+        &runtime,
+        json!({"kind":"recoverResource","resourceId":pool["id"],"amount":1}),
+    )
+    .await;
+    let retained = get(&table, &table.dm, &inventory).await;
+    assert_eq!(retained["items"][0]["gear"]["charges"]["current"], 2);
+    assert_eq!(retained["items"][0]["gear"]["magicallySuppressed"], true);
+
+    let set_item_contact = |enabled| {
+        json!({"kind":"setSuppression","sourceId":&b,
+        "target":{"kind":"item","itemId":item},"enabled":enabled})
+    };
+    effect_command(&table, &path, set_item_contact(false)).await;
+    effect_command(&table, &runtime, spend).await;
+    assert_eq!(resource().await["current"], 1);
+    effect_command(&table, &path, set_item_contact(true)).await;
+    let inv = get(&table, &table.dm, &inventory).await;
     let remove = command(
         &table,
         &inv,
         json!({"kind":"correctItem","itemId":item,
-        "expectedItemRevision":1,"quantity":0,"reason":"Rimosso dal tavolo"}),
+        "expectedItemRevision":inv["items"][0]["revision"],"quantity":0,"reason":"Rimosso dal tavolo"}),
     );
     let (status, receipt) = table
         .request(&table.dm, Method::POST, &inventory, Some(&remove))

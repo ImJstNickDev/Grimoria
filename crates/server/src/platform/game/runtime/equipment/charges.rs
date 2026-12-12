@@ -577,8 +577,8 @@ pub(in crate::platform::game::runtime) async fn apply_balance(
                 ));
             }
         } else if let Some(pool) = visible_pool(tx, campaign, actor, &item).await? {
-            let wearing_required = matches!(change, BalanceChange::Spend(_))
-                && spend_requires_wearing(&item.definition);
+            let spending = matches!(change, BalanceChange::Spend(_));
+            let wearing_required = spending && spend_requires_wearing(&item.definition);
             if wearing_required || controls_charges(&charge_rule(&item.definition)) {
                 let access = sheet.playable(tx).await?;
                 let permissions = policy::effective(tx, campaign, actor, &access).await?;
@@ -586,7 +586,7 @@ pub(in crate::platform::game::runtime) async fn apply_balance(
                     return Err(Problem::forbidden());
                 }
             }
-            if wearing_required {
+            if spending {
                 if !crate::platform::game::transformation::equipment_available(
                     &sheet.state,
                     Some(item.id),
