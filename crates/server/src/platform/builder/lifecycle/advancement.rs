@@ -159,6 +159,12 @@ impl Command<'_> {
         let mut basis = policy.prepare(previous, &catalog);
         basis.classes = build.classes[..past_class_count].to_vec();
         let mut candidate = policy.prepare(&build, &catalog);
+        basis
+            .confirmed_legacy_asi_choices
+            .clone_from(&previous.choices);
+        candidate
+            .confirmed_legacy_asi_choices
+            .clone_from(&previous.choices);
         // A live subclass can depend on a class already pinned by this sheet,
         // even when the active catalog prefers a different edition of that class.
         basis

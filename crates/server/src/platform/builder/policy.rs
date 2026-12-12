@@ -66,19 +66,24 @@ struct Policy {
     mode: Mode,
 }
 
-async fn mode(tx: &mut Transaction<'_, Postgres>, campaign: Uuid) -> Result<Mode> {
-    let value: Option<String> = sqlx::query_scalar(
-        "SELECT mode FROM grimoria.builder_policies WHERE campaign_id=$1 AND mechanic='armor-class'",
+async fn campaign_rules(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+) -> Result<(Mode, bool)> {
+    let (armor_mode, legacy_asi_feats): (Option<String>, bool) = sqlx::query_as(
+        "SELECT (SELECT mode FROM grimoria.builder_policies WHERE campaign_id=$1 AND mechanic='armor-class'),
+                COALESCE((SELECT legacy_asi_feats FROM grimoria.game_campaign_policies WHERE campaign_id=$1), false)",
     )
     .bind(campaign)
-    .fetch_optional(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    match value.as_deref() {
-        Some("manual") => Ok(Mode::Manual),
-        Some("assisted") => Ok(Mode::Assisted),
-        Some("automatic") | None => Ok(Mode::Automatic),
-        _ => Err(Problem::internal()),
-    }
+    let mode = match armor_mode.as_deref() {
+        Some("manual") => Mode::Manual,
+        Some("assisted") => Mode::Assisted,
+        Some("automatic") | None => Mode::Automatic,
+        _ => return Err(Problem::internal()),
+    };
+    Ok((mode, legacy_asi_feats))
 }
 
 fn require_dm(is_dm: bool) -> Result<()> {
@@ -96,7 +101,7 @@ async fn get_policy(
 ) -> Result<Json<Policy>> {
     let (mut tx, viewer) = storage::context(&db, &headers, campaign).await?;
     require_dm(viewer.is_dm)?;
-    let mode = mode(&mut tx, campaign).await?;
+    let (mode, _) = campaign_rules(&mut tx, campaign).await?;
     tx.commit().await?;
     Ok(Json(Policy { mode }))
 }
@@ -121,7 +126,7 @@ async fn put_policy(
     require_module_tx(&mut tx, campaign, "character-builder").await?;
     let Json(input) =
         input.map_err(|_| Problem::bad("Scegli una modalità di automazione valida."))?;
-    if mode(&mut tx, campaign).await? != input.mode {
+    if campaign_rules(&mut tx, campaign).await?.0 != input.mode {
         sqlx::query(
             "INSERT INTO grimoria.builder_policies(campaign_id,mechanic,mode)
              VALUES($1,'armor-class',$2)
@@ -172,6 +177,7 @@ pub(super) struct GuidedEvaluation {
 
 pub(super) struct PolicyContext {
     mode: Mode,
+    legacy_asi_feats: bool,
     input: ArmorClassInput,
     correction: Option<i32>,
     waivers: BTreeSet<(Uuid, EntryRef)>,
@@ -183,6 +189,7 @@ impl PolicyContext {
     pub(super) fn prepare(&self, build: &BuilderInput, catalog: &ResolvedCatalog) -> BuilderInput {
         let mut prepared = build.clone();
         prepared.origin_rules = self.origin_rules;
+        prepared.legacy_asi_feats = self.legacy_asi_feats;
         prepared
             .historical_references
             .extend(catalog.pinned_creation_language_rules().cloned());
@@ -269,8 +276,10 @@ async fn load_context(
     input: ArmorClassInput,
     baseline: u8,
 ) -> Result<PolicyContext> {
+    let (mode, legacy_asi_feats) = campaign_rules(tx, campaign).await?;
     let mut context = PolicyContext {
-        mode: mode(tx, campaign).await?,
+        mode,
+        legacy_asi_feats,
         input,
         correction: None,
         waivers: BTreeSet::new(),
@@ -419,9 +428,15 @@ pub(super) async fn evaluate_for_sheet(
 ) -> Result<GuidedEvaluation> {
     let origin_rules = evaluation.and_then(|result| result["originRules"].as_str());
     let context = sheet_context(tx, campaign, character, origin_rules).await?;
+    let mut prepared = context.prepare(build, catalog);
+    // Migration replays the sheet's remapped choices without offering new benefits.
+    prepared.legacy_asi_feats = false;
+    prepared
+        .confirmed_legacy_asi_choices
+        .clone_from(&build.choices);
     Ok(context.finish(evaluate_advancement(
         &catalog.entries(),
-        &context.prepare(build, catalog),
+        &prepared,
         context.baseline,
     )))
 }
@@ -649,7 +664,7 @@ async fn post_override(
             )
         }
         Action::ArmorClass { value } => {
-            if mode(&mut tx, campaign).await? != Mode::Automatic {
+            if campaign_rules(&mut tx, campaign).await?.0 != Mode::Automatic {
                 return Err(Problem::conflict(
                     "La correzione della Classe Armatura richiede la modalità automatica.",
                 ));
