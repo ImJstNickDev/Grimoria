@@ -255,7 +255,10 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
     );
     let committed = table.submit(owner, owner, command.clone(), false).await;
     assert_eq!(committed.0, StatusCode::OK, "{}", committed.1);
-    assert_eq!(table.submit(owner, owner, command, false).await, committed);
+    assert_eq!(
+        table.submit(owner, owner, command.clone(), false).await,
+        committed
+    );
     let view = table.view(owner, owner).await;
     assert_eq!(gear(&view, &first)["charges"]["current"], 2);
     assert_eq!(gear(&view, &second)["charges"]["current"], 3);
@@ -292,4 +295,32 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
         .map(|row| &row["source"])
         .collect();
     assert_eq!(sources, vec![&reference(other_class)]);
+
+    let revoked = table
+        .request(
+            dm,
+            Method::DELETE,
+            &format!("members/{}", owner.account),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(revoked.0, StatusCode::NO_CONTENT, "{}", revoked.1);
+    let read = table
+        .request(
+            owner,
+            Method::GET,
+            &format!("characters/{}/inventory", owner.character),
+            Value::Null,
+        )
+        .await;
+    let preview = table.submit(owner, owner, command.clone(), true).await;
+    let retry = table.submit(owner, owner, command, false).await;
+    for (status, response) in [read, preview, retry] {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+        assert_eq!(response["error"]["code"], "not_found");
+    }
+    assert_eq!(
+        gear(&table.view(dm, owner).await, &first)["charges"]["current"],
+        2
+    );
 }

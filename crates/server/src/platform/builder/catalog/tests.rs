@@ -94,7 +94,7 @@ async fn add_player(db: &PgPool) -> Uuid {
     other_player
 }
 
-async fn reveal(db: &PgPool, release: Uuid) {
+async fn reveal(db: &PgPool, release: Uuid, entry: &str) {
     sqlx::query(
         "INSERT INTO grimoria.catalog_entry_revelations
                  (campaign_id,account_id,release_id,entry_id,membership_joined_at)
@@ -104,7 +104,7 @@ async fn reveal(db: &PgPool, release: Uuid) {
     .bind(CAMPAIGN)
     .bind(ACCOUNT)
     .bind(release)
-    .bind(ENTRY)
+    .bind(entry)
     .execute(db)
     .await
     .unwrap();
@@ -134,7 +134,7 @@ async fn historical_pins_respect_character_scope_and_current_revelations(db: PgP
     assert!(restricted.find(&old).is_none());
     assert!(restricted.find(&current).is_none());
 
-    reveal(&db, CURRENT_RELEASE).await;
+    reveal(&db, CURRENT_RELEASE, ENTRY).await;
     let revealed = catalog(&db, CHARACTER).await;
     assert_eq!(revealed.find(&old).unwrap().release_id, HISTORICAL_RELEASE);
     assert!(revealed.find_active(&old).is_none());
@@ -404,7 +404,7 @@ async fn preview_reuses_the_catalog_until_language_visibility_or_release_changes
     let hidden = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
     assert!(hidden.find_active(&old).is_none());
 
-    reveal(&db, CURRENT_RELEASE).await;
+    reveal(&db, CURRENT_RELEASE, ENTRY).await;
     sqlx::query("UPDATE grimoria.campaign_catalog_packs SET release_id=$2 WHERE campaign_id=$1")
         .bind(CAMPAIGN)
         .bind(CURRENT_RELEASE)
@@ -435,7 +435,7 @@ async fn preview_reuses_the_catalog_until_language_visibility_or_release_changes
     let concealed = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
     assert!(concealed.find_active(&current).is_none());
 
-    reveal(&db, CURRENT_RELEASE).await;
+    reveal(&db, CURRENT_RELEASE, ENTRY).await;
     let revealed_again = cache.resolve(&mut tx, CAMPAIGN, ACCOUNT).await.unwrap();
     assert!(std::sync::Arc::ptr_eq(&updated, &revealed_again));
 
@@ -572,6 +572,15 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     .execute(&db)
     .await
     .unwrap();
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(CURRENT_RELEASE)
+    .bind(wizard)
+    .execute(&db)
+    .await
+    .unwrap();
+    reveal(&db, CURRENT_RELEASE, wizard).await;
 
     let class = |id: &str, version: &str, revision| EntryRef {
         entry_id: id.into(),
@@ -623,25 +632,37 @@ async fn study_ranks_use_scoped_progressions_and_keep_historical_permissions(db:
     assert_eq!(before, compare(&full));
     assert_eq!(
         before,
-        BTreeMap::from([(historic, 1), (current, 2), (pact, 2)])
+        BTreeMap::from([(historic, 1), (current, 2), (pact.clone(), 2)])
     );
     tx.commit().await.unwrap();
 
-    sqlx::query(
-        "UPDATE grimoria.memberships SET revoked_at=now() WHERE campaign_id=$1 AND account_id=$2",
+    let withdrawn = sqlx::query(
+        "DELETE FROM grimoria.catalog_entry_revelations
+         WHERE campaign_id=$1 AND account_id=$2 AND release_id=$3 AND entry_id=$4",
     )
     .bind(CAMPAIGN)
     .bind(ACCOUNT)
+    .bind(CURRENT_RELEASE)
+    .bind(wizard)
     .execute(&db)
     .await
     .unwrap();
+    assert_eq!(withdrawn.rows_affected(), 1);
     let mut tx = db.begin().await.unwrap();
+    assert_eq!(
+        crate::platform::campaigns::role_in(&mut tx, CAMPAIGN, ACCOUNT)
+            .await
+            .unwrap(),
+        "player"
+    );
     let unavailable = with_pins(&mut tx, CAMPAIGN, ACCOUNT, false, CHARACTER)
         .await
         .unwrap();
-    let after_revocation = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
+    let after_withdrawal = study_ranks(&mut tx, CAMPAIGN, ACCOUNT, CHARACTER, &classes)
         .await
         .unwrap();
-    assert_eq!(after_revocation, compare(&unavailable));
-    assert!(after_revocation.is_empty());
+    assert_eq!(after_withdrawal, compare(&unavailable));
+    // Neither revision of the concealed Wizard can supply a rank. The Pact
+    // class remains public and usable for this member.
+    assert_eq!(after_withdrawal, BTreeMap::from([(pact, 2)]));
 }
