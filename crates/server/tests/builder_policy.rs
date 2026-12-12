@@ -1203,3 +1203,6 @@ mod legacy_asi;
 
 #[path = "builder_policy/legacy_printing.rs"]
 mod legacy_printing;
+
+#[path = "builder_policy/language_permission.rs"]
+mod language_permission;

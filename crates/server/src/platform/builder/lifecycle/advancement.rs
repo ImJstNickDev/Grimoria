@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::super::{
     REST_PROFICIENCY_ADVANCEMENTS,
     catalog::{self, Metadata, ResolvedCatalog},
-    legacy_printing,
+    language_permission, legacy_printing,
     policy::{self, GuidedEvaluation},
     saved_proficiency_advancements,
     storage::{self, Sheet},
@@ -182,6 +182,17 @@ impl Command<'_> {
         basis.legacy_feat_printing_overrides.clear();
         basis.classes = build.classes[..past_class_count].to_vec();
         let mut candidate = policy.prepare(&build, &catalog);
+        basis.acquired_language_choices =
+            language_permission::acquired(&mut self.tx, self.campaign, self.character, &catalog)
+                .await?;
+        candidate
+            .acquired_language_choices
+            .clone_from(&basis.acquired_language_choices);
+        for permission in &basis.acquired_language_choices {
+            basis
+                .historical_references
+                .extend([permission.source.clone(), permission.language.clone()]);
+        }
         basis
             .confirmed_legacy_asi_choices
             .clone_from(&previous.choices);

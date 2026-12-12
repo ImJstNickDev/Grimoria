@@ -749,6 +749,7 @@ async fn apply(
             object.remove("definition");
         }
     }
+    super::language_permission::check_migration(&mut tx, campaign, character, &mapping).await?;
     remap_build(&mut sheet.build.0, &mapping)?;
     remap_state(
         &mut sheet.state,

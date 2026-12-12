@@ -433,6 +433,13 @@ pub(super) async fn evaluate_for_sheet(
     let context = sheet_context(tx, campaign, character, origin_rules).await?;
     let mut prepared = context.prepare(build, catalog);
     // Migration replays the sheet's remapped choices without offering new benefits.
+    prepared.acquired_language_choices =
+        super::language_permission::acquired(tx, campaign, character, catalog).await?;
+    for permission in &prepared.acquired_language_choices {
+        prepared
+            .historical_references
+            .extend([permission.source.clone(), permission.language.clone()]);
+    }
     prepared.legacy_asi_feats = false;
     prepared
         .confirmed_legacy_asi_choices

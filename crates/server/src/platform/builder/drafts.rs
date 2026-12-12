@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    catalog, legacy_printing, performance,
+    catalog, language_permission, legacy_printing, performance,
     policy::{self, ArmorClassInput, GuidedEvaluation},
     profile, projection, storage,
     transcription::{self, Transcription, TranscriptionEvaluation},
@@ -149,21 +149,21 @@ struct CreatedDraft {
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
-struct Draft {
-    id: Uuid,
+pub(super) struct Draft {
+    pub(super) id: Uuid,
     wizard_step: Option<String>,
     wizard_reached: Option<Value>,
     multiclass: Option<bool>,
-    account_id: Uuid,
-    mode: String,
+    pub(super) account_id: Uuid,
+    pub(super) mode: String,
     name: String,
     target_level: i16,
-    revision: i32,
-    build: Value,
-    policy: Value,
+    pub(super) revision: i32,
+    pub(super) build: Value,
+    pub(super) policy: Value,
     transcription: Option<Value>,
     legacy_character_id: Option<Uuid>,
-    character_id: Option<Uuid>,
+    pub(super) character_id: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     #[sqlx(skip)]
@@ -194,7 +194,7 @@ fn revision_conflict() -> Problem {
     Problem::conflict("La bozza è cambiata. Riaprila prima di continuare.")
 }
 
-async fn get_draft(
+pub(super) async fn get_draft(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     account: Uuid,
@@ -412,7 +412,7 @@ async fn redact_draft(
     Ok(())
 }
 
-fn deserialize<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+pub(super) fn deserialize<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
     serde_json::from_value(value.clone()).map_err(|_| Problem::internal())
 }
 
@@ -485,7 +485,7 @@ async fn evaluate_guided(
     guided_evaluation(tx, campaign, draft, build, input, &catalog).await
 }
 
-async fn guided_catalog(
+pub(super) async fn guided_catalog(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     draft: &Draft,
@@ -504,7 +504,7 @@ async fn guided_catalog(
     }
 }
 
-async fn guided_evaluation(
+pub(super) async fn guided_evaluation(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     draft: &Draft,
@@ -513,8 +513,11 @@ async fn guided_evaluation(
     catalog: &catalog::ResolvedCatalog,
 ) -> Result<GuidedEvaluation> {
     let saved: BuilderInput = deserialize(&draft.build)?;
+    let mut build = build.clone();
+    build.language_choice_permissions =
+        language_permission::permitted(tx, campaign, draft.account_id, draft.id, catalog).await?;
     let mut evaluation =
-        policy::evaluate(tx, campaign, draft.id, catalog, build, input, &saved).await?;
+        policy::evaluate(tx, campaign, draft.id, catalog, &build, input, &saved).await?;
     if draft.name.is_empty() {
         evaluation.result.complete = false;
         evaluation.result.issues.push(Diagnostic::new(
@@ -786,6 +789,7 @@ async fn activate(
         return Err(Problem::bad("Indica il nome del personaggio."));
     }
     let build: BuilderInput = deserialize(&draft.build)?;
+    let mut acquired_languages = BTreeSet::new();
     let (catalog, finalization) = if draft.mode == "transcription" {
         let transcription: Transcription = deserialize(
             draft
@@ -817,6 +821,7 @@ async fn activate(
             build.remove("originAbilityTokens");
         }
         evaluation.result.origin_ability_plan = None;
+        acquired_languages = std::mem::take(&mut evaluation.result.acquired_language_choices);
         let finalization = TranscriptionEvaluation {
             state: super::initial_state::guided(draft.target_level, &evaluation.result, &catalog)?,
             references: evaluation.result.references.clone(),
@@ -859,6 +864,16 @@ async fn activate(
         (character_id,campaign_id,account_id,mode,build,state,evaluation) VALUES ($1,$2,$3,$4,$5,$6,$7)")
         .bind(character).bind(campaign).bind(viewer.account).bind(&draft.mode).bind(&draft.build)
         .bind(&finalization.state).bind(finalization.evaluation).execute(&mut *tx).await?;
+    language_permission::record_acquisition(
+        &mut tx,
+        campaign,
+        draft.account_id,
+        id,
+        character,
+        &catalog,
+        &acquired_languages,
+    )
+    .await?;
     for reference in finalization.references {
         let entry = catalog
             .find_new_pin(&reference)
