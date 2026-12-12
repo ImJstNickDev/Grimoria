@@ -6341,10 +6341,28 @@
         "survivorProficiencyTalents": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["version", "proficiencyBonus"],
+          "required": ["version", "proficiencyBonus", "alternatives"],
           "properties": {
             "version": {"const": 1},
-            "proficiencyBonus": {"const": 2}
+            "proficiencyBonus": {"type": "integer", "minimum": 2, "maximum": 6},
+            "alternatives": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 8,
+              "propertyNames": {"pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label", "kind", "count"],
+                "properties": {
+                  "label": {"type": "string", "minLength": 1, "maxLength": 80},
+                  "kind": {"enum": ["savingThrow", "skill"]},
+                  "count": {"type": "integer", "minimum": 1, "maximum": 18}
+                },
+                "if": {"properties": {"kind": {"const": "savingThrow"}}},
+                "then": {"properties": {"count": {"maximum": 6}}}
+              }
+            }
           }
         },
         "survivorAdvancement": {

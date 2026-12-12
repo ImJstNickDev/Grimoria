@@ -206,17 +206,19 @@ L’avanzamento appartiene allo stesso individuo richiamato da un incontro concl
 
 ### Talenti di competenza
 
-Un profilo con `statBlock.survivorProficiencyTalents` versione 1 e bonus di competenza 2
-può ricevere i due talenti di competenza della stampa di *Survivors*. Il Dungeon Master
-registra la scelta del giocatore con `chooseSurvivorTalent`. Il comando riceve l’esemplare,
-la stampa esatta, il livello atteso e il livello della scelta. Il livello 2 e il livello 3
+Il profilo `statBlock.survivorProficiencyTalents` versione 1 dichiara il bonus di
+competenza e le alternative ammesse. Ogni alternativa indica il proprio ID, l'etichetta,
+il tipo di competenza e il numero di valori da scegliere. Il Dungeon Master registra la
+scelta del giocatore con `chooseSurvivorTalent`. Il comando riceve l’esemplare,
+la stampa esatta, il livello atteso, il livello della scelta, l'ID e le competenze.
+Il tipo di concessione proviene dalla stampa del profilo. Il livello 2 e il livello 3
 offrono ciascuno un solo posto, che può essere registrato dopo aver raggiunto quel livello.
 Resilience aggiunge la competenza nel tiro salvezza di una caratteristica. Skillful aggiunge
 le competenze in due abilità distinte. Ciascun talento si può scegliere una sola volta e le
 competenze già registrate mantengono il proprio bonus.
 
-Il profilo e le scelte rimangono con lo stesso individuo al rientro. Il riepilogo di
-`survivorTalents` è riservato a Il Dungeon Master. Le scelte di altri talenti, gli effetti
+Il profilo e le scelte rimangono con lo stesso individuo al rientro. Il Dungeon Master
+vede nel dettaglio Combattimento soltanto le opzioni ancora disponibili della stampa. Le scelte di altri talenti, gli effetti
 attivati e la gestione a 0 PF hanno contratti propri.
 
 ## Contratti di integrazione

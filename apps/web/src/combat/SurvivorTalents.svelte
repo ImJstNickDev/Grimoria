@@ -3,13 +3,11 @@
   import { abilityLabels, skillLabels } from '../builder/labels';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { CombatParticipant, SurvivorTalentChoice } from './model';
+  import type { CombatParticipant, SurvivorProficiencyKind } from './model';
   import type { CombatSession } from './session.svelte';
 
   let { participant, session }: { participant: CombatParticipant; session: CombatSession } = $props();
 
-  type Talent = SurvivorTalentChoice['talent'];
-  type Ability = keyof typeof abilityLabels;
   type Offer = {
     encounterId: string;
     revision: number;
@@ -17,19 +15,18 @@
     reference: NonNullable<CombatParticipant['reference']>;
     expectedLevel: 2 | 3;
   };
-  const names: Record<Talent, string> = { resilience: 'Resilienza', skillful: 'Abile' };
-  const talents: Talent[] = ['resilience', 'skillful'];
   let opened = $state.raw<(Offer & { level: 2 | 3 })>();
-  let talent = $state<Talent>();
-  let ability = $state<Ability>();
-  let first = $state('');
-  let second = $state('');
+  let choiceId = $state('');
+  let values = $state<string[]>([]);
   let heading = $state<HTMLHeadingElement>();
   const headingId = $props.id();
   const recorded = $derived(participant.survivorTalents);
   const encounter = $derived(session.view?.active);
   const busy = $derived(session.busy || session.uncertain);
-  const available = $derived(talents.filter(name => !recorded?.choices.some(row => row.choice.talent === name)));
+  const available = $derived(recorded?.options ?? []);
+  const selected = $derived(available.find(option => option.id === choiceId));
+  const options = $derived(selected?.kind === 'savingThrow' ? Object.entries(abilityLabels)
+    : skillLabels.map(([id, , label]) => [id, label]));
   const offer = $derived.by((): Offer | undefined => {
     const reference = participant.reference;
     const level = participant.survivorAdvancement?.level;
@@ -51,18 +48,30 @@
     || offer.expectedLevel !== opened.expectedLevel || !recorded?.openLevels.includes(opened.level)
     || offer.reference.releaseId !== opened.reference.releaseId || offer.reference.entryId !== opened.reference.entryId
     || offer.reference.revision !== opened.reference.revision));
-  const choice = $derived.by((): SurvivorTalentChoice | undefined => {
-    if (!talent || !available.includes(talent)) return;
-    if (talent === 'resilience' && ability) return { talent, ability };
-    if (talent === 'skillful' && first && second && first !== second) return { talent, skills: [first, second] };
-  });
+  const ready = $derived(!!selected && values.length === selected.count
+    && values.every(value => options.some(([id]) => id === value))
+    && new Set(values).size === values.length);
+
+  function choose(id: string) {
+    choiceId = id;
+    values = Array.from({ length: available.find(option => option.id === id)?.count ?? 0 }, () => '');
+  }
+
+  function label(kind: SurvivorProficiencyKind, count: number, index: number) {
+    if (kind === 'savingThrow') return count === 1 ? 'Tiro salvezza' : `Tiro salvezza ${index + 1}`;
+    if (count === 1) return 'Abilità';
+    if (count === 2) return index === 0 ? 'Prima abilità' : 'Seconda abilità';
+    return `Abilità ${index + 1}`;
+  }
+
+  function proficiencyName(kind: SurvivorProficiencyKind, id: string) {
+    return kind === 'savingThrow' ? abilityLabels[id as keyof typeof abilityLabels] ?? id
+      : skillLabels.find(([skill]) => skill === id)?.[2] ?? id;
+  }
 
   function open(level: 2 | 3) {
     if (!offer || busy || !recorded?.openLevels.includes(level)) return;
-    talent = available.length === 1 ? available[0] : undefined;
-    ability = undefined;
-    first = '';
-    second = '';
+    choose(available.length === 1 ? available[0].id : '');
     opened = { ...offer, level };
   }
 
@@ -76,9 +85,9 @@
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!opened || stale || !choice || busy) return;
+    if (!opened || stale || !ready || busy) return;
     const { encounterId, revision, participantId, reference, expectedLevel, level } = opened;
-    if (await session.command('chooseSurvivorTalent', { participantId, reference, expectedLevel, level, choice },
+    if (await session.command('chooseSurvivorTalent', { participantId, reference, expectedLevel, level, choiceId, proficiencies: [...values] },
       revision, encounterId)) close();
   }
 </script>
@@ -86,9 +95,8 @@
 {#if recorded && (recorded.choices.length || offer)}
   <section class="cb-stat-section" aria-labelledby={headingId}>
     <h4 id={headingId} tabindex="-1" bind:this={heading}>Talenti del sopravvissuto</h4>
-    {#each recorded.choices as { level, choice: saved } (level)}
-      <p>Livello {level} · {names[saved.talent]} · {saved.talent === 'resilience' ? abilityLabels[saved.ability]
-        : saved.skills.map(skill => skillLabels.find(([id]) => id === skill)?.[2] ?? skill).join(', ')}</p>
+    {#each recorded.choices as saved (saved.level)}
+      <p>Livello {saved.level} · {saved.label} · {saved.proficiencies.map(id => proficiencyName(saved.kind, id)).join(', ')}</p>
     {/each}
     {#if offer}
       {#each recorded.openLevels as level (level)}
@@ -107,41 +115,26 @@
     <form class="cb-form" onsubmit={submit}>
       <p>{participant.name} · Livello {opened.level}</p>
       <label class="shell-field">Talento
-        <select bind:value={talent} required disabled={busy || stale}>
-          <option value={undefined}>Seleziona un talento</option>
-          {#each available as name (name)}
-            <option value={name}>{names[name]}</option>
+        <select value={choiceId} onchange={event => choose(event.currentTarget.value)} required disabled={busy || stale}>
+          <option value="">Seleziona un talento</option>
+          {#each available as option (option.id)}
+            <option value={option.id}>{option.label}</option>
           {/each}
         </select>
       </label>
-      {#if talent === 'resilience'}
-        <label class="shell-field">Tiro salvezza
-          <select bind:value={ability} required disabled={busy || stale}>
-            <option value={undefined}>Seleziona una caratteristica</option>
-            {#each Object.entries(abilityLabels) as [key, name] (key)}
-              <option value={key}>{name}</option>
-            {/each}
-          </select>
-        </label>
-      {:else if talent === 'skillful'}
-        <label class="shell-field">Prima abilità
-          <select bind:value={first} required disabled={busy || stale}>
-            <option value="">Seleziona un’abilità</option>
-            {#each skillLabels as [key, , name] (key)}
-              <option value={key} disabled={key === second}>{name}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="shell-field">Seconda abilità
-          <select bind:value={second} required disabled={busy || stale}>
-            <option value="">Seleziona un’abilità</option>
-            {#each skillLabels as [key, , name] (key)}
-              <option value={key} disabled={key === first}>{name}</option>
-            {/each}
-          </select>
-        </label>
+      {#if selected}
+        {#each values as _, index (index)}
+          <label class="shell-field">{label(selected.kind, selected.count, index)}
+            <select bind:value={values[index]} required disabled={busy || stale}>
+              <option value="">Seleziona una competenza</option>
+              {#each options as [key, name] (key)}
+                <option value={key} disabled={values.some((value, other) => value === key && other !== index)}>{name}</option>
+              {/each}
+            </select>
+          </label>
+        {/each}
       {/if}
-      <button class="shell-button shell-primary" type="submit" disabled={!choice || stale || busy}>Registra talento</button>
+      <button class="shell-button shell-primary" type="submit" disabled={!ready || stale || busy}>Registra talento</button>
     </form>
   </CompanionDialog>
 {/if}

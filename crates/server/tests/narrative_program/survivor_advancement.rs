@@ -201,9 +201,9 @@ async fn survivor_advancement_follows_the_same_creature_into_a_later_encounter(d
     assert_eq!(send(&f, &f.dm, &cap).await.status(), StatusCode::CONFLICT);
 }
 
-fn talent(participant: &Value, current: u8, level: u8, choice: Value) -> Value {
+fn talent(participant: &Value, current: u8, level: u8, id: &str, values: &[&str]) -> Value {
     json!({"participantId":participant["id"],"reference":participant["reference"],
-        "expectedLevel":current,"level":level,"choice":choice})
+        "expectedLevel":current,"level":level,"choiceId":id,"proficiencies":values})
 }
 
 #[sqlx::test(migrations = false)]
@@ -263,7 +263,9 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
         json!({
             "title":"First night", "mode":"public","characters":[player.character],"creatures":[
                 seed.clone(),{"name":"Porter","kind":"ally","quantity":1,
-                              "reference":{"entryId":PORTER,"releaseId":release,"revision":1}}
+                              "reference":{"entryId":PORTER,"releaseId":release,"revision":1}},
+            {"name":"Trail Guide","kind":"ally","quantity":1,
+             "reference":{"entryId":"creature.waystation.trail-guide","releaseId":release,"revision":1}}
             ]
         }),
     )
@@ -271,10 +273,15 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
     let initial = snapshot(&f, &f.dm).await;
     let keeper = participant(&initial, "Lantern Keeper");
     let id = keeper["id"].clone();
-    let con = json!({"talent":"resilience","ability":"con"});
     for denied in [
-        talent(keeper, 1, 2, con.clone()),
-        talent(participant(&initial, "Porter"), 1, 2, con.clone()),
+        talent(keeper, 1, 2, "ward-training", &["con"]),
+        talent(
+            participant(&initial, "Porter"),
+            1,
+            2,
+            "ward-training",
+            &["con"],
+        ),
     ] {
         assert_eq!(
             send(
@@ -304,19 +311,19 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
             &command(
                 &player_view,
                 "chooseSurvivorTalent",
-                talent(keeper, 2, 2, con.clone())
+                talent(keeper, 2, 2, "ward-training", &["con"])
             )
         )
         .await
         .status(),
         StatusCode::FORBIDDEN
     );
-    let mut stale = talent(keeper, 2, 2, con.clone());
+    let mut stale = talent(keeper, 2, 2, "ward-training", &["con"]);
     stale["reference"]["revision"] = json!(2);
     for denied in [
         stale,
-        talent(keeper, 1, 2, con.clone()),
-        talent(keeper, 2, 3, con.clone()),
+        talent(keeper, 1, 2, "ward-training", &["con"]),
+        talent(keeper, 2, 3, "ward-training", &["con"]),
     ] {
         assert_eq!(
             send(
@@ -332,7 +339,7 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
     let record = command(
         &second_level,
         "chooseSurvivorTalent",
-        talent(keeper, 2, 2, con),
+        talent(keeper, 2, 2, "ward-training", &["con"]),
     );
     let choice = send(&f, &f.dm, &record).await;
     assert_eq!(choice.status(), StatusCode::OK, "{}", body(choice).await);
@@ -344,7 +351,6 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
         json!([{"ability":"int","bonus":3},{"ability":"con","bonus":1}])
     );
     assert_eq!(keeper["survivorTalents"]["openLevels"], json!([]));
-    let complete = json!({"talent":"skillful","skills":["arcana","sleight-of-hand"]});
     assert_eq!(
         send(
             &f,
@@ -352,7 +358,13 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
             &command(
                 &chosen,
                 "chooseSurvivorTalent",
-                talent(keeper, 2, 2, complete.clone())
+                talent(
+                    keeper,
+                    2,
+                    2,
+                    "field-practice",
+                    &["arcana", "sleight-of-hand"]
+                )
             )
         )
         .await
@@ -362,7 +374,7 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
     apply(&f, &f.dm, "advanceSurvivor", advancement(keeper, 2, 2)).await;
     let next = snapshot(&f, &f.dm).await;
     let keeper = participant(&next, "Lantern Keeper");
-    let repeated = talent(keeper, 3, 3, json!({"talent":"resilience","ability":"wis"}));
+    let repeated = talent(keeper, 3, 3, "ward-training", &["wis"]);
     assert_eq!(
         send(&f, &f.dm, &command(&next, "chooseSurvivorTalent", repeated))
             .await
@@ -370,7 +382,7 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
         StatusCode::CONFLICT
     );
     for skills in [["insight", "insight"], ["insight", "not-a-skill"]] {
-        let invalid = talent(keeper, 3, 3, json!({"talent":"skillful","skills":skills}));
+        let invalid = talent(keeper, 3, 3, "field-practice", &skills);
         assert_eq!(
             send(&f, &f.dm, &command(&next, "chooseSurvivorTalent", invalid))
                 .await
@@ -387,10 +399,60 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
         &f,
         &f.dm,
         "chooseSurvivorTalent",
-        talent(keeper, 3, 3, complete),
+        talent(
+            keeper,
+            3,
+            3,
+            "field-practice",
+            &["arcana", "sleight-of-hand"],
+        ),
+    )
+    .await;
+    let choose_trail = snapshot(&f, &f.dm).await;
+    let guide = participant(&choose_trail, "Trail Guide");
+    apply(&f, &f.dm, "advanceSurvivor", advancement(guide, 1, 2)).await;
+    let trail_level_two = snapshot(&f, &f.dm).await;
+    let guide = participant(&trail_level_two, "Trail Guide");
+    assert_eq!(
+        guide["survivorTalents"]["options"],
+        json!([
+            {"id":"field-practice","label":"Trail Reserves","kind":"savingThrow","count":2}
+        ])
+    );
+    for denied in [
+        talent(guide, 2, 2, "ward-training", &["con"]),
+        talent(guide, 2, 2, "field-practice", &["con"]),
+        talent(guide, 2, 2, "field-practice", &["con", "arcana"]),
+    ] {
+        assert_eq!(
+            send(
+                &f,
+                &f.dm,
+                &command(&trail_level_two, "chooseSurvivorTalent", denied)
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    apply(
+        &f,
+        &f.dm,
+        "chooseSurvivorTalent",
+        talent(guide, 2, 2, "field-practice", &["con", "wis"]),
     )
     .await;
     let completed = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        participant(&completed, "Trail Guide")["statBlock"]["saves"],
+        json!([
+            {"ability":"con","bonus":2},{"ability":"wis","bonus":4}
+        ])
+    );
+    assert_eq!(
+        participant(&completed, "Trail Guide")["survivorTalents"]["options"],
+        json!([])
+    );
     let final_keeper = participant(&completed, "Lantern Keeper");
     assert_eq!(
         final_keeper["statBlock"]["skills"],
@@ -430,7 +492,10 @@ async fn survivor_proficiency_talents_follow_the_creature_without_stacking(db: P
     assert_ne!(separate["id"], id);
     assert_eq!(
         separate["survivorTalents"],
-        json!({"choices":[],"openLevels":[]})
+        json!({"choices":[],"openLevels":[],"options":[
+            {"id":"field-practice","label":"Field Practice","kind":"skill","count":2},
+            {"id":"ward-training","label":"Ward Training","kind":"savingThrow","count":1}
+        ]})
     );
     assert_eq!(
         separate["statBlock"]["saves"],

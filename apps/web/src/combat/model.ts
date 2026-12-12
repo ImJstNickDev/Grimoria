@@ -269,12 +269,11 @@ export type CombatParticipant = {
   survivorAdvancement?: { level: 1 | 2 | 3; hitDice: { count: number; sides: number } };
   survivorTalents?: {
     openLevels: (2 | 3)[];
-    choices: { level: 2 | 3; choice: SurvivorTalentChoice }[];
+    options: { id: string; label: string; kind: SurvivorProficiencyKind; count: number }[];
+    choices: { level: 2 | 3; choiceId: string; label: string; kind: SurvivorProficiencyKind; proficiencies: string[] }[];
   };
 };
-export type SurvivorTalentChoice =
-  | { talent: 'resilience'; ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha' }
-  | { talent: 'skillful'; skills: [string, string] };
+export type SurvivorProficiencyKind = 'savingThrow' | 'skill';
 export type CreatureEffectSave = {
   id: string;
   effectId: string;

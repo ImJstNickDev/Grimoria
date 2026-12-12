@@ -661,13 +661,29 @@ fn survivor_proficiency_talents_require_the_advancement_profile_and_printed_bonu
         .unwrap()
         .remove("survivorAdvancement");
     invalid("creature", &unqualified);
-    for declaration in [
-        json!({"version":1,"proficiencyBonus":3}),
-        json!({"version":2,"proficiencyBonus":2}),
-        json!({"version":1}),
+    for (field, value) in [
+        ("version", json!(2)),
+        ("proficiencyBonus", json!(7)),
+        ("alternatives", json!({})),
+        (
+            "alternatives",
+            json!({"Uppercase":{"label":"A","kind":"skill","count":1}}),
+        ),
+        (
+            "alternatives",
+            json!({"save":{"label":"A","kind":"savingThrow","count":7}}),
+        ),
+        (
+            "alternatives",
+            json!({"skill":{"label":"A","kind":"skill","count":19}}),
+        ),
+        (
+            "alternatives",
+            json!({"magic":{"label":"A","kind":"spell","count":1}}),
+        ),
     ] {
         let mut bad = printed.clone();
-        bad["statBlock"]["survivorProficiencyTalents"] = declaration;
+        bad["statBlock"]["survivorProficiencyTalents"][field] = value;
         invalid("creature", &bad);
     }
 }
