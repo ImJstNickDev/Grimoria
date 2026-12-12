@@ -39,7 +39,7 @@ pub enum ProficiencyRank {
 }
 
 impl ProficiencyRank {
-    fn bonus(self, proficiency: f64) -> f64 {
+    pub fn bonus(self, proficiency: f64) -> f64 {
         match self {
             Self::None => 0.0,
             Self::Half => (proficiency / 2.0).floor(),

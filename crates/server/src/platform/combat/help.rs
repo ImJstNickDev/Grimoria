@@ -1,7 +1,7 @@
 //! The encounter grants a benefit and lets the physical roll transaction consume it.
 use super::{model::*, *};
 use crate::platform::builder;
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::builder::{EntryRef, ProficiencyRank};
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -336,7 +336,9 @@ async fn confirm_tool_training(
     ).bind(campaign).bind(character).bind(owner).fetch_optional(&mut **tx).await?
         .ok_or_else(|| Problem::conflict("Manca la scheda di chi aiuta."))?;
     let refs = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
-    if !game::has_tool_training(&state, report.as_ref().unwrap_or(&Value::Null), &refs, tool) {
+    if game::tool_training_rank(&state, report.as_ref().unwrap_or(&Value::Null), &refs, tool)
+        < ProficiencyRank::Proficient
+    {
         return Err(Problem::conflict(
             "Chi aiuta deve avere la competenza nello strumento selezionato.",
         ));

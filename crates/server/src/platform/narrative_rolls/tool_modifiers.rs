@@ -15,12 +15,8 @@ pub(super) async fn options(
     Ok(Json(json!({"tools":tools})))
 }
 
-pub(super) fn extra_bonus(rank: ProficiencyRank, proficiency: f64) -> f64 {
-    match rank {
-        ProficiencyRank::None => proficiency,
-        ProficiencyRank::Half => proficiency - (proficiency / 2.0).floor(),
-        ProficiencyRank::Proficient | ProficiencyRank::Expertise => 0.0,
-    }
+pub(super) fn extra_bonus(check: ProficiencyRank, tool: ProficiencyRank, proficiency: f64) -> f64 {
+    check.max(tool).bonus(proficiency) - check.bonus(proficiency)
 }
 
 pub(super) async fn revised_rule(
@@ -46,13 +42,16 @@ mod tests {
 
     #[test]
     fn tool_proficiency_supplies_at_most_the_missing_bonus() {
-        for (rank, extra) in [
-            (ProficiencyRank::None, 5.0),
-            (ProficiencyRank::Half, 3.0),
-            (ProficiencyRank::Proficient, 0.0),
-            (ProficiencyRank::Expertise, 0.0),
+        use ProficiencyRank::{Expertise, Half, None, Proficient};
+        for (check, tool, extra) in [
+            (None, Proficient, 5.0),
+            (Half, Proficient, 3.0),
+            (Proficient, Proficient, 0.0),
+            (Expertise, Proficient, 0.0),
+            (Proficient, Expertise, 5.0),
+            (Expertise, Expertise, 0.0),
         ] {
-            assert_eq!(extra_bonus(rank, 5.0), extra);
+            assert_eq!(extra_bonus(check, tool, 5.0), extra);
         }
     }
 }

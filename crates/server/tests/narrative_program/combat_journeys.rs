@@ -1419,4 +1419,26 @@ async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_check
     let detail = help_roll_detail(&f, revised, &plain).await;
     assert_eq!(detail["recipients"][0]["mode"], "advantage");
     assert_eq!(detail["recipients"][0]["modifier"], 4.0);
+    sqlx::query(
+        "UPDATE grimoria.character_sheets
+        SET evaluation=jsonb_set(evaluation,'{stats,proficiencies,1,expertiseSources}',$2)
+        WHERE character_id=$1",
+    )
+    .bind(recipient)
+    .bind(json!([reference(acquired)]))
+    .execute(&db)
+    .await
+    .unwrap();
+    let expertise = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "normal",
+        recipient,
+        Some(context(kit)),
+    )
+    .await;
+    let detail = help_roll_detail(&f, revised, &expertise).await;
+    assert_eq!(detail["recipients"][0]["mode"], "advantage");
+    assert_eq!(detail["recipients"][0]["modifier"], 6.0);
 }

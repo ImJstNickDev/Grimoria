@@ -298,7 +298,8 @@ async fn modifier(
     let mut tool_bonus = 0.0;
     if let Some(tool) = tool {
         let report = evaluation.as_ref().unwrap_or(&Value::Null);
-        if game::has_tool_training(&state, report, &refs, tool)
+        let tool_rank = game::tool_training_rank(&state, report, &refs, tool);
+        if tool_rank >= ProficiencyRank::Proficient
             && let Some(proficiency) = stats.values.get("proficiency.bonus")
         {
             let rank = stats
@@ -306,7 +307,7 @@ async fn modifier(
                 .get(key)
                 .copied()
                 .unwrap_or(ProficiencyRank::None);
-            tool_bonus = tool_modifiers::extra_bonus(rank, proficiency.value);
+            tool_bonus = tool_modifiers::extra_bonus(rank, tool_rank, proficiency.value);
             if key.starts_with("skill.") && rank >= ProficiencyRank::Proficient {
                 advantage |= tool_modifiers::revised_rule(tx, campaign, owner, report).await?;
             }

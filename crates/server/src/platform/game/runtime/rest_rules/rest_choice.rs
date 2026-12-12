@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axum::http::StatusCode;
-use grimoria_compendium::builder::EntryRef;
+use grimoria_compendium::builder::{EntryRef, ProficiencyRank};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -201,19 +201,28 @@ pub(in crate::platform::game) fn temporary_training(
         .collect()
 }
 
-pub(in crate::platform) fn has_tool_training(
+pub(in crate::platform) fn tool_training_rank(
     state: &Value,
     report: &Value,
     refs: &[SheetReference],
     selected: &EntryRef,
-) -> bool {
+) -> ProficiencyRank {
     if !refs.iter().any(|pin| {
         pin.proficiency_category.as_deref() == Some("tool") && same_reference(pin, selected)
     }) {
-        return false;
+        return ProficiencyRank::None;
     }
-    permanent_training(state, report, refs).any(|entry| entry == *selected)
-        || temporary_training(state, report, refs).contains(selected)
+    let trained = proficiency::effective_training(state, report, refs)
+        .into_iter()
+        .find(|training| training.entry.as_ref() == Some(selected));
+    match trained {
+        Some(training) if !training.expertise_sources.is_empty() => ProficiencyRank::Expertise,
+        Some(_) => ProficiencyRank::Proficient,
+        None if temporary_training(state, report, refs).contains(selected) => {
+            ProficiencyRank::Proficient
+        }
+        None => ProficiencyRank::None,
+    }
 }
 
 pub(in super::super) fn expire(state: &mut Value) {
