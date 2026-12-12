@@ -1123,12 +1123,21 @@ async fn skill_or_tool_choice_uses_locked_official_and_published_homebrew_pins(d
             selected,
         )
         .await;
+        // Draft saves discard unavailable options and evaluate the retained build again.
+        assert!(rejected["build"]["choices"].get(group_id).is_none());
+        assert!(
+            rejected["evaluation"]["retainedChoices"]
+                .get(group_id)
+                .is_none()
+        );
         assert!(
             rejected["evaluation"]["issues"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|issue| issue["code"] == "invalid_choice")
+                .any(|issue| issue["path"] == group_id && issue["code"] == "required_choices"),
+            "{target} should leave the exact proficiency slot unfilled: {}",
+            rejected["evaluation"]["issues"]
         );
         assert_eq!(rejected["evaluation"]["complete"], false);
     }
