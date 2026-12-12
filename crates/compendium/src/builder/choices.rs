@@ -1925,6 +1925,7 @@ impl<'a> Evaluation<'a> {
                 self.option_target(choice.source, option)
                     .is_none_or(|entry| {
                         entry.selectable
+                            || option.authorized_printing
                             || self
                                 .retained
                                 .get(&choice.id)
