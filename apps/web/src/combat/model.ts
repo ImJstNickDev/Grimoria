@@ -317,6 +317,23 @@ export type BoundCallTransfer = {
   requiresControlConfirmation: boolean;
   service: { elapsedMinutes: number; durationMinutes: number } | null;
 };
+export type VehicleComponent = { kind: 'hull' } | { kind: 'siegeWeapon'; weaponId: string };
+export type VehicleTarget = { vehicleId: string; component: VehicleComponent };
+export type SiegeWeapon = {
+  crew: number; armorClass: number; hitPoints: number; actionCycle: 'loadAimFire';
+  attack: {
+    modifier: number; normalRangeFeet: number; longRangeFeet: number; averageDamage: number;
+    damage: { type: { target: string }; dice: { count: number; sides: number; bonus?: number } }[];
+  };
+};
+export type EncounterVehicle = {
+  id: string; name: string; disposition: 'enemy' | 'ally' | 'neutral'; hullHp: number;
+  profile: {
+    crewComplement: number; hull: { armorClass: number; hitPoints: number; damageThreshold: number };
+    siegeWeapons: Record<string, SiegeWeapon>;
+  };
+  weapons: Record<string, { hp: number; preparation: { stage: 'empty' | 'loaded' } | { stage: 'aimed'; target: VehicleTarget } }>;
+};
 export type Encounter = {
   id: string;
   title: string;
@@ -329,6 +346,7 @@ export type Encounter = {
   currentRow: string | null;
   rows: InitiativeRow[];
   participants: CombatParticipant[];
+  vehicles?: EncounterVehicle[];
   suspendedCreatures?: CombatParticipant[];
   log?: LogEvent[];
   rollId?: string | null;

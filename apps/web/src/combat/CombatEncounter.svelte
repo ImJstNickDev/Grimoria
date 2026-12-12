@@ -11,6 +11,7 @@
   import CombatLog from './CombatLog.svelte';
   import CombatRolls from './CombatRolls.svelte';
   import CombatSummons from './CombatSummons.svelte';
+  import CombatVehicles from './CombatVehicles.svelte';
   import BoundCreatureCalls from './BoundCreatureCalls.svelte';
   import CreatureFields from './CreatureFields.svelte';
   import CreaturePicker from './CreaturePicker.svelte';
@@ -183,6 +184,7 @@
   </header>
 
   <BoundCreatureCalls {encounter} {session} />
+  <CombatVehicles {encounter} {session} />
 
   {#if !running}
     <div class="cb-preparation">

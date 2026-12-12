@@ -14,6 +14,7 @@
     turnStart:'Inizio turno', turnEnd:'Fine turno', roundStart:'Inizio round', reorder:'Ordine modificato',
     regroup:'Gruppo modificato', reinforce:'Rinforzi aggiunti', remove:'Partecipante rimosso', rename:'Partecipante rinominato',
     visibility:'Visibilità aggiornata', setMode:'Modalità aggiornata', conclude:'Incontro concluso',
+    chooseSceneBranch:'Ramo di scena scelto', applyVehicleDamage:'Danno al veicolo registrato', operateSiegeWeapon:'Azione dell’arma d’assedio registrata',
     economy:'Utilizzo registrato', configureEconomy:'Disponibilità configurate', creatureHp:'Punti ferita aggiornati',
     advanceSurvivor:'Sopravvissuto avanzato', creatureLife:'Stato vitale aggiornato', condition:'Condizioni aggiornate', anchorEffect:'Durata ancorata',
     resumeEffect:'Conteggio ripreso', endEffect:'Effetto terminato', effectExpired:'Effetto scaduto', effectSuspend:'Conteggio sospeso',
@@ -86,6 +87,15 @@
       if (previous !== undefined && current !== undefined && previous !== current) lines.push(`${label} ${previous} → ${current}`);
     }
     show('PF', balance(oldHp), balance(newHp));
+    if (data.operation === 'applyVehicleDamage' || data.operation === 'operateSiegeWeapon') {
+      const step = fields(data.weaponAction);
+      const result = fields(data.result ?? step.result);
+      if (step.kind === 'load') lines.push('Arma caricata');
+      if (step.kind === 'aim') lines.push('Bersaglio in mira');
+      if (step.kind === 'fire') lines.push(step.critical ? 'Colpo critico' : step.hit ? 'Colpo a segno' : 'Colpo mancato');
+      if (result.superficial) lines.push('Danno sotto soglia');
+      if (typeof result.before === 'number' && typeof result.after === 'number') show('PF', result.before, result.after);
+    }
     if (data.operation === 'advanceSurvivor') {
       const number = (value: unknown) => typeof value === 'number' ? value : undefined;
       const dice = (state: Record<string, unknown>) => {
