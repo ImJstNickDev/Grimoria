@@ -4614,6 +4614,18 @@
             "endsAtZero":{"type":"boolean","default":false},
             "maximumChallenge":{"type":"number","minimum":0,"maximum":30,"default":9}},
           "required":["initiative"]},
+        "creatureToObject": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "version": {"const": 1},
+            "excludesZeroHp": {"type": "boolean"},
+            "excludesShapechangers": {"type": "boolean"},
+            "targetSave": {"const": "willingOrFailedSave"},
+            "hitPoints": {"const": "objectNoOverflow"}
+          },
+          "required": ["version", "excludesZeroHp", "excludesShapechangers", "targetSave", "hitPoints"]
+        },
         "magicSuppression": {
           "$ref": "#/$defs/magicSuppression"
         },

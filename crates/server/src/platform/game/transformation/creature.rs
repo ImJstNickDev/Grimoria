@@ -3,7 +3,7 @@ use super::*;
 const ORIGINAL_BLOCK: &str = "formOriginalBlock";
 const ACTION_STATE: &str = "creatureActionState";
 
-fn form_state(participant: &Value) -> Value {
+pub(super) fn form_state(participant: &Value) -> Value {
     let mut state = json!({
         "hitPoints": {"current":participant["hp"],"maximum":participant["maxHp"],
                       "temporary":participant["temporaryHp"].as_u64().unwrap_or_default()},
@@ -15,7 +15,7 @@ fn form_state(participant: &Value) -> Value {
     state
 }
 
-fn write_points(participant: &mut Value, points: &Value) {
+pub(super) fn write_points(participant: &mut Value, points: &Value) {
     participant["hp"] = points["current"].clone();
     participant["maxHp"] = points["maximum"].clone();
     participant["temporaryHp"] = points["temporary"].clone();
@@ -72,7 +72,7 @@ fn retain_profile(original: &Value, form: &mut Value, definition: &Definition) -
     Ok(())
 }
 
-fn project_body(participant: &mut Value, form: Value) -> Result<()> {
+pub(super) fn project_body(participant: &mut Value, form: Value) -> Result<()> {
     participant
         .as_object_mut()
         .ok_or_else(Problem::internal)?
@@ -118,6 +118,7 @@ pub(in crate::platform) async fn start(
             release,
             definition,
             profile,
+            object: None,
             original: None,
             owns_temporary: false,
             until_dispelled: false,
@@ -201,7 +202,7 @@ pub(in crate::platform) fn persist_health_change(
     Ok(())
 }
 
-fn body_snapshot(participant: &Value) -> Value {
+pub(super) fn body_snapshot(participant: &Value) -> Value {
     json!({
         "statBlock":participant["statBlock"],
         "armorClass":participant["armorClass"],
@@ -223,6 +224,13 @@ fn apply_body(participant: &mut Value, body: &Value) -> Result<()> {
     for field in ["statBlock", "armorClass", "speedFeet"] {
         row.insert(field.into(), body[field].clone());
     }
+    if let Some(rules) = body.get("hpRules") {
+        if rules.is_null() {
+            row.remove("hpRules");
+        } else {
+            row.insert("hpRules".into(), rules.clone());
+        }
+    }
     // Older in-progress forms lack a saved action state. Keep their live balances.
     if let Some(state) = body.get(ACTION_STATE) {
         if state.is_null() {
@@ -237,6 +245,9 @@ fn apply_body(participant: &mut Value, body: &Value) -> Result<()> {
 fn swap_body(participant: &mut Value) -> Result<()> {
     let other = take_body(participant)?;
     let mut current = body_snapshot(participant);
+    if other.get("hpRules").is_some() {
+        current["hpRules"] = participant["hpRules"].clone();
+    }
     if other.get(ACTION_STATE).is_none() {
         current
             .as_object_mut()
@@ -305,7 +316,9 @@ pub(in crate::platform) fn reconcile(participant: &mut Value, dies: bool) -> Res
 pub(in crate::platform) fn project(participant: &mut Value) -> Result<()> {
     if let Some(active) = Active::read(participant.get("transformation"))? {
         let mut projection = active.view(&[]);
-        projection["form"] = json!(active.form);
+        if active.object.is_none() {
+            projection["form"] = json!(active.form);
+        }
         participant["transformation"] = projection;
     }
     participant

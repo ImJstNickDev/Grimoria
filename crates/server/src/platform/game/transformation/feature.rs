@@ -136,6 +136,7 @@ pub(in crate::platform::game) async fn start(
         release,
         definition: start.definition,
         profile,
+        object: None,
         original: None,
         owns_temporary: false,
         until_dispelled: false,

@@ -137,6 +137,12 @@ async fn extending_the_cast_changes_the_required_concentration_duration(db: PgPo
     exercise(db, "retainedTemporary", "completeExtended").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_to_object_uses_a_separate_body_and_destruction_keeps_the_creature(db: PgPool) {
+    exercise(db, "formWithOverflow", "objectDestroyed").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -153,10 +159,12 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let encounter = Uuid::new_v4();
     let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
     let completion = ending.starts_with("complete");
+    let object_target = ending == "objectDestroyed";
     let creature_target = matches!(
         ending,
         "creature" | "suppressedCreature" | "completeCreature"
-    ) || has_mythic;
+    ) || has_mythic
+        || object_target;
     let mut retained = vec!["alignment", "personality"];
     if hit_points == "formTemporary" {
         retained.extend(["creatureType", "hitDice"]);
@@ -176,7 +184,7 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             "creatureType":"beast","equipment":"melded","blocksSpeech":true,"blocksCasting":true,"targetSave":"failedSave"
         }
     });
-    if completion {
+    if completion || object_target {
         definition["duration"] = json!({"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]});
         definition["transformation"]["concentrationCompletion"] = json!("untilDispelled");
         definition["transformation"]["endsOnDeath"] = json!(true);
@@ -184,6 +192,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             .as_object_mut()
             .unwrap()
             .remove("creatureType");
+    }
+    if object_target {
+        definition["range"] = json!({"kind":"distance","feet":30});
+        definition["creatureToObject"] = json!({"version":1,"excludesZeroHp":true,
+            "excludesShapechangers":true,"targetSave":"willingOrFailedSave","hitPoints":"objectNoOverflow"});
     }
     catalog
         .entry(&db, spell, "spell", 1, definition, true)
@@ -394,13 +407,27 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         application["transformation"]["temporaryChoice"] = json!("replace");
     }
     let mut unavailable = application.clone();
-    unavailable["transformation"]["form"]["revision"] = json!(2);
+    if object_target {
+        application
+            .as_object_mut()
+            .unwrap()
+            .remove("transformation");
+        application["creatureToObject"] = json!({
+            "object":{"name":"Scultura della prova","size":"small","armorClass":17,"hitPoints":8},
+            "targetSize":"medium","targetIsShapechanger":false,"visibleTarget":true,
+            "nonmagicalWholeObject":true,"distanceFeet":30
+        });
+        unavailable = application.clone();
+        unavailable["creatureToObject"]["object"]["size"] = json!("large");
+    } else {
+        unavailable["transformation"]["form"]["revision"] = json!(2);
+    }
     assert_eq!(
         table
             .request(&table.dm, Method::POST, &route, Some(&unavailable))
             .await
             .0,
-        404
+        if object_target { 409 } else { 404 },
     );
     assert_eq!(
         table
@@ -459,6 +486,47 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             )
             .await;
         }
+        return;
+    }
+    if object_target {
+        let combat = read_dm(&table, "/combat").await;
+        let target = &combat["active"]["participants"][0];
+        assert_eq!(target["id"], creature.to_string());
+        assert_eq!(target["armorClass"], 17);
+        assert_eq!(target["hp"], 8);
+        assert_eq!(target["temporaryHp"], 0);
+        assert_eq!(target["statBlock"]["type"], "object");
+        assert_eq!(
+            target["transformation"]["object"]["name"],
+            "Scultura della prova"
+        );
+        assert!(target["transformation"].get("form").is_none());
+        assert!(target.get("formOriginalBlock").is_none());
+
+        fight_command(
+            &table,
+            "creatureHp",
+            json!({"participantId":creature,
+                "operation":{"kind":"damage","basis":"final","parts":[{"type":"force","amount":27}]}
+            }),
+        )
+        .await;
+        let combat = read_dm(&table, "/combat").await;
+        let reverted = &combat["active"]["participants"][0];
+        assert_eq!(reverted["id"], creature.to_string());
+        assert_eq!(reverted["hp"], 12);
+        assert_eq!(reverted["temporaryHp"], 2);
+        assert_eq!(reverted["armorClass"], 11);
+        assert_eq!(reverted["statBlock"]["type"], "humanoid");
+        assert!(reverted["transformation"].is_null());
+        assert_ne!(reverted["dead"], true);
+        assert!(
+            reverted["effects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|effect| effect["id"] != applied["effectId"])
+        );
         return;
     }
     if creature_target {

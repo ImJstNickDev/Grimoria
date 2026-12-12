@@ -154,6 +154,14 @@ impl Cast {
         }
     }
 
+    fn to_object(&self) -> Result<Option<transformation::object::Definition>> {
+        self.spell_data
+            .as_ref()
+            .and_then(|row| row.get("creatureToObject"))
+            .map(|raw| serde_json::from_value(raw.clone()).map_err(|_| Problem::internal()))
+            .transpose()
+    }
+
     fn expected_outcome(&self) -> Option<Outcome> {
         self.outcome.as_ref().map(|value| value.0).or_else(|| {
             let rule = &self.transformation.as_ref()?.0;
@@ -503,6 +511,7 @@ async fn view(
     };
     tx.commit().await?;
     let required_outcome = cast.expected_outcome();
+    let creature_to_object = cast.to_object()?;
     let permits_willing = required_outcome == Some(Outcome::Willing)
         || cast
             .transformation
@@ -519,6 +528,9 @@ async fn view(
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
         "requiredOutcome":required_outcome,
         "requiresCurseTargetTouched":removes_item_curses,"available":available});
+    if let Some(rule) = creature_to_object {
+        view["creatureToObject"] = json!(rule);
+    }
     if let Some(target) = object_form {
         view["objectForm"] = target;
     }
@@ -639,6 +651,8 @@ struct Apply {
     attested_outcome: Option<Outcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     transformation: Option<transformation::Selection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    creature_to_object: Option<transformation::object::Selection>,
     #[serde(default)]
     whole_target_inside: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -698,22 +712,45 @@ async fn apply(
     {
         return Err(stale());
     }
-    let expected_outcome = cast.expected_outcome();
-    let attended_willing = input.attested_outcome == Some(Outcome::Willing)
-        && cast
-            .transformation
-            .as_ref()
-            .is_some_and(|rule| rule.0.permits_willing());
-    if input.attested_outcome != expected_outcome && !attended_willing {
-        return Err(Problem::conflict(
-            "Conferma l’esito previsto dalla fonte per questo destinatario.",
-        ));
-    }
-    if input.transformation.is_some() != cast.transformation.is_some() {
-        return Err(Problem::bad(
-            "Seleziona un profilo soltanto per una fonte di trasformazione.",
-        ));
-    }
+    let object_rule = if let Some(choice) = &input.creature_to_object {
+        let rule = cast.to_object()?.ok_or_else(stale)?;
+        let range = cast
+            .preview
+            .pointer("/option/range/feet")
+            .and_then(Value::as_f64)
+            .ok_or_else(stale)?;
+        if input.transformation.is_some()
+            || f64::from(choice.distance_feet) > range
+            || cast.concentration_id()?.is_none()
+            || !matches!(
+                input.attested_outcome,
+                Some(Outcome::Willing | Outcome::FailedSave)
+            )
+        {
+            return Err(Problem::conflict(
+                "Attesta un solo profilo, il bersaglio entro portata e il consenso o un tiro salvezza fallito.",
+            ));
+        }
+        Some(rule)
+    } else {
+        let expected_outcome = cast.expected_outcome();
+        let attended_willing = input.attested_outcome == Some(Outcome::Willing)
+            && cast
+                .transformation
+                .as_ref()
+                .is_some_and(|rule| rule.0.permits_willing());
+        if input.attested_outcome != expected_outcome && !attended_willing {
+            return Err(Problem::conflict(
+                "Conferma l’esito previsto dalla fonte per questo destinatario.",
+            ));
+        }
+        if input.transformation.is_some() != cast.transformation.is_some() {
+            return Err(Problem::bad(
+                "Seleziona un profilo soltanto per una fonte di trasformazione.",
+            ));
+        }
+        None
+    };
     if input.whole_target_inside && !cast.whole_target_inside {
         return Err(Problem::bad(
             "Questa fonte non prevede una verifica di inclusione nell’area.",
@@ -767,7 +804,7 @@ async fn apply(
             matches!(t, Target::Area { .. })
                 || attests_group && matches!(t, Target::Description { .. })
         });
-    if (removes_item_curses || restores_reduction) && applied >= 1
+    if (removes_item_curses || restores_reduction || cast.to_object()?.is_some()) && applied >= 1
         || max.is_some_and(|n| applied as u64 >= n)
         || bounded_list && applied as usize >= declarations.len()
     {
@@ -814,6 +851,11 @@ async fn apply(
     let willing_attested = input.attested_outcome == Some(Outcome::Willing);
     let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
+            if object_rule.is_some() {
+                return Err(Problem::conflict(
+                    "La forma oggetto richiede un partecipante creatura dell’incontro.",
+                ));
+            }
             if cast.blocks_character(character) {
                 return Err(Problem::conflict(
                     "Il destinatario era protetto dall’antimagia al rilascio del lancio.",
@@ -928,6 +970,14 @@ async fn apply(
                 cast.transformation
                     .map(|rule| rule.0)
                     .zip(input.transformation.as_ref()),
+                object_rule.zip(input.creature_to_object.as_ref()).map(
+                    |(definition, selection)| transformation::object::Form {
+                        definition,
+                        selection,
+                        source: &cast.selection.spell,
+                        release,
+                    },
+                ),
             )
             .await?
         }

@@ -16,6 +16,7 @@ use crate::platform::{
 
 pub(in crate::platform) mod creature;
 pub(in crate::platform::game) mod feature;
+pub(in crate::platform) mod object;
 pub(in crate::platform) mod reselection;
 mod statistics;
 mod suppression;
@@ -25,6 +26,7 @@ pub(in crate::platform) use statistics::apply_statistics;
 #[serde(rename_all = "camelCase")]
 enum Health {
     FormWithOverflow,
+    ObjectNoOverflow,
     FormTemporary,
     RetainedTemporary,
     LevelTemporary,
@@ -283,6 +285,8 @@ struct Profile {
 struct Reserve {
     current: u32,
     maximum: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    temporary: Option<u32>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -293,6 +297,8 @@ pub(super) struct Active {
     release: Uuid,
     definition: Definition,
     profile: Profile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    object: Option<object::Profile>,
     original: Option<Reserve>,
     owns_temporary: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -358,7 +364,9 @@ impl Active {
         if self.until_dispelled {
             view["untilDispelled"] = json!(true);
         }
-        if visible {
+        if let Some(object) = &self.object {
+            view["object"] = json!(object);
+        } else if visible {
             view["form"] = json!(self.form);
         }
         view
@@ -541,6 +549,7 @@ fn begin_form(
         active.original = Some(Reserve {
             current: before.current,
             maximum: raw.maximum,
+            temporary: None,
         });
     }
     if source.offers_temporary_choice() {
@@ -584,6 +593,7 @@ pub(super) async fn start(tx: &mut Tx<'_>, state: &mut Value, start: Start<'_>) 
             release,
             definition: start.definition,
             profile,
+            object: None,
             original: None,
             owns_temporary: false,
             until_dispelled: false,
@@ -608,6 +618,9 @@ fn finish(state: &mut Value, active: &Active) {
     if let Some(original) = active.original {
         state["hitPoints"]["maximum"] = json!(original.maximum);
         state["hitPoints"]["current"] = json!(original.current);
+        if let Some(temporary) = original.temporary {
+            state["hitPoints"]["temporary"] = json!(temporary);
+        }
     }
     if active.owns_temporary {
         state["hitPoints"]["temporary"] = json!(0);
@@ -686,8 +699,10 @@ pub(super) fn after_health(
         return Ok(HealthChange::default());
     };
     if active.suspended() {
-        let ended = active.definition.hit_points == Health::FormWithOverflow
-            && resolution.after.current == 0
+        let ended = matches!(
+            active.definition.hit_points,
+            Health::FormWithOverflow | Health::ObjectNoOverflow
+        ) && resolution.after.current == 0
             || active.definition.ends_on_incapacitated
                 && life.after_hit_points(resolution, critical).state
                     != grimoria_compendium::hit_points::life::State::Healthy;
@@ -706,19 +721,23 @@ pub(super) fn after_health(
     {
         let maximum = effects::exhaustion::maximum(original.maximum, effects)?;
         let current = original.current.min(maximum);
-        let overflow = resolution.excess_damage;
+        let overflow = if active.object.is_some() {
+            0
+        } else {
+            resolution.excess_damage
+        };
         let remaining = u64::from(current).saturating_sub(overflow) as u32;
         // The life transition sees only damage that reached the original body.
         let mut life_resolution = resolution.clone();
         life_resolution.before = HitPoints {
             current,
             maximum,
-            temporary: 0,
+            temporary: original.temporary.unwrap_or(0),
         };
         life_resolution.after = HitPoints {
             current: remaining,
             maximum,
-            ..resolution.after
+            temporary: original.temporary.unwrap_or(resolution.after.temporary),
         };
         life_resolution.total_damage = overflow;
         life_resolution.excess_damage = overflow.saturating_sub(u64::from(current));

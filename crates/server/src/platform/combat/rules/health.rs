@@ -591,7 +591,11 @@ fn apply_resolution(
 pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32) -> Result<Value> {
     let before = points(participant)?;
     let rules = damage_rules(participant, operation.defense_provenance())?;
-    let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
+    let qualified = if crate::platform::game::transformation::object::is_effective(participant) {
+        Vec::new()
+    } else {
+        effects::damage_defenses(participant.get("ruleEffects"))?
+    };
     let blocked = matches!(operation, Operation::Heal { .. })
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
@@ -606,7 +610,11 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
 pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Value> {
     let before = points(participant)?;
     let rules = damage_rules(participant, operation.defense_provenance())?;
-    let qualified = effects::damage_defenses(participant.get("ruleEffects"))?;
+    let qualified = if crate::platform::game::transformation::object::is_effective(participant) {
+        Vec::new()
+    } else {
+        effects::damage_defenses(participant.get("ruleEffects"))?
+    };
     if operation.needs_confirmation(rules.mode) && !operation.confirmed() {
         return Err(Problem::conflict(
             "Conferma l’esito assistito prima di applicarlo.",

@@ -17,6 +17,7 @@ impl Active {
         let reserve = || Reserve {
             current: current.current,
             maximum: current.maximum,
+            temporary: self.object.is_some().then_some(current.temporary),
         };
         let points = &mut state["hitPoints"];
         if let Some(saved) = self.suspended.take() {
@@ -24,6 +25,9 @@ impl Active {
                 self.original = Some(reserve());
                 points["current"] = json!(form.current);
                 points["maximum"] = json!(form.maximum);
+                if let Some(temporary) = form.temporary {
+                    points["temporary"] = json!(temporary);
+                }
             }
             // A pool granted while the original body was present keeps the
             // table's choice. Restoring a form never adds the two pools.
@@ -38,6 +42,9 @@ impl Active {
             if let Some(original) = original {
                 points["current"] = json!(original.current);
                 points["maximum"] = json!(original.maximum);
+                if let Some(temporary) = original.temporary {
+                    points["temporary"] = json!(temporary);
+                }
             }
             self.suspended = Some(Suspended {
                 form_points: original.map(|_| reserve()),

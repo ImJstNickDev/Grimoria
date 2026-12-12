@@ -372,8 +372,9 @@ pub(super) async fn command(
                 return Err(Problem::bad("La distanza richiede un attacco registrato."));
             }
             let participant = &mut participants[index];
+            let object_body = game::transformation::object::is_effective(participant);
             let mut outcome = health::apply(participant, &operation)?;
-            if let Some(origin) = origin {
+            if !object_body && let Some(origin) = origin {
                 let queued = super::retaliations::open(
                     tx,
                     context,
@@ -408,9 +409,10 @@ pub(super) async fn command(
                 .await?;
             }
 
-            if outcome["after"]["totalDamage"]
-                .as_u64()
-                .is_some_and(|total| total > 0)
+            if !object_body
+                && outcome["after"]["totalDamage"]
+                    .as_u64()
+                    .is_some_and(|total| total > 0)
             {
                 let mut effects = Effects::read(participant.get("ruleEffects"))?;
                 let ended = effects.end_on_damage_creature(&creature_consequence_duration(
@@ -436,6 +438,11 @@ pub(super) async fn command(
             let input: LifeInput = decode(payload)?;
             let participant =
                 &mut participants[participant_index(participants, input.participant_id)?];
+            if game::transformation::object::is_effective(participant) {
+                return Err(Problem::conflict(
+                    "Registra la distruzione della forma attraverso i suoi punti ferita.",
+                ));
+            }
             let reason = checked_reason(&input.reason)?;
             let before = health::points(participant)?;
             let was_dead = is_dead(participant);
@@ -457,6 +464,7 @@ pub(super) async fn command(
             let participant = &participants[index];
             if uid(participant, "characterId").is_some()
                 || !super::suppression::present(participant)
+                || game::transformation::object::is_effective(participant)
                 || is_dead(participant)
                 || !context.running
             {
@@ -1357,6 +1365,7 @@ impl Mechanics {
             number(participant, "speedFeet"),
         )?;
         let playable = super::suppression::present(participant)
+            && !game::transformation::object::is_effective(participant)
             && !is_dead(participant)
             && number(participant, "hp").is_none_or(|hp| hp > 0);
         Ok(Self {

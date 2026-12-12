@@ -63,7 +63,10 @@ pub(in crate::platform) async fn visible_cast_attack_creatures(
         .participants
         .iter()
         .filter_map(|row| {
-            if row["kind"] == "character" || row["dead"] == true {
+            if row["kind"] == "character"
+                || row["dead"] == true
+                || transformation::object::is_effective(row)
+            {
                 return None;
             }
             let participant = uid(row, "id")?;
@@ -122,6 +125,9 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
         else {
             continue;
         };
+        if transformation::object::is_effective(row) && !used.contains_key(&id) {
+            continue;
+        }
         let presentation = uid(row, "presentationId").unwrap_or(id);
         if let Some(allowed) = &allowed {
             if let Some(item) = allowed.iter().find(|row| {
@@ -144,7 +150,8 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
         recipients.push(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
             "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains_key(&id),
             "manualDamage":row.pointer("/hpRules/mode").and_then(Value::as_str)==Some("manual"),
-            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"]}))}));
+            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"],
+                "object":row["transformation"]["object"]}))}));
     }
     Ok(recipients)
 }
@@ -263,6 +270,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
     actor: &game::GameActor,
     effect: CastCreatureEffect<'_>,
     form: Option<(transformation::Definition, &transformation::Selection)>,
+    object: Option<transformation::object::Form<'_>>,
 ) -> Result<Value> {
     if !actor.is_dm {
         return Err(Problem::forbidden());
@@ -282,7 +290,10 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
         .iter_mut()
         .find(|row| uid(row, "id") == Some(effect.participant) && row["kind"] != "character")
         .ok_or_else(Problem::missing)?;
-    if target["dead"] == true || !super::suppression::present(target) {
+    if target["dead"] == true
+        || !super::suppression::present(target)
+        || transformation::object::is_effective(target)
+    {
         return Err(Problem::conflict(
             "La creatura non è un bersaglio disponibile.",
         ));
@@ -319,7 +330,7 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
                 whole_target_inside: effect.whole_target_inside,
                 willing_attested: effect.willing_attested,
             },
-            form.is_some(),
+            form.is_some() || object.is_some(),
             effect.cast_outcome_attested,
         )
         .await?;
@@ -369,6 +380,9 @@ pub(in crate::platform) async fn apply_cast_creature_effect(
             selected,
         )
         .await?;
+        transformation::creature::reconcile(target, false)?;
+    } else if let Some(object) = &object {
+        transformation::object::start_creature(target, effect.command, object)?;
         transformation::creature::reconcile(target, false)?;
     }
     rules::advance_action_revision(target)?;

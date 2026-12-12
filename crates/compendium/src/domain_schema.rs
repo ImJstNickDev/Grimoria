@@ -132,6 +132,24 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "L’oggetto deve essere il bersaglio di un incantesimo a distanza con stabilizzazione della forma.",
         )];
     }
+    if data.get("creatureToObject").is_some()
+        && (kind != "spell"
+            || data["concentration"] != true
+            || data
+                .pointer("/transformation/concentrationCompletion")
+                .and_then(Value::as_str)
+                != Some("untilDispelled")
+            || data.pointer("/range/kind").and_then(Value::as_str) != Some("distance")
+            || crate::magic::timed_concentration_rounds(&data["duration"]) != Some(600)
+            || data.get("castDurationSteps").is_some()
+            || data.get("castEffectWindow").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/creatureToObject"),
+            "invalid_object_transformation",
+            "La forma oggetto richiede un incantesimo a distanza, un’ora di concentrazione e stabilizzazione.",
+        )];
+    }
     if data
         .pointer("/transformation/concentrationCompletion")
         .is_some()

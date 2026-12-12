@@ -153,6 +153,11 @@ async fn source_state(
     context: &rules::Context<'_>,
     write: bool,
 ) -> Result<SourceState> {
+    if game::transformation::object::is_effective(member) {
+        return Err(Problem::conflict(
+            "Questa richiesta richiede un bersaglio creatura.",
+        ));
+    }
     let Some(character) = uid(member, "characterId") else {
         return Ok(SourceState {
             character: None,
