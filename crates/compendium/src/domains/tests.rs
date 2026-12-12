@@ -70,6 +70,63 @@ fn class_and_subclass_preserve_the_level_that_grants_a_feature_or_choice() {
 }
 
 #[test]
+fn armor_training_import_requires_distinct_and_resolvable_category_targets() {
+    let mut pack = atlas();
+    let index = pack
+        .entries
+        .iter()
+        .position(|row| row.kind == "class")
+        .unwrap();
+    let mut profile = json!({"version":1,"policy":"revised","proficiencies":{
+        "light":{"target":"proficiency.mist.cloth"},"medium":{"target":"proficiency.mist.hide"},
+        "heavy":{"target":"proficiency.mist.steel"},"shield":{"target":"shield.mist.ward"}
+    }});
+    let dependencies = BTreeMap::from([
+        (
+            "proficiency.mist.cloth".to_owned(),
+            "proficiency".to_owned(),
+        ),
+        ("proficiency.mist.hide".to_owned(), "proficiency".to_owned()),
+        (
+            "proficiency.mist.steel".to_owned(),
+            "proficiency".to_owned(),
+        ),
+        ("shield.mist.ward".to_owned(), "shield".to_owned()),
+    ]);
+    pack.entries[index].data["armorTraining"] = profile.clone();
+    assert!(validate_data("class", &pack.entries[index].data, "/data").is_empty());
+    assert!(validate_relations(&pack, &dependencies).is_empty());
+    assert!(
+        validate_relations(&pack, &BTreeMap::new())
+            .iter()
+            .any(|issue| {
+                issue.code == "unresolved_reference"
+                    && issue
+                        .path
+                        .ends_with("/armorTraining/proficiencies/shield/target")
+            })
+    );
+    profile["proficiencies"]["heavy"] = profile["proficiencies"]["light"].clone();
+    pack.entries[index].data["armorTraining"] = profile;
+    assert_eq!(
+        invalid("class", &pack.entries[index].data)[0].path,
+        "/data/armorTraining/proficiencies"
+    );
+    pack.entries[index].data["armorTraining"]["proficiencies"]["shield"]["target"] =
+        json!("proficiency.mist.hinge");
+    assert!(
+        invalid("class", &pack.entries[index].data)
+            .iter()
+            .any(|issue| {
+                issue.code == "domain_schema"
+                    && issue
+                        .path
+                        .ends_with("/armorTraining/proficiencies/shield/target")
+            })
+    );
+}
+
+#[test]
 fn lineage_and_species_have_independent_benefits_and_feats_can_nest_choices() {
     let pack = atlas();
     let species = &find(&pack, "species.lantern.vellum").data;

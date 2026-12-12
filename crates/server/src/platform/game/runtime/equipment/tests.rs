@@ -145,6 +145,93 @@ fn guided_wave_11_training_uses_the_acquired_grant_and_exact_class_revision() {
 }
 
 #[test]
+fn declarative_training_attests_the_exact_primary_and_preserves_unknown() {
+    use grimoria_compendium::{
+        builder::{DerivedValue, RuntimeStatistics},
+        rules::AttackMode,
+    };
+    let primary = json!({"packId":"homebrew.mist","packVersion":"2.5.0","revision":42,"entryId":"class.mist.navigator"});
+    let build = json!({"classes":[primary]});
+    let shield = json!({
+        "reference":{"packId":"official.dmg","packVersion":"1.5.0","entryId":"magic-item.dmg.arrow-catching-shield","revision":5},
+        "mechanics":{"kind":"magic-item","baseKind":"shield","baseData":{"armorBonus":2},
+            "data":{"attunement":true,"modifiers":[{"stat":"armorClass","operation":"add","value":2}]}}
+    });
+    let body = json!({"mechanics":{"kind":"armor","data":{"category":"medium","armorClass":13}}});
+    let mut report = json!({"armorTraining":{"source":primary,"status":"qualified","policy":"revised","proficiencies":{
+        "light":{"entry":{"packId":"homebrew.mist","packVersion":"2.5.0","revision":2,"entryId":"proficiency.mist.cloth"},"trained":false},
+        "medium":{"entry":{"packId":"homebrew.mist","packVersion":"2.5.0","revision":3,"entryId":"proficiency.mist.hide"},"trained":true},
+        "heavy":{"entry":{"packId":"homebrew.mist","packVersion":"2.5.0","revision":4,"entryId":"proficiency.mist.steel"},"trained":false},
+        "shield":{"entry":{"packId":"homebrew.mist","packVersion":"2.5.0","revision":5,"entryId":"shield.mist.ward"},"trained":false}
+    }}});
+    assert_eq!(
+        mechanics::armor_training(&shield, &report, &build),
+        Some(false)
+    );
+    assert_eq!(
+        mechanics::armor_training(&body, &report, &build),
+        Some(true)
+    );
+    for (trained, ordinary, ranged) in [(false, 11.0, None), (true, 13.0, Some(2))] {
+        report["armorTraining"]["proficiencies"]["shield"]["trained"] = json!(trained);
+        assert_eq!(
+            mechanics::armor_training(&shield, &report, &build),
+            Some(trained)
+        );
+        let gear = [worn(shield.clone(), true)];
+        let mut stats = RuntimeStatistics::default();
+        stats.values.insert(
+            "ability.dex.modifier".to_owned(),
+            DerivedValue {
+                base: 1.0,
+                value: 1.0,
+                unit: None,
+                contributions: Vec::new(),
+                override_value: None,
+            },
+        );
+        mechanics::apply_statistics(&mut stats, &gear, Some(&report), &build, &Value::Null, &[]);
+        assert_eq!(stats.values["armor.class"].value, ordinary);
+        assert_eq!(
+            mechanics::apply_attack_defense(
+                &mut stats,
+                &gear,
+                AttackMode::Ranged,
+                Some(true),
+                Some(&report),
+                &build,
+                &Value::Null,
+            ),
+            ranged
+        );
+        assert_eq!(
+            stats.values["armor.class"].value,
+            ordinary + f64::from(ranged.unwrap_or(0))
+        );
+    }
+    report["armorTraining"]["source"]["revision"] = json!(41);
+    assert_eq!(mechanics::armor_training(&shield, &report, &build), None);
+
+    let old = json!({"packId":"official.phb-2024","packVersion":"1.3.0","revision":3,"entryId":"class.phb-2024.fighter"});
+    let old_build = json!({"classes":[old]});
+    let mut historical = json!({"stats":{"proficiencies":[]}});
+    assert_eq!(
+        mechanics::armor_training(&shield, &historical, &old_build),
+        Some(false)
+    );
+    historical["armorTraining"] = json!({"source":old,"status":"unknown"});
+    assert_eq!(
+        mechanics::armor_training(&shield, &historical, &old_build),
+        None
+    );
+    historical["armorTraining"] = json!(null);
+    assert_eq!(
+        mechanics::armor_training(&shield, &historical, &old_build),
+        None
+    );
+}
+
+#[test]
 fn cast_instrument_and_granted_item_can_be_equipped_without_stat_modifiers() {
     for data in [
         json!({"semanticTags":["grimoria:focus/holy"]}),

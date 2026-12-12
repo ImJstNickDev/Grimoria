@@ -2590,6 +2590,18 @@ impl<'a> Evaluation<'a> {
         } else {
             lineage_sizes.into_iter().map(str::to_owned).collect()
         };
+        let armor_training = self.class_stats.first().and_then(|first| {
+            super::armor_training::evaluate(
+                self.catalog,
+                first.class,
+                &grants,
+                self.proficiency_rules.equivalents(),
+                self.transcribed,
+            )
+        });
+        if let Some(training) = &armor_training {
+            self.references.extend(training.references().cloned());
+        }
         let stats = stats::derive_statistics(
             self.catalog,
             self.input,
@@ -2597,6 +2609,7 @@ impl<'a> Evaluation<'a> {
             ProgressionStatsInput {
                 classes: &self.class_stats,
                 baseline: self.baseline,
+                armor_training: armor_training.as_ref(),
             },
             species,
             &grants,
@@ -2644,6 +2657,7 @@ impl<'a> Evaluation<'a> {
             .collect();
         let result = BuilderResult {
             origin_rules: self.input.origin_rules,
+            armor_training,
             origin_ability_plan: None,
             draft_origin_ability_allocation: None,
             origin_choices_need_review: self

@@ -593,6 +593,14 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
     let mut report = |path: String, message: &str| {
         errors.push(ValidationError::new(path, "domain_value", message));
     };
+    if let Some(profile) = data.get("armorTraining")
+        && !crate::builder::armor_training::valid_definition(profile)
+    {
+        report(
+            format!("{root}/armorTraining/proficiencies"),
+            "Ogni categoria di addestramento richiede un riferimento distinto.",
+        );
+    }
     operational::charges(&data["charges"], root, &mut report);
     operational::action_economy(&data["statBlock"], root, &mut report);
     let stats = &data["statBlock"];

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    AppliedGrant, Benefit, BuilderInput, CastingFeature, Catalog, CatalogEntry, Diagnostic,
-    EntryRef, Modifier, ModifierOperation,
+    AppliedGrant, ArmorTraining, Benefit, BuilderInput, CastingFeature, Catalog, CatalogEntry,
+    Diagnostic, EntryRef, Modifier, ModifierOperation,
 };
 
 mod class_recovery;
@@ -140,6 +140,7 @@ pub struct ClassStatsInput<'a> {
 pub(super) struct ProgressionStatsInput<'a> {
     pub classes: &'a [ClassStatsInput<'a>],
     pub baseline: u8,
+    pub armor_training: Option<&'a ArmorTraining>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -564,7 +565,11 @@ pub(super) fn derive_statistics(
     grants: &[AppliedGrant],
     proficiency_equivalents: &BTreeMap<EntryRef, EntryRef>,
 ) -> DerivedStatistics {
-    let ProgressionStatsInput { classes, baseline } = progression;
+    let ProgressionStatsInput {
+        classes,
+        baseline,
+        armor_training,
+    } = progression;
     let mut stats = Statistics {
         input,
         modifiers: sourced_modifiers(grants),
@@ -593,7 +598,10 @@ pub(super) fn derive_statistics(
     }
     stats.add_hit_points(classes);
     let equipment = equipped_entries(catalog, input, &mut stats.result.diagnostics);
-    stats.add_armor_and_movement(species, &equipment, catalog, grants);
+    let shield_allowed = armor_training
+        .and_then(|training| training.trained(&classes.first()?.class.reference, "shield", None))
+        != Some(false);
+    stats.add_armor_and_movement(species, &equipment, catalog, grants, shield_allowed);
     let proficiencies = proficiencies(classes, grants, proficiency_equivalents);
     stats.add_skill_bonuses(catalog, &proficiencies);
     stats.result.proficiencies = proficiencies;
@@ -765,12 +773,15 @@ impl Statistics<'_> {
         equipped: &[&CatalogEntry],
         catalog: &Catalog<'_>,
         grants: &[AppliedGrant],
+        shield_allowed: bool,
     ) {
         let armor = equipped.iter().copied().find(|entry| {
             entry_kind(&entry.reference) == "armor" && entry.data["armorClass"].is_number()
         });
         let shield = equipped.iter().copied().find(|entry| {
-            entry_kind(&entry.reference) == "shield" && entry.data["armorBonus"].is_number()
+            shield_allowed
+                && entry_kind(&entry.reference) == "shield"
+                && entry.data["armorBonus"].is_number()
         });
         if let Some(dexterity) = self.ability_modifier("dex") {
             let base = armor
@@ -1712,6 +1723,7 @@ mod tests {
                 ProgressionStatsInput {
                     classes: &classes,
                     baseline: 0,
+                    armor_training: None,
                 },
                 Some(&rows[2]),
                 grants,
@@ -1778,6 +1790,7 @@ mod tests {
             ProgressionStatsInput {
                 classes: &[],
                 baseline: 3,
+                armor_training: None,
             },
             None,
             &grants,
@@ -1836,6 +1849,7 @@ mod tests {
                         ProgressionStatsInput {
                             classes: &[],
                             baseline: 0,
+                            armor_training: None,
                         },
                         None,
                         grants,
