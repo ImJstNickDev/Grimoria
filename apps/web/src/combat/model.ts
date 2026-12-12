@@ -1,5 +1,5 @@
 import type { SuppressionSource } from '../game/effects-api';
-import type { DeclaredEffectModifier } from '../game/effects-api';
+import type { DeclaredEffectModifier, EffectModifier } from '../game/effects-api';
 import type { Defense, RuleMode } from '../game/hp-model';
 import type { EntryRef } from '../builder/api';
 import type { EntryTarget } from '../catalog/api';
@@ -60,7 +60,8 @@ export type CombatEffect = {
   source?: string;
   reference?: EntryRef;
   concentration: boolean;
-  modifiers: DeclaredEffectModifier[];
+  modifiers: EffectModifier[];
+  declaredModifiers?: DeclaredEffectModifier[];
   condition?: string;
   duration?: EffectDuration;
   magicallySuppressed?: boolean;

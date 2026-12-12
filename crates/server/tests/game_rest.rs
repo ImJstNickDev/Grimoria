@@ -841,6 +841,8 @@ async fn revoked_catalog_visibility_redacts_rest_history_and_portent_preview(db:
 
 #[path = "game_rest/casting_requirements.rs"]
 mod casting_requirements;
+#[path = "game_rest/consenting_defenses.rs"]
+mod consenting_defenses;
 #[path = "game_rest/haste_concentration.rs"]
 mod haste_concentration;
 #[path = "game_rest/magic_casting.rs"]

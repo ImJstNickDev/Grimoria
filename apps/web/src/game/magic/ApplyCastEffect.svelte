@@ -15,7 +15,7 @@
   let picked = $state('');
   let outcomeFor = $state('');
   let wholeTargetInside = $state(false);
-  let willing = $state(false);
+  let willingFor = $state('');
   let eligible = $state(false);
   let seen = $state(false);
   let temporaryChoice = $state<'keep' | 'replace' | ''>('');
@@ -35,6 +35,8 @@
   const remaining = $derived(targets.filter(target => !target.applied && !target.antimagicProtected));
   const protectedTargets = $derived(targets.filter(target => !target.applied && target.antimagicProtected));
   const target = $derived(remaining.length === 1 ? remaining[0] : remaining.find(row => recipientId(row) === picked));
+  const consentKey = $derived(target ? `${castId}/${recipientId(target)}` : '');
+  const willing = $derived(consentKey !== '' && willingFor === consentKey);
   const form = $derived(forms.find(row => referenceKey(row.form) === formKey));
   const chooseRemedy = $derived(view?.restoresReduction && view.requiresCurseTargetTouched);
   const removesCurse = $derived(view?.requiresCurseTargetTouched && (!chooseRemedy || remedyKind === 'curse'));
@@ -96,7 +98,7 @@
     equivalenceNote = '';
     wholeTargetInside = false;
     outcomeFor = '';
-    willing = false;
+    willingFor = '';
     eligible = false;
     seen = false;
     temporaryChoice = '';
@@ -180,7 +182,8 @@
         </label>
       {/if}
       {#if view.permitsWilling && target}
-        <label class="attest"><input type="checkbox" bind:checked={willing} disabled={busy} /> Il bersaglio è consenziente.</label>
+        <label class="attest"><input type="checkbox" checked={willing} disabled={busy}
+          onchange={event => willingFor = event.currentTarget.checked ? consentKey : ''} /> Il bersaglio è consenziente.</label>
       {/if}
       {#if view.requiresWholeTargetInside && target}
         <label class="attest"><input type="checkbox" bind:checked={wholeTargetInside} disabled={busy} /> Il bersaglio è interamente nell’area.</label>

@@ -1,10 +1,12 @@
-use grimoria_compendium::{builder::Ability, magic::Edition, rests::RestKind};
+use grimoria_compendium::{
+    builder::Ability, hit_points::DamageType, magic::Edition, rests::RestKind,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Condition, Effect, Problem, Result, Tx, decode_effects,
+    Condition, Effect, Modifier, Problem, Result, Tx, decode_effects,
     timing::{Anchor, Duration},
 };
 
@@ -26,6 +28,10 @@ pub(super) struct Lifecycle {
     pub(super) end_on_damage: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) prevent_healing: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    damage_resistances: Vec<DamageType>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    saving_throw_advantages: Vec<Ability>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -45,6 +51,24 @@ impl Lifecycle {
             && self.recovery_restriction.is_none()
             && self.whole_target_inside.is_none()
             && !self.prevent_healing
+            && !self.has_defenses()
+    }
+
+    pub(super) fn has_defenses(&self) -> bool {
+        !self.damage_resistances.is_empty() || !self.saving_throw_advantages.is_empty()
+    }
+
+    pub(super) fn defense_modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
+        self.damage_resistances
+            .iter()
+            .map(|&damage_type| Modifier::Resistance {
+                damage_type: Some(damage_type),
+            })
+            .chain(
+                self.saving_throw_advantages
+                    .iter()
+                    .map(|&ability| Modifier::SavingThrowAdvantage { ability }),
+            )
     }
 }
 
@@ -258,7 +282,10 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
             && definition.condition.is_none()
             && definition.end_on_save.is_none()
             && !definition.prevent_healing
-            && !definition.end_on_damage)
+            && !definition.end_on_damage
+            && !definition.has_defenses())
+        || repeated(&definition.damage_resistances)
+        || repeated(&definition.saving_throw_advantages)
         || definition
             .armor_class
             .as_ref()
@@ -277,6 +304,13 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
         return Err(bad());
     }
     Ok(definition)
+}
+
+fn repeated<T: PartialEq>(values: &[T]) -> bool {
+    values
+        .iter()
+        .enumerate()
+        .any(|(index, value)| values[..index].contains(value))
 }
 
 impl Lifecycle {

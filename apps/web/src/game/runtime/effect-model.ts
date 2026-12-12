@@ -1,4 +1,5 @@
 import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, ReductionProfile, ReductionTarget, RuntimeEffect } from '../effects-api';
+import { abilityLabels } from '../../builder/labels';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
@@ -35,6 +36,7 @@ export function describeEffectModifier(mod: EffectModifier) {
       : `Riduzione temporanea −${mod.amount}`;
   }
   if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';
+  if (mod.kind === 'savingThrowAdvantage') return `Vantaggio ai tiri salvezza su ${abilityLabels[mod.ability]}`;
   if (mod.kind === 'disadvantage') return ({
     abilityCheck: 'Svantaggio alle prove di caratteristica',
     attack: 'Svantaggio ai tiri per colpire',

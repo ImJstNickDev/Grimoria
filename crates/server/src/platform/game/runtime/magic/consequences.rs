@@ -408,6 +408,12 @@ async fn view(
         None
     };
     tx.commit().await?;
+    let required_outcome = cast.expected_outcome();
+    let permits_willing = required_outcome == Some(Outcome::Willing)
+        || cast
+            .transformation
+            .as_ref()
+            .is_some_and(|rule| rule.0.permits_willing());
     let mut view = json!({"castRevision":cast.revision,"sessionId":session,"membershipEpoch":actor.membership_epoch,
         "targets":targets,"creatures":creatures,"requiresWholeTargetInside":cast.whole_target_inside,
         "requiresForm":cast.transformation.is_some(),
@@ -415,9 +421,9 @@ async fn view(
         "formReselection":reselection,
         "requiresSeenForm":cast.transformation.as_ref().is_some_and(|rule|rule.0.requires_seen()),
         "offersTemporaryChoice":cast.transformation.as_ref().is_some_and(|rule| rule.0.offers_temporary_choice()),
-        "permitsWilling":cast.transformation.as_ref().is_some_and(|rule| rule.0.permits_willing()),
+        "permitsWilling":permits_willing,
         "requiresShapechangerAttestation":cast.transformation.as_ref().is_some_and(|rule| rule.0.requires_shapechanger_attestation()),
-        "requiredOutcome":cast.expected_outcome(),
+        "requiredOutcome":required_outcome,
         "requiresCurseTargetTouched":removes_item_curses,"available":available});
     if let Some(target) = object_form {
         view["objectForm"] = target;

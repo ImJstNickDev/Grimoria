@@ -107,6 +107,9 @@ enum Modifier {
     Advantage {
         scope: RollScope,
     },
+    SavingThrowAdvantage {
+        ability: grimoria_compendium::builder::Ability,
+    },
     RestReduction {
         amount: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +158,7 @@ impl Modifier {
             | Self::SpeedCap { .. }
             | Self::SpeedFactor { .. }
             | Self::Disadvantage { .. }
+            | Self::SavingThrowAdvantage { .. }
             | Self::Advantage { .. } => false,
             Self::Resistance { .. } | Self::Immunity { .. } | Self::Vulnerability { .. } => true,
             Self::RestReduction { amount, .. } => amount > 0,
@@ -180,6 +184,11 @@ impl Modifier {
         match self {
             Self::Disadvantage { scope } if scope.matches(key) => Some((Disadvantage, 0.0)),
             Self::Advantage { scope } if scope.matches(key) => Some((Advantage, 0.0)),
+            Self::SavingThrowAdvantage { ability }
+                if key.strip_prefix("saving-throw.") == Some(ability.key()) =>
+            {
+                Some((Advantage, 0.0))
+            }
             Self::ArmorFloor { amount } if key == "armor.class" => {
                 Some((ModifierOperation::Minimum, f64::from(amount)))
             }
@@ -422,6 +431,13 @@ impl Effect {
         !self.suppressed_by.is_empty()
     }
 
+    fn lifecycle_defenses(&self) -> impl Iterator<Item = Modifier> + '_ {
+        self.lifecycle
+            .iter()
+            .filter(|_| self.operational && !self.suppressed())
+            .flat_map(lifecycle::Lifecycle::defense_modifiers)
+    }
+
     fn modifiers(&self) -> impl Iterator<Item = Modifier> + '_ {
         self.declared_modifiers
             .iter()
@@ -433,6 +449,7 @@ impl Effect {
                     }),
             )
             .filter(|_| !self.suppressed())
+            .chain(self.lifecycle_defenses())
     }
 
     fn protect_summon_resistance(&self) -> Result<()> {
@@ -776,8 +793,14 @@ fn condition_modes(effects: &[Effect], key: &str) -> (bool, bool) {
     let mut disadvantage = false;
     for (operation, _) in effects
         .iter()
-        .filter_map(Effect::rule)
-        .flat_map(QualifiedRule::modifiers)
+        .flat_map(|effect| {
+            effect
+                .rule()
+                .into_iter()
+                .flat_map(QualifiedRule::modifiers)
+                .copied()
+                .chain(effect.lifecycle_defenses())
+        })
         .filter_map(|modifier| modifier.stat_adjustment(key))
         .chain(exhaustion::active(effects).and_then(|value| value.adjust(key)))
     {
@@ -817,6 +840,43 @@ fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn typed_defenses_require_unique_valid_traits_and_respect_suppression() {
+    for data in [
+        json!({"version":1,"savingThrowAdvantages":["int","int"]}),
+        json!({"version":1,"savingThrowAdvantages":["all"]}),
+        json!({"version":1,"damageResistances":["psychic","psychic"]}),
+        json!({"version":1,"damageResistances":["generic"]}),
+    ] {
+        assert!(lifecycle::definition(data).is_err());
+    }
+    let rule = json!({"version":1,"damageResistances":["psychic"],
+        "savingThrowAdvantages":["int","wis","cha"]});
+    let effect = json!({"id":Uuid::new_v4(),"operational":true,"lifecycle":rule});
+    let state = json!({"effects":[effect]});
+    assert_eq!(
+        roll_condition_modes(&state, "saving-throw.int").unwrap(),
+        (true, false)
+    );
+    assert_eq!(
+        roll_condition_modes(&state, "ability.int.modifier").unwrap(),
+        (false, false)
+    );
+    assert_eq!(damage_defenses(state.get("effects")).unwrap().len(), 1);
+    let mut suppressed = state.clone();
+    suppressed["effects"][0]["suppressedBy"] = json!([Uuid::new_v4()]);
+    assert_eq!(
+        roll_condition_modes(&suppressed, "saving-throw.int").unwrap(),
+        (false, false)
+    );
+    assert!(
+        damage_defenses(suppressed.get("effects"))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {

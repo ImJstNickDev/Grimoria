@@ -335,6 +335,18 @@ pub(super) async fn hydrate(
     };
     let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
     if let Some(old) = previous.filter(|old| old.operational) {
+        if old.source_release_id.is_some()
+            && old.concentration_id.is_some()
+            && old
+                .lifecycle
+                .as_ref()
+                .is_some_and(lifecycle::Lifecycle::has_defenses)
+            && old.concentration_id != next.concentration_id
+        {
+            return Err(Problem::conflict(
+                "La difesa segue la concentrazione del lancio che l’ha applicata.",
+            ));
+        }
         next.definition = old.definition.clone();
         next.source_release_id = old.source_release_id;
         next.lifecycle = old.lifecycle.clone();
@@ -347,7 +359,7 @@ pub(super) async fn hydrate(
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data: Option<(Option<Value>,Option<Value>,bool,bool)> = sqlx::query_as(
+        let data: Option<(Option<Value>,Option<Value>,bool,bool,bool)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
@@ -356,12 +368,20 @@ pub(super) async fn hydrate(
                 WHERE p.campaign_id=$1 AND p.character_id=$6 AND (r.pack_id,r.version,p.entry_id,p.revision)=($2,$3,$4,$5)
             ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}',
                 e.entry#>'{data,magicSuppression}' IS NOT NULL,
-                COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false)
+                COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false),
+                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false)
               FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
             .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
-        if let Some((rules, effect, suppression_source, antimagic_area_immune)) = data {
+        if let Some((rules, effect, suppression_source, antimagic_area_immune, requires_consent)) =
+            data
+        {
+            if requires_consent {
+                return Err(Problem::conflict(
+                    "Applica la fonte dal lancio e conferma il consenso del destinatario.",
+                ));
+            }
             next.suppression_source = suppression_source;
             next.antimagic_area_immune = antimagic_area_immune;
             next.definition = rules.map(applied_definition).transpose()?;

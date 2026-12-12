@@ -277,7 +277,8 @@
     "castEffectWindow": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castEffectWindow",
-      "owner": "Magic and Effects"
+      "owner": "Magic and Effects",
+      "trigger": ["attackHit", "failedSave", "willing"]
     },
     "targetAllocation": {
       "version": 1,
@@ -312,7 +313,8 @@
     "effectLifecycle": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle",
-      "owner": "Effects"
+      "owner": "Effects",
+      "documentation": "../../docs/magic-conditions.md"
     },
     "exhaustionCauseImmunity": {
       "version": 1,

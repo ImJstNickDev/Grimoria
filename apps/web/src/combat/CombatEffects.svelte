@@ -41,7 +41,7 @@
     ...effect,
     source: effect.source ?? null,
     reference: effect.reference ?? null,
-    declaredModifiers: effect.modifiers,
+    declaredModifiers: effect.declaredModifiers ?? [],
     qualified: false,
     qualifiedContributionSuppressed: false,
   } satisfies RuntimeEffect) : undefined);

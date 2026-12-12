@@ -1,5 +1,5 @@
 import { campaignPath } from '../campaigns/api';
-import type { EntryRef } from '../builder/api';
+import type { Ability, EntryRef } from '../builder/api';
 import { api } from '../ui/api';
 import type { DamageType, DefenseKind, HitPointContext } from './hp-model';
 
@@ -21,6 +21,7 @@ export type DeclaredEffectModifier =
 export type EffectModifier = DeclaredEffectModifier
   | {kind: 'armorFloor' | 'speedCap' | 'speed' | 'speedFactor'; amount: number}
   | {kind: 'advantage'; scope: 'initiative'}
+  | {kind: 'savingThrowAdvantage'; ability: Ability}
   | {kind: 'disadvantage'; scope: 'abilityCheck' | 'attack' | 'dexteritySave' | 'initiative'};
 
 export type EffectDuration = {
