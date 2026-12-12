@@ -509,6 +509,28 @@ impl<'a> HpContext<'a> {
         if !self.character.alive {
             return Err(Problem::forbidden());
         }
+        if transformation::object::is_effective(&self.state) {
+            if !matches!(operation, Operation::Damage { .. }) {
+                return Err(Problem::conflict(
+                    "Registra il danno al profilo dell’oggetto.",
+                ));
+            }
+            let rules = transformation::object::damage_rules(self.rules.mode);
+            let mut resolution = operation.resolve(self.hit_points, &rules, &[], false)?;
+            let form = if let Some(result) = resolution.as_mut() {
+                transformation::after_health(
+                    self.transformation.as_ref(),
+                    self.state.get("effects"),
+                    result,
+                    false,
+                    self.life,
+                    false,
+                )?
+            } else {
+                HealthChange::default()
+            };
+            return Ok((resolution, self.life, form));
+        }
         let mut resolution = match operation {
             Operation::DeathSave { natural, total, .. } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
@@ -691,7 +713,8 @@ impl<'a> HpContext<'a> {
         }
         let incapacitated = self.life.state == life::State::Healthy
             && matches!(life.state, life::State::Dying | life::State::Pending);
-        let damaged = resolution.is_some_and(|value| value.total_damage > 0);
+        let damaged = !transformation::object::is_effective(&self.state)
+            && resolution.is_some_and(|value| value.total_damage > 0);
         let (mut effects, ended, damage_ended, consequence_incapacitated) = if let Some(rows) =
             self.state.get("effects")
             && (incapacitated || damaged || form.ended)
@@ -818,7 +841,9 @@ async fn view(
     } else {
         Vec::new()
     };
-    let record_death_save = permission.death_save && context.life.state == life::State::Dying;
+    let object_body = transformation::object::is_effective(&context.state);
+    let record_death_save =
+        !object_body && permission.death_save && context.life.state == life::State::Dying;
     let death_save_physical_dice = if record_death_save {
         context.death_save_physical_dice()?
     } else {
@@ -833,19 +858,26 @@ async fn view(
         mode: context.rules.mode,
         death_save_physical_dice,
         capabilities: Capabilities {
-            edit_current: permission.set_current,
-            apply_healing: permission.heal,
+            edit_current: !object_body && permission.set_current,
+            apply_healing: !object_body && permission.heal,
             apply_damage: permission.damage,
-            edit_maximum: manage_hp,
-            edit_temporary: manage_hp,
-            grant_temporary: manage_hp,
-            configure_rules: manage_hp,
+            edit_maximum: !object_body && manage_hp,
+            edit_temporary: !object_body && manage_hp,
+            grant_temporary: !object_body && manage_hp,
+            configure_rules: !object_body && manage_hp,
             override_damage: manage_hp,
             record_death_save,
-            correct_death_saves: manage_hp
+            correct_death_saves: !object_body
+                && manage_hp
                 && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
-        defenses: context.actor.is_dm.then_some(context.rules.defenses),
+        defenses: context.actor.is_dm.then(|| {
+            if object_body {
+                transformation::object::damage_rules(context.rules.mode).defenses
+            } else {
+                context.rules.defenses
+            }
+        }),
         ranged_weapon_shields,
         resurrection,
     };
@@ -1034,24 +1066,27 @@ async fn apply(
             !physical_dice.is_empty(),
         )
         .await?;
-    super::concentration::after_hit_points(
-        &mut context.tx,
-        &context.actor,
-        super::concentration::ConcentrationDamage {
-            campaign,
-            character,
-            session: session_id,
-            command: command_id,
-            total: resolution.as_ref().map_or(0, |result| result.total_damage),
-            incapacitated: consequence_incapacitated
-                || matches!(
-                    life.state,
-                    life::State::Dying | life::State::Stable | life::State::Pending
-                ),
-            mode: context.rules.mode,
-        },
-    )
-    .await?;
+    if !transformation::object::is_effective(&context.state) {
+        super::concentration::after_hit_points(
+            &mut context.tx,
+            &context.actor,
+            super::concentration::ConcentrationDamage {
+                campaign,
+                character,
+                session: session_id,
+                command: command_id,
+                total: resolution.as_ref().map_or(0, |result| result.total_damage),
+                incapacitated: consequence_incapacitated
+                    || matches!(
+                        life.state,
+                        life::State::Dying | life::State::Stable | life::State::Pending
+                    ),
+                mode: context.rules.mode,
+            },
+        )
+        .await?;
+    }
+
     let (mut before, mut after) = operation.history(context.rules.mode, resolution.as_ref());
     if !physical_dice.is_empty() {
         after["physicalDice"] = json!(physical_dice);
@@ -1511,6 +1546,11 @@ pub(super) async fn apply_item_healing(
     state: &mut Value,
     amount: u32,
 ) -> Result<(Value, Value, bool)> {
+    if transformation::object::is_effective(state) {
+        return Err(Problem::conflict(
+            "L’oggetto richiede un intervento di riparazione.",
+        ));
+    }
     let before = super::effects::exhaustion::hit_points(state)?;
     let rules: Option<DbJson<Rules>> = sqlx::query_scalar(
         "SELECT configuration FROM grimoria.character_hp_rules WHERE campaign_id=$1 AND character_id=$2",

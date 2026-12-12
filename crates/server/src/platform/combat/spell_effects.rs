@@ -147,11 +147,19 @@ pub(in crate::platform) async fn cast_creature_effect_targets(
         {
             active = None;
         }
-        recipients.push(json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
+        recipients.push(
+            json!({"encounterId":stored.enc.id,"participantId":id,"presentationId":presentation,
             "name":row["name"],"expectedRevision":stored.revision,"applied":used.contains_key(&id),
             "manualDamage":row.pointer("/hpRules/mode").and_then(Value::as_str)==Some("manual"),
-            "activeForm":active.map(|effect|json!({"effectId":effect,"form":row["transformation"]["form"],
-                "object":row["transformation"]["object"]}))}));
+            "activeForm":active.map(|effect| {
+                let body = &row["transformation"];
+                if let Some(object) = body.get("object") {
+                    json!({"effectId":effect,"object":object})
+                } else {
+                    json!({"effectId":effect,"form":body["form"]})
+                }
+            })}),
+        );
     }
     Ok(recipients)
 }

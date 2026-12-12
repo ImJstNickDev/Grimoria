@@ -20,7 +20,7 @@ async fn boundary(
             .turn_members
             .iter()
             .copied()
-            .filter(|id| s.enc.is_acting(*id) && s.enc.participant(*id).is_ok())
+            .filter(|id| s.enc.is_boundary_member(*id) && s.enc.participant(*id).is_ok())
             .collect(),
     };
     boundary_members(tx, scope, s, &ids, edge).await
@@ -88,7 +88,15 @@ async fn boundary_members(
         }
         if label == "start" {
             help::expire(tx, scope, s, &members).await?;
-            s.enc.discovered.extend(members);
+            let discoverable: Vec<_> = members
+                .into_iter()
+                .filter(|id| {
+                    s.enc
+                        .participant(*id)
+                        .is_ok_and(|member| !game::transformation::object::is_effective(member))
+                })
+                .collect();
+            s.enc.discovered.extend(discoverable);
         }
     }
     Ok(())

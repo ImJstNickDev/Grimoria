@@ -2685,6 +2685,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         super::transformation::Definition,
         &super::transformation::Selection,
     )>,
+    object_form: Option<(&super::transformation::object::Form<'_>, Option<f64>)>,
     origin: Option<suppression::Origin>,
     willing_attested: bool,
     cast_outcome_attested: bool,
@@ -2697,6 +2698,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         instance,
         CastEffectOptions {
             transformation,
+            object_form,
             origin,
             willing_attested,
             cast_outcome_attested,
@@ -2732,6 +2734,7 @@ struct CastEffectOptions<'a> {
         super::transformation::Definition,
         &'a super::transformation::Selection,
     )>,
+    object_form: Option<(&'a super::transformation::object::Form<'a>, Option<f64>)>,
     item_control: Option<Uuid>,
     origin: Option<suppression::Origin>,
     summon_resistance: Option<DamageType>,
@@ -2770,7 +2773,7 @@ async fn apply_cast_effect_to_instance(
             whole_target_inside: cast.whole_target_inside,
             willing_attested: options.willing_attested,
         },
-        options.transformation.is_some(),
+        options.transformation.is_some() || options.object_form.is_some(),
         options.summon_resistance,
         options.cast_outcome_attested,
     )
@@ -2805,6 +2808,9 @@ async fn apply_cast_effect_to_instance(
             },
         )
         .await?;
+        super::transformation::reconcile_effects(&mut state, false)?;
+    } else if let Some((form, size)) = options.object_form {
+        super::transformation::object::start_character(&mut state, size, instance, form)?;
         super::transformation::reconcile_effects(&mut state, false)?;
     }
     let revision: i32 = sqlx::query_scalar(

@@ -707,6 +707,21 @@ async fn command_tx(
         ));
     }
 
+    if super::transformation::object::is_effective(&sheet.state)
+        && matches!(
+            input.operation,
+            Operation::ActivateAbility { .. }
+                | Operation::ActivateForm { .. }
+                | Operation::RecoverWithAbility { .. }
+                | Operation::SpendResource { .. }
+                | Operation::Convert { .. }
+        )
+    {
+        return Err(Problem::conflict(
+            "La forma oggetto non può usare capacità della creatura.",
+        ));
+    }
+
     if matches!(
         input.operation,
         Operation::Convert {

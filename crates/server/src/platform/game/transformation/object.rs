@@ -1,4 +1,5 @@
 use super::*;
+use grimoria_compendium::hit_points::DamageType;
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,13 +61,31 @@ pub(in crate::platform) struct Form<'a> {
     pub release: Uuid,
 }
 
+const IMMUNITIES: [(DamageType, &str); 2] = [
+    (DamageType::Poison, "poison"),
+    (DamageType::Psychic, "psychic"),
+];
+
 fn damage_immunities() -> Vec<DamageReference> {
-    ["poison", "psychic"]
+    IMMUNITIES
         .into_iter()
-        .map(|damage| DamageReference {
-            target: format!("damage-type.core.damagetype-{damage}"),
+        .map(|(_, slug)| DamageReference {
+            target: format!("damage-type.core.damagetype-{slug}"),
         })
         .collect()
+}
+
+pub(in crate::platform) fn damage_rules(
+    mode: grimoria_compendium::hit_points::Mode,
+) -> super::super::hp::Rules {
+    use super::super::hp::{DefenseInput, Rules};
+    Rules {
+        mode,
+        defenses: IMMUNITIES
+            .into_iter()
+            .map(|(kind, _)| DefenseInput::typed(DefenseKind::Immunity, kind, false))
+            .collect(),
+    }
 }
 
 fn begin(
@@ -206,18 +225,46 @@ pub(in crate::platform) fn start_creature(
         form,
     )?;
     let mut original = creature::body_snapshot(participant);
-    original["hpRules"] = participant["hpRules"].clone();
+    original[crate::platform::combat::TEMPORARY_DURATION] =
+        participant[crate::platform::combat::TEMPORARY_DURATION].clone();
     participant["formOriginalBlock"] = original;
     creature::project_body(participant, block)?;
-    if let Some(rules) = participant.get_mut("hpRules") {
-        rules["defenses"] = json!([]);
-    }
+    crate::platform::combat::clear_temporary_duration(participant);
     creature::write_points(participant, &state["hitPoints"]);
     participant["transformation"] = state["transformation"].clone();
+    Ok(())
+}
+
+pub(in crate::platform) fn start_character(
+    state: &mut Value,
+    current_size: Option<f64>,
+    effect: Uuid,
+    form: &Form<'_>,
+) -> Result<()> {
+    let names = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
+    let size = current_size
+        .filter(|value| *value >= 0.0 && value.fract() == 0.0)
+        .and_then(|value| names.get(value as usize))
+        .map(|size| json!(size));
+    begin(state, size.as_ref(), effect, form)?;
     Ok(())
 }
 
 pub(in crate::platform) fn is_effective(state: &Value) -> bool {
     state.pointer("/transformation/object").is_some()
         && state.pointer("/transformation/suspended").is_none()
+}
+
+pub(in crate::platform) fn expire_sheltered_temporary(participant: &mut Value) -> Result<()> {
+    let key = crate::platform::combat::TEMPORARY_DURATION;
+    if !is_effective(participant) || participant["formOriginalBlock"][key] != true {
+        return Ok(());
+    }
+    let mut active =
+        Active::read(participant.get("transformation"))?.ok_or_else(Problem::internal)?;
+    let reserve = active.original.as_mut().ok_or_else(Problem::internal)?;
+    reserve.temporary = Some(0);
+    participant["transformation"] = json!(active);
+    participant["formOriginalBlock"][key] = Value::Null;
+    Ok(())
 }

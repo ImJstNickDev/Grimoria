@@ -333,6 +333,10 @@ pub(super) async fn apply(
         | "endCreatureForm"
         | "resolveCreatureEffectSave" => {
             let context = s.context(scope);
+            let object_body = kind == "creatureHp"
+                && game::transformation::object::is_effective(
+                    s.enc.participant(required(p, "participantId")?)?,
+                );
             let observed = if matches!(kind, "creatureHp" | "creatureLife") {
                 let pid = required(p, "participantId")?;
                 let old = s.enc.participant(pid)?;
@@ -368,7 +372,7 @@ pub(super) async fn apply(
             }
             if kind == "creatureHp" {
                 let participant = required(p, "participantId")?;
-                if let Some(damage) = detail["after"]["totalDamage"].as_u64() {
+                if !object_body && let Some(damage) = detail["after"]["totalDamage"].as_u64() {
                     if let Some(roll) = creature_focus::after_damage(
                         tx,
                         &context,

@@ -277,6 +277,11 @@ fn damage_rules(participant: &Value, provenance: Option<&DamageProvenance>) -> R
         .map(|value| serde_json::from_value::<Rules>(value.clone()))
         .transpose()
         .map_err(|_| Problem::internal())?;
+    if crate::platform::game::transformation::object::is_effective(participant) {
+        return Ok(crate::platform::game::transformation::object::damage_rules(
+            configured.map_or_else(Default::default, |rules| rules.mode),
+        ));
+    }
     let block = participant["statBlock"]
         .get("statBlock")
         .unwrap_or(&participant["statBlock"]);
@@ -588,7 +593,19 @@ fn apply_resolution(
     Ok((ended, phase))
 }
 
+fn validate_object_operation(participant: &Value, operation: &Operation) -> Result<()> {
+    if crate::platform::game::transformation::object::is_effective(participant)
+        && !matches!(operation, Operation::Damage { .. })
+    {
+        return Err(Problem::conflict(
+            "Registra il danno al profilo dell’oggetto.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32) -> Result<Value> {
+    validate_object_operation(participant, operation)?;
     let before = points(participant)?;
     let rules = damage_rules(participant, operation.defense_provenance())?;
     let qualified = if crate::platform::game::transformation::object::is_effective(participant) {
@@ -608,9 +625,11 @@ pub(super) fn preview(participant: &Value, operation: &Operation, revision: i32)
 }
 
 pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Value> {
+    validate_object_operation(participant, operation)?;
     let before = points(participant)?;
     let rules = damage_rules(participant, operation.defense_provenance())?;
-    let qualified = if crate::platform::game::transformation::object::is_effective(participant) {
+    let object_body = crate::platform::game::transformation::object::is_effective(participant);
+    let qualified = if object_body {
         Vec::new()
     } else {
         effects::damage_defenses(participant.get("ruleEffects"))?
@@ -624,7 +643,7 @@ pub(super) fn apply(participant: &mut Value, operation: &Operation) -> Result<Va
         && effects::prevents_healing(participant.get("ruleEffects"))?;
     let mut resolution = operation.resolve(before, &rules, &qualified, blocked)?;
     let (ended, phase) = apply_resolution(participant, operation, before, &mut resolution)?;
-    if operation.replaces_temporary() || participant["temporaryHp"] == 0 {
+    if !object_body && (operation.replaces_temporary() || participant["temporaryHp"] == 0) {
         super::super::creature_actions::clear_temporary_duration(participant);
     }
     if let Operation::ConfigureRules { mode, defenses } = operation {

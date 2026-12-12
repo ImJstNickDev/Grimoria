@@ -1341,6 +1341,7 @@ impl Mechanics {
             let statistics = std::mem::take(&mut sheet.statistics);
             let mut bonus_options = std::mem::take(&mut sheet.bonus_options);
             let playable = sheet.playable
+                && !game::transformation::object::is_effective(&sheet.state)
                 && sheet
                     .state
                     .pointer("/hitPoints/current")

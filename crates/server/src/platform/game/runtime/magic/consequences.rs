@@ -162,6 +162,35 @@ impl Cast {
             .transpose()
     }
 
+    fn object_save_succeeded(&self) -> bool {
+        let metamagic = &self.preview["metamagicEffect"];
+        if metamagic["save"] == "automaticSuccess"
+            && metamagic["targets"]
+                .as_array()
+                .is_some_and(|targets| targets.contains(&json!(0)))
+        {
+            return true;
+        }
+        let Some(report) = self
+            .result
+            .as_ref()
+            .and_then(|result| result["entries"].as_array())
+            .and_then(|entries| {
+                entries.iter().rev().find(|row| {
+                    row["kind"] == "saveTotal"
+                        && (row["targetIndex"].is_null() || row["targetIndex"] == 0)
+                })
+            })
+        else {
+            return false;
+        };
+        report["success"] == true
+            || report["total"]
+                .as_i64()
+                .zip(self.preview["option"]["saveDc"].as_i64())
+                .is_some_and(|(total, dc)| total >= dc)
+    }
+
     fn expected_outcome(&self) -> Option<Outcome> {
         self.outcome.as_ref().map(|value| value.0).or_else(|| {
             let rule = &self.transformation.as_ref()?.0;
@@ -408,7 +437,10 @@ impl Cast {
             s.state#>'{magicSuppression,character}' AS magic_zones,
             CASE WHEN s.state#>>'{transformation,effectId}'=f.effect_id::text
               AND s.state#>'{transformation,suspended}' IS NULL
-              THEN jsonb_build_object('effectId',f.effect_id,'form',s.state#>'{transformation,form}') END AS active_form
+              THEN CASE WHEN s.state#>'{transformation,object}' IS NOT NULL
+                         THEN jsonb_build_object('effectId',f.effect_id,'object',s.state#>'{transformation,object}')
+                         ELSE jsonb_build_object('effectId',f.effect_id,'form',s.state#>'{transformation,form}') END
+            END AS active_form
             FROM grimoria.characters c JOIN grimoria.character_sheets s ON s.character_id=c.id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
             JOIN grimoria.accounts a ON a.id=c.account_id
@@ -530,6 +562,7 @@ async fn view(
         "requiresCurseTargetTouched":removes_item_curses,"available":available});
     if let Some(rule) = creature_to_object {
         view["creatureToObject"] = json!(rule);
+        view["creatureToObject"]["rangeFeet"] = cast.preview["option"]["range"]["feet"].clone();
     }
     if let Some(target) = object_form {
         view["objectForm"] = target;
@@ -731,6 +764,11 @@ async fn apply(
                 "Attesta un solo profilo, il bersaglio entro portata e il consenso o un tiro salvezza fallito.",
             ));
         }
+        if cast.selection.targets.len() > 1 || cast.object_save_succeeded() {
+            return Err(Problem::conflict(
+                "La forma oggetto richiede un solo bersaglio e un esito compatibile con il lancio registrato.",
+            ));
+        }
         Some(rule)
     } else {
         let expected_outcome = cast.expected_outcome();
@@ -849,13 +887,17 @@ async fn apply(
     let release = cast.spell_release_id.ok_or_else(stale)?;
     let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
     let willing_attested = input.attested_outcome == Some(Outcome::Willing);
+    let object_form =
+        object_rule
+            .zip(input.creature_to_object.as_ref())
+            .map(|(definition, selection)| transformation::object::Form {
+                definition,
+                selection,
+                source: &cast.selection.spell,
+                release,
+            });
     let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
-            if object_rule.is_some() {
-                return Err(Problem::conflict(
-                    "La forma oggetto richiede un partecipante creatura dell’incontro.",
-                ));
-            }
             if cast.blocks_character(character) {
                 return Err(Problem::conflict(
                     "Il destinatario era protetto dall’antimagia al rilascio del lancio.",
@@ -872,6 +914,21 @@ async fn apply(
             {
                 return Err(stale());
             }
+            if transformation::object::is_effective(&sheet.state) {
+                return Err(stale());
+            }
+            let target_size = if object_form.is_some() {
+                if !sheet.playable(&mut tx).await?.alive {
+                    return Err(Problem::conflict("Il bersaglio deve essere vivo."));
+                }
+                crate::platform::builder::storage::combat_runtime(
+                    &mut tx, campaign, &actor, character, false,
+                )
+                .await?
+                .and_then(|runtime| runtime.statistics.values.get("size").map(|stat| stat.value))
+            } else {
+                None
+            };
             let consequence = effects::CastEffect {
                 campaign,
                 character,
@@ -916,6 +973,7 @@ async fn apply(
                     cast.transformation
                         .map(|rule| rule.0)
                         .zip(input.transformation.as_ref()),
+                    object_form.as_ref().map(|form| (form, target_size)),
                     origin,
                     willing_attested,
                     input.attested_outcome.is_some(),
@@ -970,14 +1028,7 @@ async fn apply(
                 cast.transformation
                     .map(|rule| rule.0)
                     .zip(input.transformation.as_ref()),
-                object_rule.zip(input.creature_to_object.as_ref()).map(
-                    |(definition, selection)| transformation::object::Form {
-                        definition,
-                        selection,
-                        source: &cast.selection.spell,
-                        release,
-                    },
-                ),
+                object_form,
             )
             .await?
         }

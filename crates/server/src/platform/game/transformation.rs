@@ -699,10 +699,10 @@ pub(super) fn after_health(
         return Ok(HealthChange::default());
     };
     if active.suspended() {
-        let ended = matches!(
-            active.definition.hit_points,
-            Health::FormWithOverflow | Health::ObjectNoOverflow
-        ) && resolution.after.current == 0
+        let ends_at_zero = active.definition.hit_points == Health::FormWithOverflow
+            || active.definition.hit_points == Health::ObjectNoOverflow
+                && active.definition.excludes_zero_hp;
+        let ended = ends_at_zero && resolution.after.current == 0
             || active.definition.ends_on_incapacitated
                 && life.after_hit_points(resolution, critical).state
                     != grimoria_compendium::hit_points::life::State::Healthy;

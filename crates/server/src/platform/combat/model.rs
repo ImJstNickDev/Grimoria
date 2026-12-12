@@ -186,9 +186,16 @@ impl Encounter {
         self.phase == Phase::Running && self.frontier == self.cursor
     }
 
-    pub fn is_acting(&self, id: Uuid) -> bool {
+    pub fn is_boundary_member(&self, id: Uuid) -> bool {
         self.turn_members.contains(&id)
             && (self.cursor != self.frontier || !self.ended_turn_members.contains(&id))
+    }
+
+    pub fn is_acting(&self, id: Uuid) -> bool {
+        self.is_boundary_member(id)
+            && self.participant(id).is_ok_and(|member| {
+                !crate::platform::game::transformation::object::is_effective(member)
+            })
     }
 
     pub fn row_mut(&mut self, id: Uuid) -> Result<&mut Row> {

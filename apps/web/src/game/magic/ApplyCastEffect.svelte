@@ -7,7 +7,7 @@
   import ChangeCastForms from './ChangeCastForms.svelte';
   import FormGearChoices from './FormGearChoices.svelte';
   import ApplyObjectForm from './ApplyObjectForm.svelte';
-  import type { CastFormGear } from './api';
+  import type { CastFormGear, CreatureObjectSelection, ObjectSize } from './api';
   import { applyCastEffect, readCastEffectOptions, readCastForms, type CastEffectOptions, type CastEffectRecipient, type CastForm } from './api';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
@@ -22,6 +22,20 @@
   let query = $state('');
   let forms = $state<CastForm[]>([]);
   let formKey = $state('');
+  let objectMode = $state(false);
+  let objectName = $state('');
+  let objectSize = $state<ObjectSize | ''>('');
+  let targetSize = $state<ObjectSize | ''>('');
+  let objectArmorClass = $state<number>();
+  let objectHitPoints = $state<number>();
+  let distanceFeet = $state<number>();
+  let visibleTarget = $state(false);
+  let wholeObject = $state(false);
+  const sizes: Record<ObjectSize,string> = {
+    tiny: 'Minuscola', small: 'Piccola', medium: 'Media', large: 'Grande',
+    huge: 'Enorme', gargantuan: 'Mastodontica',
+  };
+
   let gear = $state<CastFormGear>({});
   let targetTouched = $state(false);
   let remedyKind = $state<'curse' | 'reduction' | ''>('');
@@ -43,14 +57,33 @@
   const restoresReduction = $derived(view?.restoresReduction && (!chooseRemedy || remedyKind === 'reduction'));
   const reductions = $derived(target && 'characterId' in target ? view?.restorableReductions?.[target.characterId] ?? [] : []);
   const reduction = $derived(reductions.find(row => row.effectId === reductionId));
+  const requiredOutcome = $derived(objectMode ? 'failedSave' : view?.requiredOutcome);
+  const permitsWilling = $derived(objectMode || view?.permitsWilling === true);
+  const creatureToObject = $derived.by((): CreatureObjectSelection | undefined => {
+    const rule = view?.creatureToObject;
+    if (!objectMode || !rule || !objectName.trim() || !objectSize || !targetSize ||
+        !within(objectArmorClass, 1, 99) || !within(objectHitPoints, 1, 99999) ||
+        !within(distanceFeet, 0, rule.rangeFeet) || !visibleTarget || !wholeObject ||
+        rule.excludesShapechangers && !eligible) return;
+    if (Object.keys(sizes).indexOf(objectSize) > Object.keys(sizes).indexOf(targetSize)) return;
+    return {
+      object: {name: objectName.trim(), size: objectSize, armorClass: objectArmorClass, hitPoints: objectHitPoints},
+      targetSize, distanceFeet, visibleTarget, nonmagicalWholeObject: wholeObject,
+      targetIsShapechanger: rule.excludesShapechangers ? false : undefined,
+    };
+  });
+
+  function within(value: number | undefined, min: number, max: number): value is number {
+    return value !== undefined && Number.isInteger(value) && value >= min && value <= max;
+  }
   const ready = $derived(!busy && !!target
     && (!chooseRemedy || !!remedyKind)
     && (!(removesCurse || restoresReduction) || targetTouched)
     && (!restoresReduction || (!!reduction && (!reduction.attestEquivalent || !!equivalenceNote.trim())))
-    && (view?.requiredOutcome === 'willing' ? willing : !view?.requiredOutcome || outcomeFor === recipientId(target) || (view.permitsWilling && willing))
-    && (!view?.requiresForm || (!!form && (!view.requiresShapechangerAttestation || eligible)
+    && (requiredOutcome === 'willing' ? willing : !requiredOutcome || outcomeFor === recipientId(target) || (permitsWilling && willing))
+    && (objectMode ? !!creatureToObject : (!view?.requiresForm || (!!form && (!view.requiresShapechangerAttestation || eligible)
       && (!view.requiresSeenForm || seen)
-      && (!view.offersTemporaryChoice || !!temporaryChoice))));
+      && (!view.offersTemporaryChoice || !!temporaryChoice)))));
 
   function recipientId(target: CastEffectRecipient) {
     return 'characterId' in target ? target.characterId : `${target.encounterId}/${target.participantId}`;
@@ -75,7 +108,7 @@
   });
 
   $effect(() => {
-    if (!view?.requiresForm || !target) return;
+    if (!view?.requiresForm || !target || objectMode) return;
     const campaign = campaignId;
     const cast = castId;
     const recipient = target;
@@ -104,6 +137,14 @@
     temporaryChoice = '';
     query = '';
     formKey = '';
+    objectName = '';
+    objectSize = '';
+    targetSize = '';
+    objectArmorClass = undefined;
+    objectHitPoints = undefined;
+    distanceFeet = undefined;
+    visibleTarget = false;
+    wholeObject = false;
     gear = {};
     forms = [];
   }
@@ -117,8 +158,8 @@
     notice = '';
     const commandId = newCommandId();
     const attested = context.requiresWholeTargetInside ? wholeTargetInside : undefined;
-    const outcome = context.permitsWilling && willing ? 'willing' : context.requiredOutcome ?? undefined;
-    const transformation = context.requiresForm && form ? {
+    const outcome = permitsWilling && willing ? 'willing' : requiredOutcome ?? undefined;
+    const transformation = !objectMode && context.requiresForm && form ? {
       form: form.form,
       ...gear,
       temporaryChoice: temporaryChoice || undefined,
@@ -128,7 +169,8 @@
     const touched = removesCurse ? targetTouched : undefined;
     const restoration = restoresReduction && reduction ? {effectId: reduction.effectId, targetTouched,
       equivalenceNote: reduction.attestEquivalent ? equivalenceNote.trim() : undefined} : undefined;
-    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation, touched, restoration);
+    const object = creatureToObject;
+    const send = () => applyCastEffect(campaignId, castId, context, recipient, commandId, attested, outcome, transformation, touched, restoration, object);
     try {
       try { await send(); } catch (cause) {
         if (!uncertainHitPointResult(cause)) throw cause;
@@ -175,20 +217,51 @@
           </select>
         </label>
       {:else if target}<p>Destinatario · {target.name}</p>{/if}
-      {#if view.requiredOutcome && view.requiredOutcome !== 'willing' && target}
-        <label class="attest"><input type="checkbox" checked={outcomeFor === recipientId(target)} disabled={busy || willing}
-          onchange={event => outcomeFor = event.currentTarget.checked && target ? recipientId(target) : ''} />
-          {view.requiredOutcome === 'attackHit' ? 'Il bersaglio è stato colpito.' : 'Il bersaglio ha fallito il tiro salvezza.'}
+      {#if view.creatureToObject && target}
+        <label>Tipo di forma
+          <select value={objectMode ? 'object' : 'creature'} disabled={busy}
+            onchange={event => { resetChoice(); objectMode = event.currentTarget.value === 'object'; }}>
+            <option value="creature">Creatura</option>
+            <option value="object">Oggetto</option>
+          </select>
         </label>
       {/if}
-      {#if view.permitsWilling && target}
+      {#if requiredOutcome && requiredOutcome !== 'willing' && target}
+        <label class="attest"><input type="checkbox" checked={outcomeFor === recipientId(target)} disabled={busy || willing}
+          onchange={event => outcomeFor = event.currentTarget.checked && target ? recipientId(target) : ''} />
+          {requiredOutcome === 'attackHit' ? 'Il bersaglio è stato colpito.' : 'Il bersaglio ha fallito il tiro salvezza.'}
+        </label>
+      {/if}
+      {#if permitsWilling && target}
         <label class="attest"><input type="checkbox" checked={willing} disabled={busy}
           onchange={event => willingFor = event.currentTarget.checked ? consentKey : ''} /> Il bersaglio è consenziente.</label>
       {/if}
       {#if view.requiresWholeTargetInside && target}
         <label class="attest"><input type="checkbox" bind:checked={wholeTargetInside} disabled={busy} /> Il bersaglio è interamente nell’area.</label>
       {/if}
-      {#if view.requiresForm && target}
+      {#if objectMode && target && view.creatureToObject}
+        <label>Nome dell’oggetto <input bind:value={objectName} maxlength="160" disabled={busy} /></label>
+        <label>Taglia del bersaglio
+          <select bind:value={targetSize} disabled={busy}>
+            <option value="">Scegli una taglia</option>
+            {#each Object.entries(sizes) as [size, label]}<option value={size}>{label}</option>{/each}
+          </select>
+        </label>
+        <label>Taglia dell’oggetto
+          <select bind:value={objectSize} disabled={busy}>
+            <option value="">Scegli una taglia</option>
+            {#each Object.entries(sizes) as [size, label]}<option value={size}>{label}</option>{/each}
+          </select>
+        </label>
+        <label>CA dell’oggetto <input type="number" step="1" min="1" max="99" bind:value={objectArmorClass} disabled={busy} /></label>
+        <label>PF dell’oggetto <input type="number" step="1" min="1" max="99999" bind:value={objectHitPoints} disabled={busy} /></label>
+        <label>Distanza in piedi <input type="number" step="1" min="0" max={view.creatureToObject.rangeFeet} bind:value={distanceFeet} disabled={busy} /></label>
+        <label class="attest"><input type="checkbox" bind:checked={visibleTarget} disabled={busy} /> Il lanciatore vede il bersaglio.</label>
+        <label class="attest"><input type="checkbox" bind:checked={wholeObject} disabled={busy} /> La forma è un oggetto intero e non magico.</label>
+        {#if view.creatureToObject.excludesShapechangers}
+          <label class="attest"><input type="checkbox" bind:checked={eligible} disabled={busy} /> Il bersaglio non è un mutaforma.</label>
+        {/if}
+      {:else if view.requiresForm && target}
         <label>Cerca nel bestiario
           <input type="search" maxlength="80" bind:value={query} disabled={busy}
             oninput={() => { formKey = ''; forms = []; }} />

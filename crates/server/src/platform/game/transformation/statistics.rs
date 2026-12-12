@@ -62,6 +62,30 @@ pub(in crate::platform) fn apply_statistics(
     let profile = &active.profile;
     let retain = &active.definition.retain;
     let reference = &active.form;
+    if active.object.is_some() {
+        let size = ["tiny", "small", "medium", "large", "huge", "gargantuan"]
+            .iter()
+            .position(|size| *size == profile.size)
+            .ok_or_else(Problem::internal)?;
+        *statistics = RuntimeStatistics::default();
+        for (key, value, unit) in [
+            ("size", size as f64, Some("size-category")),
+            ("armor.class", f64::from(profile.armor_class), None),
+            ("hp.maximum", f64::from(profile.hit_points), None),
+            ("movement.walk", 0.0, Some("feet")),
+        ] {
+            statistic(statistics, reference, key, value, unit);
+        }
+        statistics.defenses = active
+            .defenses()
+            .into_iter()
+            .map(|defense| QualifiedDefense {
+                source: reference.clone(),
+                defense,
+            })
+            .collect();
+        return Ok(());
+    }
     if statistics.values.get("size").is_some_and(|stat| {
         stat.contributions
             .iter()

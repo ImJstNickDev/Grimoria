@@ -519,6 +519,7 @@ pub(super) fn active_retaliations(member: &Value) -> Result<Vec<retaliations::Ac
 }
 
 pub(super) fn on_start(member: &mut Value) -> Result<()> {
+    game::transformation::object::expire_sheltered_temporary(member)?;
     if member[TEMPORARY_DURATION] == true {
         member["temporaryHp"] = json!(0);
         clear_temporary_duration(member);

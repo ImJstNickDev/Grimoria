@@ -143,6 +143,18 @@ async fn creature_to_object_uses_a_separate_body_and_destruction_keeps_the_creat
     exercise(db, "formWithOverflow", "objectDestroyed").await;
 }
 
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_to_object_preserves_character_life_and_item_instances(db: PgPool) {
+    exercise(db, "formWithOverflow", "objectCharacter").await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_to_object_rejects_conflicting_exact_save_result(db: PgPool) {
+    exercise(db, "formWithOverflow", "objectSaved").await;
+}
+
 async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -159,12 +171,16 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let encounter = Uuid::new_v4();
     let has_mythic = matches!(ending, "mythicClassic" | "mythicTemporary");
     let completion = ending.starts_with("complete");
-    let object_target = ending == "objectDestroyed";
+    let object_target = matches!(
+        ending,
+        "objectDestroyed" | "objectCharacter" | "objectSaved"
+    );
+    let stored_item = Uuid::new_v4();
     let creature_target = matches!(
         ending,
         "creature" | "suppressedCreature" | "completeCreature"
     ) || has_mythic
-        || object_target;
+        || ending == "objectDestroyed";
     let mut retained = vec!["alignment", "personality"];
     if hit_points == "formTemporary" {
         retained.extend(["creatureType", "hitDice"]);
@@ -251,12 +267,23 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         .bind(caster)
         .bind(json!({"classes":[cl]}))
         .bind(evaluation)
-        .bind(json!({"resources":resources}))
+        .bind(json!({"resources":resources,"abilityScores":{"wisdom":16}}))
         .execute(&db).await.unwrap();
     sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
         .bind(recipient)
         .bind(json!({"effects":[{"id":original_effect,"name":"Riferimento","description":"","concentration":false}]}))
         .execute(&db).await.unwrap();
+
+    if ending == "objectCharacter" {
+        sqlx::query("INSERT INTO grimoria.inventory_items(id,campaign_id,character_id,quantity,definition,runtime)
+                VALUES($1,$2,$3,2,$4,'{}')")
+            .bind(stored_item).bind(table.campaign).bind(recipient)
+            .bind(json!({"name":"Corda della prova"})).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.character_hp_rules(campaign_id,character_id,configuration) VALUES($1,$2,$3)")
+            .bind(table.campaign).bind(recipient)
+            .bind(json!({"mode":"automatic","defenses":[{"type":"force","kind":"resistance","applicability":"always"}]}))
+            .execute(&db).await.unwrap();
+    }
 
     let check_spell = "spell.phb-2024.fixture-polymorph-check";
     let beast_spell = "feature.phb-2024.fixture-form-casting";
@@ -324,6 +351,11 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
             "statBlock":{"challenge":1,"type":"humanoid","armorClass":11,"hitDice":{"count":3,"sides":8}},
             "ruleEffects":[{"id":original_effect,"name":"Riferimento","description":"","concentration":false}]
         });
+        if object_target {
+            participant["hpRules"] = json!({"mode":"automatic","defenses":[
+                {"type":"force","kind":"resistance","applicability":"always"}
+            ]});
+        }
         if has_mythic {
             mythic_profile(&mut participant["statBlock"], "Fase originale", 17);
             participant["creatureActionState"] =
@@ -374,6 +406,25 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     .await
     .unwrap();
     assert_eq!(remaining, 0);
+    let cast = if ending == "objectSaved" {
+        let mut report = command(json!({"kind":"report","intentId":cast["intentId"],
+            "intentRevision":cast["intentRevision"],"total":30,"resultKind":"saveTotal",
+            "targetIndex":0,"finalResult":false}));
+        report["expectedRevision"] = cast["revision"].clone();
+        let (status, reported) = table
+            .request(
+                &table.player,
+                Method::POST,
+                &format!("{magic}/commands"),
+                Some(&report),
+            )
+            .await;
+        assert_eq!(status, 200, "{reported}");
+        assert_eq!(reported["result"]["entries"][0]["total"], 30);
+        reported
+    } else {
+        cast
+    };
     let route = format!("/magic/{}/effects", cast["intentId"].as_str().unwrap());
     let (status, panel) = table.request(&table.dm, Method::GET, &route, None).await;
     assert_eq!(status, 200, "{panel}");
@@ -439,6 +490,14 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
     let (status, applied) = table
         .request(&table.dm, Method::POST, &route, Some(&application))
         .await;
+    if ending == "objectSaved" {
+        assert_eq!(status, 409, "{applied}");
+        assert!(
+            read_dm(&table, &format!("/characters/{recipient}/effects")).await["transformation"]
+                .is_null()
+        );
+        return;
+    }
     assert_eq!(status, 200, "{applied}");
     if ending == "overflow" {
         assert_eq!(probe().await["ready"], false);
@@ -488,6 +547,74 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         }
         return;
     }
+    if ending == "objectCharacter" {
+        let path = format!("/characters/{recipient}/hp");
+        let effects = format!("/characters/{recipient}/effects");
+        let inventory = format!("/characters/{recipient}/inventory");
+        let active = table
+            .request(&table.other, Method::GET, &effects, None)
+            .await
+            .1;
+        assert_eq!(
+            active["transformation"]["object"]["name"],
+            "Scultura della prova"
+        );
+        assert_eq!(active["transformation"]["effectId"], applied["effectId"]);
+        assert!(active["transformation"].get("form").is_none());
+        let inventory_view = read_dm(&table, &inventory).await;
+        let item = &inventory_view["items"][0];
+        assert_eq!(item["id"], stored_item.to_string());
+        assert_eq!(item["quantity"], 2);
+        let split = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedSessionId":table.session,"expectedRevision":inventory_view["revision"],
+        "expectedMembershipEpoch":inventory_view["membershipEpoch"],"operation":{
+            "kind":"splitStack","itemId":stored_item,"quantity":1,"expectedItemRevision":item["revision"]
+        }});
+        assert_eq!(
+            table
+                .request(&table.dm, Method::POST, &inventory, Some(&split))
+                .await
+                .0,
+            409
+        );
+        let active_hp = read_dm(&table, &path).await;
+        assert_eq!(
+            active_hp["hitPoints"],
+            json!({"current":8,"maximum":8,"temporary":0})
+        );
+        assert_eq!(active_hp["capabilities"]["applyHealing"], false);
+        assert_eq!(active_hp["capabilities"]["recordDeathSave"], false);
+        effect_command(
+            &table,
+            &path,
+            json!({"kind":"damage","basis":"original","parts":[
+                {"type":"poison","amount":7},{"type":"psychic","amount":9}
+            ]}),
+        )
+        .await;
+        assert_eq!(read_dm(&table, &path).await["hitPoints"]["current"], 8);
+        effect_command(
+            &table,
+            &path,
+            json!({"kind":"damage","basis":"final","parts":[
+                {"type":"force","amount":27}
+            ]}),
+        )
+        .await;
+        let body = read_dm(&table, &path).await;
+        assert_eq!(
+            body["hitPoints"],
+            json!({"current":12,"maximum":24,"temporary":2})
+        );
+        assert_eq!(body["life"]["state"], "healthy");
+        let restored = read_dm(&table, &effects).await;
+        assert!(restored["transformation"].is_null());
+        assert_eq!(restored["effects"][0]["id"], original_effect.to_string());
+        let item = &read_dm(&table, &inventory).await["items"][0];
+        assert_eq!(item["id"], stored_item.to_string());
+        assert_eq!(item["quantity"], 2);
+        return;
+    }
     if object_target {
         let combat = read_dm(&table, "/combat").await;
         let target = &combat["active"]["participants"][0];
@@ -503,6 +630,31 @@ async fn exercise(db: PgPool, hit_points: &str, ending: &str) {
         assert!(target["transformation"].get("form").is_none());
         assert!(target.get("formOriginalBlock").is_none());
 
+        fight_command(
+            &table,
+            "creatureHp",
+            json!({"participantId":creature,"operation":{"kind":"damage","basis":"original",
+                "parts":[{"type":"poison","amount":7},{"type":"psychic","amount":9}]}}),
+        )
+        .await;
+        let combat = read_dm(&table, "/combat").await;
+        assert_eq!(combat["active"]["participants"][0]["hp"], 8);
+        let correction = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+            "expectedSessionId":table.session,"expectedRevision":combat["active"]["revision"],
+            "expectedMembershipEpoch":combat["membershipEpoch"],"encounterId":encounter,
+            "kind":"creatureLife","payload":{"participantId":creature,"dead":true,"reason":"Prova riserva"}});
+        assert_eq!(
+            table
+                .request(
+                    &table.dm,
+                    Method::POST,
+                    "/combat/commands",
+                    Some(&correction)
+                )
+                .await
+                .0,
+            409
+        );
         fight_command(
             &table,
             "creatureHp",

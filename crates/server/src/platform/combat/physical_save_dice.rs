@@ -181,6 +181,11 @@ async fn source_state(
          WHERE (c.campaign_id,c.id)=($1,$2) AND c.status='active' AND m.role='player' AND m.revoked_at IS NULL",
     ).bind(context.campaign).bind(character).fetch_optional(&mut **tx).await?
         .ok_or_else(Problem::missing)?;
+    if game::transformation::object::is_effective(&runtime.state) {
+        return Err(Problem::conflict(
+            "Questa richiesta richiede un bersaglio creatura.",
+        ));
+    }
     if !runtime.playable
         || uid(member, "account") != Some(owner)
         || uid(member, "epoch") != Some(game::membership_epoch(context.campaign, owner, joined))

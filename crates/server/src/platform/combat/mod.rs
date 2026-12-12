@@ -47,7 +47,7 @@ pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
 pub(in crate::platform) use creature_action_results::{
     Recipient as CreatureActionRecipient, register as register_creature_action_damage,
 };
-pub(in crate::platform) use creature_actions::clear_temporary_duration;
+pub(in crate::platform) use creature_actions::{TEMPORARY_DURATION, clear_temporary_duration};
 pub(in crate::platform) use spell_effects::{
     CastAttackCreature, CastCreatureEffect, CreatureFormChoice, apply_cast_creature_effect,
     cast_creature_effect_targets, lock_concentration_forms, reselect_creature_forms,
@@ -255,7 +255,7 @@ pub(super) async fn attack_conditions(
         .filter(|stored| stored.session == session && stored.enc.phase != Phase::Concluded)
         .ok_or_else(Problem::missing)?;
     let target = active.enc.participant(participant)?;
-    if !suppression::present(target) {
+    if !suppression::present(target) || game::transformation::object::is_effective(target) {
         return Err(Problem::missing());
     }
     if target["kind"] == "character" {

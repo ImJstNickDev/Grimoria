@@ -271,7 +271,7 @@ export function spellReactionCommand(campaign: string, character: string, contex
   }});
 }
 
-type ActiveCastForm = {effectId: string; form: EntryRef};
+type ActiveCastForm = {effectId: string; form?: EntryRef; object?: CreatureObjectSelection["object"]};
 export type CastEffectTarget = {characterId: string; name: string; revision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm};
 export type CastEffectCreature = {encounterId: string; participantId: string; name: string; expectedRevision: number; applied: boolean; antimagicProtected?: boolean; activeForm?: ActiveCastForm | null};
 export type CastEffectRecipient = CastEffectTarget | CastEffectCreature;
@@ -280,6 +280,11 @@ export type ObjectSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'garga
 type AvailableObjectForm = {objectId: string; objectRevision: number; name: string;
   encounterId: string; encounterRevision: number; available: true};
 export type CastFormGear = {worn?: string[]; dropped?: {itemId: string; revision: number}[]};
+export type CreatureObjectSelection = {
+  object: {name: string; size: ObjectSize; armorClass: number; hitPoints: number};
+  targetSize: ObjectSize; visibleTarget: boolean; nonmagicalWholeObject: boolean;
+  targetIsShapechanger?: false; distanceFeet: number;
+};
 export type CastFormSelection = CastFormGear & {form: EntryRef; temporaryChoice?: 'keep' | 'replace'; targetIsShapechanger?: false; seen?: boolean};
 export type CastReduction = {effectId: string; name: string; stat: 'hpMaximum' | 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; amount: number; attestEquivalent: boolean};
 export type CastRestoration = {effectId: string; targetTouched: boolean; equivalenceNote?: string};
@@ -290,6 +295,7 @@ export type CastEffectOptions = Omit<HitPointContext, 'revision'> & {
   requiresShapechangerAttestation?: boolean; offersTemporaryChoice?: boolean;
   requiresSeenForm?: boolean;
   objectForm?: AvailableObjectForm | {objectId: string; available: false; applied?: boolean};
+  creatureToObject?: {excludesShapechangers: boolean; rangeFeet: number};
   gearChoices?: 'chosen' | 'adapted' | null;
   formReselection?: {casterId: string; expectedTurn: Turn | null; rule: {targets: 'caster' | 'affected'}} | null;
   requiresCurseTargetTouched?: boolean;
@@ -379,14 +385,14 @@ export function applyCastAttackDefense(campaign: string, cast: string, options: 
 export function applyCastEffect(campaign: string, cast: string, options: CastEffectOptions,
     target: CastEffectRecipient, commandId: string, wholeTargetInside?: boolean,
     attestedOutcome?: CastEffectOptions['requiredOutcome'] | 'willing', transformation?: CastFormSelection, curseTargetTouched?: boolean,
-    restoration?: CastRestoration) {
+    restoration?: CastRestoration, creatureToObject?: CreatureObjectSelection) {
   const scope = 'characterId' in target ? {characterId: target.characterId, expectedRevision: target.revision} :
     {encounterId: target.encounterId, participantId: target.participantId, expectedRevision: target.expectedRevision};
   return api<{effectId: string; revision: number}>(castEffectsPath(campaign, cast), {
     method: 'POST', body: {
       protocolVersion: 1, commandId, expectedMembershipEpoch: options.membershipEpoch,
       expectedSessionId: options.sessionId, castRevision: options.castRevision, wholeTargetInside, attestedOutcome,
-      transformation, curseTargetTouched, restoration, ...scope,
+      transformation, creatureToObject, curseTargetTouched, restoration, ...scope,
     },
   });
 }

@@ -427,6 +427,9 @@ pub(in crate::platform) fn maximum(base: u32, effects: Option<&Value>) -> Result
 pub(in crate::platform) fn hit_points(state: &Value) -> Result<HitPoints> {
     let mut points: HitPoints =
         serde_json::from_value(state["hitPoints"].clone()).map_err(|_| Problem::internal())?;
+    if crate::platform::game::transformation::object::is_effective(state) {
+        return Ok(points);
+    }
     points.maximum = maximum(points.maximum, state.get("effects"))?;
     points.current = points.current.min(points.maximum);
     Ok(points)
