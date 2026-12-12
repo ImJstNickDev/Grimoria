@@ -507,6 +507,20 @@ pub(in crate::platform) fn next_physical_dice(
     Ok(select_next_dice(&decode_effects(effects)?, scope, roll).0)
 }
 
+pub(in crate::platform) fn verify_physical_dice(
+    offer: Option<&NextPhysicalDice>,
+    expected_token: Option<&str>,
+) -> Result<()> {
+    if offer.map(|offer| offer.token.as_str()) != expected_token {
+        return Err(Problem::new(
+            axum::http::StatusCode::CONFLICT,
+            "physical_dice_changed",
+            "I dadi fisici per questo tiro sono cambiati. Verificali e inserisci di nuovo il totale.",
+        ));
+    }
+    Ok(())
+}
+
 pub(in crate::platform) fn consume_next_physical_dice(
     state: &mut Value,
     scope: CheckScope,
@@ -515,13 +529,7 @@ pub(in crate::platform) fn consume_next_physical_dice(
 ) -> Result<Vec<BonusDie>> {
     let mut effects = decode_effects(state.get("effects"))?;
     let (offer, applicable) = select_next_dice(&effects, scope, roll);
-    if offer.as_ref().map(|offer| offer.token.as_str()) != expected_token {
-        return Err(Problem::new(
-            axum::http::StatusCode::CONFLICT,
-            "physical_dice_changed",
-            "I dadi fisici per questo tiro sono cambiati. Verificali e inserisci di nuovo il totale.",
-        ));
-    }
+    verify_physical_dice(offer.as_ref(), expected_token)?;
     let Some(offer) = offer else {
         return Ok(Vec::new());
     };

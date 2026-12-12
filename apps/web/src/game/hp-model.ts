@@ -1,3 +1,4 @@
+import type { PhysicalDie } from '../narrative/rolls';
 export const damageTypes = {
   generic: 'Generico', acid: 'Acido', bludgeoning: 'Contundente', radiant: 'Radioso',
   force: 'Forza', cold: 'Freddo', fire: 'Fuoco', lightning: 'Fulmine', necrotic: 'Necrotico',
@@ -77,6 +78,7 @@ export type HitPointView = HitPointContext & {
   hitPoints: HitPointValues;
   mode: RuleMode;
   life: LifeState;
+  deathSavePhysicalDice?: { token: string; dice: PhysicalDie[] };
   capabilities: {
     editCurrent: boolean;
     applyHealing: boolean;
@@ -109,7 +111,7 @@ export type HitPointOperation = DamageCommand
   | {kind: 'setTemporary'; temporary: number}
   | {kind: 'heal'; amount: number}
   | {kind: 'grantTemporary'; amount: number; replace: boolean}
-  | {kind: 'deathSave'; natural: number; total: number}
+  | {kind: 'deathSave'; natural: number; total: number; expectedPhysicalDice?: string}
   | {kind: 'correctDeathSaves'; successes: number; failures: number; stable: boolean}
   | {kind: 'configureRules'; mode: RuleMode; defenses: Defense[]};
 export type DamageResolution = {

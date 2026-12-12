@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::{
     CommandMeta, GameActor, GameEvent, begin_mechanics, changed_for_character, complete,
+    effects::{self, CheckScope, NextPhysicalDice},
     policy::{self, CharacterAccess, HitPointAction},
     record_event, require_enrollment, reserve,
 };
@@ -68,6 +69,8 @@ struct View {
     life: Life,
     mode: Mode,
     capabilities: Capabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    death_save_physical_dice: Option<NextPhysicalDice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     defenses: Option<Vec<DefenseInput>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -160,6 +163,8 @@ pub(in crate::platform) enum Operation {
     DeathSave {
         natural: u8,
         total: i32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expected_physical_dice: Option<String>,
     },
     CorrectDeathSaves {
         successes: u8,
@@ -505,7 +510,7 @@ impl<'a> HpContext<'a> {
             return Err(Problem::forbidden());
         }
         let mut resolution = match operation {
-            Operation::DeathSave { natural, total } => {
+            Operation::DeathSave { natural, total, .. } => {
                 let (life, recovers) = self.life.record(*natural, *total).map_err(life_problem)?;
                 let blocked =
                     recovers && super::effects::prevents_healing(self.state.get("effects"))?;
@@ -622,12 +627,21 @@ impl<'a> HpContext<'a> {
         Ok((resolution, life, form))
     }
 
+    fn death_save_physical_dice(&self) -> Result<Option<NextPhysicalDice>> {
+        effects::next_physical_dice(
+            self.state.get("effects"),
+            CheckScope::Save,
+            self.character.id,
+        )
+    }
+
     async fn save(
         &mut self,
         operation: &Operation,
         resolution: Option<&Resolution>,
         life: Life,
         form: &HealthChange,
+        physical_dice_consumed: bool,
     ) -> Result<(i32, usize, usize, bool, bool)> {
         let previous_stable = self.life.state == life::State::Stable;
         let stable = life.state == life::State::Stable;
@@ -713,6 +727,9 @@ impl<'a> HpContext<'a> {
         } else {
             (None, 0, 0, false)
         };
+        if effects.is_none() && physical_dice_consumed {
+            effects = self.state.get("effects").cloned();
+        }
         let mut stored_points = resolution.map(|value| HitPoints {
             maximum: form.stored_maximum.unwrap_or(match operation {
                 Operation::SetMaximum { maximum } => *maximum,
@@ -801,6 +818,12 @@ async fn view(
     } else {
         Vec::new()
     };
+    let record_death_save = permission.death_save && context.life.state == life::State::Dying;
+    let death_save_physical_dice = if record_death_save {
+        context.death_save_physical_dice()?
+    } else {
+        None
+    };
     let view = View {
         revision: context.revision,
         membership_epoch: context.actor.membership_epoch,
@@ -808,6 +831,7 @@ async fn view(
         hit_points: context.hit_points,
         life: context.life,
         mode: context.rules.mode,
+        death_save_physical_dice,
         capabilities: Capabilities {
             edit_current: permission.set_current,
             apply_healing: permission.heal,
@@ -817,7 +841,7 @@ async fn view(
             grant_temporary: manage_hp,
             configure_rules: manage_hp,
             override_damage: manage_hp,
-            record_death_save: permission.death_save && context.life.state == life::State::Dying,
+            record_death_save,
             correct_death_saves: manage_hp
                 && matches!(context.life.state, life::State::Dying | life::State::Stable),
         },
@@ -843,6 +867,16 @@ async fn preview(
     require_enrollment(&context.actor, input.expected_membership_epoch)?;
     context.require_revision(input.expected_revision)?;
     let (resolution, life, _) = context.resolve(&input.operation).await?;
+    if let Operation::DeathSave {
+        expected_physical_dice,
+        ..
+    } = &input.operation
+    {
+        effects::verify_physical_dice(
+            context.death_save_physical_dice()?.as_ref(),
+            expected_physical_dice.as_deref(),
+        )?;
+    }
     let result = Preview {
         revision: context.revision,
         requires_confirmation: input.operation.needs_confirmation(context.rules.mode),
@@ -977,8 +1011,28 @@ async fn apply(
             "Conferma il calcolo assistito del danno prima di applicarlo.",
         ));
     }
+    let physical_dice = if let Operation::DeathSave {
+        expected_physical_dice,
+        ..
+    } = operation
+    {
+        effects::consume_next_physical_dice(
+            &mut context.state,
+            CheckScope::Save,
+            character,
+            expected_physical_dice.as_deref(),
+        )?
+    } else {
+        Vec::new()
+    };
     let (revision, abilities_ended, damage_ended, consequence_incapacitated, form_ended) = context
-        .save(operation, resolution.as_ref(), life, &form)
+        .save(
+            operation,
+            resolution.as_ref(),
+            life,
+            &form,
+            !physical_dice.is_empty(),
+        )
         .await?;
     super::concentration::after_hit_points(
         &mut context.tx,
@@ -999,6 +1053,9 @@ async fn apply(
     )
     .await?;
     let (mut before, mut after) = operation.history(context.rules.mode, resolution.as_ref());
+    if !physical_dice.is_empty() {
+        after["physicalDice"] = json!(physical_dice);
+    }
     if let Some(reaction) = reaction {
         after["damageReaction"] = reaction;
     }
@@ -1263,7 +1320,9 @@ impl Operation {
             return (
                 json!({}),
                 match self {
-                    Self::DeathSave { natural, total } => json!({"natural":natural,"total":total}),
+                    Self::DeathSave { natural, total, .. } => {
+                        json!({"natural":natural,"total":total})
+                    }
                     _ => json!({}),
                 },
             );
@@ -1305,7 +1364,7 @@ impl Operation {
                     after["_damageProvenance"] = attested;
                 }
             }
-            Self::DeathSave { natural, total } => {
+            Self::DeathSave { natural, total, .. } => {
                 after["natural"] = json!(natural);
                 after["total"] = json!(total);
             }

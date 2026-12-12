@@ -9,9 +9,9 @@
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
   import {
-    castCommand, previewCast, readCastOptions, readMagicSheet, spellReference,
+    castCommand, previewCast, readCastOptions, readMagicSheet, readSavingThrowReceipts, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
-    type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection,
+    type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection, type SavingThrowReceipt,
   } from './api';
   import {
     castOptionKey, castOptionLabel, castSourceKey, castTime, castingTerms, magicPoints, materialTiming, resultKinds, rollBounds, spellAbility,
@@ -22,9 +22,9 @@
   import MetamagicReroll from './MetamagicReroll.svelte';
   import PhysicalDice from './PhysicalDice.svelte';
 
-  let {campaignId, characterId, spell, runtime, existing, reactionId, onExit, onCommitted, busy = $bindable(false)}: {
+  let {campaignId, characterId, spell, runtime, existing, reactionId, isDm = false, onExit, onCommitted, busy = $bindable(false)}: {
     campaignId: string; characterId: string; spell: EntryRef; runtime: RuntimeView | null;
-    existing?: CastRecord; reactionId?: string; onExit: () => void; onCommitted: () => void; busy?: boolean;
+    existing?: CastRecord; reactionId?: string; isDm?: boolean; onExit: () => void; onCommitted: () => void; busy?: boolean;
   } = $props();
 
   let options = $state<CastOptions | null>(null);
@@ -44,6 +44,9 @@
   let summonVariant = $state<string | undefined>();
   let variantSpell = '';
   let resultTarget = $state('');
+  let savingThrowReceipts = $state<SavingThrowReceipt[]>([]);
+  let selectedSavingThrow = $state('');
+  let savingThrowReceiptError = $state('');
   let moreResults = $state(false);
   let metamagic = $state('');
   let chosenMetaTargets = $state<string[]>([]);
@@ -150,6 +153,23 @@
   const defaultResultKind = $derived(record?.preview.option.formula?.kind
     ?? (damageProfile.length ? sharedDamageReported ? 'saveTotal' : 'damage' : 'quantity'));
   const activeResultKind = $derived(resultKind || defaultResultKind);
+  const saveTargetIndex = $derived(activeResultKind !== 'saveTotal' ? undefined
+    : resultTarget === '' ? record?.preview.targets.length === 1 ? 0 : undefined : Number(resultTarget));
+  const savingThrowReceipt = $derived(savingThrowReceipts.find(row => row.rollId === selectedSavingThrow));
+  $effect(() => {
+    const current = record, campaign = campaignId, index = saveTargetIndex;
+    selectedSavingThrow = '';
+    savingThrowReceipts = [];
+    savingThrowReceiptError = '';
+    if (!isDm || current?.status !== 'confirmed' || index == null) return;
+    const pending = new AbortController();
+    void readSavingThrowReceipts(campaign, current.id, index, pending.signal).then(reply => {
+      if (!pending.signal.aborted) savingThrowReceipts = reply.choices;
+    }).catch(cause => {
+      if (!pending.signal.aborted) savingThrowReceiptError = detail(cause, 'Impossibile leggere i tiri registrati.');
+    });
+    return () => pending.abort();
+  });
   const reportingComponents = $derived(damageProfile.length > 0 && activeResultKind === 'damage' && !sharedDamageReported);
   const postRollOptions = $derived(record?.preview.postRollOptions ?? []);
   const mayRecordDice = $derived(postRollOptions.some(option =>
@@ -547,20 +567,23 @@
     const previous = record;
     const context = options ?? runtime;
     const components = reportingComponents ? damageComponents : undefined;
-    const total = reportingComponents ? components?.reduce((sum, part) => sum + part.total, 0) : result;
+    const linked = savingThrowReceipt;
+    const total = reportingComponents ? components?.reduce((sum, part) => sum + part.total, 0) : linked?.total ?? result;
     if (busy || !previous || previous.status !== 'confirmed' || !context
       || (!reportingComponents && !validDice) || !validResult(total, previous.preview)) return;
     busy = true;
     error = '';
     try {
-      const targetIndex = reportingComponents || resultTarget === '' ? undefined : Number(resultTarget);
+      const targetIndex = linked ? saveTargetIndex
+        : reportingComponents || resultTarget === '' ? undefined : Number(resultTarget);
       const kind = activeResultKind;
       const dice = !reportingComponents && mayRecordDice && includeDice ? rollDice.map(die => ({...die})) : undefined;
       const missed = dice && kind === 'attackTotal' ? attackMissed : undefined;
       const operation = {kind: 'report', intentId: previous.id, intentRevision: previous.intentRevision, total,
-        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed, damageComponents: components} as const;
+        targetIndex, resultKind: kind, finalResult: !moreResults, dice, missed, damageComponents: components,
+        saveReceipt: linked ? {rollId: linked.rollId, revision: linked.revision} : undefined} as const;
       const receipt = await send(operation, context.revision);
-      const entry = {kind, total, targetIndex, dice, missed};
+      const entry = {kind, total, targetIndex, dice, missed, linkedPhysicalSave: Boolean(linked)};
       const recorded = receipt.result ?? {...entry, entries: [...(previous.result?.entries ?? []), entry]};
       record = {...previous, status: receipt.status, intentRevision: receipt.intentRevision,
         result: recorded};
@@ -710,9 +733,22 @@
               </select>
             </label>
           {/if}
-          <label>Risultato del tiro fisico
-            <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
-          </label>
+          {#if savingThrowReceipts.length}
+            <label>Tiro salvezza già registrato
+              <select bind:value={selectedSavingThrow}>
+                <option value="">Trascrivi un totale</option>
+                {#each savingThrowReceipts as receipt (receipt.rollId)}
+                  <option value={receipt.rollId}>{receipt.label} · totale {receipt.total}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if savingThrowReceiptError}<p class="campaign-problem" role="alert">{savingThrowReceiptError}</p>{/if}
+          {#if !savingThrowReceipt}
+            <label>Risultato del tiro fisico
+              <input type="number" step="1" min={minimum} max={maximum} bind:value={result} />
+            </label>
+          {/if}
         </div>
         {/if}
         <details class="cast-window">
@@ -733,7 +769,8 @@
             bind:dice={rollDice} bind:enabled={includeDice} bind:missed={attackMissed} mayMiss={activeResultKind === 'attackTotal'} {busy} />
         {/if}
         <button type="submit" class="shell-button shell-primary" disabled={busy || (reportingComponents
-          ? !damageComponents : !validDice || !validResult(result, record.preview))}>Comunica al Dungeon Master</button>
+          ? !damageComponents : !validDice || !validResult(savingThrowReceipt?.total ?? result, record.preview))}>
+          {savingThrowReceipt ? 'Collega tiro salvezza' : 'Comunica al Dungeon Master'}</button>
       </form>
     {/if}
     {#if record.result?.entries?.length && postRollOptions.length}

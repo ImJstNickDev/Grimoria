@@ -57,6 +57,8 @@ Quando il titolare di un privilegio sceglie di usare un d20 già registrato, Il 
 
 Una fonte qualificata può aggiungere o sottrarre dadi fisici una sola volta al prossimo tiro salvezza del personaggio, anche per mantenere la concentrazione. La richiesta pendente mostra i dadi disponibili. Il giocatore li tira al tavolo e li include nel totale. La prima risposta confermata li consuma. Aprire o annullare una richiesta li lascia disponibili. Se nel frattempo il contributo è scaduto, è stato soppresso o è già stato usato da un’altra risposta, RTDungeon chiede di ricontrollare il totale. Correggere una risposta confermata conserva i dadi del tiro originario.
 
+Per riportare in Magic un TS già confermato, Il Dungeon Master può selezionarlo per il destinatario dichiarato del lancio. Magic usa il totale registrato e verifica che la richiesta corrisponda alla sessione e all’abilità del TS. La trascrizione manuale resta disponibile. Il collegamento e la trascrizione lasciano intatti i dadi monouso. Nel pannello PF il tiro salvezza contro morte consuma i dadi ancora disponibili per tutti i TS soltanto alla registrazione. Il d20 naturale conserva i suoi esiti speciali.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

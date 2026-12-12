@@ -44,9 +44,9 @@ pub(in crate::platform) use declarative::{
 };
 use grimoria_compendium::rules::Definition;
 pub(in crate::platform) use lifecycle::{
-    BonusDie, CheckScope, armor_formulas, bonus_dice, casting_restrictions,
+    BonusDie, CheckScope, NextPhysicalDice, armor_formulas, bonus_dice, casting_restrictions,
     consume_next_physical_dice, next_physical_dice, recovery_restrictions,
-    remove_unarmored_formulas,
+    remove_unarmored_formulas, verify_physical_dice,
 };
 pub(in crate::platform) mod timing;
 use conditions::Condition;

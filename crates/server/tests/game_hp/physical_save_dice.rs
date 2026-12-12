@@ -291,3 +291,204 @@ async fn next_physical_save_dice_follow_concentration_checks_and_the_cast_turn_b
     assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     assert!(t.get(&t.player, &pending_path).await["recipients"][0]["total"].is_null());
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn next_physical_save_dice_are_spent_only_when_recording_a_death_save(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":0,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let effects = format!("/characters/{}/effects", t.character);
+    for (name, scope) in [
+        ("dado-tutti-i-ts", "save"),
+        ("dado-sola-concentrazione", "concentration"),
+    ] {
+        let source = enter(
+            &db,
+            release,
+            name,
+            json!({"version":1,"physicalRollBonus":{
+                "scopes":[scope],"count":1,"sides":6,"sign":"subtract","consume":"nextEligibleRoll"
+            }}),
+        )
+        .await;
+        let gm = t.get(&t.dm, &effects).await;
+        t.post(&t.dm, &effects, command(&gm, json!({"kind":"apply","effect":{
+            "name":"","description":"","reference":source,"modifiers":[],"concentration":false
+        }}))).await;
+    }
+    let hp = t.hp();
+    let player = t.get(&t.player, &hp).await;
+    let dice = &player["deathSavePhysicalDice"];
+    let token = &dice["token"];
+    assert!(token.is_string());
+    assert_eq!(
+        dice["dice"],
+        json!([{"count":1,"sides":6,"sign":"subtract"}])
+    );
+    let (status, _) = t
+        .request(
+            &t.player,
+            Method::POST,
+            &hp,
+            command(&player, json!({"kind":"deathSave","natural":1,"total":10})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let operation = json!({"kind":"deathSave","natural":1,"total":-3,"expectedPhysicalDice":token});
+    let preview = json!({"expectedRevision":player["revision"],"expectedSessionId":player["sessionId"],
+        "expectedMembershipEpoch":player["membershipEpoch"],"operation":operation});
+    for _ in 0..2 {
+        let view = t
+            .post(&t.player, &format!("{hp}/preview"), preview.clone())
+            .await;
+        assert_eq!(view["life"]["failures"], 2);
+    }
+    assert_eq!(t.get(&t.player, &hp).await["deathSavePhysicalDice"], *dice);
+    let request = command(&player, operation);
+    let receipt = t.post(&t.player, &hp, request.clone()).await;
+    assert_eq!(receipt["life"]["failures"], 2);
+    assert_eq!(t.post(&t.player, &hp, request).await, receipt);
+
+    let after = t.get(&t.player, &hp).await;
+    assert!(after["deathSavePhysicalDice"].is_null());
+    let remaining = t.get(&t.dm, &effects).await;
+    let active: Vec<_> = remaining["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row.get("physicalRollBonus"))
+        .collect();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["scopes"], json!(["concentration"]));
+    let recovered = t
+        .post(
+            &t.player,
+            &hp,
+            command(&after, json!({"kind":"deathSave","natural":20,"total":8})),
+        )
+        .await;
+    assert_eq!(recovered["life"]["state"], "healthy");
+    assert_eq!(recovered["resolution"]["after"]["current"], 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirmed_save(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let effects = format!("/characters/{}/effects", t.character);
+    let hp = t.hp();
+    let player = t.get(&t.player, &hp).await;
+    let epoch: Uuid = serde_json::from_value(player["membershipEpoch"].clone()).unwrap();
+    let session: Uuid = serde_json::from_value(player["sessionId"].clone()).unwrap();
+    let penalty = enter(
+        &db,
+        release,
+        "dado-da-rt",
+        json!({"version":1,"physicalRollBonus":{
+            "scopes":["save"],"count":1,"sides":4,"sign":"subtract","consume":"nextEligibleRoll"
+        }}),
+    )
+    .await;
+    let source = enter(&db, release, "incantesimo-da-verificare", Value::Null).await;
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,save}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(source["entryId"].as_str().unwrap()).bind(json!({"ability":"con","success":"negates"}))
+        .execute(&db).await.unwrap();
+    let cast = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.magic_casts
+        (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+        VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
+        .bind(cast).bind(t.campaign).bind(t.character).bind(epoch).bind(session)
+        .bind(json!({"spell":source,"source":source,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
+        .bind(json!({"option":{"saveDc":12}})).bind(release).execute(&db).await.unwrap();
+
+    let apply = async || {
+        let gm = t.get(&t.dm, &effects).await;
+        t.post(&t.dm, &effects, command(&gm, json!({"kind":"apply","effect":{
+            "name":"","description":"","reference":penalty,"modifiers":[],"concentration":false
+        }}))).await;
+    };
+    let open = async || {
+        let gm = t.get(&t.dm, &effects).await;
+        t.post(&t.dm, "/narrative/rolls", json!({
+            "kind":"save","stat":"con","recipients":[t.character],"label":"Tiro sintetico","mode":"normal","dc":12,
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":gm["membershipEpoch"]
+        })).await
+    };
+    apply().await;
+    let roll = open().await;
+    let detail = format!("/narrative/rolls/{}", roll["id"].as_str().unwrap());
+    let token = t.get(&t.player, &detail).await["recipients"][0]["physicalDice"]["token"].clone();
+    assert!(token.is_string());
+    let (status, reply) = t.request(&t.player, Method::PUT, &format!("{detail}/{}", t.character), json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"expectedRevision":1,
+        "action":"answer","total":14,"expectedPhysicalDice":token
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+
+    apply().await;
+    let pending = open().await;
+    let pending_path = format!("/narrative/rolls/{}", pending["id"].as_str().unwrap());
+    let available = t.get(&t.player, &pending_path).await["recipients"][0]["physicalDice"].clone();
+    assert!(available["token"].is_string());
+    let receipts = format!("/magic/{cast}/saving-throw-receipts?targetIndex=0");
+    assert_eq!(
+        t.request(&t.player, Method::GET, &receipts, Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let list = t.get(&t.dm, &receipts).await;
+    assert_eq!(
+        list["choices"],
+        json!([{"rollId":roll["id"],"revision":2,"total":14,"label":"Tiro sintetico"}])
+    );
+    let gm = t.get(&t.dm, &hp).await;
+    let base = |total, revision| {
+        command(
+            &gm,
+            json!({
+                "kind":"report","intentId":cast,"intentRevision":1,"resultKind":"saveTotal","targetIndex":0,
+                "total":total,"finalResult":false,"saveReceipt":{"rollId":roll["id"],"revision":revision}
+            }),
+        )
+    };
+    let magic = format!("/characters/{}/magic/commands", t.character);
+    for (total, revision) in [(13, 2), (14, 1)] {
+        let (status, reply) = t
+            .request(&t.dm, Method::POST, &magic, base(total, revision))
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    }
+    let linked = base(14, 2);
+    let receipt = t.post(&t.dm, &magic, linked.clone()).await;
+    assert_eq!(t.post(&t.dm, &magic, linked).await, receipt);
+    assert_eq!(t.get(&t.dm, &receipts).await["choices"], json!([]));
+    let cast_report: Value =
+        sqlx::query_scalar("SELECT result FROM grimoria.magic_casts WHERE id=$1")
+            .bind(cast)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(cast_report["entries"][0]["total"], 14);
+    assert_eq!(cast_report["entries"][0]["linkedPhysicalSave"], true);
+    assert!(
+        !cast_report
+            .to_string()
+            .contains(roll["id"].as_str().unwrap())
+    );
+
+    // An ordinary communication remains possible and leaves the next die intact.
+    let manual = command(
+        &gm,
+        json!({"kind":"report","intentId":cast,"intentRevision":2,
+        "resultKind":"saveTotal","targetIndex":0,"total":16}),
+    );
+    t.post(&t.dm, &magic, manual).await;
+    assert_eq!(
+        t.get(&t.player, &pending_path).await["recipients"][0]["physicalDice"],
+        available
+    );
+}

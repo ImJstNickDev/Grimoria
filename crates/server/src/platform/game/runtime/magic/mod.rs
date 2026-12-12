@@ -54,6 +54,7 @@ pub(super) fn routes() -> Router<PgPool> {
         .merge(health::routes())
         .merge(sentient::routes())
         .merge(attack_defense::routes())
+        .merge(reports::routes())
         .route("/api/v1/campaigns/{campaign}/magic", get(dm_casts))
 }
 
@@ -197,6 +198,8 @@ enum CastCommand {
         recorded_action: Option<Uuid>,
     },
     Report {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        save_receipt: Option<reports::SaveReceipt>,
         target_index: Option<usize>,
         result_kind: Option<String>,
         final_result: Option<bool>,
@@ -276,6 +279,17 @@ async fn command(
     ) {
         concentration::lock(&mut tx, campaign).await?;
         inventory::lock_campaign(&mut tx, campaign, false).await?;
+    }
+    if actor.is_dm
+        && matches!(
+            input.operation,
+            CastCommand::Report {
+                save_receipt: Some(_),
+                ..
+            }
+        )
+    {
+        concentration::lock(&mut tx, campaign).await?;
     }
     let mut combat = AbilityCombat::read(
         &mut tx,
@@ -717,6 +731,7 @@ async fn command(
                     status
                 }
                 CastCommand::Report {
+                    save_receipt,
                     total,
                     target_index,
                     result_kind,
@@ -739,6 +754,22 @@ async fn command(
                             missed: *missed,
                         },
                     )?;
+                    if let Some(receipt) = save_receipt {
+                        reports::link_save(
+                            &mut tx,
+                            &actor,
+                            reports::SaveLink {
+                                campaign,
+                                cast: *intent_id,
+                                session,
+                                command: meta.command_id,
+                                target_index: *target_index,
+                                receipt,
+                            },
+                            &mut result,
+                        )
+                        .await?;
+                    }
                     if final_result.unwrap_or(true) {
                         "resolved"
                     } else {

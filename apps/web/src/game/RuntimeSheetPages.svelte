@@ -757,7 +757,7 @@
       {#await import('./magic/CastWorkspace.svelte')}
         <p class="support" role="status">Apertura del lancio…</p>
       {:then {default:Workspace}}
-        <Workspace {campaignId} {characterId} spell={entry.pin} {runtime}
+        <Workspace {campaignId} {characterId} {isDm} spell={entry.pin} {runtime}
           bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
       {:catch}
         <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>
@@ -930,7 +930,7 @@
     {#await import('./magic/CastWorkspace.svelte')}
       <p class="support" role="status">Apertura del lancio…</p>
     {:then {default:Workspace}}
-      <Workspace {campaignId} {characterId} spell={magicArchive.selection.spell} {runtime} existing={magicArchive}
+      <Workspace {campaignId} {characterId} {isDm} spell={magicArchive.selection.spell} {runtime} existing={magicArchive}
         bind:busy={castingBusy} onExit={closeCast} onCommitted={castChanged} />
     {:catch}
       <p class="campaign-problem" role="alert">Il dialogo di lancio non è disponibile. Riapri la voce per riprovare.</p>

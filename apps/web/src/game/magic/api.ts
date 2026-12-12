@@ -148,11 +148,19 @@ export type CastResultEntry = {
   reroll?: {kind: PostRollOption['kind']; originalTotal: number; originalDice: PhysicalDie[]} | null;
   success?: boolean;
   noSaveDamage?: boolean;
+  linkedPhysicalSave?: boolean;
   rollMode?: 'disadvantage';
   damageSubstitution?: {from: string; to: string};
   damageComponents?: CastDamageComponent[];
 
 };
+export type SavingThrowReceipt = {rollId: string; revision: number; label: string; total: number};
+
+export function readSavingThrowReceipts(campaign: string, cast: string, targetIndex: number, signal: AbortSignal) {
+  return api<{choices: SavingThrowReceipt[]}>(campaignPath(campaign) +
+    '/magic/' + cast + '/saving-throw-receipts?targetIndex=' + targetIndex, {signal});
+}
+
 export type CastResult = CastResultEntry & {entries?: CastResultEntry[]};
 
 export type CastRecord = {
@@ -186,7 +194,8 @@ export type CastOperation =
     nextTurnAttested: boolean; recordedAction?: string}
   | {kind: 'cancel'; intentId: string; intentRevision: number}
   | {kind: 'report'; intentId: string; intentRevision: number; total: number; targetIndex?: number;
-    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean; damageComponents?: CastDamageComponent[]}
+    resultKind?: CastResultKind; finalResult?: boolean; dice?: PhysicalDie[]; missed?: boolean; damageComponents?: CastDamageComponent[];
+    saveReceipt?: Pick<SavingThrowReceipt, 'rollId' | 'revision'>}
   | {kind: 'reroll'; intentId: string; intentRevision: number; resultIndex: number; metamagic: EntryRef;
     replacements: {index: number; value: number}[]; finalResult?: boolean};
 
