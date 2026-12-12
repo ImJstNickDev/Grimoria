@@ -62,6 +62,8 @@ pub(crate) fn first_level(
         .cloned()
         .unwrap_or_default();
     record.insert("level".into(), json!(1));
+    // Alternate feat options belong to the original group, not multiclass starting choices.
+    record.remove("featChoices");
     for (field, multiclass_field) in [
         ("grants", "multiclassGrants"),
         ("choices", "multiclassChoices"),

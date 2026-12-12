@@ -1148,7 +1148,34 @@ impl<'a> Evaluation<'a> {
             }
         }
         for definition in values(row, "choices") {
-            self.add_choice(source, scope, definition);
+            let expanded = if source.edition == "2014" && row.get("featChoices").is_some() {
+                let allow_fresh = self.input.legacy_asi_feats
+                    && (!self.replay || self.baseline > 0 && self.level > self.baseline);
+                let id = format!(
+                    "{}/{scope}/{}",
+                    source.reference.key(),
+                    definition["id"].as_str().unwrap_or_default()
+                );
+                let confirmed = if self.replay {
+                    self.input
+                        .confirmed_legacy_asi_choices
+                        .get(&id)
+                        .map_or(&[][..], Vec::as_slice)
+                } else {
+                    &[]
+                };
+                dynamic_choices::with_legacy_feat_alternatives(
+                    self.catalog,
+                    source,
+                    row,
+                    definition,
+                    allow_fresh,
+                    confirmed,
+                )
+            } else {
+                None
+            };
+            self.add_choice(source, scope, expanded.as_ref().unwrap_or(definition));
         }
         for (index, definition) in values(row, "abilityOptions").iter().enumerate() {
             let Some(amount) = definition["increase"].as_u64() else {

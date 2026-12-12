@@ -686,6 +686,33 @@ fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) 
             }
         }
     }
+    for (level_index, level) in data["levels"].as_array().into_iter().flatten().enumerate() {
+        let mut alternative_groups = HashSet::new();
+        for (index, declaration) in level["featChoices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let Some(target) = declaration["alternativeTo"].as_str() else {
+                continue;
+            };
+            let mut matching = level["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|group| group["id"] == target);
+            let single_explicit_choice = matching.next().is_some_and(|group| {
+                group["min"] == 1 && group["max"] == 1 && group["options"].is_array()
+            }) && matching.next().is_none();
+            if !single_explicit_choice || !alternative_groups.insert(target) {
+                report(
+                    format!("{root}/levels/{level_index}/featChoices/{index}/alternativeTo"),
+                    "L’alternativa richiede un solo gruppo esplicito dello stesso livello con minimo e massimo 1.",
+                );
+            }
+        }
+    }
     walk(data, root, &mut |node, path| {
         let linked_equipment = matches!(
             node["kind"].as_str(),

@@ -275,6 +275,12 @@ pub struct BuilderInput {
     pub replacements: BTreeMap<String, ReplacementInput>,
     #[serde(skip)]
     pub origin_rules: OriginRules,
+    /// Only the campaign policy can open fresh legacy feat choices.
+    #[serde(skip)]
+    pub legacy_asi_feats: bool,
+    /// Choices supplied by the server from the already confirmed sheet.
+    #[serde(skip)]
+    pub confirmed_legacy_asi_choices: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<CharacterProfile>,
     #[serde(skip)]
