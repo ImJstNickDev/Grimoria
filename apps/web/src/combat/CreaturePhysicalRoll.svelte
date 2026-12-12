@@ -70,6 +70,7 @@
     if ((chosen.kind !== 'save' && chosen.kind !== 'damageReaction') || !selected.length
       || !current || typeof current.revision !== 'number' || revision !== current.revision) {
       offers = {};
+      if (revision !== current?.revision) saves = {};
       offersLoading = false;
       offersError = '';
       return;

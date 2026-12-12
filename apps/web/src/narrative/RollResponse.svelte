@@ -176,6 +176,7 @@
       : ''}
   </p>
   {#each roll.recipients as r (targetId(r))}
+    {@const noPhysicalTotal = r.canConfirmAutomaticFailure || (r.automaticFailure && r.status === 'answered' && r.total === null)}
     <div class="n-roll-recipient">
       {#if isDm}<strong>{r.name}</strong>{/if}
       <p>{states[r.status]}{r.total != null ? ' · Totale ' + r.total : ''}</p>
@@ -254,12 +255,12 @@
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId && !r.physicalDice
+      {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId && !noPhysicalTotal && !r.physicalDice
           && ['ability', 'skill', 'save', 'attack'].includes(roll.kind)}
         <D20Substitution {campaignId} {epoch} rollId={roll.id} targetId={r.characterId}
           targetRevision={r.revision} {onUpdate} />
       {/if}
-      {#if r.substitutedD20 == null && active === targetId(r) && ((r.status === 'pending' && (isDm || !r.canConfirmAutomaticFailure)) || (isDm && r.status === 'answered'))}
+      {#if !noPhysicalTotal && r.substitutedD20 == null && active === targetId(r) && (r.status === 'pending' || (isDm && r.status === 'answered'))}
         <div class="n-answer" data-pwa-update-blocked>
           {#if isDm && r.attackOutcome}<small>Correggendo il totale, l’esito va confermato di nuovo.</small>{/if}
           <NumberKeypad
@@ -283,7 +284,7 @@
         </div>
       {:else}
         <div class="n-actions">
-          {#if r.substitutedD20 == null && ((!isDm && r.status === 'pending' && !r.canConfirmAutomaticFailure) || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.canConfirmAutomaticFailure || r.effectSave)))))}<button
+          {#if !noPhysicalTotal && r.substitutedD20 == null && ((!isDm && r.status === 'pending') || (isDm && (r.status === 'answered' || (r.status === 'pending' && (roll.reason === 'concentration' || r.effectSave)))))}<button
               type="button"
               onclick={() => edit(r)}
             >
