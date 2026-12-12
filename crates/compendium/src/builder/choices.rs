@@ -64,6 +64,12 @@ struct OptionRule {
     ability_increase_cap: Option<u8>,
     #[serde(skip)]
     source_path: Option<String>,
+    #[serde(default)]
+    requires_language_permission: bool,
+    #[serde(skip)]
+    language_permission: Option<super::LanguageChoicePermission>,
+    #[serde(skip)]
+    language_permitted: bool,
     exclude_track: Option<String>,
     requires_track: Option<String>,
     #[serde(default)]
@@ -1467,6 +1473,18 @@ impl<'a> Evaluation<'a> {
                             });
                     }
                     option.ability_increase_cap = rule.ability_increase_cap;
+                    if option.requires_language_permission {
+                        option.language_permission = self.language_permission(source, option, &id);
+                        option.language_permitted = option
+                            .language_permission
+                            .as_ref()
+                            .is_some_and(|permission| {
+                                self.input.language_choice_permissions.contains(permission)
+                                    || self.replay
+                                        && (self.baseline == 0 || self.level <= self.baseline)
+                                        && self.input.acquired_language_choices.contains(permission)
+                            });
+                    }
                     option.authorized_printing = kind == ChoiceKind::LegacyAsi
                         && option.resolved_entry.as_ref().is_some_and(|reference| {
                             self.input
@@ -1550,8 +1568,36 @@ impl<'a> Evaluation<'a> {
             })
     }
 
+    fn language_permission(
+        &self,
+        source: &CatalogEntry,
+        option: &OptionRule,
+        id: &str,
+    ) -> Option<super::LanguageChoicePermission> {
+        let [grant] = option.grants.as_slice() else {
+            return None;
+        };
+        if option.entry.is_some() || !option.choices.is_empty() || grant["kind"] != "proficiency" {
+            return None;
+        }
+        let target = grant["entry"]["target"].as_str()?;
+        let language = self.catalog.target(&source.reference, target)?;
+        (language.kind == "language" && option.source_path.is_some()).then(|| {
+            super::LanguageChoicePermission {
+                choice_id: id.to_owned(),
+                option_id: option.id.clone(),
+                source: source.reference.clone(),
+                language: language.reference.clone(),
+            }
+        })
+    }
+
     fn option_is_visible(&self, source: &CatalogEntry, option: &OptionRule) -> bool {
-        (!optional_entry(option) || self.option_target(source, option).is_some())
+        (!option.requires_language_permission
+            || option.language_permitted
+            || self.input.show_language_permission_candidates
+                && option.language_permission.is_some())
+            && (!optional_entry(option) || self.option_target(source, option).is_some())
             && option.grants.iter().enumerate().all(|(index, rule)| {
                 self.rule_targets_visible(source, rule, option.grant_path(source, index).as_deref())
             })
@@ -1638,6 +1684,13 @@ impl<'a> Evaluation<'a> {
     ) -> Vec<Diagnostic> {
         if !self.option_is_visible(source, option) {
             return vec![unavailable(path)];
+        }
+        if option.requires_language_permission && !option.language_permitted {
+            return vec![issue(
+                path,
+                "language_permission_required",
+                "Il Dungeon Master deve autorizzare questa lingua per la scelta.",
+            )];
         }
         if accepted {
             return Vec::new();
@@ -2074,6 +2127,7 @@ impl<'a> Evaluation<'a> {
         ChoiceOptionView {
             id: option.id.clone(),
             authorized_printing: option.authorized_printing,
+            language_permission: option.language_permission.clone(),
             entry: entry.map(|row| row.reference.clone()),
             thumbnail_url: None,
             spell_level: entry.and_then(dynamic_choices::spell_level),
@@ -3009,7 +3063,21 @@ impl<'a> Evaluation<'a> {
             .into_iter()
             .map(|(class, level)| ClassLevel { class, level })
             .collect();
+        let acquired_language_choices = self
+            .choice_views
+            .iter()
+            .flat_map(|view| {
+                let selected = self.retained.get(&view.id);
+                view.options.iter().filter_map(move |option| {
+                    selected
+                        .is_some_and(|ids| ids.contains(&option.id) && option.available)
+                        .then(|| option.language_permission.clone())
+                        .flatten()
+                })
+            })
+            .collect();
         let result = BuilderResult {
+            acquired_language_choices,
             origin_rules: self.input.origin_rules,
             armor_training,
             origin_ability_plan: None,

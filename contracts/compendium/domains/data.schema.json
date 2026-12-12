@@ -2110,6 +2110,9 @@
         "excludeOwned": {
           "type": "boolean"
         },
+        "requiresLanguagePermission": {
+          "const": true
+        },
         "entry": {
           "$ref": "#/$defs/catalogRef"
         },
@@ -2135,6 +2138,26 @@
         }
       },
       "dependentRequired": {"excludeOwned": ["entry"]},
+      "if": {"required": ["requiresLanguagePermission"]},
+      "then": {
+        "required": ["grants"],
+        "not": {"anyOf": [{"required": ["entry"]}, {"required": ["choices"]}]},
+        "properties": {
+          "grants": {
+            "maxItems": 1,
+            "items": {
+              "properties": {
+                "kind": {"const": "proficiency"},
+                "entry": {
+                  "properties": {
+                    "target": {"pattern": "^language\\."}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "additionalProperties": false,
       "required": [
         "id"

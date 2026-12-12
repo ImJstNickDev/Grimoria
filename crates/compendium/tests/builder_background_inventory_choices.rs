@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use grimoria_compendium::{
-    builder::{Benefit, BuilderInput, BuilderResult, CatalogEntry, ChoiceView, EntryRef, evaluate},
+    builder::{
+        Benefit, BuilderInput, BuilderResult, CatalogEntry, ChoiceView, EntryRef, evaluate,
+        evaluate_advancement,
+    },
     domain_schema::validate_data,
 };
 use serde_json::{Value, json};
@@ -269,4 +272,99 @@ fn nested_kit_projects_and_preserves_only_the_grant_bound_to_the_selected_option
     assert_eq!(kind_count(&switched, "equipment.demo.pouch"), 1);
     assert_eq!(kind_count(&switched, "equipment.demo.sample"), 0);
     assert!(!switched.retained_choices.contains_key(&contents));
+}
+
+#[test]
+fn language_permission_reserves_one_option_and_preserves_the_confirmed_pair() {
+    let data = json!({"choices":[
+        {"id":"named-language","min":1,"max":1,"step":"proficiencies","options":[
+            {"id":"astral","grants":[{"kind":"proficiency","entry":{"target":"language.demo.astral"}}]},
+            {"id":"whisper","grants":[{"kind":"proficiency","entry":{"target":"language.demo.whisper"}}]}
+        ]},
+        {"id":"other-language","min":1,"max":1,"step":"proficiencies","options":[
+            {"id":"common","grants":[{"kind":"proficiency","entry":{"target":"language.demo.common"}}]},
+            {"id":"astral","requiresLanguagePermission":true,
+             "grants":[{"kind":"proficiency","entry":{"target":"language.demo.astral"}}]},
+            {"id":"whisper","requiresLanguagePermission":true,
+             "grants":[{"kind":"proficiency","entry":{"target":"language.demo.whisper"}}]}
+        ]}
+    ]});
+    assert!(validate_data("background", &data, "").is_empty());
+    let mut wrong = data.clone();
+    wrong["choices"][1]["options"][1]["grants"][0]["entry"]["target"] = json!("skill.demo.arcana");
+    assert!(!validate_data("background", &wrong, "").is_empty());
+    let background = entry("background.demo.wanderer", data);
+    let mut input = BuilderInput {
+        background: Some(background.reference.clone()),
+        ..Default::default()
+    };
+    let catalog = [
+        background,
+        entry("language.demo.common", json!({})),
+        entry("language.demo.astral", json!({})),
+        entry("language.demo.whisper", json!({})),
+    ];
+    let initial = evaluate(&catalog, &input);
+    let named = choice(&initial, "/named-language").id.clone();
+    let other = choice(&initial, "/other-language").id.clone();
+    assert_eq!(choice(&initial, "/other-language").options.len(), 1);
+    select(&mut input, &named, &["common"]);
+    assert!(
+        !evaluate(&catalog, &input)
+            .retained_choices
+            .contains_key(&named)
+    );
+    select(&mut input, &named, &["astral"]);
+    select(&mut input, &other, &["whisper"]);
+    let denied = evaluate(&catalog, &input);
+    assert!(!denied.retained_choices.contains_key(&other));
+    assert!(denied.acquired_language_choices.is_empty());
+
+    input.show_language_permission_candidates = true;
+    let candidates = evaluate(&catalog, &input);
+    let permissions = choice(&candidates, "/other-language")
+        .options
+        .iter()
+        .filter_map(|row| row.language_permission.clone())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(permissions.len(), 2);
+    assert!(!candidates.retained_choices.contains_key(&other));
+    input.show_language_permission_candidates = false;
+    input.language_choice_permissions = permissions;
+    let accepted = evaluate(&catalog, &input);
+    assert_eq!(accepted.retained_choices[&named], ["astral"]);
+    assert_eq!(accepted.retained_choices[&other], ["whisper"]);
+    assert_eq!(accepted.acquired_language_choices.len(), 1);
+
+    select(&mut input, &other, &["astral"]);
+    let duplicate = evaluate(&catalog, &input);
+    assert!(
+        duplicate
+            .issues
+            .iter()
+            .any(|issue| issue.code == "duplicate_proficiency")
+    );
+    assert!(
+        !duplicate.retained_choices.contains_key(&named)
+            || !duplicate.retained_choices.contains_key(&other)
+    );
+
+    select(&mut input, &other, &["whisper"]);
+    input.language_choice_permissions.clear();
+    assert!(
+        !evaluate(&catalog, &input)
+            .retained_choices
+            .contains_key(&other)
+    );
+    input.acquired_language_choices = accepted.acquired_language_choices;
+    assert_eq!(
+        evaluate_advancement(&catalog, &input, 1).retained_choices[&other],
+        ["whisper"]
+    );
+    select(&mut input, &other, &["astral"]);
+    assert!(
+        !evaluate_advancement(&catalog, &input, 1)
+            .retained_choices
+            .contains_key(&other)
+    );
 }

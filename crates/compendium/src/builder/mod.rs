@@ -328,6 +328,12 @@ pub struct BuilderInput {
     /// Choices supplied by the server from the already confirmed sheet.
     #[serde(skip)]
     pub confirmed_legacy_asi_choices: BTreeMap<String, Vec<String>>,
+    #[serde(skip)]
+    pub language_choice_permissions: BTreeSet<LanguageChoicePermission>,
+    #[serde(skip)]
+    pub acquired_language_choices: BTreeSet<LanguageChoicePermission>,
+    #[serde(skip)]
+    pub show_language_permission_candidates: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<CharacterProfile>,
     #[serde(skip)]
@@ -343,6 +349,15 @@ pub struct BuilderInput {
     pub overrides: BTreeMap<String, f64>,
     #[serde(skip)]
     pub prerequisite_waivers: BTreeSet<EntryRef>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LanguageChoicePermission {
+    pub choice_id: String,
+    pub option_id: String,
+    pub source: EntryRef,
+    pub language: EntryRef,
 }
 
 impl BuilderInput {
@@ -485,6 +500,8 @@ pub struct ChoiceOptionView {
     pub id: String,
     #[serde(skip)]
     pub authorized_printing: bool,
+    #[serde(skip)]
+    pub language_permission: Option<LanguageChoicePermission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<EntryRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -614,6 +631,8 @@ pub struct GrantedSpell {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuilderResult {
+    #[serde(skip)]
+    pub acquired_language_choices: BTreeSet<LanguageChoicePermission>,
     pub origin_rules: OriginRules,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub armor_training: Option<ArmorTraining>,
