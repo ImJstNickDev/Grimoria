@@ -20,16 +20,22 @@ use crate::platform::{
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
-const PERMISSION_ROWS: &str = "
-    SELECT p.id,p.source_release_id,p.language_release_id,p.reason,(p.revoked_at IS NOT NULL) AS revoked,
-           jsonb_build_object('choiceId',p.choice_id,'optionId',p.option_id,
-              'source',jsonb_build_object('packId',s.pack_id,'packVersion',s.version,
-                'entryId',p.source_entry_id,'revision',p.source_revision),
-              'language',jsonb_build_object('packId',l.pack_id,'packVersion',l.version,
-                'entryId',p.language_entry_id,'revision',p.language_revision)) AS permission
-      FROM grimoria.builder_language_choice_permissions p
-      JOIN grimoria.catalog_releases s ON s.id=p.source_release_id
-      JOIN grimoria.catalog_releases l ON l.id=p.language_release_id";
+macro_rules! permission_rows {
+    ($scope:literal) => {
+        concat!(
+            "SELECT p.id,p.source_release_id,p.language_release_id,p.reason,(p.revoked_at IS NOT NULL) AS revoked,
+                   jsonb_build_object('choiceId',p.choice_id,'optionId',p.option_id,
+                      'source',jsonb_build_object('packId',s.pack_id,'packVersion',s.version,
+                        'entryId',p.source_entry_id,'revision',p.source_revision),
+                      'language',jsonb_build_object('packId',l.pack_id,'packVersion',l.version,
+                        'entryId',p.language_entry_id,'revision',p.language_revision)) AS permission
+             FROM grimoria.builder_language_choice_permissions p
+             JOIN grimoria.catalog_releases s ON s.id=p.source_release_id
+             JOIN grimoria.catalog_releases l ON l.id=p.language_release_id ",
+            $scope
+        )
+    };
+}
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new().route(
@@ -70,15 +76,15 @@ async fn active(
     account: Uuid,
     draft: Uuid,
 ) -> Result<Vec<Decision>> {
-    let query = format!(
-        "{PERMISSION_ROWS} JOIN grimoria.memberships m
+    let query = permission_rows!(
+        "JOIN grimoria.memberships m
             ON (m.campaign_id,m.account_id,m.joined_at)=(p.campaign_id,p.account_id,p.membership_joined_at)
          JOIN grimoria.accounts a ON a.id=m.account_id AND NOT a.suspended
          WHERE (p.campaign_id,p.account_id,p.draft_id)=($1,$2,$3)
            AND m.revoked_at IS NULL AND m.role='player'
            AND p.revoked_at IS NULL AND p.acquired_character_id IS NULL"
     );
-    Ok(sqlx::query_as(&query)
+    Ok(sqlx::query_as(query)
         .bind(campaign)
         .bind(account)
         .bind(draft)
@@ -116,8 +122,8 @@ pub(super) async fn acquired(
 }
 
 async fn acquired_rows(tx: &mut Tx<'_>, campaign: Uuid, character: Uuid) -> Result<Vec<Decision>> {
-    let query = format!("{PERMISSION_ROWS} WHERE (p.campaign_id,p.acquired_character_id)=($1,$2)");
-    Ok(sqlx::query_as(&query)
+    let query = permission_rows!("WHERE (p.campaign_id,p.acquired_character_id)=($1,$2)");
+    Ok(sqlx::query_as(query)
         .bind(campaign)
         .bind(character)
         .fetch_all(&mut **tx)
@@ -293,11 +299,11 @@ async fn page(
             })
         })
         .collect();
-    let query = format!(
-        "{PERMISSION_ROWS} WHERE (p.campaign_id,p.draft_id,p.account_id,p.membership_joined_at)=($1,$2,$3,$4)
+    let query = permission_rows!(
+        "WHERE (p.campaign_id,p.draft_id,p.account_id,p.membership_joined_at)=($1,$2,$3,$4)
          ORDER BY p.created_at DESC,p.id"
     );
-    let decisions = sqlx::query_as(&query)
+    let decisions = sqlx::query_as(query)
         .bind(campaign)
         .bind(draft.id)
         .bind(draft.account_id)
