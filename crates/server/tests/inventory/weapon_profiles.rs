@@ -497,6 +497,16 @@ async fn bracers_use_the_pinned_bow_source_in_inventory_and_favorites(db: PgPool
     assert_eq!(status, StatusCode::OK, "{result}");
     adopt(&table, vec![result["releaseId"].clone()]).await;
     let reference = |entry| json!({"packId":"homebrew.atelier","packVersion":"1.0.0","entryId":entry,"revision":1});
+    let mut previous_base = reference(untagged);
+    previous_base["packId"] = json!("official.phb-2024");
+    sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+        .bind(table.first.character)
+        .bind(json!({"stats":{"proficiencies":[{
+            "key":untagged,"entry":previous_base,"sources":[]
+        }]}}))
+        .execute(&table.db)
+        .await
+        .unwrap();
     let untagged = grant(&table, &reference(untagged)).await;
     let tagged = grant(&table, &reference(tagged)).await;
     let bracers = grant(&table, &reference("magic-item.atelier.rangers-cuffs")).await;
@@ -510,6 +520,11 @@ async fn bracers_use_the_pinned_bow_source_in_inventory_and_favorites(db: PgPool
             .await;
     }
     let ordinary = table.view(&table.dm, &table.first).await;
+    assert_ne!(
+        row(&ordinary, &untagged)["gear"]["weapon"]["proficient"],
+        true
+    );
+
     table
         .ok(
             &table.dm,

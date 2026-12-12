@@ -5,7 +5,7 @@ WITH pins AS (
 , inventory_pins AS (
     SELECT * FROM unnest($6::uuid[], $7::text[]) AS p(release_id, entry_id)
 )
-SELECT e.release_id, r.pack_id, e.entry_id, e.entry->'data' AS data,
+SELECT e.release_id, r.pack_id, r.version AS pack_version, e.revision, e.entry_id, e.entry->'data' AS data,
     COALESCE((
         SELECT jsonb_object_agg(d.entry_id, tr.summary->>'name')
         FROM grimoria.catalog_relations rel

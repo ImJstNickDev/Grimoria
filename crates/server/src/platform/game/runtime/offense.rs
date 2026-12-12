@@ -304,7 +304,7 @@ fn best_weapon_option(options: &[WeaponOption]) -> Option<&WeaponOption> {
 fn weapon_proficiency(
     data: &Value,
     reference: Option<&EntryRef>,
-    base: Option<(Uuid, &str)>,
+    base: Option<&Mechanics>,
     trained: &BTreeSet<EntryRef>,
     categories: &BTreeSet<impl std::borrow::Borrow<str> + Ord>,
     mode: &str,
@@ -314,7 +314,7 @@ fn weapon_proficiency(
         || data["category"]
             .as_str()
             .is_some_and(|category| categories.contains(category))
-        || base.is_some_and(|(_, id)| trained.iter().any(|entry| entry.entry_id == id));
+        || base.is_some_and(|row| trained.contains(&row.reference()));
     if known {
         Some(true)
     } else if mode != "transcription" && report["stats"]["proficiencies"].is_array() {
@@ -328,12 +328,23 @@ fn weapon_proficiency(
 struct Mechanics {
     release_id: Uuid,
     pack_id: String,
+    pack_version: String,
+    revision: i32,
     entry_id: String,
     data: Value,
     damage_names: Value,
 }
 
 impl Mechanics {
+    fn reference(&self) -> EntryRef {
+        EntryRef {
+            pack_id: self.pack_id.clone(),
+            pack_version: self.pack_version.clone(),
+            entry_id: self.entry_id.clone(),
+            revision: self.revision,
+        }
+    }
+
     fn is_legacy_bow(&self) -> bool {
         matches!(
             (self.pack_id.as_str(), self.entry_id.as_str()),
@@ -579,10 +590,8 @@ pub(super) async fn candidates(
                 .map(|row| &row.damage_names)
                 .unwrap_or(&Value::Null)
         });
-        let legacy_bow = weapon
-            .base
-            .and_then(|pin| data.get(&pin).copied())
-            .is_some_and(Mechanics::is_legacy_bow);
+        let base_source = weapon.base.and_then(|pin| data.get(&pin).copied());
+        let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
         let loadout = weapon_loadout(&items, item.id, legacy_bow, hit_points, &stats);
         let proficiency = if loadout.item_proficiency {
             Some(true)
@@ -590,7 +599,7 @@ pub(super) async fn candidates(
             weapon_proficiency(
                 base,
                 reference.as_ref(),
-                weapon.base,
+                base_source,
                 &trained,
                 &categories,
                 &sheet.mode,
@@ -680,6 +689,48 @@ mod tests {
     }
 
     #[test]
+    fn inherited_weapon_training_uses_the_exact_catalog_reference() {
+        let base = Mechanics {
+            release_id: Uuid::new_v4(),
+            pack_id: "homebrew.atelier".into(),
+            pack_version: "1.1.0".into(),
+            entry_id: "weapon.atelier.bow".into(),
+            revision: 2,
+            data: Value::Null,
+            damage_names: Value::Null,
+        };
+        let report = json!({"stats":{"proficiencies":[]}});
+        let trained = |reference| {
+            weapon_proficiency(
+                &base.data,
+                None,
+                Some(&base),
+                &BTreeSet::from([reference]),
+                &BTreeSet::<String>::new(),
+                "guided",
+                &report,
+            )
+        };
+        assert_eq!(trained(base.reference()), Some(true));
+        for other in [
+            EntryRef {
+                pack_id: "homebrew.sister-pack".into(),
+                ..base.reference()
+            },
+            EntryRef {
+                pack_version: "1.0.0".into(),
+                ..base.reference()
+            },
+            EntryRef {
+                revision: 1,
+                ..base.reference()
+            },
+        ] {
+            assert_eq!(trained(other), Some(false));
+        }
+    }
+
+    #[test]
     fn legacy_bow_fallback_is_scoped_to_the_pinned_base_pack() {
         for (pack, id, expected) in [
             ("official.phb-2014", "weapon.phb-2014.longbow", true),
@@ -693,6 +744,8 @@ mod tests {
             let base = Mechanics {
                 release_id: Uuid::new_v4(),
                 pack_id: pack.into(),
+                pack_version: "1.0.0".into(),
+                revision: 1,
                 entry_id: id.into(),
                 data: Value::Null,
                 damage_names: Value::Null,
@@ -1009,9 +1062,8 @@ pub(super) fn inventory_weapon_details(
             .iter()
             .find(|row| (row.release_id, row.entry_id.as_str()) == pin)
     };
-    let legacy_bow = base
-        .and_then(dependency)
-        .is_some_and(Mechanics::is_legacy_bow);
+    let base_source = base.and_then(dependency);
+    let legacy_bow = base_source.is_some_and(Mechanics::is_legacy_bow);
     let loadout = weapon_loadout(items, item.id, legacy_bow, *hit_points, stats);
     let allocation = items
         .iter()
@@ -1023,7 +1075,7 @@ pub(super) fn inventory_weapon_details(
         weapon_proficiency(
             data,
             reference.as_ref(),
-            base,
+            base_source,
             trained,
             trained_categories,
             &sheet.mode,
