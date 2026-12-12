@@ -18,6 +18,14 @@ try {
   const initialCampaign = (await request(campaignPath)).value;
   const initialCharacter = (await request(characterPath)).value;
   assert.equal(initialCampaign.legacyAsiFeats ?? false, false, 'The fixture starts with optional feats disabled');
+  const player = await playwright.request.newContext({ baseURL: origin });
+  try {
+    const playerRequest = await signIn({ request: player }, fixture.actors.transcribed);
+    await playerRequest(campaignPath, { status: 403 });
+    await playerRequest(characterPath, { status: 403 });
+  } finally {
+    await player.dispose();
+  }
   const page = await context.newPage();
 
   async function restore(path, previous) {
@@ -47,12 +55,12 @@ try {
 
   async function save(form, path) {
     const [response] = await Promise.all([
-      page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname.endsWith(path)),
+      page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/v1' + path),
       button(form, 'Salva permessi').click(),
     ]);
     assert.equal(response.status(), 200);
     await form.getByText('Permessi salvati.', { exact: true }).waitFor();
-    return response.request().postDataJSON();
+    return { sent: response.request().postDataJSON(), policy: await response.json() };
   }
 
   try {
@@ -74,7 +82,9 @@ try {
     assert.equal(await submit.isDisabled(), true);
 
     await select.selectOption('true');
-    assert.equal((await save(form, campaignPath)).legacyAsiFeats, true);
+    const enabled = await save(form, campaignPath);
+    assert.equal(enabled.sent.legacyAsiFeats, true);
+    assert.equal(enabled.policy.legacyAsiFeats, true);
     assert.equal((await request(campaignPath)).value.legacyAsiFeats, true);
 
     await button(navigation, 'Personaggi').click();
@@ -85,14 +95,19 @@ try {
     assert.equal(await override.getByLabel(setting, { exact: true }).count(), 0);
     await currentHp.selectOption(initialCharacter.actions.currentHp === true ? 'false' : 'true');
     const characterUpdate = await save(override, characterPath);
-    assert.equal(Object.hasOwn(characterUpdate, 'legacyAsiFeats'), false);
+    assert.equal(Object.hasOwn(characterUpdate.sent, 'legacyAsiFeats'), false);
+    assert.equal(Object.hasOwn(characterUpdate.policy, 'legacyAsiFeats'), false);
     assert.equal((await request(campaignPath)).value.legacyAsiFeats, true);
 
     await button(navigation, 'Impostazioni').click();
     await select.waitFor();
     assert.equal(await select.inputValue(), 'true');
     await select.selectOption('false');
-    assert.equal((await save(form, campaignPath)).legacyAsiFeats, false);
+    const disabled = await save(form, campaignPath);
+    assert.equal(disabled.sent.legacyAsiFeats, false);
+    assert.equal(disabled.policy.legacyAsiFeats ?? false, false);
+    assert.equal(await select.inputValue(), 'false');
+    assert.equal(await submit.isDisabled(), true);
     assert.equal((await request(campaignPath)).value.legacyAsiFeats ?? false, false);
 
     revoked = true;
