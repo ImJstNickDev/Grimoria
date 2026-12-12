@@ -49,46 +49,81 @@ pub(in crate::platform) async fn has_property_access(
     item: &Item,
     field: Field,
 ) -> Result<bool> {
-    if actor.is_dm {
-        return Ok(true);
-    }
-    let Some(secret) = item
+    let catalog = catalog_access(tx, campaign, actor, item, reference(item)?.as_ref()).await?;
+    let secret = item
         .secret_rows()?
         .into_iter()
-        .find(|secret| secret.field == field)
-    else {
-        return Ok(true);
+        .find(|secret| secret.field == field);
+    let revealed = if let Some(secret) = secret.as_ref().filter(|_| !actor.is_dm) {
+        grants(tx, campaign, actor, item.id)
+            .await?
+            .contains(&secret.id)
+    } else {
+        false
     };
-    Ok(grants(tx, campaign, actor, item.id)
-        .await?
-        .contains(&secret.id))
+    Ok((actor.is_dm || secret.is_none() || revealed) && catalog.allows(item, field, revealed))
+}
+
+#[derive(sqlx::FromRow)]
+struct CatalogAccess {
+    operational: bool,
+    visible: bool,
+}
+
+impl CatalogAccess {
+    fn allows(&self, item: &Item, field: Field, revealed: bool) -> bool {
+        !self.operational
+            || self.visible
+            || revealed
+            || match field {
+                Field::Name => item.definition["customName"] == true,
+                Field::Description => item.definition["customDescription"] == true,
+                Field::Text => true,
+                Field::Reference | Field::Mechanics | Field::Charges => false,
+            }
+    }
 }
 
 async fn catalog_access(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &GameActor,
-    reference: &EntryRef,
-    release_id: Option<Uuid>,
-) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT FROM grimoria.catalog_entry_details e
+    item: &Item,
+    reference: Option<&EntryRef>,
+) -> Result<CatalogAccess> {
+    let Some(reference) = reference else {
+        return Ok(CatalogAccess {
+            operational: false,
+            visible: true,
+        });
+    };
+    let acquired_on = item.character_id.filter(|character| {
+        item.definition["seedOwner"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            == Some(*character)
+    });
+    Ok(sqlx::query_as::<_, CatalogAccess>(
+        "SELECT e.operational, CASE WHEN e.operational THEN
+                 $7::uuid IS NOT NULL AND $9::uuid IS NOT NULL AND EXISTS (
+                     SELECT FROM grimoria.catalog_sheet_disclosed_entries($1,$2,$8,$9) pin
+                     WHERE (pin.release_id,pin.entry_id)=(e.release_id,e.entry_id))
+             ELSE $8 OR (grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
+                   AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries p
+                       WHERE p.campaign_id=$1 AND p.entry_id=e.entry_id
+                         AND NOT grimoria.catalog_entry_visible($1,$2,false,p.release_id,p.entry_id,p.visibility)))
+             END AS visible
+            FROM grimoria.catalog_entry_details e
             JOIN grimoria.catalog_releases r ON r.id=e.release_id
             WHERE (r.campaign_id IS NULL OR r.campaign_id=$1)
               AND (e.pack_id,e.version,e.entry_id,e.revision)=($3,$4,$5,$6)
               AND ($7::uuid IS NULL OR e.release_id=$7)
-              AND grimoria.catalog_entry_visible($1,$2,false,e.release_id,e.entry_id,e.visibility)
-              AND NOT EXISTS (
-                 SELECT FROM grimoria.campaign_catalog_entries p
-                 WHERE p.campaign_id=$1 AND p.entry_id=e.entry_id
-                   AND NOT grimoria.catalog_entry_visible($1,$2,false,p.release_id,p.entry_id,p.visibility)
-              )
-         )",
+            ORDER BY e.operational DESC,visible DESC,r.campaign_id NULLS LAST LIMIT 1",
     )
     .bind(campaign).bind(actor.account_id).bind(&reference.pack_id).bind(&reference.pack_version)
     .bind(&reference.entry_id).bind(i32::try_from(reference.revision).map_err(|_| Problem::internal())?)
-    .bind(release_id).fetch_one(&mut **tx).await?)
+    .bind(release_id(item)).bind(actor.is_dm).bind(acquired_on).fetch_optional(&mut **tx).await?
+    .unwrap_or(CatalogAccess { operational: false, visible: actor.is_dm }))
 }
 
 fn release_id(item: &Item) -> Option<Uuid> {
@@ -117,28 +152,31 @@ pub(in crate::platform) async fn definition_visible(
     actor: &GameActor,
     item: &Item,
 ) -> Result<bool> {
-    if actor.is_dm {
+    let catalog = catalog_access(tx, campaign, actor, item, reference(item)?.as_ref()).await?;
+    if actor.is_dm && !catalog.operational {
         return Ok(true);
     }
-    if !has_property_access(tx, campaign, actor, item, Field::Name).await? {
+    let secrets = item.secret_rows()?;
+    let shared = if secrets.is_empty() || actor.is_dm {
+        BTreeSet::new()
+    } else {
+        grants(tx, campaign, actor, item.id).await?
+    };
+    if !actor.is_dm
+        && secrets
+            .iter()
+            .any(|secret| secret.field == Field::Name && !shared.contains(&secret.id))
+    {
         return Ok(false);
     }
-    if let Some(secret) = item
-        .secret_rows()?
-        .into_iter()
+    if let Some(secret) = secrets
+        .iter()
         .find(|secret| secret.field == Field::Mechanics)
     {
-        return Ok(grants(tx, campaign, actor, item.id)
-            .await?
-            .contains(&secret.id));
+        return Ok(shared.contains(&secret.id) || actor.is_dm && catalog.visible);
     }
-    if item.definition["publishedFromPossession"] == true {
-        return Ok(true);
-    }
-    match reference(item)? {
-        Some(reference) => catalog_access(tx, campaign, actor, &reference, release_id(item)).await,
-        None => Ok(true),
-    }
+    Ok(catalog.visible
+        || !catalog.operational && item.definition["publishedFromPossession"] == true)
 }
 
 pub(in crate::platform) async fn view_item(
@@ -154,22 +192,21 @@ pub(in crate::platform) async fn view_item(
         grants(tx, campaign, actor, item.id).await?
     };
     let reference = reference(item)?;
-    let catalog = match &reference {
-        Some(reference) if !actor.is_dm => {
-            catalog_access(tx, campaign, actor, reference, release_id(item)).await?
-        }
-        _ => true,
-    };
+    let catalog = catalog_access(tx, campaign, actor, item, reference.as_ref()).await?;
     let custom = |name| item.definition.get(name).and_then(Value::as_bool) == Some(true);
+    let can_read = |secret: &Secret| {
+        let revealed = allowed.contains(&secret.id);
+        (actor.is_dm || revealed) && catalog.allows(item, secret.field, revealed)
+    };
     let known = |field| {
         secrets
             .iter()
-            .find(|secret| secret.field == field && (actor.is_dm || allowed.contains(&secret.id)))
+            .find(|secret| secret.field == field && can_read(secret))
     };
     let name = known(Field::Name)
         .and_then(|secret| secret.value.as_deref())
         .unwrap_or_else(|| {
-            if catalog || custom("customName") {
+            if catalog.visible || custom("customName") {
                 item.public_name()
             } else {
                 "Oggetto non identificato"
@@ -180,17 +217,14 @@ pub(in crate::platform) async fn view_item(
     let description = known(Field::Description)
         .and_then(|secret| secret.value.as_deref())
         .unwrap_or_else(|| {
-            if (catalog && !name_hidden) || custom("customDescription") {
+            if (catalog.visible && !name_hidden) || custom("customDescription") {
                 item.definition["description"].as_str().unwrap_or_default()
             } else {
                 ""
             }
         });
     let mut properties = Vec::new();
-    for secret in secrets
-        .iter()
-        .filter(|secret| actor.is_dm || allowed.contains(&secret.id))
-    {
+    for secret in secrets.iter().filter(|secret| can_read(secret)) {
         let value = secret.value.as_deref().map_or_else(
             || match secret.field {
                 Field::Charges => item
@@ -233,14 +267,19 @@ pub(in crate::platform) async fn view_item(
         "name": name, "description": description, "properties": properties,
     });
     if actor.is_dm {
-        view["apparentName"] = json!(item.public_name());
+        view["apparentName"] = json!(if catalog.visible || custom("customName") {
+            item.public_name()
+        } else {
+            "Oggetto non identificato"
+        });
         let catalog_description_hidden = secrets.iter().any(|secret| secret.field == Field::Name)
             && !custom("customDescription");
-        view["apparentDescription"] = if catalog_description_hidden {
-            json!("")
-        } else {
-            json!(item.definition["description"].as_str().unwrap_or_default())
-        };
+        view["apparentDescription"] =
+            if catalog_description_hidden || !catalog.visible && !custom("customDescription") {
+                json!("")
+            } else {
+                json!(item.definition["description"].as_str().unwrap_or_default())
+            };
     }
     let reference_gate = secrets.iter().any(|secret| {
         matches!(
@@ -250,7 +289,9 @@ pub(in crate::platform) async fn view_item(
     });
     if let Some(reference) = reference
         && !name_hidden
-        && (actor.is_dm || known(Field::Reference).is_some() || (!reference_gate && catalog))
+        && (actor.is_dm && catalog.visible
+            || known(Field::Reference).is_some()
+            || (!reference_gate && catalog.visible))
     {
         view["reference"] = json!(reference);
     }

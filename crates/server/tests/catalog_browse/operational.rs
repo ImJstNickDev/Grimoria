@@ -331,3 +331,325 @@ async fn operational_references_follow_acquired_grants_without_becoming_catalog_
             .any(|issue| issue["path"] == "/species" && issue["code"] == "reference_unavailable")
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn revoking_a_grant_hides_its_inventory_definition_and_preserves_the_instance(db: PgPool) {
+    grimoria_storage::migrate(db.connect_options().to_url_lossy().as_str())
+        .await
+        .unwrap();
+    let app = grimoria_server::platform::router(db.clone());
+    let (dm, owner) = account(&db, "owner").await;
+    let (recipient, player) = account(&db, "member").await;
+    let (other, _) = account(&db, "member").await;
+    let campaign = campaign_with_members(&db, dm, recipient, other).await;
+    let base = format!("/api/v1/campaigns/{campaign}");
+    sqlx::query("INSERT INTO grimoria.campaign_modules(campaign_id,module_id,enabled) VALUES($1,'character-builder',true)")
+        .bind(campaign).execute(&db).await.unwrap();
+
+    const PACK: &str = "fixture.revocation";
+    const SOURCE: &str = "revocation";
+    const GATE: &str = "feature.revocation.primary-gate";
+    const FALLBACK: &str = "feature.revocation.alternate-gate";
+    const BRIDGE: &str = "feature.revocation.operational-bridge";
+    const INTERMEDIARY: &str = "feature.revocation.catalog-intermediary";
+    const SHARED: &str = "feature.revocation.shared-benefit";
+    const LOCKET: &str = "magic-item.revocation.quiet-locket";
+    const BEACON: &str = "magic-item.revocation.active-beacon";
+    let grant = |ids: &[&str]| {
+        ids.iter()
+            .map(|id| json!({"kind":"entry","entry":{"target":id}}))
+            .collect::<Vec<_>>()
+    };
+    let feature = |slug, name, targets: &[&str], visibility, operational| {
+        let mut row = entry(
+            "feature",
+            SOURCE,
+            slug,
+            name,
+            json!({"grants":grant(targets)}),
+        );
+        row["visibility"] = json!(visibility);
+        if operational {
+            row["availability"] = json!("operational");
+        }
+        row
+    };
+    let item = |slug, name| {
+        let mut row = entry(
+            "magic-item",
+            SOURCE,
+            slug,
+            name,
+            json!({"charges":{"maximum":3,"recharge":"none"}}),
+        );
+        row["availability"] = json!("operational");
+        row
+    };
+    let release = install(
+        &app,
+        &owner,
+        pack(
+            PACK,
+            "1.0.0",
+            vec![source(SOURCE, "2024", "demo")],
+            vec![
+                entry(
+                    "species",
+                    SOURCE,
+                    "origin",
+                    "Synthetic Origin",
+                    json!({"size":["medium"],"grants":grant(&[GATE,FALLBACK])}),
+                ),
+                entry(
+                    "class",
+                    SOURCE,
+                    "class",
+                    "Synthetic Class",
+                    json!({"hitDie":"d8","levels":[{"level":1}]}),
+                ),
+                entry(
+                    "background",
+                    SOURCE,
+                    "background",
+                    "Synthetic Background",
+                    json!({"originAbilityIncreases":"none"}),
+                ),
+                feature(
+                    "primary-gate",
+                    "First permission",
+                    &[BRIDGE, SHARED],
+                    "dm",
+                    false,
+                ),
+                feature(
+                    "alternate-gate",
+                    "Other permission",
+                    &[SHARED, BEACON],
+                    "dm",
+                    false,
+                ),
+                feature(
+                    "operational-bridge",
+                    "Bridge profile",
+                    &[INTERMEDIARY],
+                    "public",
+                    true,
+                ),
+                feature(
+                    "catalog-intermediary",
+                    "Visible definition",
+                    &[LOCKET],
+                    "public",
+                    false,
+                ),
+                entry(
+                    "feature",
+                    SOURCE,
+                    "shared-benefit",
+                    "Shared Benefit",
+                    json!({"modifiers":[]}),
+                ),
+                item("quiet-locket", "Quiet Locket"),
+                item("active-beacon", "Active Beacon"),
+            ]
+            .into_iter()
+            .map(|mut row| {
+                if row["id"] == SHARED {
+                    row["availability"] = json!("operational");
+                }
+                row
+            })
+            .collect(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        request(
+            &app,
+            &owner,
+            Method::PUT,
+            &format!("{base}/catalog/lock"),
+            json!({"ruleset":"2024","releaseIds":[release]})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let revelation = |entry| {
+        format!("{base}/catalog/entries/{entry}/revelations/{recipient}?releaseId={release}")
+    };
+    let reveal = |method, cookie: &str, path: String| {
+        let command = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(command)
+    };
+    assert_eq!(
+        reveal(Method::PUT, &player, revelation(GATE))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        reveal(Method::PUT, &owner, revelation(BRIDGE))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    for gate in [GATE, FALLBACK] {
+        assert_eq!(
+            reveal(Method::PUT, &owner, revelation(gate))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+    }
+
+    let drafts = format!("{base}/builder/drafts");
+    let (status, draft) = request(
+        &app,
+        &player,
+        Method::POST,
+        &drafts,
+        json!({"mode":"guided","name":"Build"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{draft}");
+    let draft_url = format!("{drafts}/{}", draft["id"].as_str().unwrap());
+    let (status,ready)=request(&app,&player,Method::PUT,&draft_url,json!({"revision":draft["revision"],"name":"Build","build":{
+        "species":reference(PACK,"species.revocation.origin"),"background":reference(PACK,"background.revocation.background"),
+        "classes":[reference(PACK,"class.revocation.class")],
+        "abilities":{"method":"standard-array","scores":{"str":15,"dex":14,"con":13,"int":12,"wis":10,"cha":8}}
+    }})).await;
+    assert_eq!(status, StatusCode::OK, "{ready}");
+    assert_eq!(ready["evaluation"]["complete"], true, "{ready}");
+    let (status, sheet) = request(
+        &app,
+        &player,
+        Method::POST,
+        &format!("{draft_url}/activate"),
+        json!({"revision":ready["revision"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{sheet}");
+    let character = sheet["id"].as_str().unwrap();
+    let inventory = format!("{base}/characters/{character}/inventory");
+    let sheet_url = format!("{base}/characters/{character}/sheet");
+    let (status, session) = request(
+        &app,
+        &owner,
+        Method::POST,
+        &format!("{base}/sessions"),
+        json!({}),
+    )
+    .await;
+    assert!(status.is_success(), "{session}");
+    let view = get(&app, &player, &inventory).await;
+    fn find<'a>(view: &'a Value, field: &str, expected: &Value) -> &'a Value {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row[field] == *expected)
+            .unwrap_or_else(|| panic!("{view}"))
+    }
+    let locket = find(&view, "name", &json!("Quiet Locket"))["id"].clone();
+    let beacon = find(&view, "name", &json!("Active Beacon"))["id"].clone();
+    let command = |view: &Value, operation| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedRevision":view["revision"],"expectedSessionId":view["sessionId"],
+        "expectedMembershipEpoch":view["membershipEpoch"],"operation":operation})
+    };
+    let (status, spent) = request(
+        &app,
+        &player,
+        Method::POST,
+        &inventory,
+        command(&view, json!({"kind":"useItem","itemId":locket,"amount":1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{spent}");
+    let view = get(&app, &owner, &inventory).await;
+    let alias = json!({"kind":"customizeItem","itemId":locket,"expectedItemRevision":find(&view,"id",&locket)["revision"],
+        "name":"Travel Gift","description":"Personal engraving","reason":"Recorded table alias"});
+    let (status, aliased) = request(
+        &app,
+        &owner,
+        Method::POST,
+        &inventory,
+        command(&view, alias),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{aliased}");
+    assert_eq!(
+        reveal(Method::DELETE, &owner, revelation(GATE))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+
+    let revoked = get(&app, &player, &inventory).await;
+    let item = find(&revoked, "id", &locket);
+    assert_eq!(item["quantity"], 1);
+    assert_eq!(item["name"], "Travel Gift");
+    assert_eq!(item["description"], "Personal engraving");
+    assert!(
+        item["reference"].is_null() && item["gear"]["charges"].is_null(),
+        "{item}"
+    );
+    assert!(!item.to_string().contains(LOCKET));
+    assert_eq!(
+        find(&revoked, "id", &beacon)["gear"]["charges"]["current"],
+        3
+    );
+    let (status, denied) = request(
+        &app,
+        &player,
+        Method::POST,
+        &inventory,
+        command(
+            &revoked,
+            json!({"kind":"useItem","itemId":locket,"amount":1}),
+        ),
+    )
+    .await;
+    assert!(
+        matches!(
+            status,
+            StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::CONFLICT
+        ),
+        "{denied}"
+    );
+
+    let still_owned = get(&app, &player, &sheet_url).await;
+    let addressed = still_owned["evaluation"]["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["benefit"]["entry"]["entryId"] == SHARED)
+        .unwrap();
+    assert_eq!(addressed["source"]["entryId"], FALLBACK);
+    assert!(!still_owned.to_string().contains(LOCKET));
+    assert!(still_owned.to_string().contains(INTERMEDIARY));
+    assert_eq!(
+        reveal(Method::PUT, &owner, revelation(GATE))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let again = get(&app, &player, &inventory).await;
+    let recovered = find(&again, "id", &locket);
+    assert_eq!(recovered["quantity"], 1);
+    assert_eq!(recovered["gear"]["charges"]["current"], 2);
+    assert_eq!(recovered["reference"], reference(PACK, LOCKET));
+}
