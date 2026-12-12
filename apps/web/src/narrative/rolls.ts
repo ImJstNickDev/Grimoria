@@ -1,5 +1,7 @@
 import type { AttackSource } from '../game/hp-model';
 
+export const rollRevisionContext = Symbol('roll-revision');
+
 export const rollTypes = {
   skill: 'Prova di abilità',
   ability: 'Prova di caratteristica',

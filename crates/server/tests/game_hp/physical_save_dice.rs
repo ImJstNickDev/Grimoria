@@ -387,22 +387,49 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
         &db,
         release,
         "dado-da-rt",
-        json!({"version":1,"physicalRollBonus":{
+        json!({"version":1,"savingThrowAdvantages":["con"],"physicalRollBonus":{
             "scopes":["save"],"count":1,"sides":4,"sign":"subtract","consume":"nextEligibleRoll"
         }}),
     )
     .await;
-    let source = enter(&db, release, "incantesimo-da-verificare", Value::Null).await;
-    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,save}',$3) WHERE release_id=$1 AND entry_id=$2")
-        .bind(release).bind(source["entryId"].as_str().unwrap()).bind(json!({"ability":"con","success":"negates"}))
-        .execute(&db).await.unwrap();
     let cast = Uuid::new_v4();
-    sqlx::query("INSERT INTO grimoria.magic_casts
-        (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
-        VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
-        .bind(cast).bind(t.campaign).bind(t.character).bind(epoch).bind(session)
-        .bind(json!({"spell":source,"source":source,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
-        .bind(json!({"option":{"saveDc":12}})).bind(release).execute(&db).await.unwrap();
+    let another_cast = Uuid::new_v4();
+    for (id, name, alteration) in [
+        (
+            cast,
+            "incantesimo-da-verificare",
+            json!({"save":"disadvantageFirst","targets":[0]}),
+        ),
+        (another_cast, "altro-incantesimo", Value::Null),
+    ] {
+        let source = enter(&db, release, name, Value::Null).await;
+        sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,save}',$3) WHERE release_id=$1 AND entry_id=$2")
+            .bind(release).bind(source["entryId"].as_str().unwrap()).bind(json!({"ability":"con","success":"negates"}))
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.magic_casts
+            (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+            VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
+            .bind(id).bind(t.campaign).bind(t.character).bind(epoch).bind(session)
+            .bind(json!({"spell":source,"source":source,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
+            .bind(json!({"option":{"saveDc":12},"metamagicEffect":alteration})).bind(release).execute(&db).await.unwrap();
+    }
+    let gm = t.get(&t.dm, &hp).await;
+    let cast_save = |id| format!("/magic/{id}/saving-throw-receipts");
+    let new_save = || {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":session,
+        "expectedMembershipEpoch":gm["membershipEpoch"],"castRevision":1,"targetIndex":0})
+    };
+    let mistaken = t.post(&t.dm, &cast_save(another_cast), new_save()).await["rollId"].clone();
+    let mistaken_path = format!(
+        "/narrative/rolls/{}/{}",
+        mistaken.as_str().unwrap(),
+        t.character
+    );
+    let response = t.request(&t.player, Method::PUT, &mistaken_path, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"expectedRevision":1,
+        "action":"answer","total":14
+    })).await;
+    assert_eq!(response.0, StatusCode::OK, "{}", response.1);
 
     let apply = async || {
         let gm = t.get(&t.dm, &effects).await;
@@ -418,9 +445,17 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
         })).await
     };
     apply().await;
-    let roll = open().await;
-    let detail = format!("/narrative/rolls/{}", roll["id"].as_str().unwrap());
-    let token = t.get(&t.player, &detail).await["recipients"][0]["physicalDice"]["token"].clone();
+    let request = new_save();
+    let roll = t.post(&t.dm, &cast_save(cast), request.clone()).await["rollId"].clone();
+    assert_eq!(
+        t.post(&t.dm, &cast_save(cast), request).await["rollId"],
+        roll
+    );
+    let detail = format!("/narrative/rolls/{}", roll.as_str().unwrap());
+    let projected = t.get(&t.player, &detail).await;
+    assert_eq!(projected["mode"], "disadvantage");
+    assert_eq!(projected["recipients"][0]["mode"], "normal");
+    let token = projected["recipients"][0]["physicalDice"]["token"].clone();
     assert!(token.is_string());
     let (status, reply) = t.request(&t.player, Method::PUT, &format!("{detail}/{}", t.character), json!({
         "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":epoch,"expectedRevision":1,
@@ -443,27 +478,44 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
     let list = t.get(&t.dm, &receipts).await;
     assert_eq!(
         list["choices"],
-        json!([{"rollId":roll["id"],"revision":2,"total":14,"label":"Tiro sintetico"}])
+        json!([{"rollId":roll,"revision":2,"total":14,"label":"Tiro salvezza"}])
     );
     let gm = t.get(&t.dm, &hp).await;
-    let base = |total, revision| {
+    let base = |id: &Value, total, revision| {
         command(
             &gm,
             json!({
                 "kind":"report","intentId":cast,"intentRevision":1,"resultKind":"saveTotal","targetIndex":0,
-                "total":total,"finalResult":false,"saveReceipt":{"rollId":roll["id"],"revision":revision}
+                "total":total,"finalResult":false,"saveReceipt":{"rollId":id,"revision":revision}
             }),
         )
     };
     let magic = format!("/characters/{}/magic/commands", t.character);
-    for (total, revision) in [(13, 2), (14, 1)] {
+    for (id, total, revision) in [(&roll, 13, 2), (&roll, 14, 1), (&mistaken, 14, 2)] {
         let (status, reply) = t
-            .request(&t.dm, Method::POST, &magic, base(total, revision))
+            .request(&t.dm, Method::POST, &magic, base(id, total, revision))
             .await;
         assert_eq!(status, StatusCode::CONFLICT, "{reply}");
     }
-    let linked = base(14, 2);
-    let receipt = t.post(&t.dm, &magic, linked.clone()).await;
+    let co_dm = t.get(&t.second_dm, &hp).await;
+    let changed = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":co_dm["membershipEpoch"],"expectedRevision":2,
+        "action":"correct","total":15});
+    let answer_path = format!("{detail}/{}", t.character);
+    let linked = base(&roll, 14, 2);
+    let (link, change) = tokio::join!(
+        t.request(&t.dm, Method::POST, &magic, linked.clone()),
+        t.request(&t.second_dm, Method::PUT, &answer_path, changed),
+    );
+    let (linked, receipt, total) = match (link.0, change.0) {
+        (StatusCode::OK, StatusCode::CONFLICT) => (linked, link.1, 14),
+        (StatusCode::CONFLICT, StatusCode::OK) => {
+            let linked = base(&roll, 15, 3);
+            let receipt = t.post(&t.dm, &magic, linked.clone()).await;
+            (linked, receipt, 15)
+        }
+        pair => panic!("Risposte inattese {pair:?} {link:?} {change:?}"),
+    };
     assert_eq!(t.post(&t.dm, &magic, linked).await, receipt);
     assert_eq!(t.get(&t.dm, &receipts).await["choices"], json!([]));
     let cast_report: Value =
@@ -472,13 +524,10 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
             .fetch_one(&db)
             .await
             .unwrap();
-    assert_eq!(cast_report["entries"][0]["total"], 14);
+    assert_eq!(cast_report["entries"][0]["total"], total);
+    assert_eq!(cast_report["entries"][0]["rollMode"], "normal");
     assert_eq!(cast_report["entries"][0]["linkedPhysicalSave"], true);
-    assert!(
-        !cast_report
-            .to_string()
-            .contains(roll["id"].as_str().unwrap())
-    );
+    assert!(!cast_report.to_string().contains(roll.as_str().unwrap()));
 
     // An ordinary communication remains possible and leaves the next die intact.
     let manual = command(
@@ -491,4 +540,109 @@ async fn next_physical_save_dice_are_not_spent_again_when_magic_links_a_confirme
         t.get(&t.player, &pending_path).await["recipients"][0]["physicalDice"],
         available
     );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn next_physical_save_dice_do_not_link_a_receipt_from_a_revoked_recipient_enrollment(
+    db: PgPool,
+) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let target = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.characters(id,campaign_id,account_id,name,status)
+        VALUES($1,$2,$3,'Destinatario sintetico','active')",
+    )
+    .bind(target)
+    .bind(t.campaign)
+    .bind(t.other.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+        VALUES($1,$2,$3,'transcription','{}','{\"hitPoints\":{\"current\":18,\"maximum\":18}}')")
+        .bind(target).bind(t.campaign).bind(t.other.id).execute(&db).await.unwrap();
+    let recipient: Uuid = sqlx::query_scalar(
+        "SELECT grimoria.character_reveal_target(c.reveal_target_id,m.joined_at)
+         FROM grimoria.characters c JOIN grimoria.memberships m
+           ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id) WHERE c.id=$1",
+    )
+    .bind(target)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let source = enter(&db, release, "salvezza-iscrizione", Value::Null).await;
+    sqlx::query("UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,save}',$3) WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(source["entryId"].as_str().unwrap()).bind(json!({"ability":"con","success":"negates"}))
+        .execute(&db).await.unwrap();
+    let hp = t.hp();
+    let gm = t.get(&t.dm, &hp).await;
+    let player = t.get(&t.player, &hp).await;
+    let epoch: Uuid = serde_json::from_value(player["membershipEpoch"].clone()).unwrap();
+    let session: Uuid = serde_json::from_value(player["sessionId"].clone()).unwrap();
+    let cast = Uuid::new_v4();
+    sqlx::query("INSERT INTO grimoria.magic_casts
+        (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id)
+        VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8)")
+        .bind(cast).bind(t.campaign).bind(t.character).bind(epoch).bind(session)
+        .bind(json!({"spell":source,"source":source,"mode":"slot","level":1,"targets":[{"kind":"person","id":recipient}]}))
+        .bind(json!({"option":{"saveDc":12}})).bind(release).execute(&db).await.unwrap();
+    let requests = format!("/magic/{cast}/saving-throw-receipts");
+    let list = format!("{requests}?targetIndex=0");
+    let roll = t
+        .post(
+            &t.dm,
+            &requests,
+            json!({
+                "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedSessionId":session,
+                "expectedMembershipEpoch":gm["membershipEpoch"],"castRevision":1,"targetIndex":0
+            }),
+        )
+        .await["rollId"]
+        .clone();
+    let recipient_hp = format!("/characters/{target}/hp");
+    let owner = t.get(&t.other, &recipient_hp).await;
+    let answer_path = format!("/narrative/rolls/{}/{target}", roll.as_str().unwrap());
+    let result = t.request(&t.other, Method::PUT, &answer_path, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":owner["membershipEpoch"],
+        "expectedRevision":1,"action":"answer","total":14
+    })).await;
+    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+    assert_eq!(t.get(&t.dm, &list).await["choices"][0]["rollId"], roll);
+
+    let (status, reply) = t
+        .request(
+            &t.dm,
+            Method::DELETE,
+            &format!("/members/{}", t.other.id),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{reply}");
+    assert_eq!(t.get(&t.dm, &list).await["choices"], json!([]));
+    sqlx::query(
+        "UPDATE grimoria.memberships SET joined_at=clock_timestamp(),revoked_at=NULL
+        WHERE (campaign_id,account_id)=($1,$2)",
+    )
+    .bind(t.campaign)
+    .bind(t.other.id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let rejoined = t.get(&t.other, &recipient_hp).await;
+    assert_eq!(rejoined["sessionId"], session.to_string());
+    assert_ne!(rejoined["membershipEpoch"], owner["membershipEpoch"]);
+    assert_eq!(t.get(&t.dm, &list).await["choices"], json!([]));
+    let magic = format!("/characters/{}/magic/commands", t.character);
+    let stale = command(
+        &gm,
+        json!({
+            "kind":"report","intentId":cast,"intentRevision":1,"resultKind":"saveTotal","targetIndex":0,
+            "total":14,"saveReceipt":{"rollId":roll,"revision":2}
+        }),
+    );
+    let (status, reply) = t.request(&t.dm, Method::POST, &magic, stale).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
 }

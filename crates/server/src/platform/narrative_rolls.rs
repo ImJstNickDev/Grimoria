@@ -561,6 +561,33 @@ pub(in crate::platform) async fn request_item_save(
     ability: &str,
     dc: i32,
 ) -> Result<Uuid> {
+    request_fixed_save(
+        tx,
+        campaign,
+        actor,
+        FixedSave {
+            character,
+            ability,
+            dc,
+            mode: "normal",
+        },
+    )
+    .await
+}
+
+pub(in crate::platform) struct FixedSave<'a> {
+    pub character: Uuid,
+    pub ability: &'a str,
+    pub dc: i32,
+    pub mode: &'static str,
+}
+
+pub(in crate::platform) async fn request_fixed_save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    save: FixedSave<'_>,
+) -> Result<Uuid> {
     let response = create_tx(
         tx,
         campaign,
@@ -569,13 +596,13 @@ pub(in crate::platform) async fn request_item_save(
             protocol_version: 1,
             command_id: Uuid::new_v4(),
             expected_membership_epoch: actor.membership_epoch,
-            recipients: vec![character],
+            recipients: vec![save.character],
             kind: "save".to_owned(),
-            stat: Some(ability.to_owned()),
+            stat: Some(save.ability.to_owned()),
             label: "Tiro salvezza".to_owned(),
             instructions: String::new(),
-            mode: "normal".to_owned(),
-            dc: Some(dc),
+            mode: save.mode.to_owned(),
+            dc: Some(save.dc),
             help_context: None,
             attack_context: None,
             end_effect_id: None,
@@ -1023,8 +1050,7 @@ async fn change(
     // Use the same order as Combat boundaries and damage-driven concentration:
     // campaign concentration lock, encounter/roll, then character sheet.
     if (input.action == "resolveEffectSave" || substitute) && actor.is_dm
-        || physical_answer
-            && physical_save_dice::pending_save(&mut tx, campaign, id, character).await?
+        || physical_save_dice::target_save(&mut tx, campaign, id, character).await?
     {
         game::concentration::lock(&mut tx, campaign).await?;
     }
@@ -1143,6 +1169,15 @@ async fn change(
     .await?
     {
         return Ok(Json(done));
+    }
+    if roll_kind == "save"
+        && actor.is_dm
+        && matches!(input.action.as_str(), "correct" | "cancel")
+        && physical_save_dice::linked_magic_save(&mut tx, campaign, id, character).await?
+    {
+        return Err(Problem::conflict(
+            "Il tiro è già collegato a un lancio confermato.",
+        ));
     }
     let session = game::live_session(&mut tx, campaign).await?;
     if attack && input.action != "cancel" && session != session_id {

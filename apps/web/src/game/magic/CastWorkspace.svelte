@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
+  import { rollRevisionContext } from '../../narrative/rolls';
   import { referenceKey, type EntryRef } from '../../builder/api';
   import { formatCoins } from '../../catalog/money';
   import { readRuntime, type RuntimeView } from '../runtime-api';
@@ -9,7 +10,7 @@
   import Icon from '../../ui/Icon.svelte';
   import { newCommandId } from '../command';
   import {
-    castCommand, previewCast, readCastOptions, readMagicSheet, readSavingThrowReceipts, spellReference,
+    castCommand, previewCast, readCastOptions, readMagicSheet, readSavingThrowReceipts, requestCastSavingThrow, spellReference,
     type Attestations, type CastResultKind, type PhysicalDie, type PostRollOption, type CastOptions, type CastOption, type CastOperation, type CastPreview, type CastRecord,
     type CastSelection, type CastTarget, type CastDamageComponent, type MaterialPartSelection, type SavingThrowReceipt,
   } from './api';
@@ -47,6 +48,10 @@
   let savingThrowReceipts = $state<SavingThrowReceipt[]>([]);
   let selectedSavingThrow = $state('');
   let savingThrowReceiptError = $state('');
+  let savingThrowReload = $state(0);
+  let savingThrowPending = $state(false);
+  let canRequestSavingThrow = $state(false);
+  const rollRevision = getContext<(() => number) | undefined>(rollRevisionContext);
   let moreResults = $state(false);
   let metamagic = $state('');
   let chosenMetaTargets = $state<string[]>([]);
@@ -158,13 +163,21 @@
   const savingThrowReceipt = $derived(savingThrowReceipts.find(row => row.rollId === selectedSavingThrow));
   $effect(() => {
     const current = record, campaign = campaignId, index = saveTargetIndex;
+    rollRevision?.();
+    void savingThrowReload;
     selectedSavingThrow = '';
     savingThrowReceipts = [];
+    savingThrowPending = false;
+    canRequestSavingThrow = false;
     savingThrowReceiptError = '';
     if (!isDm || current?.status !== 'confirmed' || index == null) return;
     const pending = new AbortController();
     void readSavingThrowReceipts(campaign, current.id, index, pending.signal).then(reply => {
-      if (!pending.signal.aborted) savingThrowReceipts = reply.choices;
+      if (!pending.signal.aborted) {
+        savingThrowReceipts = reply.choices;
+        savingThrowPending = reply.pending;
+        canRequestSavingThrow = reply.canRequest;
+      }
     }).catch(cause => {
       if (!pending.signal.aborted) savingThrowReceiptError = detail(cause, 'Impossibile leggere i tiri registrati.');
     });
@@ -563,6 +576,22 @@
     }
   }
 
+  async function requestSavingThrow() {
+    const current = record, context = options ?? runtime, index = saveTargetIndex;
+    if (busy || !current || !context?.sessionId || index == null || !canRequestSavingThrow) return;
+    busy = true;
+    savingThrowReceiptError = '';
+    try {
+      await requestCastSavingThrow(campaignId, current, context, index, newCommandId());
+      savingThrowReload++;
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) savingThrowReload++;
+      error = detail(cause, 'Impossibile richiedere il tiro salvezza.');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function report() {
     const previous = record;
     const context = options ?? runtime;
@@ -592,6 +621,7 @@
       includeDice = false; rollDice = []; attackMissed = false;
       onCommitted();
     } catch (cause) {
+      if (linked && cause instanceof ApiError && cause.status === 409) savingThrowReload++;
       error = detail(cause, 'Impossibile comunicare il risultato.');
     } finally {
       busy = false;
@@ -742,6 +772,13 @@
                 {/each}
               </select>
             </label>
+          {/if}
+          {#if canRequestSavingThrow}
+            <button type="button" class="shell-button" disabled={busy} onclick={requestSavingThrow}>
+              Richiedi tiro salvezza in RTDungeon
+            </button>
+          {:else if savingThrowPending}
+            <p role="status">In attesa del tiro salvezza richiesto in RTDungeon.</p>
           {/if}
           {#if savingThrowReceiptError}<p class="campaign-problem" role="alert">{savingThrowReceiptError}</p>{/if}
           {#if !savingThrowReceipt}

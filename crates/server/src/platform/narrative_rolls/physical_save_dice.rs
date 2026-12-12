@@ -16,7 +16,7 @@ pub(super) fn eligible(
     })
 }
 
-pub(super) async fn pending_save(
+pub(super) async fn target_save(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     roll: Uuid,
@@ -26,7 +26,25 @@ pub(super) async fn pending_save(
         "SELECT EXISTS(SELECT FROM grimoria.narrative_roll_targets t
          JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
          WHERE (t.campaign_id,t.roll_id,t.character_id)=($1,$2,$3)
-           AND r.kind='save' AND t.status='pending')",
+           AND r.kind='save')",
+    )
+    .bind(campaign)
+    .bind(roll)
+    .bind(character)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+pub(super) async fn linked_magic_save(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    roll: Uuid,
+    character: Uuid,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM grimoria.game_events
+         WHERE campaign_id=$1 AND kind='magic.saving_throw_linked'
+           AND after_state @> jsonb_build_object('rollId',$2::uuid,'characterId',$3::uuid))",
     )
     .bind(campaign)
     .bind(roll)

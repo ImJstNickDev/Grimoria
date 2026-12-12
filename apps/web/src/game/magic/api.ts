@@ -149,7 +149,7 @@ export type CastResultEntry = {
   success?: boolean;
   noSaveDamage?: boolean;
   linkedPhysicalSave?: boolean;
-  rollMode?: 'disadvantage';
+  rollMode?: 'normal' | 'advantage' | 'disadvantage';
   damageSubstitution?: {from: string; to: string};
   damageComponents?: CastDamageComponent[];
 
@@ -157,8 +157,17 @@ export type CastResultEntry = {
 export type SavingThrowReceipt = {rollId: string; revision: number; label: string; total: number};
 
 export function readSavingThrowReceipts(campaign: string, cast: string, targetIndex: number, signal: AbortSignal) {
-  return api<{choices: SavingThrowReceipt[]}>(campaignPath(campaign) +
+  return api<{choices: SavingThrowReceipt[]; canRequest: boolean; pending: boolean}>(campaignPath(campaign) +
     '/magic/' + cast + '/saving-throw-receipts?targetIndex=' + targetIndex, {signal});
+}
+
+export function requestCastSavingThrow(campaign: string, cast: CastRecord,
+    context: HitPointContext, targetIndex: number, commandId: string) {
+  return api<{rollId: string}>(campaignPath(campaign) + '/magic/' + cast.id + '/saving-throw-receipts', {
+    method: 'POST',
+    body: {protocolVersion: 1, commandId, expectedSessionId: context.sessionId,
+      expectedMembershipEpoch: context.membershipEpoch, castRevision: cast.intentRevision, targetIndex},
+  });
 }
 
 export type CastResult = CastResultEntry & {entries?: CastResultEntry[]};

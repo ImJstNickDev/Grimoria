@@ -61,7 +61,8 @@
               {#if entry.targetIndex != null && preview.targets[entry.targetIndex]} · {preview.targets[entry.targetIndex].name}{/if}
               {#if entry.reroll}<small> · Dopo il nuovo tiro, da {entry.reroll.originalTotal} a {entry.total}</small>{/if}
               {#if entry.success}<small> · Successo automatico{entry.noSaveDamage ? ', nessun danno' : ''}</small>{/if}
-              {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>{/if}
+              {#if entry.rollMode === 'disadvantage'}<small> · Svantaggio</small>
+              {:else if entry.rollMode === 'advantage'}<small> · Vantaggio</small>{/if}
               {#if entry.damageSubstitution}<small> · {damageLabel(entry.damageSubstitution.from)} → {damageLabel(entry.damageSubstitution.to)}</small>{/if}
             </li>
           {/each}

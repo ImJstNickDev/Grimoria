@@ -311,7 +311,8 @@ impl Cast {
         campaign: Uuid,
         cast: Uuid,
         index: usize,
-    ) -> Result<Option<(Uuid, String, Option<i32>)>> {
+    ) -> Result<Option<super::reports::CastSave>> {
+        use grimoria_compendium::builder::Ability;
         if self.status != "confirmed" || !self.legal_target() {
             return Ok(None);
         }
@@ -319,21 +320,47 @@ impl Cast {
             .spell_data
             .as_ref()
             .and_then(|data| data.0.pointer("/save/ability"))
-            .and_then(|ability| {
-                serde_json::from_value::<grimoria_compendium::builder::Ability>(ability.clone())
-                    .ok()
-            })
+            .and_then(|ability| serde_json::from_value::<Ability>(ability.clone()).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(dc) = self
+            .preview
+            .pointer("/option/saveDc")
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+            .filter(|dc| *dc > 0)
         else {
             return Ok(None);
         };
         let effect = &self.preview["metamagicEffect"];
-        if effect["save"] == "automaticSuccess"
-            && effect["targets"]
-                .as_array()
-                .is_some_and(|targets| targets.contains(&json!(index)))
-        {
-            return Ok(None);
-        }
+        let affected = effect["targets"]
+            .as_array()
+            .is_some_and(|targets| targets.contains(&json!(index)));
+        let mode = if affected {
+            match effect["save"].as_str() {
+                Some("automaticSuccess") => return Ok(None),
+                Some("disadvantageFirst")
+                    if self
+                        .result
+                        .as_ref()
+                        .and_then(|result| result["entries"].as_array())
+                        .is_some_and(|rows| {
+                            rows.iter().any(|entry| {
+                                entry["kind"] == "saveTotal"
+                                    && (entry["targetIndex"].is_null()
+                                        || entry["targetIndex"] == json!(index))
+                            })
+                        }) =>
+                {
+                    return Ok(None);
+                }
+                Some("disadvantage" | "disadvantageFirst") => "disadvantage",
+                _ => "normal",
+            }
+        } else {
+            "normal"
+        };
         let Some(target) = self.selection.targets.get(index) else {
             return Ok(None);
         };
@@ -349,16 +376,12 @@ impl Cast {
         let Some(row) = registration.filter(|row| !row.antimagic_protected) else {
             return Ok(None);
         };
-        let dc = self
-            .preview
-            .pointer("/option/saveDc")
-            .and_then(Value::as_i64)
-            .and_then(|value| i32::try_from(value).ok());
-        Ok(Some((
-            row.character_id,
-            format!("saving-throw.{}", ability.key()),
+        Ok(Some(super::reports::CastSave {
+            character: row.character_id,
+            stat: format!("saving-throw.{}", ability.key()),
             dc,
-        )))
+            mode,
+        }))
     }
 
     pub(super) async fn recipients(

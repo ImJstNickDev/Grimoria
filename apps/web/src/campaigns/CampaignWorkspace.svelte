@@ -9,6 +9,7 @@
   import Assets from '../assets/Assets.svelte';
   import { getInstallContext } from '../install-context';
   import LiveWorkspace from '../live/LiveWorkspace.svelte';
+  import {rollRevisionContext} from '../narrative/rolls';
   import {createNarrativeSession, narrativeSessionKey} from '../narrative/drafts';
   import NarrativeWorkspace from '../narrative/NarrativeWorkspace.svelte';
   import NotificationInbox from '../live/NotificationInbox.svelte';
@@ -97,6 +98,7 @@
   let openingCheckpoint: LiveCheckpoint | undefined;
   const narrativeSession = createNarrativeSession();
   setContext(narrativeSessionKey, narrativeSession);
+  setContext(rollRevisionContext, () => combatRollRevision);
   const requests = latestRequest();
   const profileDrafts = createProfileDraftStore(() => campaign?.role === 'player' && people?.activeCharacterId
     ? {campaignId, accountId: people.viewerAccountId, characterId: people.activeCharacterId}

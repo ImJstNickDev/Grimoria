@@ -127,19 +127,12 @@ pub(super) fn record(
             .as_array()
             .is_some_and(|ts| ts.iter().any(|t| t.as_u64() == Some(index as u64)))
     {
-        let repeated = entries
-            .iter()
-            .any(|r| r["targetIndex"] == index && r["kind"] == "saveTotal");
-        match effect["save"].as_str() {
-            Some("automaticSuccess") => {
-                entry["success"] = json!(true);
-                entry["noSaveDamage"] = effect["zeroOnSuccess"].clone();
-            }
-            Some("disadvantage") => entry["rollMode"] = json!("disadvantage"),
-            Some("disadvantageFirst") if !repeated => entry["rollMode"] = json!("disadvantage"),
-            _ => {}
+        if effect["save"] == "automaticSuccess" {
+            entry["success"] = json!(true);
+            entry["noSaveDamage"] = effect["zeroOnSuccess"].clone();
         }
     }
+
     if kind == "damage"
         && let Some(to) = effect.get("toDamage")
     {
@@ -272,13 +265,30 @@ struct RecordedSave {
     roll_id: Uuid,
     revision: i32,
     label: String,
-    total: i32,
+    total: Option<i32>,
+    status: String,
+    effective_mode: String,
+    linked: bool,
+    automatic_failure: bool,
+}
+
+impl RecordedSave {
+    fn available(&self) -> bool {
+        self.status == "answered" && self.total.is_some() && !self.linked && !self.automatic_failure
+    }
+}
+
+pub(super) struct CastSave {
+    pub character: Uuid,
+    pub stat: String,
+    pub dc: i32,
+    pub mode: &'static str,
 }
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new().route(
         "/api/v1/campaigns/{campaign}/magic/{cast}/saving-throw-receipts",
-        get(save_receipts),
+        get(save_receipts).post(request_save),
     )
 }
 
@@ -296,52 +306,182 @@ async fn save_receipts(
         .await?
         .ok_or_else(Problem::missing)?;
     let source = consequences::read(&mut tx, campaign, cast, session).await?;
-    let choices = if let Some((character, stat, dc)) = source
+    let (choice, can_request, pending) = if let Some(context) = source
         .indexed_saving_throw(&mut tx, campaign, cast, query.target_index)
         .await?
     {
-        recorded_saves(&mut tx, campaign, session, character, &stat, dc, None).await?
+        let save = recorded_save(
+            &mut tx,
+            &context,
+            Slot {
+                campaign,
+                cast,
+                session,
+                target_index: query.target_index,
+            },
+        )
+        .await?;
+        let can_request = save.is_none();
+        let pending = save.as_ref().is_some_and(|save| save.status == "pending");
+        let choice = save.filter(RecordedSave::available).map(|row| {
+            json!({"rollId":row.roll_id,"revision":row.revision,"label":row.label,"total":row.total})
+        });
+        (choice, can_request, pending)
     } else {
-        Vec::new()
+        (None, false, false)
     };
     tx.commit().await?;
-    Ok(Json(json!({"choices":choices})))
+    Ok(Json(
+        json!({"choices":choice.into_iter().collect::<Vec<_>>(),
+        "canRequest":can_request,"pending":pending}),
+    ))
 }
 
-async fn recorded_saves(
-    tx: &mut Tx<'_>,
-    campaign: Uuid,
-    session: Uuid,
-    character: Uuid,
-    stat: &str,
-    dc: Option<i32>,
-    selected: Option<Uuid>,
-) -> Result<Vec<RecordedSave>> {
-    // A linked result cannot consume or stand in for any other kind of roll.
-    Ok(sqlx::query_as(
-        "SELECT t.roll_id,t.revision,r.label,t.total
-         FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
-         WHERE (t.campaign_id,r.session_id,t.character_id,r.kind,r.stat)=($1,$2,$3,'save',$4)
-           AND ($5::integer IS NULL OR r.dc=$5) AND ($6::uuid IS NULL OR t.roll_id=$6)
-           AND t.status='answered' AND t.total IS NOT NULL AND NOT t.automatic_failure
-           AND t.effect_save IS NULL
-           AND NOT EXISTS(SELECT FROM grimoria.concentration_checks q
-                WHERE (q.roll_id,q.character_id)=(t.roll_id,t.character_id))
-           AND NOT EXISTS(SELECT FROM grimoria.combat_item_attack_replacements a WHERE a.save_roll_id=t.roll_id)
-           AND NOT EXISTS(SELECT FROM grimoria.narrative_run_effects e
-                WHERE (e.kind,e.output_id,e.character_id)=('roll',t.roll_id,t.character_id))
-           AND NOT EXISTS(SELECT FROM grimoria.game_events e
-                WHERE e.campaign_id=$1 AND e.kind='magic.saving_throw_linked'
-                  AND e.after_state @> jsonb_build_object('rollId',t.roll_id,'characterId',t.character_id))
-         ORDER BY r.created_at DESC,t.roll_id DESC LIMIT 25 FOR SHARE OF t",
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewSave {
+    protocol_version: u32,
+    command_id: Uuid,
+    expected_session_id: Uuid,
+    expected_membership_epoch: Uuid,
+    cast_revision: i32,
+    target_index: usize,
+}
+
+async fn request_save(
+    State(pool): State<PgPool>,
+    Path((campaign, cast)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<NewSave>,
+) -> Result<Json<Value>> {
+    let (mut tx, actor) = context(&pool, &headers, campaign).await?;
+    if !actor.is_dm {
+        return Err(Problem::forbidden());
+    }
+    require_module_tx(&mut tx, campaign, "rtdungeon").await?;
+    require_enrollment(&actor, input.expected_membership_epoch)?;
+    concentration::lock(&mut tx, campaign).await?;
+    let session = input.expected_session_id;
+    crate::platform::game::require_session(&mut tx, campaign, Some(session)).await?;
+    let meta = CommandMeta {
+        command_id: input.command_id,
+        protocol_version: input.protocol_version,
+    };
+    let kind = "magic.saving_throw_requested";
+    if let Some(done) = reserve(&mut tx, campaign, &actor, &meta, kind, &(cast, &input)).await? {
+        return Ok(Json(done));
+    }
+    let revision: i32 = sqlx::query_scalar(
+        "SELECT revision FROM grimoria.magic_casts WHERE (id,campaign_id,session_id)=($1,$2,$3) FOR UPDATE",
+    ).bind(cast).bind(campaign).bind(session).fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
+    if revision != input.cast_revision {
+        return Err(stale());
+    }
+    let slot = Slot {
+        campaign,
+        cast,
+        session,
+        target_index: input.target_index,
+    };
+    let source = consequences::read(&mut tx, campaign, cast, session).await?;
+    let save = source
+        .indexed_saving_throw(&mut tx, campaign, cast, input.target_index)
+        .await?
+        .ok_or_else(stale)?;
+    if recorded_save(&mut tx, &save, slot).await?.is_some() {
+        return Err(Problem::conflict(
+            "Per questo destinatario è già stato richiesto il tiro.",
+        ));
+    }
+    let roll = crate::platform::narrative_rolls::request_fixed_save(
+        &mut tx,
+        campaign,
+        &actor,
+        crate::platform::narrative_rolls::FixedSave {
+            character: save.character,
+            ability: &save.stat,
+            dc: save.dc,
+            mode: save.mode,
+        },
     )
-    .bind(campaign)
-    .bind(session)
-    .bind(character)
-    .bind(stat)
-    .bind(dc)
-    .bind(selected)
-    .fetch_all(&mut **tx)
+    .await?;
+    let live: Option<Uuid> =
+        sqlx::query_scalar("SELECT session_id FROM grimoria.narrative_rolls WHERE id=$1")
+            .bind(roll)
+            .fetch_one(&mut *tx)
+            .await?;
+    if live != Some(session) {
+        return Err(stale());
+    }
+    record_event(
+        &mut tx,
+        campaign,
+        &actor,
+        GameEvent {
+            kind,
+            session_id: Some(session),
+            character_id: None,
+            command_id: Some(input.command_id),
+            before: Value::Null,
+            after: json!({"_dmDetails":true,"intentId":cast,"targetIndex":input.target_index,
+            "characterId":save.character,"rollId":roll}),
+            disclosure: None,
+        },
+    )
+    .await?;
+    let result = json!({"rollId":roll});
+    complete(&mut tx, campaign, &actor, &meta, &result).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    campaign: Uuid,
+    cast: Uuid,
+    session: Uuid,
+    target_index: usize,
+}
+
+async fn recorded_save(
+    tx: &mut Tx<'_>,
+    context: &CastSave,
+    slot: Slot,
+) -> Result<Option<RecordedSave>> {
+    // The creation event binds the exact physical request to this cast slot.
+    // Current enrollment is checked again for both listing and committing.
+    Ok(sqlx::query_as(
+        "SELECT t.roll_id,t.revision,r.label,t.total,t.status,COALESCE(t.effective_mode,r.mode) AS effective_mode,
+                (t.automatic_failure OR EXISTS(SELECT FROM grimoria.game_events e WHERE e.campaign_id=$1
+                      AND e.kind='narrative.roll.automatic_failure' AND e.character_id=t.character_id
+                      AND e.after_state @> jsonb_build_object('rollId',t.roll_id))) AS automatic_failure,
+                EXISTS(SELECT FROM grimoria.game_events e WHERE e.campaign_id=$1
+                      AND e.kind='magic.saving_throw_linked'
+                      AND e.after_state @> jsonb_build_object('rollId',t.roll_id,'characterId',t.character_id)) AS linked
+         FROM grimoria.game_events origin
+         JOIN grimoria.narrative_roll_targets t ON t.roll_id::text=origin.after_state->>'rollId'
+         JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
+         JOIN grimoria.characters c ON (c.campaign_id,c.id,c.account_id)=(t.campaign_id,t.character_id,t.account_id)
+         JOIN grimoria.memberships m ON (m.campaign_id,m.account_id,m.joined_at)=(t.campaign_id,t.account_id,t.joined_at)
+         JOIN grimoria.accounts a ON a.id=t.account_id
+         WHERE (origin.campaign_id,origin.session_id,origin.kind)=($1,$2,'magic.saving_throw_requested')
+           AND origin.after_state @> jsonb_build_object('intentId',$3::uuid,'targetIndex',$4::integer,'characterId',$5::uuid)
+           AND (t.campaign_id,r.session_id,t.character_id,r.kind,r.stat,r.dc,r.mode)=($1,$2,$5,'save',$6,$7,$8)
+           AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended AND c.status='active'
+           AND t.status IN ('pending','answered')
+           AND (t.effective_mode IS NULL OR r.mode='normal'
+                  OR (t.effective_mode='normal' AND t.base_roll_modes->'advantage' = 'true'::jsonb))
+         ORDER BY origin.occurred_at DESC,origin.id DESC LIMIT 1",
+    )
+    .bind(slot.campaign)
+    .bind(slot.session)
+    .bind(slot.cast)
+    .bind(i32::try_from(slot.target_index).map_err(|_| stale())?)
+    .bind(context.character)
+    .bind(&context.stat)
+    .bind(context.dc)
+    .bind(context.mode)
+    .fetch_optional(&mut **tx)
     .await?)
 }
 
@@ -375,27 +515,30 @@ pub(super) async fn link_save(
         return Err(invalid());
     }
     let source = consequences::read(tx, link.campaign, link.cast, session).await?;
-    let (character, stat, dc) = source
+    let context = source
         .indexed_saving_throw(tx, link.campaign, link.cast, index)
         .await?
         .ok_or_else(invalid)?;
-    let mut choices = recorded_saves(
+    let save = recorded_save(
         tx,
-        link.campaign,
-        session,
-        character,
-        &stat,
-        dc,
-        Some(link.receipt.roll_id),
+        &context,
+        Slot {
+            campaign: link.campaign,
+            cast: link.cast,
+            session,
+            target_index: index,
+        },
     )
-    .await?;
-    let save = choices
-        .pop()
-        .filter(|save| {
-            save.revision == link.receipt.revision && entry["total"] == json!(save.total)
-        })
-        .ok_or_else(invalid)?;
+    .await?
+    .filter(|save| {
+        save.available()
+            && save.roll_id == link.receipt.roll_id
+            && save.revision == link.receipt.revision
+            && entry["total"] == json!(save.total)
+    })
+    .ok_or_else(invalid)?;
     entry["linkedPhysicalSave"] = json!(true);
+    entry["rollMode"] = json!(save.effective_mode);
     record_event(
         tx,
         link.campaign,
@@ -407,7 +550,7 @@ pub(super) async fn link_save(
             command_id: Some(link.command),
             before: Value::Null,
             after: json!({"_dmDetails":true,"intentId":link.cast,"targetIndex":index,
-            "characterId":character,"rollId":save.roll_id,"rollRevision":save.revision}),
+            "characterId":context.character,"rollId":save.roll_id,"rollRevision":save.revision}),
             disclosure: None,
         },
     )
