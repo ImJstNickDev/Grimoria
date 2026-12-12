@@ -636,30 +636,55 @@ pub(in crate::platform) async fn answered_item_save_total(
     .flatten())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::platform) struct CombatPhysicalSave {
+    id: Uuid,
+    pub total: i32,
+    mode: String,
+    bonus_dice: Vec<BonusDie>,
+}
+
+pub(in crate::platform) enum CombatSaveDecision {
+    AutomaticFailure { roll_id: Uuid },
+    Rolled(CombatPhysicalSave),
+}
+
 pub(in crate::platform) async fn answered_combat_save(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     session: Uuid,
     character: Uuid,
     roll: Uuid,
-) -> Result<Option<Value>> {
-    Ok(sqlx::query_scalar(
-        "SELECT jsonb_build_object('id',r.id,'total',t.total,'mode',COALESCE(t.effective_mode,r.mode),
-                'bonusDice',t.bonus_dice)
+) -> Result<Option<CombatSaveDecision>> {
+    let saved: Option<(Option<i32>, bool, String, DbJson<Vec<BonusDie>>)> = sqlx::query_as(
+        "SELECT t.total,t.automatic_failure,COALESCE(t.effective_mode,r.mode),t.bonus_dice
          FROM grimoria.narrative_roll_targets t JOIN grimoria.narrative_rolls r ON r.id=t.roll_id
          JOIN grimoria.characters c ON (c.campaign_id,c.id,c.account_id)=(t.campaign_id,t.character_id,t.account_id)
          JOIN grimoria.memberships m ON (m.campaign_id,m.account_id,m.joined_at)=(t.campaign_id,t.account_id,t.joined_at)
          JOIN grimoria.accounts a ON a.id=t.account_id
          WHERE (t.campaign_id,r.session_id,t.character_id,t.roll_id)=($1,$2,$3,$4)
            AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended AND c.status='active'
-           AND r.kind='save' AND t.status='answered' AND t.total IS NOT NULL AND NOT t.automatic_failure",
+           AND r.kind='save' AND t.status='answered'",
     )
     .bind(campaign)
     .bind(session)
     .bind(character)
     .bind(roll)
     .fetch_optional(&mut **tx)
-    .await?)
+    .await?;
+    Ok(saved.and_then(
+        |(total, automatic, mode, DbJson(bonus_dice))| match (total, automatic) {
+            (None, true) => Some(CombatSaveDecision::AutomaticFailure { roll_id: roll }),
+            (Some(total), false) => Some(CombatSaveDecision::Rolled(CombatPhysicalSave {
+                id: roll,
+                total,
+                mode,
+                bonus_dice,
+            })),
+            _ => None,
+        },
+    ))
 }
 
 pub(super) struct ConcentrationRoll {

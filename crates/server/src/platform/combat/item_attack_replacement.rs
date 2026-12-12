@@ -254,7 +254,8 @@ pub(super) async fn resolve(
     if uid(target, "characterId") != pending.target_character_id {
         return Err(Problem::missing());
     }
-    let (total, receipt) = match (
+    use narrative_rolls::CombatSaveDecision;
+    let (total, receipt, automatic_roll) = match (
         pending.target_character_id,
         pending.save_roll_id,
         input.physical_save_total,
@@ -262,7 +263,7 @@ pub(super) async fn resolve(
         (Some(character), Some(roll), None)
             if input.expected_physical_dice.is_none() && input.expected_mode.is_none() =>
         {
-            let receipt = narrative_rolls::answered_combat_save(
+            let recorded = narrative_rolls::answered_combat_save(
                 tx,
                 scope.campaign,
                 context.session,
@@ -271,11 +272,10 @@ pub(super) async fn resolve(
             )
             .await?
             .ok_or_else(|| Problem::conflict("Il tiro salvezza fisico non è ancora registrato."))?;
-            let total = receipt["total"]
-                .as_i64()
-                .and_then(|total| i32::try_from(total).ok())
-                .ok_or_else(Problem::internal)?;
-            (Some(total), Some(receipt))
+            match recorded {
+                CombatSaveDecision::AutomaticFailure { roll_id } => (None, None, Some(roll_id)),
+                CombatSaveDecision::Rolled(roll) => (Some(roll.total), Some(json!(roll)), None),
+            }
         }
         (None, None, total) if total.is_none_or(|value| (-1000..=1000).contains(&value)) => {
             let receipt = physical_save_dice::confirm(
@@ -295,7 +295,7 @@ pub(super) async fn resolve(
             )
             .await?;
             let total = receipt.as_ref().map(|rolled| rolled.total);
-            (total, receipt.map(|receipt| json!(receipt)))
+            (total, receipt.map(|receipt| json!(receipt)), None)
         }
         _ => {
             return Err(Problem::bad(
@@ -334,6 +334,9 @@ pub(super) async fn resolve(
         result["savingThrow"] = receipt;
     } else {
         result["automaticFailure"] = json!(true);
+        if let Some(roll_id) = automatic_roll {
+            result["saveDecision"] = json!({"rollId":roll_id,"kind":"automaticFailure"});
+        }
     }
     sqlx::query("UPDATE grimoria.combat_item_attack_replacements SET resolution=$2 WHERE id=$1")
         .bind(pending.id)
@@ -412,10 +415,8 @@ pub(super) async fn projection(
                 'targetId',r.target_participant_id,'attackNumber',r.attack_number,'attestedAttackCount',r.attested_attack_count,
                 'dc',r.save_dc,'saveAbility',r.profile->'saveAbility','successDamage',r.profile->'successDamage','damage',r.profile->'damage',
                 'rollId',r.save_roll_id,'recordPhysicalSave',r.target_character_id IS NULL,
-                'recordedSaveSucceeded', n.total >= r.save_dc)
+                'recordedSaveSucceeded', NULL)
          FROM grimoria.combat_item_attack_replacements r
-         LEFT JOIN grimoria.narrative_roll_targets n
-           ON n.roll_id=r.save_roll_id AND n.character_id=r.target_character_id AND n.status='answered'
          WHERE r.encounter_id=$1 AND r.resolution IS NULL ORDER BY r.visit,r.id",
     )
     .bind(context.encounter)
@@ -428,6 +429,28 @@ pub(super) async fn projection(
         let Ok(member) = target_present(stored, target) else {
             continue;
         };
+        if let (Some(character), Some(roll)) = (uid(member, "characterId"), uid(row, "rollId")) {
+            match narrative_rolls::answered_combat_save(
+                tx,
+                scope.campaign,
+                context.session,
+                character,
+                roll,
+            )
+            .await?
+            {
+                Some(CombatSaveDecision::AutomaticFailure { .. }) => {
+                    row["recordedSaveSucceeded"] = json!(false);
+                    row["recordedAutomaticFailure"] = json!(true);
+                }
+                Some(CombatSaveDecision::Rolled(result)) => {
+                    let dc = row["dc"].as_i64().ok_or_else(Problem::internal)?;
+                    row["recordedSaveSucceeded"] = json!(i64::from(result.total) >= dc);
+                }
+                None => {}
+            }
+            continue;
+        }
         if row["recordPhysicalSave"] != true {
             continue;
         }

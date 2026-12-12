@@ -242,7 +242,7 @@ export type ItemReplacementSource = {
 export type ItemReplacementPending = {
   id: string; participantId: string; targetId: string; attackNumber: number; attestedAttackCount: number; dc: number;
   saveAbility: ReplacementSaveAbility; successDamage: 'half' | 'none'; damage: CreaturePhysicalSave['damage'];
-  rollId: string | null; recordPhysicalSave: boolean; recordedSaveSucceeded: boolean | null;
+  rollId: string | null; recordPhysicalSave: boolean; recordedSaveSucceeded: boolean | null; recordedAutomaticFailure?: boolean;
   physicalSaveOffer?: PhysicalSaveOffer;
 };
 export type ItemConditionCleansing = {

@@ -153,6 +153,8 @@
           {#if !automaticFailure}
             <label class="shell-field">Totale fisico del tiro salvezza<input type="number" step="1" min="-1000" max="1000" bind:value={physicalSaveTotal} required /></label>
           {/if}
+        {:else if resolution.recordedAutomaticFailure}
+          <small>Fallimento automatico confermato in RTDungeon.</small>
         {/if}
         {#if needsDamage}
           {#each limits as part, index (part.type)}

@@ -855,3 +855,182 @@ async fn item_cleansing_removes_only_the_selected_standalone_condition(db: PgPoo
         json!([])
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn automatically_failed_player_save_resolves_item_replacement_without_dice(db: PgPool) {
+    let table = setup(db).await;
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(table.first.character)
+        .bind(
+            json!({"level":9,"abilityScores":{"strength":18,"dexterity":14,"constitution":10,
+            "intelligence":10,"wisdom":16,"charisma":10}}),
+        )
+        .execute(&table.db)
+        .await
+        .unwrap();
+    let item = grant(&table, &reference(MANTLE)).await;
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"equip","itemId":item,"equipped":true}),
+        )
+        .await;
+    table
+        .ok(
+            &table.dm,
+            &table.first,
+            json!({"kind":"attune","itemId":item,"attuned":true,
+        "overrideReason":"Sintonia in prova sintetica"}),
+        )
+        .await;
+    combat(&table, "startEncounter", json!({
+        "title":"Sostituzione sintetica","characters":[table.first.character,table.second.character]
+    })).await;
+    let view = combat_view(&table).await;
+    let member = |character| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == json!(character))
+            .unwrap()
+    };
+    let caster = &member(table.first.character)["id"];
+    let target = &member(table.second.character)["id"];
+    for (row, total) in [
+        (member(table.first.character), 20),
+        (member(table.second.character), 10),
+    ] {
+        combat(
+            &table,
+            "initiative",
+            json!({"rowId":row["rowId"],"total":total}),
+        )
+        .await;
+    }
+    combat(&table, "startTurns", json!({})).await;
+    let turn = gear(&table, &table.first, &item).await["expectedTurn"].clone();
+    table
+        .ok(&table.dm, &table.first, use_effect(&item, "worn", &turn))
+        .await;
+    for effect in [
+        json!({"reference":reference(SAVE_DICE)}),
+        json!({"condition":"paralyzed"}),
+    ] {
+        combat(
+            &table,
+            "condition",
+            json!({"participantId":target,"operation":"apply","effect":effect}),
+        )
+        .await;
+    }
+    let view = combat_view(&table).await;
+    let profile = &view["active"]["itemAttackReplacements"]["available"][0];
+    combat(&table, "prepareItemAttackReplacement", json!({
+        "participantId":caster,"targetId":target,"itemId":item,"itemRevision":profile["itemRevision"],
+        "attackNumber":1,"attestedAttackCount":1,"pool":"action","distanceFeet":5,"visibleTarget":true,"presence":"worn",
+    })).await;
+    let view = combat_view(&table).await;
+    let pending = &view["active"]["itemAttackReplacements"]["pending"][0];
+    assert!(pending["recordedSaveSucceeded"].is_null());
+    let roll_id = &pending["rollId"];
+    let path = format!("narrative/rolls/{}", roll_id.as_str().unwrap());
+    let (status, roll) = table
+        .request(&table.second, Method::GET, &path, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{roll}");
+    assert!(roll["dc"].is_null());
+    assert_eq!(roll["recipients"][0]["automaticFailure"], true);
+    assert!(roll["recipients"][0]["physicalDice"].is_null());
+
+    let request = json!({"replacementId":pending["id"],"damageTotals":[12]});
+    assert_eq!(
+        combat_command(&table, "resolveItemAttackReplacement", request.clone())
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let response_path = format!("{path}/{}", table.second.character);
+    let own = table.view(&table.second, &table.second).await;
+    let dm = table.view(&table.dm, &table.second).await;
+    let illicit = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":own["membershipEpoch"],"expectedRevision":1,"action":"answer","total":99});
+    assert_eq!(
+        table
+            .request(&table.second, Method::PUT, &response_path, illicit)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let judgment = json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":dm["membershipEpoch"],"expectedRevision":1,"action":"confirmFailure"});
+    let recorded = table
+        .request(&table.dm, Method::PUT, &response_path, judgment.clone())
+        .await;
+    assert_eq!(recorded.0, StatusCode::OK, "{}", recorded.1);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::PUT, &response_path, judgment)
+            .await,
+        recorded
+    );
+
+    let view = combat_view(&table).await;
+    let pending = &view["active"]["itemAttackReplacements"]["pending"][0];
+    assert_eq!(pending["recordedSaveSucceeded"], false);
+    assert_eq!(pending["recordedAutomaticFailure"], true);
+    let mut supplied_total = request.clone();
+    supplied_total["physicalSaveTotal"] = json!(99);
+    assert_eq!(
+        combat_command(&table, "resolveItemAttackReplacement", supplied_total)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let command = json!({"commandId":Uuid::new_v4(),"protocolVersion":1,"kind":"resolveItemAttackReplacement",
+        "payload":request,"expectedRevision":view["active"]["revision"],"encounterId":view["active"]["id"],
+        "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]});
+    let result = table
+        .request(&table.dm, Method::POST, "combat/commands", command.clone())
+        .await;
+    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+    assert_eq!(
+        table
+            .request(&table.dm, Method::POST, "combat/commands", command)
+            .await,
+        result
+    );
+    let saved: Value = sqlx::query_scalar(
+        "SELECT resolution FROM grimoria.combat_item_attack_replacements WHERE id=$1::uuid",
+    )
+    .bind(pending["id"].as_str().unwrap())
+    .fetch_one(&table.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        saved["saveDecision"],
+        json!({"rollId":roll_id,"kind":"automaticFailure"})
+    );
+    assert_eq!(saved["automaticFailure"], true);
+    assert_eq!(saved["succeeded"], false);
+    assert!(saved["total"].is_null());
+    assert!(saved["savingThrow"].is_null());
+    assert_eq!(saved["damage"], json!([{"type":"cold","amount":12}]));
+    let (_, sheet) = table
+        .request(
+            &table.second,
+            Method::GET,
+            &format!("characters/{}/effects", table.second.character),
+            Value::Null,
+        )
+        .await;
+    assert!(
+        sheet["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|effect| effect["physicalRollBonus"]["sides"] == 4)
+    );
+}
