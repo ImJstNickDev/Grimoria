@@ -347,6 +347,22 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/itemSpellCast",
       "owner": "Inventory"
     },
+    "sentientCasting": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/sentientSpellCast",
+      "owner": "Inventory, Magic, Combat and Effects",
+      "trigger": ["turnStart", "afterWielderCast", "whileControllingWielder"],
+      "audience": ["dm", "wielder"],
+      "integrationTests": ["sentient_item_cast_begins_and_ends_on_its_wielders_actual_turn_without_concentration", "sentient_item_followup_is_separate_from_wielder_payment_and_private_at_retry"],
+      "documentation": "../../docs/magic-conditions.md#lanci-decisi-dagli-oggetti"
+    },
+    "sentientControl": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/magic-item/properties/sentientControl",
+      "owner": "Inventory, Magic and Effects",
+      "integrationTests": ["sentient_item_control_requires_its_own_charm_and_holds_its_own_focus"],
+      "documentation": "../../docs/magic-conditions.md#lanci-decisi-dagli-oggetti"
+    },
     "castEffectWindow": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/castEffectWindow",
@@ -415,6 +431,13 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/spellcasting/properties/knownRepertoire",
       "owner": "Character Builder and Magic"
+    },
+    "requiresLanguagePermission": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/choiceOption/properties/requiresLanguagePermission",
+      "owner": "Character Builder",
+      "integrationTests": ["language_permission_is_exact_private_and_revocable_until_activation", "language_permission_does_not_follow_a_replaced_source_when_its_dependency_is_unchanged"],
+      "documentation": "../../docs/compendium.md"
     },
     "nextPhysicalSaveDice": {
       "version": 1,
