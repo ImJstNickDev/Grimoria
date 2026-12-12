@@ -192,9 +192,17 @@ async fn check_focus_cast(table: &Table, cast: &FocusCast, item: &Value) {
 }
 
 async fn check(table: &Table, profile: ProfileCase, suppress: bool) {
+    let reference: grimoria_compendium::builder::EntryRef =
+        serde_json::from_value(profile.reference.clone()).unwrap();
+    let training = grimoria_compendium::builder::Proficiency {
+        key: reference.entry_id.clone(),
+        entry: Some(reference),
+        sources: Vec::new(),
+        expertise_sources: Vec::new(),
+    };
     sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
         .bind(table.first.character)
-        .bind(json!({"stats":{"proficiencies":[{"entry":profile.reference}]}}))
+        .bind(json!({"stats":{"proficiencies":[training]}}))
         .execute(&table.db)
         .await
         .unwrap();
