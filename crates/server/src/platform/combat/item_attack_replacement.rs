@@ -1,4 +1,5 @@
 use super::{creature_action_results, model::uid, *};
+use crate::platform::narrative_rolls::CombatSaveDecision;
 use crate::platform::{
     builder::storage::{CombatRuntime, combat_runtime},
     game::{
@@ -254,7 +255,6 @@ pub(super) async fn resolve(
     if uid(target, "characterId") != pending.target_character_id {
         return Err(Problem::missing());
     }
-    use narrative_rolls::CombatSaveDecision;
     let (total, receipt, automatic_roll) = match (
         pending.target_character_id,
         pending.save_roll_id,
