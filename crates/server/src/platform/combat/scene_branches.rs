@@ -727,3 +727,37 @@ async fn authorize_origin(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_single_creature_and_vehicle_scene_origins_keep_their_shape() {
+        let id = Uuid::nil();
+        let source = json!({"releaseId":id,"entryId":"lore.paper-yard.notes","revision":1});
+        for (branch, provider) in [
+            ("creature", "creature.paper-yard.guard"),
+            ("vehicle", "vehicle.paper-yard.ferry"),
+        ] {
+            let saved = json!({
+                "source":source,"sceneId":"paper-yard","branchId":branch,
+                "provider":{"releaseId":id,"entryId":provider,"revision":1},
+            });
+            let origin: Origin = serde_json::from_value(saved.clone()).unwrap();
+            assert!(origin.slot_id.is_none());
+            assert_eq!(json!(origin), saved);
+
+            let mut choice = json!({"origin":saved,"accountId":id,"commandId":id,
+                                    "disposition":"neutral","participantIds":[]});
+            if branch == "creature" {
+                choice["participantIds"] = json!([id]);
+            } else {
+                choice["vehicleIds"] = json!([id]);
+            }
+            let saved_choice: Choice = serde_json::from_value(choice.clone()).unwrap();
+            assert!(saved_choice.slots.is_empty());
+            assert_eq!(json!(saved_choice), choice);
+        }
+    }
+}

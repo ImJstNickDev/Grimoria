@@ -85,6 +85,21 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         .unwrap();
     let keeper = "creature.paper-scenes.paper-keeper";
     let shade = "creature.paper-scenes.paper-shade";
+    let mut guardian_entry = creature(HIDDEN, 13, 9);
+    guardian_entry["source"] = json!("paper-wilds");
+    guardian_entry["availability"] = json!("operational");
+    let dependency_pack = json!({
+        "manifest":{"schemaVersion":1,"id":"synthetic.paper-wilds","name":"Paper Wilds",
+         "version":"1.0.0","sources":[{"id":"paper-wilds","name":"Paper Wilds","edition":"2014","family":"test"}],
+         "languages":["en"],"dependencies":[]},
+        "entries":[guardian_entry],
+    });
+    let dependency = install(&f, dependency_pack.clone()).await;
+    let mut newer = dependency_pack;
+    newer["manifest"]["version"] = json!("1.1.0");
+    newer["entries"][0]["revision"] = json!(2);
+    newer["entries"][0]["data"]["statBlock"]["hitPoints"] = json!(19);
+    let newer_dependency = install(&f, newer).await;
     let mut keeper_entry = creature(keeper, 4, 10);
     keeper_entry["translations"]["en"]["name"] = json!("Paper Figure 1");
     let mut unsupported = creature(shade, 12, 9);
@@ -102,7 +117,7 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
     let release = install(&f, json!({
         "manifest":{"schemaVersion":1,"id":"synthetic.paper-scenes","name":"Paper Scenes",
          "version":"1.0.0","sources":[{"id":"paper-scenes","name":"Paper Scenes","edition":"2024","family":"test"}],
-         "languages":["en"],"dependencies":[]},
+         "languages":["en"],"dependencies":[{"id":"synthetic.paper-wilds","version":"1.0.0"}]},
         "entries":[
             entry(SOURCE,"lore","Field Notes",json!({"encounterScenes":{
                 "in-the-yard":{"version":1,"branches":{
@@ -123,10 +138,29 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
                     }},
                 }},
             }})),
-            creature(AVAILABLE, 22, 16), creature(HIDDEN, 13, 9), keeper_entry, unsupported,
+            creature(AVAILABLE, 22, 16), keeper_entry, unsupported,
         ],
     })).await;
-    select_lock(&f, json!([release])).await;
+    select_lock(&f, json!([release, dependency])).await;
+    let substitution = checked(
+        campaign(
+            &f,
+            &f.dm,
+            Method::PUT,
+            "/catalog/lock",
+            Some(json!({
+                "ruleset":"2024", "releaseIds":[release,newer_dependency],
+            })),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert!(
+        substitution
+            .to_string()
+            .contains("release richieste come dipendenze")
+    );
     checked(
         campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
         StatusCode::OK,
@@ -265,6 +299,8 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
     assert_eq!(choice["participantIds"].as_array().unwrap().len(), 5);
     assert_eq!(choice["origin"]["source"], source);
     assert!(choice["origin"].get("provider").is_none());
+    assert_eq!(choice["slots"][0]["provider"]["releaseId"], release);
+    assert_eq!(choice["slots"][1]["provider"]["releaseId"], dependency);
     assert_scene_labels(
         &after,
         choice,
@@ -355,15 +391,22 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         &["Paper Figure 2", "Paper Figure 3", "Paper Figure 1"],
     );
     let guardian = &choice["slots"][1]["participantIds"][0];
-    apply(
-        &f,
-        &f.dm,
-        "returnCreature",
-        json!({
-            "sourceEncounterId":first["id"],"participantId":guardian,
-        }),
+    let recall = json!({"sourceEncounterId":first["id"],"participantId":guardian});
+    select_lock(&f, json!([dependency])).await;
+    let locked_out = snapshot(&f, &f.dm).await;
+    checked(
+        send(
+            &f,
+            &f.dm,
+            &command(&locked_out, "returnCreature", recall.clone()),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
     )
     .await;
+    assert_eq!(snapshot(&f, &f.dm).await["active"], locked_out["active"]);
+    select_lock(&f, json!([release, dependency])).await;
+    apply(&f, &f.dm, "returnCreature", recall).await;
     let returned = snapshot(&f, &f.dm).await["active"]["participants"]
         .as_array()
         .unwrap()
@@ -373,6 +416,7 @@ async fn creature_scene_groups_commit_all_slots_and_exclude_the_alternative(db: 
         .clone();
     assert_eq!(returned["sceneOrigin"]["slotId"], "guardian");
     assert_eq!(returned["reference"]["entryId"], HIDDEN);
+    assert_eq!(returned["reference"]["releaseId"], dependency);
 
     apply(&f, &f.dm, "conclude", json!({})).await;
     apply(
