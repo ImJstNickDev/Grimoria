@@ -300,10 +300,9 @@ impl Rules {
         let benefits = self.preview(catalog, source, Some(source), &[], None, Some(acquired));
         for identity in benefits {
             if self.claims.iter().any(|claim| claim.identity == identity)
-                && !self
-                    .claims
-                    .iter()
-                    .any(|claim| claim.identity == identity && claim.owners == owners)
+                && !self.claims.iter().any(|claim| {
+                    claim.identity == identity && claim.owners == owners && claim.level == level
+                })
             {
                 self.claims.push(Claim {
                     identity,
