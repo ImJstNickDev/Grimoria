@@ -111,11 +111,12 @@ export type CreatureSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gar
 export type CreatureGrappleAttack = {rule: CreaturePhysicalAttack; rangeFeet: number; maximumSize: CreatureSize};
 type GrappleLink = {id: string; holderId: string; holderName: string; canEscape: boolean};
 export type CreatureGrapple = GrappleLink & {escapeDc: number; contest?: never};
-export type ClassicGrappleLink = GrappleLink & {contest: true};
-export type ClassicGrappleSource = {releaseId: string; revision: number};
+export type ClassicGrappleLink = GrappleLink & {contest: true; escapeSource: ClassicGrappleSource};
+export type ClassicGrappleSource = {releaseId: string; revision: number; entryId: string};
+export type ClassicGrappleProfile = {grapple: ClassicGrappleSource; escape: ClassicGrappleSource; name: string};
 type ClassicCheck = {kind: 'physicalTotal'} |
   {kind: 'requestedRoll'; status: string; revision?: number};
-export type ClassicGrapple = {eligibleEffects: string[]; attempt: {
+export type ClassicGrapple = {eligible: {effectId: string; escape: ClassicGrappleSource}[]; attempt: {
   id: string; effectId: string; check: 'athletics' | 'acrobatics'; target: ClassicCheck; holder: ClassicCheck;
 } | null};
 export type PhysicalSaveMode = 'normal' | 'advantage' | 'disadvantage';
@@ -305,7 +306,7 @@ export type Encounter = {
   rollId?: string | null;
   legendaryEnds?: { id: string; name: string }[];
   helpSources?: HelpSource[];
-  classicGrappleSources?: {grapple: ClassicGrappleSource; escape: ClassicGrappleSource};
+  classicGrappleSources?: ClassicGrappleProfile[];
   help?: { id: string; helper: string; allies: string[]; scope: HelpScope; secret: boolean }[];
   legendaryWindow?: { id: string; participantId: string; name?: string } | null;
   suppressionSources?: SuppressionSource[];

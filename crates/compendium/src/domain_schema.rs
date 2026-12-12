@@ -98,6 +98,14 @@ fn casting_choice_exists(data: &Value, id: &str) -> bool {
 }
 
 pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationError> {
+    if data.get("grappleEscape").is_some() && (kind != "action" || data["economy"] != "action") {
+        return vec![ValidationError::new(
+            format!("{path}/grappleEscape"),
+            "invalid_grapple_escape_cost",
+            "La prova di fuga richiede un’azione con costo Azione.",
+        )];
+    }
+
     if matches!(kind, "feature" | "trait")
         && let Err(reason) = crate::builder::rest_proficiency_profile(data)
     {

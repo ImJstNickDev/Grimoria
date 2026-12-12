@@ -290,6 +290,23 @@
         "extendsClassList"
       ]
     },
+    "grappleEscape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "kind", "grappleAction", "condition"],
+      "properties": {
+        "version": {"const": 1},
+        "kind": {"const": "opposedSkillCheck"},
+        "grappleAction": {
+          "type": "object", "additionalProperties": false, "required": ["target"],
+          "properties": {"target": {"type": "string", "pattern": "^action\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["action"]}}
+        },
+        "condition": {
+          "type": "object", "additionalProperties": false, "required": ["target"],
+          "properties": {"target": {"type": "string", "pattern": "^condition\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "x-target-kinds": ["condition"]}}
+        }
+      }
+    },
     "help": {
       "type": "object",
       "additionalProperties": false,
@@ -6418,6 +6435,7 @@
       "type": "object",
       "properties": {
         "help": {"$ref":"#/$defs/help"},
+        "grappleEscape": {"$ref": "#/$defs/grappleEscape"},
         "economy": {
           "type": "string",
           "enum": [
