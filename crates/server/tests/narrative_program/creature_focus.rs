@@ -7,6 +7,7 @@ const CLASS: &str = "class.fixture.keeper";
 const FEATURE: &str = "feature.fixture.steady";
 const SPELL_A: &str = "spell.fixture.copper-thread";
 const SPELL_B: &str = "spell.fixture.silver-thread";
+const CONSENT_SPELL: &str = "spell.fixture.consenting-ward";
 const CREATURE: &str = "creature.fixture.murmur";
 
 async fn installed(db: &PgPool, campaign: Uuid) -> Uuid {
@@ -24,6 +25,15 @@ async fn installed(db: &PgPool, campaign: Uuid) -> Uuid {
         ),
         (SPELL_A, "spell", spell("abjuration")),
         (SPELL_B, "spell", spell("illusion")),
+        (
+            CONSENT_SPELL,
+            "spell",
+            json!({"level":1,"concentration":true,"school":"abjuration",
+                "duration":{"kind":"timed","amount":1,"unit":"minute"},
+                "castEffectWindow":{"version":1,"on":"willing"},
+                "effectLifecycle":{"version":1,"damageResistances":["psychic"],
+                    "savingThrowAdvantages":["int"]}}),
+        ),
         (
             CREATURE,
             "creature",
@@ -105,6 +115,122 @@ async fn rolls(f: &Fixture, actor: &Member) -> Vec<Value> {
     let view = body(response).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     view["items"].as_array().unwrap().clone()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn creature_focus_cannot_apply_cast_defenses_without_recipient_consent(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    installed(&db, f.campaign).await;
+    let character = f.players[1].character.unwrap();
+    sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state)
+        VALUES($1,$2,$3,'transcription','{}','{\"effects\":[]}')")
+        .bind(character).bind(f.campaign).bind(f.players[1].id).execute(&db).await.unwrap();
+    assert_eq!(
+        call(
+            &f.app,
+            &f.dm,
+            Method::POST,
+            &format!("{}/sessions", f.base),
+            Some(json!({}))
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    apply(&f,&f.dm,"startEncounter",json!({"title":"Consenso sintetico","mode":"hidden",
+        "characters":[f.players[0].character,character],"creatures":[
+            {"name":"Custode","kind":"ally","quantity":1,"maxHp":24,"armorClass":10,"controller":f.players[0].character},
+            {"name":"Bersaglio","kind":"ally","quantity":1,"maxHp":24,"armorClass":10}
+        ]})).await;
+    let view = snapshot(&f, &f.dm).await;
+    let caster = &participant(&view, "Custode")["id"];
+    let creature = &participant(&view, "Bersaglio")["id"];
+    let sheet = &participant(&view, "Viandante 1")["id"];
+    apply(
+        &f,
+        &f.dm,
+        "startCreatureConcentration",
+        declaration(caster, Value::Null, CONSENT_SPELL),
+    )
+    .await;
+    let before = snapshot(&f, &f.dm).await;
+    let focus = &participant(&before, "Custode")["concentration"];
+    assert_eq!(focus["canApplyEffects"], false);
+    let peer = snapshot(&f, &f.players[1]).await;
+    assert!(!peer.to_string().contains(focus["id"].as_str().unwrap()));
+    let stored_sheet = async || {
+        sqlx::query_as::<_, (i32, Value)>(
+            "SELECT revision,state FROM grimoria.character_sheets WHERE character_id=$1",
+        )
+        .bind(character)
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+    let prior_sheet = stored_sheet().await;
+    for targets in [json!([creature]), json!([sheet]), json!([sheet, creature])] {
+        let intent = command(
+            &before,
+            "applyCreatureConcentration",
+            json!({
+                "participantId":caster,"concentrationId":focus["id"],"targetParticipantIds":targets
+            }),
+        );
+        let response = send(&f, &f.dm, &intent).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body(response).await["error"]["message"],
+            "Applica l’effetto dal lancio e attesta il consenso del destinatario."
+        );
+        assert_eq!(snapshot(&f, &f.dm).await, before);
+        assert_eq!(stored_sheet().await, prior_sheet);
+        let receipt: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM grimoria.game_command_receipts
+            WHERE campaign_id=$1 AND command_id=$2)",
+        )
+        .bind(f.campaign)
+        .bind(Uuid::parse_str(intent["commandId"].as_str().unwrap()).unwrap())
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(!receipt);
+    }
+    let links: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM grimoria.creature_concentration_targets
+        WHERE concentration_id=$1",
+    )
+    .bind(Uuid::parse_str(focus["id"].as_str().unwrap()).unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(links, 0);
+    apply(
+        &f,
+        &f.dm,
+        "endCreatureConcentration",
+        json!({
+            "participantId":caster,"concentrationId":focus["id"]
+        }),
+    )
+    .await;
+    apply(
+        &f,
+        &f.dm,
+        "startCreatureConcentration",
+        declaration(caster, Value::Null, SPELL_A),
+    )
+    .await;
+    let ready = snapshot(&f, &f.dm).await;
+    apply(&f,&f.dm,"applyCreatureConcentration",json!({
+        "participantId":caster,"concentrationId":participant(&ready,"Custode")["concentration"]["id"],
+        "targetParticipantIds":[sheet,creature]
+    })).await;
+    assert_eq!(
+        participant(&snapshot(&f, &f.dm).await, "Bersaglio")["armorClass"],
+        12
+    );
+    assert_eq!(stored_sheet().await.0, prior_sheet.0 + 1);
 }
 
 #[sqlx::test(migrations = false)]

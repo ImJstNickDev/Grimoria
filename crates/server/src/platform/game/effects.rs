@@ -2438,6 +2438,36 @@ pub(in crate::platform) struct CatalogEffect<'a> {
     pub concentration: Option<Uuid>,
     pub duration: Option<Duration>,
     pub whole_target_inside: bool,
+    pub willing_attested: bool,
+}
+
+fn require_willing_attestation(required: bool, attested: bool) -> Result<()> {
+    if required && !attested {
+        return Err(Problem::conflict(
+            "Applica l’effetto dal lancio e attesta il consenso del destinatario.",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::platform) async fn require_effect_without_recipient_consent(
+    tx: &mut Tx<'_>,
+    release: Uuid,
+    source: &EntryRef,
+) -> Result<()> {
+    let required = sqlx::query_scalar(
+        "SELECT COALESCE(entry#>>'{data,castEffectWindow,on}' = 'willing',false)
+         FROM grimoria.catalog_entry_details
+         WHERE (release_id,pack_id,version,entry_id,revision)=($1,$2,$3,$4,$5)",
+    )
+    .bind(release)
+    .bind(&source.pack_id)
+    .bind(&source.pack_version)
+    .bind(&source.entry_id)
+    .bind(source.revision)
+    .fetch_one(&mut **tx)
+    .await?;
+    require_willing_attestation(required, false)
 }
 
 async fn exact_effect(
@@ -2446,17 +2476,20 @@ async fn exact_effect(
     has_form: bool,
     summon_resistance: Option<DamageType>,
 ) -> Result<Effect> {
-    let (data, lifecycle_data, suppression_source, antimagic_area_immune, transformation): (
-        Option<Value>,
-        Option<Value>,
-        bool,
-        bool,
-        bool,
-    ) = sqlx::query_as(
+    let (
+        data,
+        lifecycle_data,
+        suppression_source,
+        antimagic_area_immune,
+        transformation,
+        requires_consent,
+    ): (Option<Value>, Option<Value>, bool, bool, bool, bool) = sqlx::query_as(
         "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
                 e.entry#>'{data,magicSuppression}' IS NOT NULL,
                 COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false),
-                e.entry#>'{data,transformation}' IS NOT NULL FROM grimoria.catalog_entry_details e
+                e.entry#>'{data,transformation}' IS NOT NULL,
+                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false)
+         FROM grimoria.catalog_entry_details e
          WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
     )
     .bind(entry.release)
@@ -2466,6 +2499,9 @@ async fn exact_effect(
     .bind(entry.source.revision)
     .fetch_one(&mut **tx)
     .await?;
+    if summon_resistance.is_none() {
+        require_willing_attestation(requires_consent, entry.willing_attested)?;
+    }
     if summon_resistance.is_none() && transformation != has_form {
         return Err(Problem::conflict(
             "L’effetto richiede il profilo della sua trasformazione.",
@@ -2588,6 +2624,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         &super::transformation::Selection,
     )>,
     origin: Option<suppression::Origin>,
+    willing_attested: bool,
 ) -> Result<()> {
     let instance = cast.command;
     apply_cast_effect_to_instance(
@@ -2598,6 +2635,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
         CastEffectOptions {
             transformation,
             origin,
+            willing_attested,
             ..CastEffectOptions::default()
         },
     )
@@ -2633,6 +2671,7 @@ struct CastEffectOptions<'a> {
     item_control: Option<Uuid>,
     origin: Option<suppression::Origin>,
     summon_resistance: Option<DamageType>,
+    willing_attested: bool,
 }
 
 async fn apply_cast_effect_to_instance(
@@ -2664,6 +2703,7 @@ async fn apply_cast_effect_to_instance(
             concentration: cast.concentration,
             duration: cast.duration,
             whole_target_inside: cast.whole_target_inside,
+            willing_attested: options.willing_attested,
         },
         options.transformation.is_some(),
         options.summon_resistance,

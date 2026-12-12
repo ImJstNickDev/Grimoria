@@ -445,6 +445,7 @@ pub(super) async fn activate(
             concentration: None,
             duration: Some(duration),
             whole_target_inside: false,
+            willing_attested: false,
         },
     )
     .await?;

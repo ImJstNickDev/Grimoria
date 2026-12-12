@@ -717,6 +717,7 @@ async fn apply(
     };
     let release = cast.spell_release_id.ok_or_else(stale)?;
     let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
+    let willing_attested = input.attested_outcome == Some(Outcome::Willing);
     let mut receipt = match (input.character_id, input.encounter_id, input.participant_id) {
         (Some(character), None, None) => {
             if cast.blocks_character(character) {
@@ -780,6 +781,7 @@ async fn apply(
                         .map(|rule| rule.0)
                         .zip(input.transformation.as_ref()),
                     origin,
+                    willing_attested,
                 )
                 .await?;
                 revision
@@ -824,6 +826,7 @@ async fn apply(
                     duration,
                     concentration,
                     whole_target_inside: input.whole_target_inside,
+                    willing_attested,
                     origin,
                 },
                 cast.transformation

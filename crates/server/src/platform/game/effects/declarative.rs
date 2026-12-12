@@ -330,23 +330,24 @@ pub(super) async fn hydrate(
     before: Option<&Effect>,
     next: &mut Effect,
 ) -> Result<()> {
-    let Some(reference) = &next.reference else {
-        return Ok(());
-    };
-    let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
-    if let Some(old) = previous.filter(|old| old.operational) {
-        if old.source_release_id.is_some()
-            && old.concentration_id.is_some()
+    if before.is_some_and(|old| {
+        old.operational
+            && old.source_release_id.is_some()
             && old
                 .lifecycle
                 .as_ref()
                 .is_some_and(lifecycle::Lifecycle::has_defenses)
             && old.concentration_id != next.concentration_id
-        {
-            return Err(Problem::conflict(
-                "La difesa segue la concentrazione del lancio che l’ha applicata.",
-            ));
-        }
+    }) {
+        return Err(Problem::conflict(
+            "La difesa conserva il collegamento alla concentrazione stabilito dal lancio.",
+        ));
+    }
+    let Some(reference) = &next.reference else {
+        return Ok(());
+    };
+    let previous = before.filter(|old| old.reference.as_ref() == Some(reference));
+    if let Some(old) = previous.filter(|old| old.operational) {
         next.definition = old.definition.clone();
         next.source_release_id = old.source_release_id;
         next.lifecycle = old.lifecycle.clone();
@@ -377,11 +378,7 @@ pub(super) async fn hydrate(
         if let Some((rules, effect, suppression_source, antimagic_area_immune, requires_consent)) =
             data
         {
-            if requires_consent {
-                return Err(Problem::conflict(
-                    "Applica la fonte dal lancio e conferma il consenso del destinatario.",
-                ));
-            }
+            require_willing_attestation(requires_consent, false)?;
             next.suppression_source = suppression_source;
             next.antimagic_area_immune = antimagic_area_immune;
             next.definition = rules.map(applied_definition).transpose()?;

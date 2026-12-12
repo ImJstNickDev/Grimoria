@@ -54,6 +54,8 @@ struct Focus {
     name: String,
     edition: String,
     duration: Option<Duration>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    effect_requires_consent: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -96,7 +98,7 @@ pub(super) fn view(participant: &Value, is_dm: bool) -> Option<Value> {
     };
     let mut view = json!({"id":state["id"],"name":name,
         "roundsRemaining":state["duration"]["roundsRemaining"],"durationStatus":state["duration"]["status"]});
-    if granted || state.get("action").is_some() {
+    if granted || state.get("action").is_some() || state["effectRequiresConsent"] == true {
         view["canApplyEffects"] = json!(false);
     }
     if is_dm
@@ -226,6 +228,7 @@ impl ActionFocus {
             source: Source::Action { action },
             name: name.to_owned(),
             edition,
+            effect_requires_consent: false,
             duration: Some(Duration::new(
                 context.encounter,
                 participant,
@@ -384,6 +387,9 @@ pub(super) async fn command(
                 name,
                 edition,
                 duration,
+                effect_requires_consent: data
+                    .pointer("/castEffectWindow/on")
+                    .is_some_and(|outcome| outcome == "willing"),
             };
             let concentration = begin(
                 tx,
@@ -585,6 +591,7 @@ async fn attach(
             "Seleziona destinatari distinti per l’effetto.",
         ));
     }
+    effects::require_effect_without_recipient_consent(tx, *release, spell).await?;
     let linked: Vec<Uuid> = sqlx::query_scalar(
         "SELECT participant_id FROM grimoria.creature_concentration_targets
           WHERE concentration_id=$1",
@@ -652,6 +659,7 @@ async fn attach(
                         concentration: Some(state.id),
                         duration: None,
                         whole_target_inside: false,
+                        willing_attested: false,
                     },
                     false,
                 )

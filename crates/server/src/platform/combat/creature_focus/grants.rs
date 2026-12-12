@@ -225,6 +225,7 @@ pub(in crate::platform::combat) async fn begin(
         },
         name: selected.name,
         edition: selected.edition,
+        effect_requires_consent: false,
         duration: Some(Duration::new(
             context.encounter,
             participant,

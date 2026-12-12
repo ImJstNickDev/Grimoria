@@ -292,3 +292,131 @@ async fn consenting_cast_defenses_follow_one_recipient_and_its_casters_concentra
         granted
     );
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn correcting_a_cast_defense_cannot_change_its_original_concentration_link(db: PgPool) {
+    let table = Table::new(&db).await;
+    let recipient = table.character(&db, &table.other, 22).await;
+    let caster = table.character(&db, &table.player, 22).await;
+    let catalog = Catalog::install(&db, &table).await;
+    let ward = "spell.phb-2024.fixture-independent-ward";
+    let focus = "spell.phb-2024.fixture-unrelated-focus";
+    let ward_ref = reference(ward, 1);
+    let rule = json!({"version":1,"damageResistances":["psychic"]});
+    catalog
+        .entry(
+            &db,
+            ward,
+            "spell",
+            1,
+            json!({"level":1,"concentration":false,
+        "duration":{"kind":"timed","amount":1,"unit":"minute"},"effectLifecycle":rule}),
+            true,
+        )
+        .await;
+    catalog
+        .entry(
+            &db,
+            focus,
+            "spell",
+            1,
+            json!({"level":1,"concentration":true,
+        "duration":{"kind":"timed","amount":1,"unit":"minute"}}),
+            true,
+        )
+        .await;
+    catalog.pin(&db, &table, recipient, ward, 1).await;
+    catalog.pin(&db, &table, caster, focus, 1).await;
+    let release: Uuid = sqlx::query_scalar(
+        "SELECT release_id FROM grimoria.campaign_catalog_packs WHERE campaign_id=$1",
+    )
+    .bind(table.campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let active_concentration = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO grimoria.character_concentrations
+           (campaign_id,character_id,id,release_id,entry_id,source_revision,edition)
+         VALUES($1,$2,$3,$4,$5,1,'2024')",
+    )
+    .bind(table.campaign)
+    .bind(caster)
+    .bind(active_concentration)
+    .bind(release)
+    .bind(focus)
+    .execute(&db)
+    .await
+    .unwrap();
+    let independent = Uuid::new_v4();
+    let transcribed = Uuid::new_v4();
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1")
+        .bind(recipient)
+        .bind(json!({"effects":[
+            {"id":independent,"operational":true,"reference":ward_ref,"sourceReleaseId":release,
+             "concentration":false,"lifecycle":rule},
+            {"id":transcribed,"operational":false,"reference":ward_ref,"concentration":false}
+        ]}))
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let path = format!("/characters/{recipient}/effects");
+    let before = ok(&table, &table.dm, Method::GET, &path, None).await;
+    let correct = |view: &Value, id, link: Option<Uuid>| {
+        command(
+            view,
+            json!({
+                "kind":"correct","effectId":id,"effect":{"name":"","description":"Correzione motivata",
+                    "reference":ward_ref,"concentration":false,"concentrationId":link,"modifiers":[]}
+            }),
+        )
+    };
+    let (status, response) = table
+        .request(
+            &table.dm,
+            Method::POST,
+            &path,
+            Some(&correct(&before, independent, Some(active_concentration))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    assert_eq!(
+        response["error"]["message"],
+        "La difesa conserva il collegamento alla concentrazione stabilito dal lancio."
+    );
+    assert_eq!(
+        ok(&table, &table.dm, Method::GET, &path, None).await,
+        before
+    );
+
+    ok(
+        &table,
+        &table.dm,
+        Method::POST,
+        &path,
+        Some(&correct(&before, independent, None)),
+    )
+    .await;
+    let corrected = ok(&table, &table.dm, Method::GET, &path, None).await;
+    ok(
+        &table,
+        &table.dm,
+        Method::POST,
+        &path,
+        Some(&correct(&corrected, transcribed, None)),
+    )
+    .await;
+    let after = ok(&table, &table.other, Method::GET, &path, None).await;
+    let rows = after["effects"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, id) in rows.iter().zip([independent, transcribed]) {
+        assert_eq!(row["id"], json!(id));
+        assert_eq!(
+            row["modifiers"],
+            json!([{"kind":"resistance","damageType":"psychic"}])
+        );
+        assert_eq!(row["concentration"], false);
+    }
+}
