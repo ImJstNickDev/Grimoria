@@ -245,7 +245,7 @@ pub(in crate::platform) async fn lock_narrative_attack(
     roll: Uuid,
     character: Uuid,
 ) -> Result<Option<NarrativeAttack>> {
-    // All writers acquire the encounter before the narrative target.
+    // Acquire the write lock before the narrative target. A pending roll may consume Help.
     Ok(sqlx::query_as(
         "SELECT e.state, r.attack_context#>>'{target,participantId}' AS target_id,r.attack_context
          FROM grimoria.narrative_rolls r JOIN grimoria.narrative_roll_targets t ON t.roll_id=r.id
@@ -253,7 +253,7 @@ pub(in crate::platform) async fn lock_narrative_attack(
            AND e.campaign_id=r.campaign_id AND e.session_id=r.session_id
          WHERE r.campaign_id=$1 AND r.id=$2 AND t.character_id=$3 AND e.ended_at IS NULL
            AND r.kind='attack' AND r.attack_context#>>'{target,kind}'='creature'
-         FOR SHARE OF e",
+         FOR UPDATE OF e",
     )
     .bind(campaign)
     .bind(roll)
