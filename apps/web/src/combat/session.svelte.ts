@@ -1,6 +1,6 @@
 import { latestRequest } from '../campaigns/view';
 import { newCommandId } from '../game/command';
-import { combatError, postCombat, previewCombatSaves, readCombat, uncertainCombatResult, type Command } from './api';
+import { combatError, postCombat, previewCombatSaves, readCombat, uncertainCombatResult, type Command, type SavePreviewSource } from './api';
 import type { CombatView, FightCommand } from './model';
 
 export function createCombatSession(campaign: () => string) {
@@ -102,9 +102,9 @@ export function createCombatSession(campaign: () => string) {
   };
 
   return {
-    previewSaves(encounterId: string, participantId: string, actionId: string, targetIds: string[],
+    previewSaves(encounterId: string, participantId: string, source: SavePreviewSource, targetIds: string[],
       revision: number, signal: AbortSignal) {
-      return previewCombatSaves(campaign(), encounterId, participantId, actionId, targetIds, revision, signal);
+      return previewCombatSaves(campaign(), encounterId, participantId, source, targetIds, revision, signal);
     },
     get view() { return view; },
     get error() { return error; },

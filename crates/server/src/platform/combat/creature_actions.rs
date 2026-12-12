@@ -1115,7 +1115,10 @@ pub(super) async fn apply(
                                 action_id: &action_id,
                                 action: &profile,
                                 definition,
-                                supported: true,
+                                origin: Some(super::physical_save_dice::Origin::Action {
+                                    source: participant_id,
+                                    action_id: &action_id,
+                                }),
                             },
                             roll,
                         )

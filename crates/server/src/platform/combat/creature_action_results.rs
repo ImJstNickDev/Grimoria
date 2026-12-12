@@ -434,7 +434,7 @@ pub(super) struct SaveSource<'a> {
     pub action_id: &'a str,
     pub action: &'a Value,
     pub definition: Save,
-    pub supported: bool,
+    pub origin: Option<physical_save_dice::Origin<'a>>,
 }
 
 pub(super) async fn saving_throws(
@@ -449,7 +449,7 @@ pub(super) async fn saving_throws(
         action_id,
         action,
         definition,
-        supported,
+        origin,
     } = source;
 
     if roll.targets.is_empty() || roll.targets.len() > stored.enc.participants.len() {
@@ -478,17 +478,17 @@ pub(super) async fn saving_throws(
             context,
             participant: entry.target_participant_id,
             ability: definition.ability,
-            origin: physical_save_dice::Origin::Action {
+            origin: origin.unwrap_or(physical_save_dice::Origin::Action {
                 source: participant,
                 action_id,
-            },
+            }),
         };
         let confirmation = physical_save_dice::Attestation {
             total: entry.total,
             expected_token: entry.expected_physical_dice.as_deref(),
             expected_mode: entry.expected_mode,
         };
-        let receipt = if supported {
+        let receipt = if origin.is_some() {
             physical_save_dice::confirm(tx, &mut stored.enc.participants, subject, confirmation)
                 .await?
         } else {
@@ -496,7 +496,7 @@ pub(super) async fn saving_throws(
             None
         };
         let target = target(stored, entry.target_participant_id)?;
-        let total = if supported {
+        let total = if origin.is_some() {
             receipt.as_ref().map(|rolled| rolled.total)
         } else {
             Some(
@@ -540,7 +540,7 @@ pub(super) async fn saving_throws(
             "success":success,"damage":damage,"resultId":id});
         if let Some(receipt) = receipt {
             result["savingThrow"] = json!(receipt);
-        } else if supported {
+        } else if origin.is_some() {
             result["automaticFailure"] = json!(true);
         }
         results.push(result);

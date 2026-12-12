@@ -67,6 +67,8 @@ Quando un’azione o un soffio di una creatura richiede un tiro salvezza in Comb
 
 Per un effetto che concede un tiro a fine turno, la finestra identifica la creatura, l’effetto e l’abilità. Combattimento mostra i dadi disponibili e registra il totale e l’eventuale conclusione dell’effetto insieme. Se il tiro fallisce, l’effetto resta e il dado monouso già usato non torna disponibile alla finestra successiva. I personaggi rispondono alla richiesta collegata in RTDungeon. Un fallimento automatico si registra senza tiro, senza totale e senza usare i dadi monouso.
 
+Per le reazioni al danno, la conferma usa i bersagli dell’opportunità aperta dal danno registrato. Il tiro e gli eventuali danni o condizioni della reazione sono registrati insieme.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

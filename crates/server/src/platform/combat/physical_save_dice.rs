@@ -1,5 +1,6 @@
 use super::{
-    Result, Stored, Tx, Uuid, Value, creature_actions, game, json, load, model::uid, rules,
+    Result, Stored, Tx, Uuid, Value, creature_actions, damage_reactions, game, json, load,
+    model::uid, rules,
 };
 use crate::platform::{Problem, builder::storage::combat_runtime};
 use axum::{
@@ -28,6 +29,7 @@ pub(super) enum Origin<'a> {
     Action { source: Uuid, action_id: &'a str },
     Replacement(Uuid),
     EffectWindow(Uuid),
+    DamageReaction { source: Uuid, opportunity: Uuid },
 }
 
 impl Origin<'_> {
@@ -38,6 +40,12 @@ impl Origin<'_> {
             }),
             Self::Replacement(id) => json!({"kind":"replacement","id":id}),
             Self::EffectWindow(id) => json!({"kind":"effectWindow","id":id}),
+            Self::DamageReaction {
+                source,
+                opportunity,
+            } => json!({
+                "kind":"damageReaction","source":source,"id":opportunity,
+            }),
         }
     }
 }
@@ -69,6 +77,7 @@ impl Subject<'_> {
             }
             Origin::Replacement(id) => json!({"replacement":id}),
             Origin::EffectWindow(id) => json!({"effectWindow":id}),
+            Origin::DamageReaction { opportunity, .. } => json!({"damageReaction":opportunity}),
         };
         Ok(identity(
             "combat.physical-saving-throw.result.v1",
@@ -332,7 +341,8 @@ pub(in crate::platform) fn consume_creature(
 struct Preview {
     encounter_id: Uuid,
     participant_id: Uuid,
-    action_id: String,
+    action_id: Option<String>,
+    reaction_opportunity_id: Option<Uuid>,
     target_ids: Vec<Uuid>,
     expected_revision: i32,
 }
@@ -365,18 +375,33 @@ async fn preview(
         return Err(Problem::missing());
     }
 
-    let definition = creature_actions::physical_save_of(source, &input.action_id)?
-        .ok_or_else(Problem::missing)?;
+    if input.target_ids.len() > stored.enc.participants.len() {
+        return Err(Problem::bad("Seleziona i bersagli presenti nell’incontro."));
+    }
+    let targets: std::collections::BTreeSet<_> = input.target_ids.into_iter().collect();
+    let (definition, origin) = match (input.action_id.as_deref(), input.reaction_opportunity_id) {
+        (Some(action_id), None) => (
+            creature_actions::physical_save_of(source, action_id)?.ok_or_else(Problem::missing)?,
+            Origin::Action {
+                source: input.participant_id,
+                action_id,
+            },
+        ),
+        (None, Some(opportunity)) => (
+            damage_reactions::saving_throw(&stored.enc, source, opportunity, &targets)?,
+            Origin::DamageReaction {
+                source: input.participant_id,
+                opportunity,
+            },
+        ),
+        _ => return Err(Problem::bad("Seleziona una sola fonte del tiro salvezza.")),
+    };
     let scope = super::Scope {
         campaign,
         actor: &actor,
         cmd: None,
     };
     let context = stored.context(&scope);
-    if input.target_ids.len() > stored.enc.participants.len() {
-        return Err(Problem::bad("Seleziona i bersagli presenti nell’incontro."));
-    }
-    let targets: std::collections::BTreeSet<_> = input.target_ids.into_iter().collect();
     let mut offers = Vec::new();
     for target in targets {
         let member = stored.enc.participant(target)?;
@@ -393,10 +418,7 @@ async fn preview(
                 context: &context,
                 participant: target,
                 ability: definition.ability,
-                origin: Origin::Action {
-                    source: input.participant_id,
-                    action_id: &input.action_id,
-                },
+                origin,
             },
         )
         .await?;

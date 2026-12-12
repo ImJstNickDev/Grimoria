@@ -180,6 +180,23 @@ pub(super) fn view(
     Ok(value)
 }
 
+pub(super) fn saving_throw(
+    encounter: &model::Encounter,
+    member: &Value,
+    opportunity: Uuid,
+    targets: &BTreeSet<Uuid>,
+) -> Result<physical::Save> {
+    let unavailable = || Problem::conflict("La reazione al danno non è più disponibile.");
+    let rule = creature_actions::damage_reaction(member)?.ok_or_else(unavailable)?;
+    let observed = Opportunity::read(member, &rule, encounter.id, encounter.frontier)?
+        .filter(|details| details.id == opportunity)
+        .ok_or_else(unavailable)?;
+    if !creature_actions::can_act(member)? || !targets.is_subset(&observed.eligible_targets) {
+        return Err(unavailable());
+    }
+    Ok(rule.physical_save)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Resolution {
@@ -247,7 +264,10 @@ pub(super) async fn resolve(
             action_id: &rule.id,
             action: &action,
             definition: rule.physical_save,
-            supported: false,
+            origin: Some(super::physical_save_dice::Origin::DamageReaction {
+                source: input.participant_id,
+                opportunity: observed.id,
+            }),
         },
         input.physical_save,
     )

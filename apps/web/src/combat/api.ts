@@ -65,10 +65,12 @@ export function readEncounterLog(campaignId: string, encounterId: string, offset
   );
 }
 
+export type SavePreviewSource = {actionId: string} | {reactionOpportunityId: string};
+
 export function previewCombatSaves(campaignId: string, encounterId: string, participantId: string,
-    actionId: string, targetIds: string[], expectedRevision: number, signal: AbortSignal) {
+    source: SavePreviewSource, targetIds: string[], expectedRevision: number, signal: AbortSignal) {
   return api<{targets: {participantId: string; offer: PhysicalSaveOffer}[]}>(`${combatPath(campaignId)}/saving-throws/preview`, {
-    method: 'POST', signal, body: {encounterId, participantId, actionId, targetIds, expectedRevision},
+    method: 'POST', signal, body: {encounterId, participantId, ...source, targetIds, expectedRevision},
   });
 }
 

@@ -206,7 +206,7 @@ pub(super) async fn move_sphere(
                 action_id: &sphere.action_id,
                 action: &sphere.action,
                 definition: sphere.effect.physical_save,
-                supported: false,
+                origin: None,
             },
             physical::PhysicalSave::single(ram.target_id, ram.total, ram.damage),
         )
@@ -345,7 +345,7 @@ pub(super) async fn resolve_end(
                         action_id: &opportunity.sphere.action_id,
                         action: &opportunity.sphere.action,
                         definition: qualified.physical_save,
-                        supported: false,
+                        origin: None,
                     },
                     physical::PhysicalSave::single(opportunity.target, roll.total, roll.damage),
                 )

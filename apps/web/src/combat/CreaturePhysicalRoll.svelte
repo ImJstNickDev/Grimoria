@@ -67,7 +67,8 @@
   }
   $effect(() => {
     const current = session.view?.active, chosen = choice, selected = [...targets];
-    if (chosen.kind !== 'save' || !selected.length || current?.revision === undefined || revision !== current.revision) {
+    if ((chosen.kind !== 'save' && chosen.kind !== 'damageReaction') || !selected.length
+      || !current || typeof current.revision !== 'number' || revision !== current.revision) {
       offers = {};
       offersLoading = false;
       offersError = '';
@@ -76,14 +77,15 @@
     const pending = new AbortController();
     offersLoading = true;
     offersError = '';
-    void session.previewSaves(current.id, participantId, chosen.id, selected, current.revision, pending.signal)
+    const source = chosen.kind === 'save' ? {actionId: chosen.id} : {reactionOpportunityId: chosen.id};
+    void session.previewSaves(current.id, participantId, source, selected, current.revision, pending.signal)
       .then(reply => {
         if (pending.signal.aborted) return;
         const next = Object.fromEntries(reply.targets.map(row => [row.participantId, row.offer]));
         for (const id of selected) {
           const prior = offers[id];
-          if (prior && (prior.physicalDice?.token !== next[id]?.physicalDice?.token || prior.mode !== next[id]?.mode))
-            saves[id] = undefined;
+          if (prior && (prior.physicalDice?.token !== next[id]?.physicalDice?.token
+            || prior.mode !== next[id]?.mode || prior.automaticFailure !== next[id]?.automaticFailure)) saves[id] = undefined;
         }
         offers = next;
       })
@@ -105,7 +107,7 @@
         && (choice.kind !== 'attack' || choice.rangeFeet === undefined || within(distanceFeet, 0, choice.rangeFeet))
       : targets.length > 0 && targets.every(id => offers[id]?.automaticFailure
         || (saves[id] !== undefined && Number.isInteger(saves[id])))
-        && (choice.kind !== 'save' || (!offersLoading && !offersError && targets.every(id => offers[id])))
+        && !offersLoading && !offersError && targets.every(id => offers[id])
         && (choice.kind !== 'damageReaction' || areaConfirmed))
   );
 
@@ -214,7 +216,7 @@
             {/if}
             {#if !offer?.automaticFailure}
               <label class="shell-field">Totale fisico di {target.name}<input type="number" step="1"
-                disabled={choice.kind === 'save' && (offersLoading || !offer)} bind:value={saves[target.id]} /></label>
+                disabled={offersLoading || !offer} bind:value={saves[target.id]} /></label>
             {/if}
           {/if}
         {/each}
