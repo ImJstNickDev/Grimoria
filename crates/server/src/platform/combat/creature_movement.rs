@@ -133,13 +133,7 @@ impl Profile {
                 json!({"mode":mode,"baseFeet":speed.base,"feet":if blocked { 0.0 } else { speed.current }})
             })
             .collect();
-        let notes: Vec<_> = participant["statBlock"]["notes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|note| matches!(note["name"].as_str(), Some("Movement" | "Movimento")))
-            .filter_map(|note| note["description"].as_str())
-            .collect();
+        let notes: Vec<_> = table_notes(participant).collect();
         json!({"speeds":speeds,"hover":self.hover,"notes":notes,"unresolvedModes":self.unresolved})
     }
 }
@@ -147,6 +141,15 @@ impl Profile {
 pub(super) struct Speed {
     pub base: Option<f64>,
     pub current: f64,
+}
+
+pub(super) fn table_notes(participant: &Value) -> impl Iterator<Item = &str> {
+    participant["statBlock"]["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|note| matches!(note["name"].as_str(), Some("Movement" | "Movimento")))
+        .filter_map(|note| note["description"].as_str())
 }
 
 fn feet(value: &Value) -> Option<f64> {

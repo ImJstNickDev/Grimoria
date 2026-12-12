@@ -1438,6 +1438,8 @@ impl Mechanics {
                 .movement
                 .as_ref()
                 .is_some_and(|(profile, _)| profile.can_hover()),
+            movement_has_notes: self.movement.is_some()
+                && creature_movement::table_notes(participant).next().is_some(),
             tags: &self.tags,
             surge: self.surge.as_ref(),
             bonus_options: &self.bonus_options,

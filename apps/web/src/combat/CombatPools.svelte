@@ -33,6 +33,8 @@
   const creatureMovement = $derived(livePool?.movementModes !== undefined);
   const correction = $derived(isDm && (!creatureMovement || correctMovement));
   const liveMode = $derived(livePool?.movementModes?.find(option => option.mode === movementMode));
+  const requiresConfirmation = $derived(participant.economy?.mode === 'assisted'
+    || !!livePool?.restrictions?.length || !!liveMode?.restriction);
   const remaining = $derived(creatureMovement ? liveMode?.remaining ?? 0 : livePool?.remaining ?? 0);
   const available = $derived(creatureMovement ? liveMode?.available === true : livePool?.available === true);
   const limit = $derived(correction ? creatureMovement ? 100_000 : livePool?.maximum ?? 0 : remaining);
@@ -158,7 +160,7 @@
       {/if}
       {#if creatureMovement && !correction}
         <label class="shell-field">Modalità di movimento
-          <select required bind:value={movementMode}>
+          <select required bind:value={movementMode} onchange={() => { confirm = false; }}>
             {#each livePool.movementModes ?? [] as option (option.mode)}
               <option value={option.mode} disabled={!option.available}>{movementLabels[option.mode]} · {option.atTable ? 'Al tavolo' : movementText(option.remaining ?? 0)}</option>
             {/each}
@@ -171,7 +173,12 @@
         <label class="cb-check"><input type="checkbox" bind:checked={dash} /> Registra uno Scatto</label>
       {/if}
       {#if livePool.source}<p class="shell-hint">{livePool.source}</p>{/if}
-      {#if livePool.restrictions?.length}<ul class="cb-restrictions">{#each livePool.restrictions as item}<li>{item}</li>{/each}</ul>{/if}
+      {#if livePool.restrictions?.length || !correction && liveMode?.restriction}
+        <ul class="cb-restrictions">
+          {#each livePool.restrictions ?? [] as item}<li>{item}</li>{/each}
+          {#if !correction && liveMode?.restriction}<li>{liveMode.restriction}</li>{/if}
+        </ul>
+      {/if}
       {#if movement}
         <label class="shell-field">{creatureMovement ? 'Metri di movimento spesi' : 'Metri percorsi'} <input required inputmode="decimal" bind:value={metricInput} /></label>
         {#if metricInput && amount === undefined}<p class="shell-hint">Indica una distanza equivalente a piedi interi (1 piede = 0,3 m).</p>{/if}
@@ -182,13 +189,13 @@
       {/if}
       {#if correction}
         <label class="shell-field">Motivazione <input required maxlength="200" bind:value={reason} /></label>
-      {:else if participant.economy?.mode === 'assisted' || livePool.restrictions?.length}
+      {:else if requiresConfirmation}
         <label class="cb-check"><input type="checkbox" bind:checked={confirm} /> Confermo che l’utilizzo rispetta la regola al tavolo</label>
       {/if}
       {#if !correction && !available}<p class="shell-hint" role="status">L’utilizzo non è disponibile in questa finestra del turno.</p>{/if}
       <button class="shell-button shell-primary" disabled={session.busy || session.uncertain || amount === undefined || !correction && !available
         || amount > limit
-        || (correction ? !reason.trim() : (participant.economy?.mode === 'assisted' || !!livePool.restrictions?.length) && !confirm)}>
+        || (correction ? !reason.trim() : requiresConfirmation && !confirm)}>
         {correction ? 'Salva correzione' : 'Registra utilizzo'}
       </button>
     </form>

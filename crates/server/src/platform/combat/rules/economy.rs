@@ -101,6 +101,7 @@ mod tests {
             speed_without_effects: 30,
             creature_speeds: None,
             can_hover: false,
+            movement_has_notes: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -186,6 +187,7 @@ mod tests {
             speed_without_effects: 30,
             creature_speeds: None,
             can_hover: false,
+            movement_has_notes: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -238,6 +240,7 @@ mod tests {
             speed_without_effects: 0,
             creature_speeds: Some(&speeds),
             can_hover: false,
+            movement_has_notes: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -283,9 +286,19 @@ mod tests {
         };
         assert_eq!(
             economy.mode_capacity(&window, MovementMode::Fly, 0),
-            Some(0)
+            Some(60)
+        );
+        assert!(
+            economy
+                .flight_restriction(&window, MovementMode::Fly)
+                .is_some()
         );
         window.can_hover = true;
+        assert!(
+            economy
+                .flight_restriction(&window, MovementMode::Fly)
+                .is_none()
+        );
         assert_eq!(
             economy.mode_capacity(&window, MovementMode::Fly, 0),
             Some(60)
@@ -312,6 +325,7 @@ mod tests {
             speed_without_effects: 30,
             creature_speeds: None,
             can_hover: false,
+            movement_has_notes: false,
             tags: &tags,
             surge: None,
             bonus_options: &[],
@@ -501,6 +515,7 @@ pub(super) struct Window<'a> {
     pub speed_without_effects: u32,
     pub creature_speeds: Option<&'a BTreeMap<MovementMode, Speed>>,
     pub can_hover: bool,
+    pub movement_has_notes: bool,
     pub tags: &'a Tags,
     pub surge: Option<&'a Surge>,
     pub bonus_options: &'a [String],
@@ -658,12 +673,7 @@ impl Economy {
         }
         if !window.playable
             || self.mode != Mode::Manual
-                && (window.tags.no_movement
-                    || window.tags.prone
-                    || self.mode_at_table(mode)
-                    || mode == MovementMode::Fly
-                        && window.tags.revised_incapacitated
-                        && !window.can_hover)
+                && (window.tags.no_movement || window.tags.prone || self.mode_at_table(mode))
         {
             return Some(0);
         }
@@ -674,6 +684,28 @@ impl Economy {
         self.mode != Mode::Manual
             && mode != MovementMode::Walk
             && self.dash.values().any(|&count| count > 0)
+    }
+
+    fn flight_restriction(&self, window: &Window<'_>, mode: MovementMode) -> Option<&'static str> {
+        (self.mode != Mode::Manual
+            && mode == MovementMode::Fly
+            && window.tags.revised_incapacitated
+            && !window.can_hover)
+            .then_some("Incapacitato · Conferma che una regola permette alla creatura di volare.")
+    }
+
+    fn creature_movement_restrictions(&self, window: &Window<'_>) -> Vec<String> {
+        let mut restrictions = Vec::new();
+        if self.mode != Mode::Manual && window.creature_speeds.is_some() {
+            if window.tags.prone && !window.tags.no_movement {
+                restrictions.push("Prono · registra il costo per rialzarsi o strisciare.".into());
+            }
+            if window.movement_has_notes {
+                restrictions
+                    .push("Conferma al tavolo le condizioni di movimento del profilo.".into());
+            }
+        }
+        restrictions
     }
 
     fn can_spend(&self, pool: &Pool, window: &Window<'_>) -> bool {
@@ -878,13 +910,12 @@ impl Economy {
                             let at_table = self.mode_at_table(mode);
                             Some(json!({"mode":mode,"maximum":(!at_table).then_some(scoped.maximum),
                                 "remaining":(!at_table).then_some(scoped.maximum.saturating_sub(used)),
-                                "atTable":at_table,"available":self.can_spend(&scoped, window)}))
+                                "atTable":at_table,"available":self.can_spend(&scoped, window),
+                                "restriction":self.flight_restriction(window, mode)}))
                         })
                         .collect();
                     row["movementModes"] = json!(modes);
-                    if self.mode != Mode::Manual && window.tags.prone && pool.maximum > 0 {
-                        row["restrictions"] = json!(["Prono · registra il costo per rialzarsi o strisciare."]);
-                    }
+                    row["restrictions"] = json!(self.creature_movement_restrictions(window));
                 }
                 row
             })
@@ -993,13 +1024,14 @@ impl Economy {
                     Problem::conflict("Questa modalità di movimento non è disponibile.")
                 })?;
         }
-        if pool_id == "movement"
-            && window.creature_speeds.is_some()
-            && self.mode != Mode::Manual
-            && window.tags.prone
-        {
+        if pool_id == "movement" {
             pool.restrictions
-                .push("Prono · registra il costo per rialzarsi o strisciare.".into());
+                .extend(self.creature_movement_restrictions(window));
+            if let Some(restriction) =
+                movement_mode.and_then(|mode| self.flight_restriction(window, mode))
+            {
+                pool.restrictions.push(restriction.into());
+            }
         }
         let used = self.used.get(&pool_id).copied().unwrap_or_default();
         let reason = if matches!(operation, Operation::Spend) {
@@ -1078,6 +1110,9 @@ impl Economy {
         let mut detail = json!({"poolId":pool_id,"before":used,"after":new,"reason":reason});
         if let Some(mode) = movement_mode {
             detail["movementMode"] = json!(mode);
+        }
+        if pool_id == "movement" && matches!(operation, Operation::Spend) && confirm {
+            detail["movementConfirmedAtTable"] = json!(true);
         }
         Ok((detail, surge))
     }

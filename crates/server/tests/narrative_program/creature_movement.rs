@@ -137,7 +137,7 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
             .is_none()
     );
     assert!(participant(&observer_view).get("economy").is_none());
-    let flight = json!({"participantId":id,"poolId":"movement","operation":"spend","movementMode":"fly","amount":20});
+    let flight = json!({"participantId":id,"poolId":"movement","operation":"spend","movementMode":"fly","amount":20,"confirm":true});
     let unauthorized = command(&observer_view, "economy", flight.clone());
     assert_eq!(
         send(&f, observer, &unauthorized).await.status(),
@@ -145,11 +145,21 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
     );
 
     // Existing clients still spend walking movement when they omit movementMode.
+    let without_attestation = command(
+        &view,
+        "economy",
+        json!({"participantId":id,"poolId":"movement",
+        "operation":"spend","amount":5}),
+    );
+    assert_eq!(
+        send(&f, dm, &without_attestation).await.status(),
+        StatusCode::CONFLICT
+    );
     apply(
         &f,
         dm,
         "economy",
-        json!({"participantId":id,"poolId":"movement","operation":"spend","amount":5}),
+        json!({"participantId":id,"poolId":"movement","operation":"spend","amount":5,"confirm":true}),
     )
     .await;
     let owned = snapshot(&f, controller).await;
