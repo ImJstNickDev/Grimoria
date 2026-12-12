@@ -87,7 +87,8 @@
       {#if scene && onSceneClose && !session.view.mechanicsSuspended}
         {#if scene.encounterId === session.view.active.id}
           {#key `${scene.source.releaseId}:${scene.source.entryId}:${scene.source.revision}`}
-            <CombatSceneBranches {campaignId} {scene} encounter={session.view.active} {session} onclose={onSceneClose} />
+            <CombatSceneBranches {campaignId} {scene} encounter={session.view.active} {session}
+              catalogRevision={revision} onclose={onSceneClose} />
           {/key}
         {:else}
           <p class="shell-hint" role="status">La scena appartiene a un altro incontro.</p>

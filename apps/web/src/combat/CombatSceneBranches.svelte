@@ -4,9 +4,9 @@
   import type { Encounter } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { campaignId, scene, encounter, session, onclose }: {
+  let { campaignId, scene, encounter, session, catalogRevision, onclose }: {
     campaignId: string; scene: CombatSceneContext; encounter: Encounter;
-    session: CombatSession; onclose: () => void;
+    session: CombatSession; catalogRevision: number; onclose: () => void;
   } = $props();
   const headingId = $props.id();
   const branchId = headingId + '-branch';
@@ -33,6 +33,7 @@
     const source = scene.source;
     const encounterId = encounter.id;
     void encounter.revision;
+    void catalogRevision;
     result = undefined;
     error = '';
     const request = new AbortController();

@@ -15,20 +15,26 @@
   const session = createCombatSession(() => campaignId);
   const encounter = $derived(session.view?.active);
   let scene = $state.raw<CombatSceneContext>();
+  let revision = $state(0);
 
   onMount(() => {
     session.restrict(campaignId);
     void session.refresh();
     const refresh = () => void session.refresh(true);
+    const catalogChanged = () => revision++;
     window.addEventListener('fixture:combat-changed', refresh);
-    return () => window.removeEventListener('fixture:combat-changed', refresh);
+    window.addEventListener('fixture:catalog-changed', catalogChanged);
+    return () => {
+      window.removeEventListener('fixture:combat-changed', refresh);
+      window.removeEventListener('fixture:catalog-changed', catalogChanged);
+    };
   });
 </script>
 
 {#if sceneMode}
   {#if scene && dm}
     <CombatWorkspace {campaignId} {session} {scene} onSceneClose={() => scene = undefined} people={[]}
-      compendiumAvailable={false} revision={0} combatRevision={0} rollsRevision={0} />
+      compendiumAvailable={false} {revision} combatRevision={0} rollsRevision={0} />
   {:else}
     <CampaignCatalog {campaignId} canManage={dm} onOpenCombatScene={dm ? next => scene = next : undefined} />
   {/if}

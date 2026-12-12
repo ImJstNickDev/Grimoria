@@ -155,7 +155,7 @@
 
   $effect(() => {
     if (currentPage !== 'combat' || campaign?.role !== 'dm'
-      || !campaign.liveSession || combatScene?.campaignId !== campaignId) combatScene = undefined;
+      || !campaign.liveSession || !compendiumAvailable || combatScene?.campaignId !== campaignId) combatScene = undefined;
   });
 
   function clearProjection(preserveProfileDraft = false) {

@@ -51,6 +51,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
   const unexpected = [];
   const reads = [];
   const sceneReads = [];
+  let sceneAuthorized = true;
   let sceneChosen = false;
   let revision = 40;
   let actionRevision = 12;
@@ -266,7 +267,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
             unexpected.push('Scene request by ' + role);
             return route.fulfill({status:404,json:{error:{code:'not_found'}}});
           }
-          const branches = sceneChosen ? [] :
+          const branches = sceneChosen || !sceneAuthorized ? [] :
             [{sceneId:'paper-gate',branchId:'open-way',quantity:1,disposition:null}];
           return route.fulfill({json:{source:sceneReference,encounterId:id,revision,branches}});
         }
@@ -319,6 +320,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },
+    authorizeScene(allowed) { sceneAuthorized = allowed; },
     changeSurvivorStatus(status) { survivorStatus = status; revision++; },
     changeSurvivorSource() { survivorSource = { ...survivorSource, revision: survivorSource.revision + 1 }; },
 
