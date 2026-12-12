@@ -353,7 +353,7 @@
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/effectLifecycle/properties/physicalRollBonus",
       "trigger": "confirmedPhysicalSavingThrow",
-      "owner": "Effects and RTDungeon",
+      "owner": "Effects, Combat, Hit Points and RTDungeon",
       "documentation": "../../docs/rtdungeon.md"
     },
     "recordedD20": {
