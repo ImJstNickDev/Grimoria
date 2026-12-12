@@ -44,12 +44,17 @@
     error = '';
     status = '';
     const saved = drafts.totals.get(roll.id);
-    if (saved?.active === targetId(r) && saved.helpId === r.helpId) value = saved.value;
-    drafts.totals.set(roll.id, { active, value, helpId: r.helpId });
+    const physicalDiceToken = r.physicalDice?.token;
+    if (saved?.active === targetId(r) && saved.helpId === r.helpId
+        && saved.physicalDiceToken === physicalDiceToken) value = saved.value;
+    drafts.totals.set(roll.id, { active, value, helpId: r.helpId, physicalDiceToken });
   }
   function changeValue(n: number | undefined) {
     value = n;
-    drafts.totals.set(roll.id, { active, value, helpId: roll.recipients.find(r => targetId(r) === active)?.helpId });
+    const recipient = roll.recipients.find(r => targetId(r) === active);
+    drafts.totals.set(roll.id, {
+      active, value, helpId: recipient?.helpId, physicalDiceToken: recipient?.physicalDice?.token,
+    });
   }
   function clear() {
     drafts.totals.delete(roll.id);
@@ -60,10 +65,13 @@
     const saved = drafts.totals.get(roll.id);
     active = saved?.active ?? '';
     const recipient = roll.recipients.find(r => targetId(r) === saved?.active);
-    if (saved && recipient?.status === 'pending' && saved.helpId !== recipient.helpId) {
-      drafts.totals.set(roll.id, { active: saved.active, helpId: recipient.helpId });
+    if (saved && recipient?.status === 'pending' &&
+        (saved.helpId !== recipient.helpId || saved.physicalDiceToken !== recipient.physicalDice?.token)) {
+      drafts.totals.set(roll.id, {
+        active: saved.active, helpId: recipient.helpId, physicalDiceToken: recipient.physicalDice?.token,
+      });
       value = undefined;
-      status = 'Aiutare è cambiato. Verifica la modalità e inserisci di nuovo il totale.';
+      status = 'I modificatori sono cambiati. Verificali e inserisci di nuovo il totale.';
     } else value = saved?.value;
   });
   const write = commandWriter();
@@ -96,6 +104,8 @@
       await write(campaignId, '/rolls/' + roll.id + '/' + targetId(r), 'PUT', epoch, {
         expectedRevision: r.revision,
         expectedHelpId: needsTotal && r.status === 'pending' ? r.helpId : undefined,
+        expectedPhysicalDice: needsTotal && r.status === 'pending'
+          ? drafts.totals.get(roll.id)?.physicalDiceToken : undefined,
         action,
         total: needsTotal ? total : undefined,
         concentrationOutcome,
@@ -234,11 +244,17 @@
         {#each r.bonusDice ?? [] as die}
           <strong>{die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}</strong>
         {/each}
+        {#if r.physicalDice}
+          {#each r.physicalDice.dice as die}
+            <strong>{die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}</strong>
+          {/each}
+          <small>Dadi fisici da includere una volta nel totale.</small>
+        {/if}
       </div>
       {#if isDm && typeof r.suggestedSuccess === 'boolean'}<small>
           Esito suggerito · {r.suggestedSuccess ? 'Successo' : 'Fallimento'}
         </small>{/if}
-      {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId
+      {#if isDm && r.characterId && r.status === 'pending' && roll.sessionId && !r.physicalDice
           && ['ability', 'skill', 'save', 'attack'].includes(roll.kind)}
         <D20Substitution {campaignId} {epoch} rollId={roll.id} targetId={r.characterId}
           targetRevision={r.revision} {onUpdate} />

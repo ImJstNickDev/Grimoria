@@ -201,7 +201,7 @@ impl Effects {
         request: CatalogEffect<'_>,
         has_form: bool,
     ) -> Result<()> {
-        let effect = exact_effect(tx, request, has_form, None).await?;
+        let effect = exact_effect(tx, request, has_form, None, false).await?;
         if effect
             .lifecycle
             .as_ref()
@@ -209,6 +209,15 @@ impl Effects {
         {
             return Err(Problem::conflict(
                 "L’armatura indossata dalla creatura richiede una decisione al tavolo.",
+            ));
+        }
+        if effect
+            .lifecycle
+            .as_ref()
+            .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+        {
+            return Err(Problem::conflict(
+                "Registra al tavolo i dadi monouso dei tiri salvezza di questa creatura.",
             ));
         }
         self.0.push(effect);

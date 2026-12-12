@@ -1,0 +1,293 @@
+use super::{lifecycle::enter, *};
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn next_physical_save_dice_are_confirmed_once_across_competing_requests(db: PgPool) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    t.post(&t.dm, "/sessions", json!({})).await;
+    let effect_path = format!("/characters/{}/effects", t.character);
+    let dm = t.get(&t.dm, &effect_path).await;
+    let player = t.get(&t.player, &effect_path).await;
+
+    let open = |kind, stat| {
+        json!({"kind":kind,"stat":stat,"recipients":[t.character],"label":"Tiro sintetico","mode":"normal",
+            "dc":14,"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":dm["membershipEpoch"]})
+    };
+    let roll_path =
+        |receipt: &Value| format!("/narrative/rolls/{}", receipt["id"].as_str().unwrap());
+    // An existing request reads the new effect at projection and confirmation time.
+    let first = roll_path(&t.post(&t.dm, "/narrative/rolls", open("save", "con")).await);
+    assert!(t.get(&t.player, &first).await["recipients"][0]["physicalDice"].is_null());
+
+    let penalty = enter(
+        &db,
+        release,
+        "dado-monouso-riservato",
+        json!({"version":1,"physicalRollBonus":{
+            "scopes":["save"],"count":1,"sides":4,"sign":"subtract","consume":"nextEligibleRoll"
+        }}),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(penalty["entryId"].as_str().unwrap())
+    .execute(&db)
+    .await
+    .unwrap();
+    let beneficial = enter(
+        &db,
+        release,
+        "dado-monouso-alleato",
+        json!({"version":1,"physicalRollBonus":{
+            "scopes":["save"],"count":2,"sides":6,"sign":"add","consume":"nextEligibleRoll"
+        }}),
+    )
+    .await;
+    let repeat = enter(
+        &db,
+        release,
+        "dado-ripetibile",
+        json!({"version":1,"physicalRollBonus":{"scopes":["save"],"count":1,"sides":8}}),
+    )
+    .await;
+    for source in [&penalty, &penalty, &beneficial, &repeat] {
+        let view = t.get(&t.dm, &effect_path).await;
+        t.post(&t.dm, &effect_path, command(&view, json!({"kind":"apply","effect":{
+            "name":"","description":"","reference":source,"modifiers":[],"concentration":false
+        }}))).await;
+    }
+    let ability = roll_path(
+        &t.post(&t.dm, "/narrative/rolls", open("ability", "int"))
+            .await,
+    );
+    assert!(t.get(&t.player, &ability).await["recipients"][0]["physicalDice"].is_null());
+    let cancelled = roll_path(&t.post(&t.dm, "/narrative/rolls", open("save", "dex")).await);
+    let second = roll_path(&t.post(&t.dm, "/narrative/rolls", open("save", "wis")).await);
+
+    let detail = t.get(&t.player, &first).await;
+    let first_token = detail["recipients"][0]["physicalDice"]["token"].clone();
+    assert!(first_token.is_string());
+    assert!(detail["dc"].is_null());
+    assert!(detail["recipients"][0]["bonusDice"].is_null());
+    assert!(!detail.to_string().contains("dado-monouso-riservato"));
+    let dice = json!([{"count":1,"sides":4,"sign":"subtract"},{"count":2,"sides":6,"sign":"add"}]);
+    assert_eq!(detail["recipients"][0]["physicalDice"]["dice"], dice);
+    let (status, _) = t.request(&t.other, Method::GET, &first, Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let target = |roll: &str| format!("{roll}/{}", t.character);
+    let (status, reply) = t
+        .request(
+            &t.dm,
+            Method::PUT,
+            &target(&cancelled),
+            json!({
+                "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+                "expectedMembershipEpoch":dm["membershipEpoch"],"action":"cancel"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(
+        t.get(&t.player, &first).await["recipients"][0]["physicalDice"]["token"],
+        first_token
+    );
+    let second_token =
+        t.get(&t.player, &second).await["recipients"][0]["physicalDice"]["token"].clone();
+    assert!(second_token.is_string());
+    assert_ne!(first_token, second_token);
+    let answer = |token: Option<&Value>, total| {
+        let mut payload = json!({
+            "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+            "expectedMembershipEpoch":player["membershipEpoch"],"action":"answer","total":total
+        });
+        if let Some(token) = token {
+            payload["expectedPhysicalDice"] = token.clone();
+        }
+        payload
+    };
+    let first_target = target(&first);
+    let second_target = target(&second);
+    for wrong in [None, Some(&second_token)] {
+        let (status, reply) = t
+            .request(&t.player, Method::PUT, &first_target, answer(wrong, 13))
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    }
+    let payloads = [
+        answer(Some(&first_token), 13),
+        answer(Some(&second_token), 15),
+    ];
+    let (a, b) = tokio::join!(
+        t.request(&t.player, Method::PUT, &first_target, payloads[0].clone()),
+        t.request(&t.player, Method::PUT, &second_target, payloads[1].clone()),
+    );
+    let (winner, loser, receipt) = match (a.0, b.0) {
+        (StatusCode::OK, StatusCode::CONFLICT) => (0, 1, a.1),
+        (StatusCode::CONFLICT, StatusCode::OK) => (1, 0, b.1),
+        statuses => panic!("Risposte concorrenti inattese {statuses:?} {a:?} {b:?}"),
+    };
+    let details = [&first, &second];
+    let targets = [&first_target, &second_target];
+    let (status, retried) = t
+        .request(
+            &t.player,
+            Method::PUT,
+            targets[winner],
+            payloads[winner].clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    assert_eq!(retried, receipt);
+    let winner_recipient = &t.get(&t.player, details[winner]).await["recipients"][0];
+    assert!(winner_recipient["physicalDice"].is_null());
+    let receipt_dice = winner_recipient["bonusDice"].as_array().unwrap();
+    assert_eq!(
+        receipt_dice[receipt_dice.len() - 2..],
+        dice.as_array().unwrap()[..]
+    );
+    assert_eq!(winner_recipient["total"], payloads[winner]["total"]);
+
+    let after_loss = &t.get(&t.player, details[loser]).await["recipients"][0];
+    assert_eq!(after_loss["status"], "pending");
+    assert!(after_loss["physicalDice"].is_null());
+    let (status, reply) = t
+        .request(&t.player, Method::PUT, targets[loser], answer(None, 18))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let loser_recipient = &t.get(&t.player, details[loser]).await["recipients"][0];
+    assert_eq!(loser_recipient["total"], 18);
+    if loser == 0 {
+        assert!(loser_recipient["bonusDice"].is_null());
+    } else {
+        assert_eq!(
+            loser_recipient["bonusDice"],
+            json!([{"count":1,"sides":8,"sign":"add"}])
+        );
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn next_physical_save_dice_follow_concentration_checks_and_the_cast_turn_boundary(
+    db: PgPool,
+) {
+    let t = Fixture::new(&db, json!({"current":30,"maximum":30})).await;
+    let release = effects::seed_effect_sources(&db, &t).await;
+    reaction::start(&t).await;
+    let sheet = format!("/characters/{}/effects", t.character);
+    let player = t.get(&t.player, &sheet).await;
+    let session: Uuid = serde_json::from_value(player["sessionId"].clone()).unwrap();
+    let epoch: Uuid = serde_json::from_value(player["membershipEpoch"].clone()).unwrap();
+    let effect = enter(
+        &db,
+        release,
+        "dado-con-scadenza",
+        json!({"version":1,"physicalRollBonus":{
+            "scopes":["save"],"count":1,"sides":4,"sign":"subtract","consume":"nextEligibleRoll"
+        }}),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET entry=jsonb_set(entry,'{data,castEffectWindow}',$3)
+        WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(effect["entryId"].as_str().unwrap())
+    .bind(json!({"version":1,"on":"failedSave","until":"endOfCasterNextTurn"}))
+    .execute(&db)
+    .await
+    .unwrap();
+    let dm = t.get(&t.dm, &sheet).await;
+    let (status, reply) = t.request(&t.dm, Method::POST, &sheet,
+        command(&dm, json!({"kind":"apply","effect":{
+            "name":"","description":"","concentration":false,"modifiers":[],"reference":effect
+        }}))
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+
+    let (encounter, turn): (Uuid, i32) = sqlx::query_as(
+        "SELECT id,(state->>'frontier')::integer FROM grimoria.combat_encounters
+         WHERE campaign_id=$1 AND ended_at IS NULL",
+    )
+    .bind(t.campaign)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let apply = async || {
+        let cast = Uuid::new_v4();
+        sqlx::query("INSERT INTO grimoria.magic_casts
+            (id,campaign_id,character_id,membership_epoch,session_id,status,selection,preview,spell_release_id,encounter_id,turn_number)
+            VALUES($1,$2,$3,$4,$5,'confirmed',$6,$7,$8,$9,$10)")
+            .bind(cast).bind(t.campaign).bind(t.character).bind(epoch).bind(session)
+            .bind(json!({"spell":effect,"source":effect,"mode":"slot","level":1,"targets":[{"kind":"self"}]}))
+            .bind(json!({"option":{"appliesEffect":true}})).bind(release).bind(encounter).bind(turn)
+            .execute(&db).await.unwrap();
+        let path = format!("/magic/{cast}/effects");
+        let view = t.get(&t.dm, &path).await;
+        t.post(&t.dm, &path, json!({
+            "commandId":Uuid::new_v4(),"protocolVersion":1,"expectedSessionId":session,
+            "expectedMembershipEpoch":view["membershipEpoch"],"castRevision":view["castRevision"],
+            "expectedRevision":view["targets"][0]["revision"],"characterId":t.character,
+            "attestedOutcome":"failedSave"
+        })).await;
+    };
+    apply().await;
+    let focus = concentration::start(&db, &t, release, "2024").await;
+    let dm = t.get(&t.dm, &sheet).await;
+    let save = t.post(&t.dm, &sheet, command(&dm, json!({
+        "kind":"requestConcentrationCheck","concentrationId":focus,"dc":12,"circumstance":"Ambiente sintetico"
+    }))).await;
+    let roll = format!("/narrative/rolls/{}", save["rollId"].as_str().unwrap());
+    let path = format!("{roll}/{}", t.character);
+    let projected = t.get(&t.player, &roll).await;
+    assert_eq!(projected["reason"], "concentration");
+    let token = &projected["recipients"][0]["physicalDice"]["token"];
+    assert!(token.is_string());
+    let (status, reply) = t.request(&t.player, Method::PUT, &path, json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+        "expectedMembershipEpoch":epoch,"action":"answer","total":14,"expectedPhysicalDice":token
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    let answered = t.get(&t.player, &roll).await;
+    assert_eq!(
+        answered["recipients"][0]["concentrationOutcome"],
+        "retained"
+    );
+    assert_eq!(
+        answered["recipients"][0]["bonusDice"],
+        json!([{"count":1,"sides":4,"sign":"subtract"}])
+    );
+
+    apply().await;
+    let pending = t.post(&t.dm, "/narrative/rolls", json!({
+        "kind":"save","stat":"wis","recipients":[t.character],"label":"Tiro sintetico","mode":"normal",
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":dm["membershipEpoch"]
+    })).await;
+    let pending_path = format!("/narrative/rolls/{}", pending["id"].as_str().unwrap());
+    let saved = t.get(&t.player, &pending_path).await;
+    let token = &saved["recipients"][0]["physicalDice"]["token"];
+    assert!(token.is_string());
+
+    // The casting turn's end and the other turn preserve the effect.
+    for _ in 0..2 {
+        reaction::combat(&t, "nextTurn", json!({})).await;
+        assert_eq!(
+            t.get(&t.player, &pending_path).await["recipients"][0]["physicalDice"]["token"],
+            *token
+        );
+    }
+    reaction::combat(&t, "nextTurn", json!({})).await;
+    let expired = t.get(&t.player, &pending_path).await;
+    assert!(expired["recipients"][0]["physicalDice"].is_null());
+    assert_eq!(expired["recipients"][0]["status"], "pending");
+    let (status, reply) = t.request(&t.player, Method::PUT, &format!("{pending_path}/{}", t.character), json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
+        "expectedMembershipEpoch":epoch,"action":"answer","total":14,"expectedPhysicalDice":token
+    })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    assert!(t.get(&t.player, &pending_path).await["recipients"][0]["total"].is_null());
+}

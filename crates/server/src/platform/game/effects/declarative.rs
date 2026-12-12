@@ -231,6 +231,7 @@ pub(in crate::platform) fn attach_activation(
         definition: Some(definition.clone()),
         exhaustion: None,
         lifecycle: None,
+        physical_bonus_nonce: None,
         item_curse: None,
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
@@ -360,7 +361,7 @@ pub(super) async fn hydrate(
         // A transcribed effect becomes operational on confirmation, possibly after its pack
         // has left the campaign lock. In that case the existing sheet pin selects the release.
         let pinned_character = previous.and(character);
-        let data: Option<(Option<Value>,Option<Value>,bool,bool,bool)> = sqlx::query_as(
+        let data: Option<(Option<Value>,Option<Value>,bool,bool,bool,bool)> = sqlx::query_as(
             "WITH source AS (
                 SELECT e.release_id, 1 AS priority FROM grimoria.campaign_catalog_entries e
                 WHERE e.campaign_id=$1 AND (e.pack_id,e.version,e.entry_id,e.revision)=($2,$3,$4,$5)
@@ -370,20 +371,53 @@ pub(super) async fn hydrate(
             ) SELECT e.entry#>'{data,rules}',e.entry#>'{data,effectLifecycle}',
                 e.entry#>'{data,magicSuppression}' IS NOT NULL,
                 COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false),
-                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false)
+                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false),
+                e.entry#>'{data,castEffectWindow}' IS NOT NULL
               FROM source s JOIN grimoria.catalog_entry_details e
               ON e.release_id=s.release_id AND e.entry_id=$4 AND e.revision=$5 ORDER BY s.priority LIMIT 1")
             .bind(campaign).bind(&reference.pack_id).bind(&reference.pack_version).bind(&reference.entry_id)
             .bind(reference.revision).bind(pinned_character).fetch_optional(&mut **tx).await?;
-        if let Some((rules, effect, suppression_source, antimagic_area_immune, requires_consent)) =
-            data
+        if let Some((
+            rules,
+            effect,
+            suppression_source,
+            antimagic_area_immune,
+            requires_consent,
+            cast_window,
+        )) = data
         {
             require_willing_attestation(requires_consent, false)?;
             next.suppression_source = suppression_source;
             next.antimagic_area_immune = antimagic_area_immune;
             next.definition = rules.map(applied_definition).transpose()?;
             next.lifecycle = effect.map(lifecycle::definition).transpose()?;
+            if cast_window
+                && next
+                    .lifecycle
+                    .as_ref()
+                    .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+            {
+                return Err(Problem::conflict(
+                    "Applica i dadi monouso di questa fonte dal lancio, con il suo esito e la sua durata.",
+                ));
+            }
         }
+    }
+    if next
+        .lifecycle
+        .as_ref()
+        .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+    {
+        next.physical_bonus_nonce = if let Some(previous) = before.filter(|effect| {
+            effect
+                .lifecycle
+                .as_ref()
+                .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+        }) {
+            previous.physical_bonus_nonce
+        } else {
+            Some(Uuid::new_v4())
+        };
     }
     if next.definition.is_some() && next.condition.is_some() {
         return Err(Problem::bad(

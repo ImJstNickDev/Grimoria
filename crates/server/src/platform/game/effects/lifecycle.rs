@@ -3,6 +3,7 @@ use grimoria_compendium::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -249,6 +250,14 @@ struct PhysicalBonus {
     sides: u8,
     #[serde(default)]
     sign: DieSign,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consume: Option<Consumption>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Consumption {
+    NextEligibleRoll,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, Debug)]
@@ -297,6 +306,11 @@ pub(super) fn definition(data: Value) -> Result<Lifecycle> {
                     .iter()
                     .enumerate()
                     .any(|(index, scope)| dice.scopes[..index].contains(scope))
+                || dice.consume.is_some()
+                    && (dice.scopes.iter().any(|scope| {
+                        !matches!(scope, CheckScope::Save | CheckScope::Concentration)
+                    }) || !(1..=10).contains(&dice.count)
+                        || dice.sides == 100)
                 || !(1..=20).contains(&dice.count)
                 || !matches!(dice.sides, 4 | 6 | 8 | 10 | 12 | 20 | 100)
         })
@@ -321,6 +335,12 @@ impl Lifecycle {
     pub(super) fn exhaustion_floor_one(&self) -> bool {
         self.recovery_restriction
             .is_some_and(|rule| matches!(rule.kind, RecoveryRestrictionKind::ExhaustionFloorOne))
+    }
+
+    pub(super) fn has_next_physical_bonus(&self) -> bool {
+        self.physical_roll_bonus
+            .as_ref()
+            .is_some_and(|rule| rule.consume.is_some())
     }
 
     pub(super) fn requires_unarmored(&self) -> bool {
@@ -388,7 +408,8 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
         .filter_map(|effect| {
             let dice = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
             let reference = effect.reference.as_ref()?;
-            if !dice.scopes.iter().any(|&declared| scope.includes(declared))
+            if dice.consume.is_some()
+                || !dice.scopes.iter().any(|&declared| scope.includes(declared))
                 || !counted.insert((&reference.pack_id, &reference.entry_id))
             {
                 return None;
@@ -402,6 +423,109 @@ pub(in crate::platform) fn bonus_dice(state: &Value, scope: CheckScope) -> Resul
         .collect();
     dice.reverse();
     Ok(dice)
+}
+
+#[derive(Serialize)]
+pub(in crate::platform) struct NextPhysicalDice {
+    pub token: String,
+    pub dice: Vec<BonusDie>,
+}
+
+fn select_next_dice(
+    effects: &[Effect],
+    scope: CheckScope,
+    roll: Uuid,
+) -> (Option<NextPhysicalDice>, Vec<usize>) {
+    let mut counted = std::collections::BTreeSet::new();
+    let mut applicable = Vec::new();
+    let mut hash = Sha256::new();
+    hash.update(b"grimoria.physical-save.v1");
+    hash.update(roll.as_bytes());
+    let mut dice = Vec::new();
+    for (index, effect) in effects.iter().enumerate().rev() {
+        if !effect.operational || effect.suppressed() {
+            continue;
+        }
+        let (Some(nonce), Some(bonus), Some(reference)) = (
+            effect.physical_bonus_nonce,
+            effect
+                .lifecycle
+                .as_ref()
+                .and_then(|rule| rule.physical_roll_bonus.as_ref()),
+            effect.reference.as_ref(),
+        ) else {
+            continue;
+        };
+        if bonus.consume.is_none()
+            || !bonus
+                .scopes
+                .iter()
+                .any(|&declared| scope.includes(declared))
+        {
+            continue;
+        }
+        applicable.push(index);
+        hash.update(nonce.as_bytes());
+        hash.update([
+            bonus.count,
+            bonus.sides,
+            u8::from(bonus.sign == DieSign::Subtract),
+        ]);
+        // Reapplications of the same source contribute once to this roll.
+        if counted.insert((&reference.pack_id, &reference.entry_id)) {
+            dice.push(BonusDie {
+                count: bonus.count,
+                sides: bonus.sides,
+                sign: bonus.sign,
+            });
+        }
+    }
+    dice.reverse();
+    for die in &dice {
+        hash.update([
+            die.count,
+            die.sides,
+            u8::from(die.sign == DieSign::Subtract),
+        ]);
+    }
+    let offer = (!dice.is_empty()).then(|| NextPhysicalDice {
+        token: format!("{:x}", hash.finalize()),
+        dice,
+    });
+    (offer, applicable)
+}
+
+pub(in crate::platform) fn next_physical_dice(
+    effects: Option<&Value>,
+    scope: CheckScope,
+    roll: Uuid,
+) -> Result<Option<NextPhysicalDice>> {
+    Ok(select_next_dice(&decode_effects(effects)?, scope, roll).0)
+}
+
+pub(in crate::platform) fn consume_next_physical_dice(
+    state: &mut Value,
+    scope: CheckScope,
+    roll: Uuid,
+    expected_token: Option<&str>,
+) -> Result<Vec<BonusDie>> {
+    let mut effects = decode_effects(state.get("effects"))?;
+    let (offer, applicable) = select_next_dice(&effects, scope, roll);
+    if offer.as_ref().map(|offer| offer.token.as_str()) != expected_token {
+        return Err(Problem::new(
+            axum::http::StatusCode::CONFLICT,
+            "physical_dice_changed",
+            "I dadi fisici per questo tiro sono cambiati. Verificali e inserisci di nuovo il totale.",
+        ));
+    }
+    let Some(offer) = offer else {
+        return Ok(Vec::new());
+    };
+    for index in applicable {
+        effects[index].physical_bonus_nonce = None;
+    }
+    state["effects"] = json!(effects);
+    Ok(offer.dice)
 }
 
 pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effect> {
@@ -429,6 +553,7 @@ pub(super) fn consequence(previous: &Effect, duration: Duration) -> Option<Effec
         definition: None,
         exhaustion: None,
         lifecycle: None,
+        physical_bonus_nonce: None,
         item_curse: None,
         restrict_movement_and_actions: true,
         forced_incapacitation: matches!(rule.kind, EndKind::IncapacitatedAndZeroSpeed),
@@ -504,5 +629,5 @@ pub(super) fn display_dice(effect: &Effect) -> Option<Value> {
         return None;
     }
     let bonus = effect.lifecycle.as_ref()?.physical_roll_bonus.as_ref()?;
-    Some(json!({"scopes":bonus.scopes,"count":bonus.count,"sides":bonus.sides,"sign":bonus.sign}))
+    (bonus.consume.is_none() || effect.physical_bonus_nonce.is_some()).then(|| json!(bonus))
 }

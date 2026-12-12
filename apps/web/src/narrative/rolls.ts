@@ -57,6 +57,7 @@ export type RollPerson = ({ characterId: string; participantId?: never }
   suggestedSuccess?: boolean | null;
   mode?: keyof typeof advantages;
   bonusDice?: PhysicalDie[];
+  physicalDice?: { token: string; dice: PhysicalDie[] };
   automaticFailure?: boolean;
   canResolveAttack?: boolean;
   helpId?: string;

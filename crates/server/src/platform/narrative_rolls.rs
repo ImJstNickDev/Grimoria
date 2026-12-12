@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 mod d20;
 mod physical_attack;
+mod physical_save_dice;
 
 use game::d20_substitution;
 
@@ -841,6 +842,7 @@ async fn projected(
     for item in &mut items {
         project_help(item, campaign, actor.is_dm, help.as_ref());
     }
+    physical_save_dice::project(tx, campaign, &mut items).await?;
     let next = if items.len() > limit as usize {
         items.pop();
         items.last().map(|r| r["id"].clone())
@@ -956,6 +958,8 @@ pub(super) struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expected_help_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) expected_physical_dice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     substitution: Option<d20_substitution::Selection>,
 }
 
@@ -1015,7 +1019,13 @@ async fn change(
         tx.commit().await?;
         return Ok(Json(done));
     }
-    if (input.action == "resolveEffectSave" || substitute) && actor.is_dm {
+    let physical_answer = matches!(input.action.as_str(), "answer" | "correct");
+    // Use the same order as Combat boundaries and damage-driven concentration:
+    // campaign concentration lock, encounter/roll, then character sheet.
+    if (input.action == "resolveEffectSave" || substitute) && actor.is_dm
+        || physical_answer
+            && physical_save_dice::pending_save(&mut tx, campaign, id, character).await?
+    {
         game::concentration::lock(&mut tx, campaign).await?;
     }
     let physical_attack = if actor.is_dm && input.action == "resolveAttack" {
@@ -1099,6 +1109,11 @@ async fn change(
     if input.expected_help_id.is_some() && !matches!(input.action.as_str(), "answer" | "correct") {
         return Err(Problem::bad(
             "L’aiuto si conferma insieme al risultato fisico.",
+        ));
+    }
+    if input.expected_physical_dice.is_some() && !physical_answer {
+        return Err(Problem::bad(
+            "I dadi fisici si confermano insieme al totale del tiro.",
         ));
     }
     if input.concentration_outcome.is_some()
@@ -1313,6 +1328,32 @@ async fn change(
     } else {
         "answered"
     };
+    let physical_scope = physical_save_dice::eligible(
+        &roll_kind,
+        status == "pending" && !expired,
+        automatic_failure,
+        concentration,
+    );
+    let consumed_dice =
+        if let Some(scope) = physical_scope.filter(|_| physical_answer || substitute) {
+            physical_save_dice::confirm(
+                &mut tx,
+                physical_save_dice::Roll {
+                    campaign,
+                    roll: id,
+                    character,
+                    owner,
+                    scope,
+                },
+                input.expected_physical_dice.as_deref(),
+            )
+            .await?
+        } else {
+            if input.expected_physical_dice.is_some() {
+                return Err(Problem::bad("Questo tiro non conferma altri dadi fisici."));
+            }
+            Vec::new()
+        };
     let (result_total, natural) = if let Some(selected) = input.substitution.as_ref() {
         let context = HelpRoll {
             session: session_id,
@@ -1402,6 +1443,9 @@ async fn change(
             None
         };
     store_result(&mut tx, campaign, id, character, owner, result_total, next).await?;
+    if !consumed_dice.is_empty() {
+        physical_save_dice::record(&mut tx, id, character, &consumed_dice).await?;
+    }
     if let Some(natural) = natural {
         sqlx::query("UPDATE grimoria.narrative_roll_targets SET d20_substitution=$3 WHERE (roll_id,character_id)=($1,$2)")
             .bind(id).bind(character).bind(i16::from(natural)).execute(&mut *tx).await?;
@@ -1470,6 +1514,8 @@ async fn change(
                 json!({"rollId":id,"status":next,"automaticFailure":true})
             } else if let Some(natural) = natural {
                 json!({"rollId":id,"status":next,"total":result_total,"substitutedD20":natural})
+            } else if !consumed_dice.is_empty() {
+                json!({"rollId":id,"status":next,"total":result_total,"physicalDice":consumed_dice})
             } else {
                 json!({"rollId":id,"status":next,"total":result_total})
             },

@@ -1506,5 +1506,7 @@ mod equipment;
 mod exhaustion;
 #[path = "game_hp/lifecycle.rs"]
 mod lifecycle;
+#[path = "game_hp/physical_save_dice.rs"]
+mod physical_save_dice;
 #[path = "game_hp/reaction.rs"]
 mod reaction;

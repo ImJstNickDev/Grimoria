@@ -104,6 +104,7 @@ pub(in crate::platform) async fn attach_on_attunement(
         definition: None,
         exhaustion: None,
         lifecycle: None,
+        physical_bonus_nonce: None,
         item_control: None,
         timed_item: None,
         suppressed_by: Default::default(),

@@ -797,6 +797,7 @@ async fn apply(
                         .zip(input.transformation.as_ref()),
                     origin,
                     willing_attested,
+                    input.attested_outcome.is_some(),
                 )
                 .await?;
                 revision

@@ -73,6 +73,7 @@ pub(in crate::platform::game) fn attach(
         definition: None,
         exhaustion: None,
         lifecycle: None,
+        physical_bonus_nonce: None,
         item_curse: None,
         restrict_movement_and_actions: false,
         forced_incapacitation: false,

@@ -84,7 +84,8 @@ pub(super) async fn options(
             json!({"candidates":[],"unavailableReason":"La richiesta non ammette una scelta prima del tiro."}),
         ));
     }
-    if target["mode"].as_str().or(request["mode"].as_str()) != Some("normal")
+    if !target["physicalDice"].is_null()
+        || target["mode"].as_str().or(request["mode"].as_str()) != Some("normal")
         || target["bonusDice"]
             .as_array()
             .is_some_and(|dice| !dice.is_empty())

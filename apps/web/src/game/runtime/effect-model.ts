@@ -64,7 +64,7 @@ export function companionEffect(effect: RuntimeEffect): CompanionEffect {
       abilityCheck: 'alle prove di caratteristica', concentration: 'ai tiri per mantenere la concentrazione',
     };
     const contexts = new Intl.ListFormat('it').format(dice.scopes.map(scope => labels[scope]));
-    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico`);
+    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico${dice.consume ? " monouso" : ""}`);
   }
   return {
     id: effect.id, name: effect.exhaustionLevel ? `${effect.name} · Livello ${effect.exhaustionLevel}` : effect.name, description: effect.description, icon: 'effects',

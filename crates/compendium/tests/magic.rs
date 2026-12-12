@@ -607,3 +607,28 @@ fn fixed_summon_caster_clock_matches_the_spell_duration() {
             .is_none()
     );
 }
+
+#[test]
+fn one_shot_physical_dice_use_supported_saving_throw_scopes() {
+    let data = |scopes, consume| {
+        json!({
+            "level":0,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"self"},
+            "components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+            "castEffectWindow":{"version":1,"on":"failedSave","until":"endOfCasterNextTurn"},
+            "effectLifecycle":{"version":1,"physicalRollBonus":{
+                "scopes":scopes,"count":1,"sides":4,"sign":"subtract","consume":consume
+            }}
+        })
+    };
+    for scopes in [
+        json!(["save"]),
+        json!(["concentration"]),
+        json!(["save", "concentration"]),
+    ] {
+        assert!(validate_data("spell", &data(scopes, "nextEligibleRoll"), "/data").is_empty());
+    }
+    for scopes in [json!(["attack"]), json!(["save", "abilityCheck"])] {
+        assert!(!validate_data("spell", &data(scopes, "nextEligibleRoll"), "/data").is_empty());
+    }
+    assert!(!validate_data("spell", &data(json!(["save"]), "onRequest"), "/data").is_empty());
+}

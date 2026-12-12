@@ -353,11 +353,11 @@
         openingCheckpoint = undefined;
         return;
       }
-      if (invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
-      if (invalidation.kinds.includes('narrative.rolls')) untrack(() => combatRollRevision++);
+      const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
+      if (sheetChanges || invalidation.kinds.some(kind => kind.startsWith('narrative.'))) untrack(() => narrativeRevision++);
+      if (sheetChanges || invalidation.kinds.includes('narrative.rolls')) untrack(() => combatRollRevision++);
       if (invalidation.kinds.includes('combat.library')) untrack(() => combatLibraryRevision++);
       const combatChanges = invalidation.kinds.some(kind => kind.startsWith('combat.'));
-      const sheetChanges = invalidation.kinds.includes('character.sheet_changed');
       if (combatChanges || (sheetChanges && untrack(() => Boolean(combat.view?.active)))) {
         untrack(() => combatRevision++);
       }

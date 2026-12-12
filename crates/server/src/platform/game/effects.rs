@@ -44,7 +44,8 @@ pub(in crate::platform) use declarative::{
 };
 use grimoria_compendium::rules::Definition;
 pub(in crate::platform) use lifecycle::{
-    BonusDie, CheckScope, armor_formulas, bonus_dice, casting_restrictions, recovery_restrictions,
+    BonusDie, CheckScope, armor_formulas, bonus_dice, casting_restrictions,
+    consume_next_physical_dice, next_physical_dice, recovery_restrictions,
     remove_unarmored_formulas,
 };
 pub(in crate::platform) mod timing;
@@ -409,6 +410,8 @@ struct Effect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifecycle: Option<lifecycle::Lifecycle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    physical_bonus_nonce: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     item_curse: Option<item_curse::Source>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restrict_movement_and_actions: bool,
@@ -667,6 +670,7 @@ pub(in crate::platform) fn redact_turn_anchor(effect: &mut Value) {
         }
         obj.remove("definition");
         obj.remove("lifecycle");
+        obj.remove("physicalBonusNonce");
         obj.remove("itemCurse");
         obj.remove("sourceReleaseId");
         obj.remove("suppressionSource");
@@ -1358,6 +1362,7 @@ impl EffectInput {
             definition: None,
             exhaustion,
             lifecycle: None,
+            physical_bonus_nonce: None,
             item_curse: None,
             restrict_movement_and_actions: false,
             forced_incapacitation: false,
@@ -2475,6 +2480,7 @@ async fn exact_effect(
     entry: CatalogEffect<'_>,
     has_form: bool,
     summon_resistance: Option<DamageType>,
+    cast_outcome_attested: bool,
 ) -> Result<Effect> {
     let (
         data,
@@ -2483,12 +2489,22 @@ async fn exact_effect(
         antimagic_area_immune,
         transformation,
         requires_consent,
-    ): (Option<Value>, Option<Value>, bool, bool, bool, bool) = sqlx::query_as(
+        cast_window,
+    ): (
+        Option<Value>,
+        Option<Value>,
+        bool,
+        bool,
+        bool,
+        bool,
+        Option<Value>,
+    ) = sqlx::query_as(
         "SELECT e.entry#>'{data,rules}', e.entry#>'{data,effectLifecycle}',
                 e.entry#>'{data,magicSuppression}' IS NOT NULL,
                 COALESCE(e.entry#>'{data,antimagicAreaImmune}' = 'true'::jsonb,false),
                 e.entry#>'{data,transformation}' IS NOT NULL,
-                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false)
+                COALESCE(e.entry#>>'{data,castEffectWindow,on}' = 'willing',false),
+                e.entry#>'{data,castEffectWindow}'
          FROM grimoria.catalog_entry_details e
          WHERE (e.release_id,e.pack_id,e.version,e.entry_id,e.revision)=($1,$2,$3,$4,$5)",
     )
@@ -2515,6 +2531,28 @@ async fn exact_effect(
             lifecycle_data.map(lifecycle::definition).transpose()?,
         )
     };
+    if let Some(window) = cast_window
+        && lifecycle
+            .as_ref()
+            .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+    {
+        if !cast_outcome_attested {
+            return Err(Problem::conflict(
+                "Questo percorso non può applicare i dadi monouso di questo lancio.",
+            ));
+        }
+        if (window.get("until").is_some() || window.get("rounds").is_some())
+            && entry.duration.is_none()
+        {
+            return Err(Problem::conflict(
+                "Il lancio deve stabilire la durata dei dadi fisici monouso.",
+            ));
+        }
+    }
+    let physical_bonus_nonce = lifecycle
+        .as_ref()
+        .is_some_and(lifecycle::Lifecycle::has_next_physical_bonus)
+        .then(Uuid::new_v4);
     let effect = Effect {
         id: entry.instance,
         name: String::new(),
@@ -2533,6 +2571,7 @@ async fn exact_effect(
         definition,
         exhaustion: None,
         lifecycle,
+        physical_bonus_nonce,
         item_curse: None,
         restrict_movement_and_actions: false,
         forced_incapacitation: false,
@@ -2608,7 +2647,7 @@ pub(in crate::platform::game) async fn attach_feature_transformation(
     state: &mut Value,
     catalog: CatalogEffect<'_>,
 ) -> Result<()> {
-    let effect = exact_effect(tx, catalog, true, None).await?;
+    let effect = exact_effect(tx, catalog, true, None, false).await?;
     let mut effects = decode_effects(state.get("effects"))?;
     effects.push(effect);
     state["effects"] = json!(effects);
@@ -2625,6 +2664,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
     )>,
     origin: Option<suppression::Origin>,
     willing_attested: bool,
+    cast_outcome_attested: bool,
 ) -> Result<()> {
     let instance = cast.command;
     apply_cast_effect_to_instance(
@@ -2636,6 +2676,7 @@ pub(in crate::platform) async fn apply_cast_effect_with_form(
             transformation,
             origin,
             willing_attested,
+            cast_outcome_attested,
             ..CastEffectOptions::default()
         },
     )
@@ -2672,6 +2713,7 @@ struct CastEffectOptions<'a> {
     origin: Option<suppression::Origin>,
     summon_resistance: Option<DamageType>,
     willing_attested: bool,
+    cast_outcome_attested: bool,
 }
 
 async fn apply_cast_effect_to_instance(
@@ -2707,6 +2749,7 @@ async fn apply_cast_effect_to_instance(
         },
         options.transformation.is_some(),
         options.summon_resistance,
+        options.cast_outcome_attested,
     )
     .await?;
     effect.item_control = options.item_control;

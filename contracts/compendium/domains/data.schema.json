@@ -8312,6 +8312,9 @@
                 20
               ]
             },
+            "consume": {
+              "const": "nextEligibleRoll"
+            },
             "sign": {
               "enum": [
                 "add",
@@ -8324,6 +8327,12 @@
             "count",
             "sides"
           ],
+          "if": {"required": ["consume"]},
+          "then": {
+            "properties": {
+              "scopes": {"items": {"enum": ["save", "concentration"]}}
+            }
+          },
           "additionalProperties": false
         }
       },

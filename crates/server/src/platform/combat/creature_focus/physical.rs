@@ -290,6 +290,7 @@ pub(in crate::platform) async fn change_roll(
     if input.attack_hit.is_some()
         || input.attack_critical.is_some()
         || input.expected_help_id.is_some()
+        || input.expected_physical_dice.is_some()
     {
         return Err(Problem::bad("Questo tiro verifica la concentrazione."));
     }
