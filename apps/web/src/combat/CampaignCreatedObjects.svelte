@@ -71,6 +71,6 @@
   }
 </script>
 
-<CombatCreatedObjects {session} encounter={session.view?.active}
+<CombatCreatedObjects {session} encounter={session.view?.active ?? undefined}
   campaign={{view:current,error,busy,uncertain:Boolean(pending),submit,retry:() => pending ? send(pending) : Promise.resolve(false)}} />
 {#if !current && error}<p class="shell-alert" role="alert">{error}</p>{/if}
