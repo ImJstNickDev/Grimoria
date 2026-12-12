@@ -213,6 +213,12 @@ impl Encounter {
             .find(|p| uid(p, "id") == Some(id))
             .ok_or_else(Problem::missing)
     }
+    pub fn participant_mut(&mut self, id: Uuid) -> Result<&mut Value> {
+        self.participants
+            .iter_mut()
+            .find(|p| uid(p, "id") == Some(id))
+            .ok_or_else(Problem::missing)
+    }
     pub fn sort(&mut self) {
         self.rows.sort_by_key(|row| std::cmp::Reverse(row.total));
     }

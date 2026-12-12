@@ -151,6 +151,14 @@ Il tempo del servizio parte dalla collocazione. Il Dungeon Master registra i min
 
 Se il profilo dichiara una riformazione, la morte confermata della creatura crea un episodio per quell’individuo. Il Dungeon Master registra l’assenza, attesta la riformazione nel luogo fissato dal profilo e distingue il momento in cui è avvenuta dal momento dell’osservazione. Se la fonte lascia indeterminati i PF correnti, Il Dungeon Master li indica entro il massimo registrato. Dopo l’attestazione la stessa creatura torna richiamabile come assente. Un richiamo successivo segue la sua normale spesa e il suo normale turno.
 
+## Avanzamento di un sopravvissuto
+
+Un profilo dichiarato con `statBlock.survivorAdvancement` versione 1 entra al livello 1 con i Dadi Vita del blocco statistiche. Il Dungeon Master decide il momento dell’avanzamento. La regola di riferimento è *Survivors*, in *Van Richten’s Guide to Ravenloft*, p. 198.
+
+Il comando di Combattimento `advanceSurvivor` riceve `participantId`, il riferimento esatto `reference` con `releaseId`, `entryId` e `revision`, il livello corrente `expectedLevel` e la faccia fisica `hitDieResult`. Applica un avanzamento alla volta, fino al terzo livello. Aggiunge un Dado Vita del profilo e aumenta i PF massimi del risultato fisico più il modificatore di Costituzione, con aumento minimo di 1. I PF correnti seguono il proprio comando. Il conteggio aggiornato compare nel campo riservato `survivorAdvancement.hitDice`.
+
+L’avanzamento appartiene allo stesso individuo richiamato da un incontro concluso tramite `returnCreature`. Una nuova istanza del medesimo profilo riparte dal primo livello. Il registro riservato conserva il risultato attestato e lo stato prima e dopo. Talenti, recupero dei Dadi Vita e regole a 0 PF richiedono le rispettive operazioni.
+
 ## Contratti di integrazione
 
 Le definizioni revisionate appartengono alla campagna. Un solo incontro può essere aperto per campagna e richiede una sessione attiva. L’istanza registra ordine, gruppi, partecipanti, visite e transizioni in PostgreSQL. Il limite è di 150 partecipanti. Una transizione effettiva identifica incontro, giro interno, partecipante e confine di inizio o fine. La correzione del numero di round visualizzato conserva questa identità. Il registro degli eventi conserva autore e correlazione del comando.
