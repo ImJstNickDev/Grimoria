@@ -7,7 +7,7 @@ use axum::{
 };
 use grimoria_compendium::{
     Relation,
-    builder::{CatalogEntry, EntryRef, guided_background_issue},
+    builder::{CatalogEntry, EntryRef, guided_background_issue, is_skill_or_tool_proficiency},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -197,7 +197,7 @@ pub(super) async fn active_for(
         campaign,
         account,
         is_dm,
-        Selection::Exact(references),
+        Selection::Exact(None, references),
         false,
     )
     .await
@@ -223,8 +223,8 @@ pub(super) async fn with_pins(
 
 enum Selection<'a> {
     Guided(Option<Uuid>),
-    Exact(&'a [EntryRef]),
-    SkillOrTool(Uuid),
+    Exact(Option<Uuid>, &'a [EntryRef]),
+    SkillOrTool(Option<Uuid>),
 }
 
 pub(in crate::platform) async fn proficiency_catalog(
@@ -238,7 +238,7 @@ pub(in crate::platform) async fn proficiency_catalog(
         campaign,
         account,
         false,
-        Selection::SkillOrTool(character),
+        Selection::SkillOrTool(Some(character)),
         false,
     )
     .await?;
@@ -251,6 +251,61 @@ pub(in crate::platform) async fn proficiency_catalog(
         .collect())
 }
 
+pub(in crate::platform) async fn visible_tool(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+    character: Uuid,
+    reference: &EntryRef,
+) -> Result<bool> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::Exact(Some(character), std::slice::from_ref(reference)),
+        false,
+    )
+    .await?;
+    Ok(catalogue.find(reference).is_some_and(|row| {
+        row.engine.kind == "equipment"
+            && is_skill_or_tool_proficiency(&row.engine.kind, &row.engine.data)
+    }))
+}
+
+pub(in crate::platform) async fn tool_options(
+    tx: &mut Transaction<'_, Postgres>,
+    campaign: Uuid,
+    account: Uuid,
+) -> Result<Vec<Value>> {
+    let catalogue = resolve(
+        tx,
+        campaign,
+        account,
+        false,
+        Selection::SkillOrTool(None),
+        false,
+    )
+    .await?;
+    let mut tools: Vec<_> = catalogue
+        .active
+        .into_values()
+        .filter(|row| {
+            row.engine.kind == "equipment"
+                && is_skill_or_tool_proficiency(&row.engine.kind, &row.engine.data)
+        })
+        .collect();
+    tools.sort_by(|left, right| {
+        left.metadata
+            .name
+            .cmp(&right.metadata.name)
+            .then_with(|| left.metadata.reference.cmp(&right.metadata.reference))
+    });
+    Ok(tools.into_iter().map(|row| serde_json::json!({
+        "reference":row.metadata.reference, "name":row.metadata.name, "source":row.metadata.source_name
+    })).collect())
+}
+
 async fn resolve(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
@@ -261,10 +316,8 @@ async fn resolve(
 ) -> Result<ResolvedCatalog> {
     let (character, kinds, references) = match selection {
         Selection::Guided(character) => (character, MECHANICAL_KINDS, &[][..]),
-        Selection::Exact(references) => (None, &[][..], references),
-        Selection::SkillOrTool(character) => {
-            (Some(character), &["skill", "equipment"][..], &[][..])
-        }
+        Selection::Exact(character, references) => (character, &[][..], references),
+        Selection::SkillOrTool(character) => (character, &["skill", "equipment"][..], &[][..]),
     };
     let sql = performance::phase("catalog_sql");
     let rows = sqlx::query_as::<_, Row>(include_str!("catalog/resolve.sql"))

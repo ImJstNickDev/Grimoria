@@ -140,7 +140,7 @@
 {#if participant.webs?.length}<CreatureWebs {participant} {session} isDm />{/if}
 {#if participant.grapples?.length}{#key participant.id}<CreatureGrapples {participant} {session} />{/key}{/if}
 {#if participant.characterId && session.view?.active}
-  {#key participant.id}<CombatHelp encounter={session.view.active} {participant} {session} />{/key}
+  {#key participant.id}<CombatHelp {campaignId} encounter={session.view.active} {participant} {session} />{/key}
   {#key participant.id}<ItemAttackReplacement encounter={session.view.active} {participant} {session} />{/key}
   {#key participant.id}<ItemCleansing encounter={session.view.active} {participant} {session} />{/key}
 {/if}

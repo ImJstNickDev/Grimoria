@@ -5,6 +5,7 @@
   import AttackContextFields from './AttackContextFields.svelte';
   import NoticeFields from './NoticeFields.svelte';
   import RollResponse from './RollResponse.svelte';
+  import ToolReference, { toolCheck as exactToolCheck, type ToolOption } from './ToolReference.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
   import { rollTypes, advantages, missileAttractionReady, redirectReady, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
@@ -44,6 +45,7 @@
   let helpCheck = $state<'task' | 'tool'>(saved?.helpCheck ?? 'task');
   let helpTask = $state(saved?.helpTask ?? '');
   let helpTool = $state(saved?.helpTool ?? '');
+  let selectedTool = $state.raw<ToolOption | undefined>(saved?.selectedTool);
   let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
   let attackCircumstances = $state<AttackCircumstances>(saved?.attackCircumstances ?? {});
   let rolls = $state<Roll[]>([]),
@@ -73,6 +75,7 @@
         helpCheck,
         helpTask,
         helpTool,
+        selectedTool,
         attackTarget: $state.snapshot(attackTarget),
         attackCircumstances: $state.snapshot(attackCircumstances),
         notice: $state.snapshot(notice),
@@ -151,7 +154,8 @@
         mode,
         dc: kind === 'attack' ? null : dc ?? null,
         publicDc: kind !== 'attack' && dc != null && publicDc,
-        helpContext: toolCheck && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() }
+        helpContext: toolCheck && abilityCheck && selectedTool ? exactToolCheck(selectedTool)
+          : toolCheck && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() }
           : abilityCheck && !toolCheck && helpTask.trim() ? { kind: 'task', task: helpTask.trim() } : undefined,
         attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
@@ -167,6 +171,7 @@
       attackTarget = undefined;
       helpTask = '';
       helpTool = '';
+      selectedTool = undefined;
       attackCircumstances = {};
       cursor = '';
       previous = [];
@@ -244,7 +249,10 @@
           </select></label>
         {/if}
         {#if toolCheck}
-          <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
+          {#if abilityCheck}<ToolReference {campaignId} bind:selected={selectedTool} />{/if}
+          {#if !abilityCheck || !selectedTool}
+            <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
+          {/if}
         {:else if abilityCheck}
           <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
         {/if}

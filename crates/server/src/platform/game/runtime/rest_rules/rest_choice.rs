@@ -201,6 +201,21 @@ pub(in crate::platform::game) fn temporary_training(
         .collect()
 }
 
+pub(in crate::platform) fn has_tool_training(
+    state: &Value,
+    report: &Value,
+    refs: &[SheetReference],
+    selected: &EntryRef,
+) -> bool {
+    if !refs.iter().any(|pin| {
+        pin.proficiency_category.as_deref() == Some("tool") && same_reference(pin, selected)
+    }) {
+        return false;
+    }
+    permanent_training(state, report, refs).any(|entry| entry == *selected)
+        || temporary_training(state, report, refs).contains(selected)
+}
+
 pub(in super::super) fn expire(state: &mut Value) {
     if let Some(values) = state.get_mut(STATE_FIELD).and_then(Value::as_array_mut) {
         for record in values.iter_mut().filter_map(Value::as_object_mut) {

@@ -14,7 +14,7 @@ use game::effects::combat::{
 };
 use game::effects::{BonusDie, CheckScope, bonus_dice};
 use grimoria_compendium::builder::{
-    DerivedValue, ModifierOperation, ProficiencyRank, RuntimeStatistics,
+    DerivedValue, EntryRef, ModifierOperation, ProficiencyRank, RuntimeStatistics,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use uuid::Uuid;
 mod d20;
 mod physical_attack;
 mod physical_save_dice;
+mod tool_modifiers;
 
 use game::d20_substitution;
 
@@ -35,6 +36,10 @@ pub(super) fn routes() -> Router<PgPool> {
         .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls",
             get(list).post(create),
+        )
+        .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/tool-options",
+            get(tool_modifiers::options),
         )
         .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls/missile-attraction",
@@ -204,10 +209,16 @@ async fn modifier(
     adjustment: i32,
     requested_mode: &str,
     attack: Option<&physical_attack::Prepared>,
+    tool: Option<&EntryRef>,
 ) -> Result<RollStatistics> {
     let Some(key) = key else {
         return Ok(RollStatistics::freeform(Some(f64::from(adjustment))));
     };
+    if let Some(tool) = tool
+        && !builder::visible_tool(tx, campaign, owner, character, tool).await?
+    {
+        return Err(Problem::missing());
+    }
     if attack.is_none() {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
     }
@@ -284,6 +295,23 @@ async fn modifier(
     } else {
         0.0
     };
+    let mut tool_bonus = 0.0;
+    if let Some(tool) = tool {
+        let report = evaluation.as_ref().unwrap_or(&Value::Null);
+        if game::has_tool_training(&state, report, &refs, tool)
+            && let Some(proficiency) = stats.values.get("proficiency.bonus")
+        {
+            let rank = stats
+                .proficiency_ranks
+                .get(key)
+                .copied()
+                .unwrap_or(ProficiencyRank::None);
+            tool_bonus = tool_modifiers::extra_bonus(rank, proficiency.value);
+            if key.starts_with("skill.") && rank >= ProficiencyRank::Proficient {
+                advantage |= tool_modifiers::revised_rule(tx, campaign, owner, report).await?;
+            }
+        }
+    }
     let value = if let Some(attack) = attack {
         Some(
             stat.map_or(0.0, |v| v.value)
@@ -292,7 +320,7 @@ async fn modifier(
         )
     } else {
         stat.filter(|_| !stats.unverified_checks.contains(key))
-            .map(|v| v.value + f64::from(adjustment) + check_bonus)
+            .map(|v| v.value + f64::from(adjustment) + check_bonus + tool_bonus)
     };
     Ok(RollStatistics {
         revision: Some(revision),
@@ -344,6 +372,13 @@ pub(super) async fn create_tx(
     }
     if let Some(context) = &input.help_context {
         context.validate(&input.kind)?;
+    }
+    let tool = input
+        .help_context
+        .as_ref()
+        .and_then(CheckRoll::tool_reference);
+    if tool.is_some() {
+        options::require_module_tx(tx, campaign, "compendium").await?;
     }
     let key = if input.kind == "attack"
         && input
@@ -487,6 +522,7 @@ pub(super) async fn create_tx(
             input.adjustment,
             &input.mode,
             attack.as_ref(),
+            tool,
         )
         .await?;
         sqlx::query(

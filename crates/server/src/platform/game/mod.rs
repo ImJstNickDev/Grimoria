@@ -25,7 +25,7 @@ pub(in crate::platform) use runtime::{ItemTurn, sentient_suspend, sentient_turn}
 pub(in crate::platform) use runtime::{
     acquired_sheet_feature, action_surge_used, active_rest_proficiencies, apply_training_grants,
     combat_action_sources, effective_training, equipment, grant_narrative_inspiration,
-    save_action_surge,
+    has_tool_training, save_action_surge,
 };
 
 pub(crate) use history::{

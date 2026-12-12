@@ -1,6 +1,6 @@
 //! Character construction and already activated sheets share the Platform character ID.
 mod catalog;
-pub(in crate::platform) use catalog::proficiency_catalog;
+pub(in crate::platform) use catalog::{proficiency_catalog, tool_options, visible_tool};
 mod drafts;
 mod initial_state;
 mod lifecycle;

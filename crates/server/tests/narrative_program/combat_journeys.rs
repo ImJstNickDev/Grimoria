@@ -1180,3 +1180,243 @@ async fn help_roll_change(
     json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":f.program(actor).await["membershipEpoch"],
         "expectedRevision":roll["recipients"][0]["revision"],"action":action,"total":12,"expectedHelpId":help})
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn exact_tools_use_rest_training_for_help_and_edition_bound_physical_checks(db: PgPool) {
+    let f = Fixture::new(&db).await;
+    let release = catalog_fixture(&db, f.campaign).await;
+    let source = "action.codex.typed-assist";
+    let acquired = "trait.codex.skill-versatility";
+    let skill = "skill.codex.skill-perception";
+    let kit = "equipment.codex.receipt-kit";
+    let other_tool = "equipment.codex.other-kit";
+    let hidden = "equipment.codex.hidden-kit";
+    let reference = |entry: &str| json!({"entryId":entry,"packId":"synthetic-codex","packVersion":"1.0.0","revision":1});
+    for (id, kind, visible, data) in [
+        (
+            source,
+            "action",
+            "dm",
+            json!({"economy":"action","help":{
+                "version":1,"check":"proficientSkillOrTool","attack":"firstAlly","expires":"startOfHelperNextTurn"
+            }}),
+        ),
+        (acquired, "trait", "public", json!({})),
+        (skill, "skill", "public", json!({"ability":"wis"})),
+        (kit, "equipment", "public", json!({"category":"tool"})),
+        (
+            other_tool,
+            "equipment",
+            "public",
+            json!({"category":"tool"}),
+        ),
+        (hidden, "equipment", "dm", json!({"category":"tool"})),
+    ] {
+        sqlx::query(
+            "INSERT INTO grimoria.catalog_revisions (pack_key,entry_id,revision,fingerprint)
+            SELECT pack_key,$2,1,'synthetic' FROM grimoria.catalog_releases WHERE id=$1",
+        )
+        .bind(release)
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_entries
+            (release_id,pack_key,entry_id,source_id,kind,revision,fingerprint,visibility,entry)
+            SELECT id,pack_key,$2,'codex',$3,1,'synthetic',$4,$5 FROM grimoria.catalog_releases WHERE id=$1")
+            .bind(release).bind(id).bind(kind).bind(visible).bind(json!({"data":data}))
+            .execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO grimoria.catalog_translations(release_id,entry_id,language,name,description,aliases)
+            VALUES ($1,$2,'en',$2,'Synthetic catalog entry','{}')")
+            .bind(release).bind(id).execute(&db).await.unwrap();
+    }
+
+    let [helper, revised, classic] = &f.players;
+    let mut helper_swap = Value::Null;
+    for (member, era) in [(helper, "2024"), (revised, "2024"), (classic, "2014")] {
+        let character = member.character.unwrap();
+        let initial = reference(skill);
+        let proficiency = |entry: &str| json!({"key":entry,"entry":reference(entry),"sources":[reference(acquired)],"expertiseSources":[]});
+        let group = format!("{acquired}@synthetic-codex@1.0.0@1/species/replacement");
+        let mut grants = vec![json!({"source":reference(acquired),"level":1,"benefit":{
+            "kind":"entry","entry":reference(acquired),"quantity":1
+        }})];
+        let mut proficiencies = vec![proficiency(skill)];
+        if member.id != helper.id {
+            proficiencies.push(proficiency(kit));
+        } else {
+            grants.push(json!({"source":reference(acquired),"level":1,"benefit":{
+                "kind":"proficiency","entry":initial
+            }}));
+            helper_swap = json!([{"source":reference(acquired),"group":"replacement",
+                "initial":initial,"selected":reference(kit)}]);
+        }
+        let report = json!({
+            "originRules":era,"grants":grants,"stats":{"proficiencies":proficiencies},
+            "choices":[{"id":group,"source":reference(acquired),"min":1,"max":1,"level":1,
+                "options":[{"id":"perception","entry":initial,"benefits":[{"kind":"proficiency","entry":initial}]}]}],
+            "retainedChoices":{(group):["perception"]}
+        });
+        let state = json!({"level":3,
+            "abilityScores":{"strength":10,"dexterity":16,"constitution":10,"intelligence":10,"wisdom":14,"charisma":10}
+        });
+        sqlx::query("INSERT INTO grimoria.character_sheets(character_id,campaign_id,account_id,mode,build,state,evaluation)
+            VALUES($1,$2,$3,'guided','{}',$4,$5)")
+            .bind(character).bind(f.campaign).bind(member.id).bind(state).bind(report).execute(&db).await.unwrap();
+        for entry in [acquired, skill, kit] {
+            sqlx::query(
+                "INSERT INTO grimoria.catalog_references
+                (id,campaign_id,account_id,character_id,consumer,release_id,entry_id,revision)
+                VALUES($1,$2,$3,$4,'typed-tool-test',$5,$6,1)",
+            )
+            .bind(Uuid::new_v4())
+            .bind(f.campaign)
+            .bind(member.id)
+            .bind(character)
+            .bind(release)
+            .bind(entry)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+    }
+
+    opened(&f).await;
+    let options = f.api(&f.dm, Method::GET, "/rolls/tool-options", None).await;
+    assert_eq!(options.status(), StatusCode::OK);
+    let options = body(options).await;
+    assert_eq!(options["tools"].as_array().unwrap().len(), 2);
+    assert!(!options.to_string().contains(hidden));
+    assert_eq!(
+        f.api(revised, Method::GET, "/rolls/tool-options", None)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    apply(
+        &f,
+        &f.dm,
+        "startEncounter",
+        json!({"title":"Prova con strumenti","mode":"hidden",
+        "characters":[helper.character,revised.character,classic.character]}),
+    )
+    .await;
+    let prepared = snapshot(&f, &f.dm).await;
+    for (name, total) in [
+        ("Viandante 0", 18),
+        ("Viandante 1", 14),
+        ("Viandante 2", 10),
+    ] {
+        let row = &participant(&prepared, name)["rowId"];
+        apply(&f, &f.dm, "initiative", json!({"rowId":row,"total":total})).await;
+    }
+    apply(&f, &f.dm, "startTurns", json!({})).await;
+    let active = snapshot(&f, &f.dm).await;
+    let grant = |selected: &str| {
+        json!({
+            "participantId":participant(&active,"Viandante 0")["id"],
+            "allies":[participant(&active,"Viandante 1")["id"]],
+            "scope":{"kind":"tool","tool":"Nome dichiarato","toolReference":reference(selected)},
+            "source":{"entryId":source,"releaseId":release,"revision":1},"secret":true,"confirm":true
+        })
+    };
+    let missing_training = send(&f, &f.dm, &command(&active, "grantHelp", grant(kit))).await;
+    assert_eq!(
+        missing_training.status(),
+        StatusCode::CONFLICT,
+        "{}",
+        body(missing_training).await
+    );
+    sqlx::query("UPDATE grimoria.character_sheets SET state=jsonb_set(state,'{restProficiencyChoices}',$2) WHERE character_id=$1")
+        .bind(helper.character).bind(helper_swap).execute(&db).await.unwrap();
+    apply(&f, &f.dm, "grantHelp", grant(kit)).await;
+
+    let context = |selected: &str| json!({"kind":"tool","tool":"Nome dichiarato","toolReference":reference(selected)});
+    let recipient = revised.character.unwrap();
+    for (tool, expected) in [
+        (Some(context(other_tool)), "normal"),
+        (
+            Some(json!({"kind":"tool","tool":"Nome dichiarato"})),
+            "normal",
+        ),
+    ] {
+        let roll = new_help_roll(&f, "skill", "skill.perception", "normal", recipient, tool).await;
+        let view = help_roll_detail(&f, revised, &roll).await;
+        assert!(view["recipients"][0].get("helpId").is_none(), "{view}");
+        assert_eq!(view["recipients"][0]["mode"], expected);
+        assert_eq!(view["recipients"][0]["modifier"], 4.0);
+    }
+    let ability = new_help_roll(
+        &f,
+        "ability",
+        "dex",
+        "normal",
+        recipient,
+        Some(context(kit)),
+    )
+    .await;
+    let detail = help_roll_detail(&f, revised, &ability).await;
+    assert_eq!(detail["recipients"][0]["modifier"], 5.0);
+    assert_eq!(detail["recipients"][0]["mode"], "advantage");
+    assert!(detail["recipients"][0]["helpId"].is_string());
+
+    let classic_roll = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "normal",
+        classic.character.unwrap(),
+        Some(context(kit)),
+    )
+    .await;
+    let detail = help_roll_detail(&f, classic, &classic_roll).await;
+    assert_eq!(detail["recipients"][0]["mode"], "normal");
+    assert_eq!(detail["recipients"][0]["modifier"], 4.0);
+
+    let mut named = context(kit);
+    named["tool"] = json!("Altro nome per lo stesso riferimento");
+    let revised_roll = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "disadvantage",
+        recipient,
+        Some(named),
+    )
+    .await;
+    let detail = help_roll_detail(&f, revised, &revised_roll).await;
+    let facts = &detail["recipients"][0];
+    assert_eq!(facts["modifier"], 4.0);
+    assert_eq!(facts["mode"], "normal");
+    let answer = help_roll_change(&f, revised, &detail, Some(&facts["helpId"]), "answer").await;
+    let path = format!("/rolls/{revised_roll}/{recipient}");
+    let response = f
+        .api(revised, Method::PUT, &path, Some(answer.clone()))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let receipt = body(response).await;
+    let retry = f.api(revised, Method::PUT, &path, Some(answer)).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(body(retry).await, receipt);
+    let detail = help_roll_detail(&f, revised, &revised_roll).await;
+    assert_eq!(detail["recipients"][0]["helpApplied"], true);
+    assert_eq!(detail["recipients"][0]["total"], 12);
+    assert!(
+        help_roll_detail(&f, revised, &ability).await["recipients"][0]
+            .get("helpId")
+            .is_none()
+    );
+    let plain = new_help_roll(
+        &f,
+        "skill",
+        "skill.perception",
+        "normal",
+        recipient,
+        Some(context(kit)),
+    )
+    .await;
+    let detail = help_roll_detail(&f, revised, &plain).await;
+    assert_eq!(detail["recipients"][0]["mode"], "advantage");
+    assert_eq!(detail["recipients"][0]["modifier"], 4.0);
+}

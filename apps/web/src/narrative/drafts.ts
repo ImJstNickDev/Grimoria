@@ -3,6 +3,7 @@ import { getContext } from 'svelte';
 import type { Content, NoticePolicy, Subtab, Target } from './model';
 import type { RollKind, AttackCircumstances, AttackTarget, advantages } from './rolls';
 import type { Graph } from './engine/graph';
+import type { ToolOption } from './ToolReference.svelte';
 
 export interface Drafts {
   tab?: Subtab;
@@ -35,6 +36,7 @@ export interface Drafts {
     helpCheck?: 'task' | 'tool';
     helpTask?: string;
     helpTool?: string;
+    selectedTool?: ToolOption;
     attackTarget?: AttackTarget;
     attackCircumstances?: AttackCircumstances;
     notice: NoticePolicy;

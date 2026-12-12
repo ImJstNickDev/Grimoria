@@ -1,12 +1,13 @@
 <script lang="ts">
   import { skillLabels } from '../builder/labels';
   import CompanionDialog from '../game/runtime/CompanionDialog.svelte';
+  import ToolReference, { toolCheck, type ToolOption } from '../narrative/ToolReference.svelte';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import type { CombatParticipant, Encounter, HelpScope } from './model';
   import type { CombatSession } from './session.svelte';
 
-  let { encounter, participant, session }: {
-    encounter: Encounter; participant: CombatParticipant; session: CombatSession;
+  let { campaignId, encounter, participant, session }: {
+    campaignId: string; encounter: Encounter; participant: CombatParticipant; session: CombatSession;
   } = $props();
   let open = $state(false);
   let revision = $state<number>();
@@ -14,6 +15,7 @@
   let kind = $state<HelpScope['kind']>('task');
   let task = $state('');
   let tool = $state('');
+  let selectedTool = $state.raw<ToolOption>();
   let skill = $state('perception');
   let target = $state('');
   let ally = $state('');
@@ -30,7 +32,7 @@
     && participant.economy?.pools?.some(pool => pool.id === 'action' && pool.available));
   const existing = $derived(encounter.help?.filter(h => h.helper === participant.id || h.allies.includes(participant.id)) ?? []);
   const ready = $derived(confirm && (multiple ? allies.some(id => id !== target) : ally && (kind !== 'attack' || ally !== target))
-    && (kind === 'attack' ? target : kind === 'task' ? task.trim() : kind === 'tool' ? tool.trim() : skill));
+    && (kind === 'attack' ? target : kind === 'task' ? task.trim() : kind === 'tool' ? selectedTool || tool.trim() : skill));
 
   function select(index: number) {
     sourceIndex = index;
@@ -43,6 +45,7 @@
     allies = [];
     task = '';
     tool = '';
+    selectedTool = undefined;
     target = '';
     secret = false;
     revision = encounter.revision;
@@ -52,7 +55,7 @@
     event.preventDefault();
     if (!source || !ready || revision !== encounter.revision) return;
     const scope = kind === 'task' ? { kind, task: task.trim() } : kind === 'skill' ? { kind, stat: 'skill.' + skill }
-      : kind === 'tool' ? { kind, tool: tool.trim() } : { kind, target };
+      : kind === 'tool' ? (selectedTool ? toolCheck(selectedTool) : { kind, tool: tool.trim() }) : { kind, target };
     const sent = await session.command('grantHelp', {
       participantId: participant.id,
       source: { entryId: source.entryId, releaseId: source.releaseId, revision: source.revision },
@@ -120,7 +123,8 @@
           {#each skillLabels as [key, , name]}<option value={key}>{name}</option>{/each}
         </select></label>
       {:else if kind === 'tool'}
-        <label class="shell-field">Strumento<input required maxlength="125" bind:value={tool} /></label>
+        <ToolReference {campaignId} bind:selected={selectedTool} />
+        {#if !selectedTool}<label class="shell-field">Strumento<input required maxlength="125" bind:value={tool} /></label>{/if}
       {/if}
       <label><input type="checkbox" bind:checked={secret} /> Aiuto riservato ai partecipanti coinvolti</label>
       <label><input type="checkbox" bind:checked={confirm} /> {kind === 'attack' ? 'L’avversario è entro 5 piedi da chi aiuta.'

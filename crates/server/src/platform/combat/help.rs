@@ -1,5 +1,7 @@
 //! The encounter grants a benefit and lets the physical roll transaction consume it.
 use super::{model::*, *};
+use crate::platform::builder;
+use grimoria_compendium::builder::EntryRef;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -38,10 +40,20 @@ struct Rule {
     deny_unknown_fields
 )]
 enum Match {
-    Task { task: String },
-    Skill { stat: String },
-    Tool { tool: String },
-    Attack { target: Uuid },
+    Task {
+        task: String,
+    },
+    Skill {
+        stat: String,
+    },
+    Tool {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_reference: Option<EntryRef>,
+    },
+    Attack {
+        target: Uuid,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -74,17 +86,40 @@ struct Withdraw {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub(in crate::platform) enum CheckRoll {
-    Task { task: String },
-    Tool { tool: String },
+    Task {
+        task: String,
+    },
+    Tool {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_reference: Option<EntryRef>,
+    },
 }
 
 impl CheckRoll {
     pub(in crate::platform) fn validate(&self, roll_kind: &str) -> Result<()> {
         let allowed = match self {
             Self::Task { task } => matches!(roll_kind, "skill" | "ability") && valid_task(task),
-            Self::Tool { tool } => tool_check(roll_kind) && valid_tool(tool),
+            Self::Tool {
+                tool,
+                tool_reference,
+            } => {
+                valid_tool(tool)
+                    && match tool_reference {
+                        Some(reference) => {
+                            matches!(roll_kind, "skill" | "ability")
+                                && valid_tool_reference(reference)
+                        }
+                        None => tool_check(roll_kind),
+                    }
+            }
         };
         if !allowed {
             return Err(Problem::bad(
@@ -93,6 +128,24 @@ impl CheckRoll {
         }
         Ok(())
     }
+
+    pub(in crate::platform) fn tool_reference(&self) -> Option<&EntryRef> {
+        match self {
+            Self::Tool { tool_reference, .. } => tool_reference.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+fn valid_tool_reference(reference: &EntryRef) -> bool {
+    reference.revision > 0
+        && [
+            &reference.entry_id,
+            &reference.pack_id,
+            &reference.pack_version,
+        ]
+        .into_iter()
+        .all(|field| !field.trim().is_empty())
 }
 
 fn tool_check(kind: &str) -> bool {
@@ -170,10 +223,14 @@ pub(super) async fn grant(
                 && narrative_rolls::stat_key("skill", Some(stat))
                     .is_ok_and(|key| key.as_deref() == Some(stat))
         }
-        Match::Tool { tool } => {
+        Match::Tool {
+            tool,
+            tool_reference,
+        } => {
             rule.check == Check::ProficientSkillOrTool
                 && input.allies.len() == 1
                 && valid_tool(tool)
+                && tool_reference.as_ref().is_none_or(valid_tool_reference)
         }
         Match::Attack { target } => {
             *target != input.participant_id
@@ -205,6 +262,20 @@ pub(super) async fn grant(
             "Verifica la fonte, i partecipanti e il tiro da aiutare.",
         ));
     }
+    if let Match::Tool {
+        tool_reference: Some(tool),
+        ..
+    } = &input.scope
+    {
+        confirm_tool_training(
+            tx,
+            scope.campaign,
+            &stored.enc.participants[index],
+            stored.enc.participant(input.allies[0])?,
+            tool,
+        )
+        .await?;
+    }
     let context = stored.context(scope);
     rules::payment(
         tx,
@@ -227,6 +298,50 @@ pub(super) async fn grant(
     let result = json!({"helpId":help.id,"allies":help.allies,"scope":help.scope,"source":help.source,"secret":help.secret});
     stored.enc.help.push(help);
     Ok(result)
+}
+
+async fn confirm_tool_training(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    helper: &Value,
+    ally: &Value,
+    tool: &EntryRef,
+) -> Result<()> {
+    options::require_module_tx(tx, campaign, "character-builder").await?;
+    for participant in [helper, ally] {
+        let character = uid(participant, "characterId").ok_or_else(Problem::missing)?;
+        let (account, joined): (Uuid, time::OffsetDateTime) = sqlx::query_as(
+            "SELECT c.account_id,m.joined_at FROM grimoria.characters c
+             JOIN grimoria.memberships m USING(campaign_id,account_id)
+             JOIN grimoria.accounts a ON a.id=c.account_id
+             WHERE c.campaign_id=$1 AND c.id=$2 AND c.status='active'
+             AND m.role='player' AND m.revoked_at IS NULL AND NOT a.suspended",
+        )
+        .bind(campaign)
+        .bind(character)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(Problem::missing)?;
+        if uid(participant, "account") != Some(account)
+            || uid(participant, "epoch") != Some(game::membership_epoch(campaign, account, joined))
+            || !builder::visible_tool(tx, campaign, account, character, tool).await?
+        {
+            return Err(Problem::missing());
+        }
+    }
+    let character = uid(helper, "characterId").ok_or_else(Problem::missing)?;
+    let owner = uid(helper, "account").ok_or_else(Problem::missing)?;
+    let (state, report): (Value, Option<Value>) = sqlx::query_as(
+        "SELECT state,evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2 AND account_id=$3",
+    ).bind(campaign).bind(character).bind(owner).fetch_optional(&mut **tx).await?
+        .ok_or_else(|| Problem::conflict("Manca la scheda di chi aiuta."))?;
+    let refs = builder::storage::sheet_references(tx, campaign, owner, false, character).await?;
+    if !game::has_tool_training(&state, report.as_ref().unwrap_or(&Value::Null), &refs, tool) {
+        return Err(Problem::conflict(
+            "Chi aiuta deve avere la competenza nello strumento selezionato.",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn withdraw(stored: &mut Stored, payload: Value, dm: bool) -> Result<Value> {
@@ -332,11 +447,25 @@ fn matching(s: &Stored, roll: HelpRoll<'_>) -> Vec<Uuid> {
                         .is_some_and(|c| c["kind"] == "task" && c["task"] == *task)
             }
             Match::Skill { stat } => roll.kind == "skill" && roll.stat == Some(stat.as_str()),
-            Match::Tool { tool } => {
+            Match::Tool {
+                tool,
+                tool_reference,
+            } => {
                 tool_check(roll.kind)
-                    && roll
-                        .check
-                        .is_some_and(|c| c["kind"] == "tool" && c["tool"] == *tool)
+                    && roll.check.is_some_and(|check| {
+                        if check["kind"] != "tool" {
+                            return false;
+                        }
+                        match (tool_reference, check.get("toolReference")) {
+                            (Some(expected), Some(reference)) => {
+                                matches!(roll.kind, "ability" | "skill")
+                                    && serde_json::from_value::<EntryRef>(reference.clone())
+                                        .is_ok_and(|entry| entry == *expected)
+                            }
+                            (None, None) => check["tool"] == *tool,
+                            _ => false,
+                        }
+                    })
             }
             Match::Attack { target } if roll.kind == "attack" => {
                 let Some(context) = roll.attack.map(|c| &c["target"]) else {

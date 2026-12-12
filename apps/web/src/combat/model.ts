@@ -166,7 +166,7 @@ export type CreatureActionView = {
     recovery: CreatureRecovery; summon?: { rangeFeet: number; names: string[] } | null } | null;
 };
 export type HelpScope = { kind: 'task'; task: string } | { kind: 'skill'; stat: string }
-  | { kind: 'tool'; tool: string } | { kind: 'attack'; target: string };
+  | { kind: 'tool'; tool: string; toolReference?: EntryRef } | { kind: 'attack'; target: string };
 export type HelpSource = { entryId: string; releaseId: string; revision: number; name: string; edition: string;
   rule: { check: 'task' | 'proficientSkillOrTool'; attack: 'selectedAlly' | 'firstAlly' } };
 export type CreatureSphereView = { concentrationId: string; position: string; movementFeet: number;
