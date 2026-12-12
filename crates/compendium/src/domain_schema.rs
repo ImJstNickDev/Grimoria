@@ -416,6 +416,15 @@ pub fn validate_data(kind: &str, data: &Value, path: &str) -> Vec<ValidationErro
             "L’effetto a tempo richiede un uso autonomo, una durata supportata e benefici distinti.",
         )];
     }
+    if data.get("boundCreatureCall").is_some()
+        && (data.get("summon").is_some() || data.get("charges").is_some())
+    {
+        return vec![ValidationError::new(
+            format!("{path}/boundCreatureCall"),
+            "incompatible_bound_creature_call",
+            "Il richiamo richiede una creatura associata e usa l’azione del portatore.",
+        )];
+    }
     for (field, valid) in [
         (
             "itemCurse",

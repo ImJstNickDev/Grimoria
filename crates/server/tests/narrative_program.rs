@@ -2,6 +2,8 @@
 mod ability_activation;
 #[path = "narrative_program/combat.rs"]
 mod combat;
+#[path = "narrative_program/combat_bound_calls.rs"]
+mod combat_bound_calls;
 #[path = "narrative_program/combat_journeys.rs"]
 mod combat_journeys;
 #[path = "narrative_program/combat_summons.rs"]

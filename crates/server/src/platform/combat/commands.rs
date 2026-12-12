@@ -177,6 +177,12 @@ pub(super) async fn apply(
         "dismissSummon" | "expireSummon" | "dispelObjectForm" => {
             detail = summons::end(tx, scope, s, kind, p).await?
         }
+        "bindCreatureCall"
+        | "scheduleBoundCreatureCall"
+        | "placeBoundCreatureCall"
+        | "detachBoundCreatureCall" => {
+            detail = bound_creature_calls::command(tx, scope, s, kind, p).await?;
+        }
         "remove" | "regroup" => {
             let pid = required(p, "participantId")?;
             let member = s.enc.participant(pid)?.clone();
@@ -189,7 +195,18 @@ pub(super) async fn apply(
             if uid(p, "rowId") == Some(old) && kind == "regroup" {
                 return Err(Problem::bad("La creatura è già nel gruppo."));
             }
-            if s.enc.current_row == Some(old) && s.enc.row_mut(old)?.members.len() == 1 {
+            let bound_followers = if kind == "regroup" {
+                bound_creature_calls::regrouping_with_bearer(tx, s, pid).await?
+            } else {
+                Vec::new()
+            };
+            if s.enc.current_row == Some(old)
+                && s.enc
+                    .row_mut(old)?
+                    .members
+                    .iter()
+                    .all(|member| *member == pid || bound_followers.contains(member))
+            {
                 return Err(Problem::conflict(
                     "Avanza a un’altra riga o concludi l’incontro prima di rimuovere l’unico partecipante di turno.",
                 ));
@@ -206,11 +223,12 @@ pub(super) async fn apply(
                 }
                 let context = s.context(scope);
                 rules::suspend(tx, &context, &mut s.enc.participants, Some(pid)).await?;
-                if p.get("despawn")
+                let despawn = p
+                    .get("despawn")
                     .map(|value| decode(value.clone()))
                     .transpose()?
-                    .unwrap_or(false)
-                {
+                    .unwrap_or(false);
+                if despawn {
                     creature_focus::despawn(tx, &context, &mut s.enc.participants, pid).await?;
                 } else {
                     creature_focus::suspend(tx, &context, &mut s.enc.participants, Some(pid))
@@ -244,6 +262,7 @@ pub(super) async fn apply(
                 {
                     grapples::remove_target(tx, &context, target).await?;
                 }
+                bound_creature_calls::record_absence(tx, scope, s, pid, despawn).await?;
                 s.enc.participants.retain(|v| uid(v, "id") != Some(pid));
                 help::remove(&mut s.enc, pid);
             }
@@ -267,6 +286,17 @@ pub(super) async fn apply(
                     .iter_mut()
                     .find(|v| uid(v, "id") == Some(pid))
                     .unwrap()["rowId"] = json!(target);
+                for id in bound_followers {
+                    s.enc.unlink(id);
+                    s.enc.row_mut(target)?.members.push(id);
+                    let follower = s
+                        .enc
+                        .participants
+                        .iter_mut()
+                        .find(|row| uid(row, "id") == Some(id))
+                        .ok_or_else(Problem::internal)?;
+                    follower["rowId"] = json!(target);
+                }
                 for follower in &mut s.enc.participants {
                     if uid(follower, "initiativeFollows").is_some()
                         && (uid(follower, "summonCreatorParticipant") == Some(pid)
@@ -421,6 +451,7 @@ pub(super) async fn apply(
     scope.log(tx, s, "combat.command", detail).await
 }
 pub(super) async fn finish(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &mut Stored) -> Result<()> {
+    bound_creature_calls::conclude(tx, s).await?;
     super::creature_cones::end_encounter(tx, scope, s).await?;
     item_attack_replacement::retire(tx, scope.campaign, s.enc.id, None).await?;
     close_character_entries(tx, s.enc.id, None).await?;

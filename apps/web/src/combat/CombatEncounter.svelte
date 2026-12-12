@@ -11,6 +11,7 @@
   import CombatLog from './CombatLog.svelte';
   import CombatRolls from './CombatRolls.svelte';
   import CombatSummons from './CombatSummons.svelte';
+  import BoundCreatureCalls from './BoundCreatureCalls.svelte';
   import CreatureFields from './CreatureFields.svelte';
   import CreaturePicker from './CreaturePicker.svelte';
   import { combatModes, combatPhases, creatureKinds, defaultVisibility, visibilityLabels,
@@ -180,6 +181,8 @@
       <button type="button" class="shell-button" disabled={writing} onclick={() => open('conclude')}>Concludi</button>
     </div>
   </header>
+
+  <BoundCreatureCalls {encounter} {session} />
 
   {#if !running}
     <div class="cb-preparation">

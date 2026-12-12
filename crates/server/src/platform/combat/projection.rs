@@ -387,6 +387,10 @@ pub(super) async fn read(
         if include_mechanics && s.enc.active_visit() && !s.enc.sphere_ends.is_empty() {
             result["creatureSphereEnds"] = json!(creature_sphere::end_views(&s.enc));
         }
+        if include_mechanics && s.enc.phase != Phase::Concluded {
+            result["boundCreatureCalls"] =
+                super::bound_creature_calls::projection(tx, scope, s, None).await?;
+        }
         return Ok(result);
     }
     let cid:Option<Uuid>=sqlx::query_scalar("SELECT id FROM grimoria.characters WHERE campaign_id=$1 AND account_id=$2 AND status='active'").bind(scope.campaign).bind(scope.actor.account_id).fetch_optional(&mut **tx).await?;
@@ -413,6 +417,10 @@ pub(super) async fn read(
         .map(|p| (p.account_id, p.character_name.unwrap_or(p.display_name)))
         .collect();
     let mut result = player(s, &v, &names);
+    if include_mechanics {
+        result["boundCreatureCalls"] =
+            super::bound_creature_calls::projection(tx, scope, s, Some(&v)).await?;
+    }
     if let Some(ps) = result["participants"].as_array_mut() {
         for item in ps.iter_mut().filter(|p| p["own"] == true) {
             let p = s.enc.participant(required(item, "id")?)?;
