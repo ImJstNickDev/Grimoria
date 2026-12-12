@@ -105,12 +105,15 @@
       <div><dt>Bersagli della metamagia</dt><dd>{alteration.targets.flatMap(index =>
         preview.targets[index] ? [preview.targets[index].name] : []).join(' · ')}</dd></div>
     {/if}
-    {#if alteration?.save || alteration?.zeroOnSuccess}
+    {#if spell.savingThrow || alteration?.save || alteration?.zeroOnSuccess}
       <div><dt>Tiro salvezza</dt><dd>{[
-        alteration.save === 'disadvantage' ? 'Svantaggio' :
-          alteration.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
-          alteration.save === 'automaticSuccess' ? 'Successo automatico' : '',
-        alteration.zeroOnSuccess ? 'Nessun danno in caso di successo' : '',
+        spell.savingThrow ? spellAbility(spell.savingThrow.ability) : '',
+        spell.savingThrow?.success === 'half' ? 'Danni dimezzati se riesce' :
+          spell.savingThrow?.success === 'negates' ? 'Annulla l’esito dichiarato se riesce' : '',
+        alteration?.save === 'disadvantage' ? 'Svantaggio' :
+          alteration?.save === 'disadvantageFirst' ? 'Svantaggio al primo tiro' :
+          alteration?.save === 'automaticSuccess' ? 'Successo automatico' : '',
+        alteration?.zeroOnSuccess ? 'Nessun danno in caso di successo' : '',
       ].filter(Boolean).join(' · ')}</dd></div>
     {/if}
     {#if alteration?.fromDamage && alteration.toDamage}

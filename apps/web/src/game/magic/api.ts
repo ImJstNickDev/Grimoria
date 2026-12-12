@@ -3,7 +3,7 @@ import { campaignPath } from '../../campaigns/api';
 import { postCombat } from '../../combat/api';
 import { api } from '../../ui/api';
 import { applyHitPoints } from '../hp-api';
-import type { CastResultLink, DamageType, HitPointContext, HitPointOperation, PreparedOperation } from '../hp-model';
+import type { CastResultLink, DamageType, HitPointContext, HitPointOperation, PreparedOperation, SpellSaveOutcome } from '../hp-model';
 
 export type CastMode = 'cantrip' | 'ritual' | 'slot' | 'pact' | 'resource' | 'item' | 'dmException';
 export type CastTarget =
@@ -39,6 +39,11 @@ export type MagicRoll = {kind: 'damage' | 'healing'; count: number; sides: numbe
 export type DamageRoll = Omit<MagicRoll, 'kind'> & {types: Exclude<DamageType, 'generic'>[]};
 export type CastDamageComponent = {type: Exclude<DamageType, 'generic'>; total: number; dice?: PhysicalDie[]};
 export type MagicTime = {amount?: number; unit?: string; kind?: string; trigger?: string};
+export type SavingThrow = {ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha'; success: 'negates' | 'half' | 'custom'};
+export type SaveDamage = Omit<SavingThrow, 'success'> & {
+  success: 'negates' | 'half'; edition: '2014' | '2024'; type: Exclude<DamageType, 'generic'>;
+  failed: number; succeeded: number;
+};
 
 export type CastOption = {
   spell: EntryRef; spellName: string; source: EntryRef; sourceName: string; mode: CastMode; level: number;
@@ -51,6 +56,7 @@ export type CastOption = {
   targetUsage?: {creatureTypes: string[]};
   ability: string | null; saveDc: number | null; attackBonus: number | null; formula: MagicRoll | null;
   damageProfile?: DamageRoll[];
+  savingThrow?: SavingThrow;
   damageUpcast?: {components: number[]; additionalDice: number};
   attackBonusDice?: {count: number; sides: number; sign: 'add' | 'subtract'}[];
   attackMode?: 'normal' | 'advantage' | 'disadvantage';
@@ -367,13 +373,14 @@ export function applyCastEffect(campaign: string, cast: string, options: CastEff
 
 export type CastHealthTarget = {
   id: string; name: string; revision: number;
-  settled?: {amount: number; commandId: string; effectiveAmount?: number} | null;
+  settled?: {amount: number; commandId: string; effectiveAmount?: number; saveOutcome?: SpellSaveOutcome} | null;
   damageProtection?: 'pending' | 'prevented' | null;
   antimagicProtected?: boolean;
 } & ({kind: 'character'} | {kind: 'creature'; encounterId: string});
 export type CastHealthResult = {
   resultIndex: number; kind: 'damage' | 'healing'; reportedTotal: number; targets: CastHealthTarget[];
   damageComponents?: CastDamageComponent[];
+  saveDamage?: SaveDamage;
 };
 export type CastHealthOptions = Omit<HitPointContext, 'revision'> & {castRevision: number; results: CastHealthResult[]};
 

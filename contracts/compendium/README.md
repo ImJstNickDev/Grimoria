@@ -147,6 +147,12 @@ La dichiarazione può coesistere con `removesItemCurses` sullo stesso incantesim
 
 In `feature.data.d20Substitution`, il profilo `pool` versione 1 dichiara quanti d20 naturali registrare a fine riposo lungo e quali tiri sono ammessi fra `abilityCheck`, `savingThrow` e `attackRoll`. Il campo `targets` permette l’uso sul titolare o anche su una creatura che vede. Il profilo `increasePool` rimanda con `source.target` alla riserva da aumentare. Il motore verifica l’acquisizione e la revisione fissata di entrambe le fonti e usa il numero maggiore per la stessa riserva. [Esempio sintetico importabile](../rules/fixtures/d20-substitution.json)
 
+### Esito del tiro salvezza sul danno
+
+`spell.data.save` dichiara `ability` e `success`. Per un ramo di danno monotipico verificato, `negates` indica zero danni in caso di successo e `half` la metà. `custom` conserva la risoluzione al tavolo. Usare `custom` quando il danno dipende da esiti ulteriori, per esempio da una posizione ottenuta dopo il tiro. Un elenco `saves` separato indica altri tiri salvezza e mantiene la risoluzione del danno al tavolo. Geometria, idoneità, condizioni ed effetti collaterali restano nelle procedure della singola fonte.
+
+Magia usa un risultato fisico di `castDamageProfile` se tutte le componenti registrate hanno lo stesso tipo. Con `castFormula` di danno richiede un solo riferimento `data.damage[].type.target` a un tipo standard. L’anteprima del lancio comunica la dichiarazione. Il riepilogo riservato ai DM propone i valori del ramo di danno secondo l’edizione della fonte. Il Dungeon Master manda al comando PF originale `castResult.saveOutcome` con `failed` o `succeeded`, la revisione del lancio e l’importo corrispondente. Il danno finale usa il percorso con importo deciso al tavolo.
+
 ### Creature evocate
 
 Un incantesimo che offre una scelta al lancio usa `summon.variants` con `id`, `name` e `statBlock` per ogni variante. `statBlock` fissa `packId`, `packVersion`, `entryId` e `revision`. Il blocco appartiene alla release dell’incantesimo o a una sua dipendenza esatta. La scheda comunica solo le opzioni autorizzate al lanciatore. La ricevuta confermata conserva la chiave e governa la successiva creazione. Un profilo a blocco unico continua a dichiarare `summon.statBlock`.

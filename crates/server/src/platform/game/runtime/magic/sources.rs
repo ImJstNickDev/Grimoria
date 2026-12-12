@@ -480,6 +480,7 @@ pub(super) async fn options(
                 attack_bonus_dice: vec![],
                 ability: src.casting_ability.clone(),
                 save_dc: bonus.map(|b| 8 + b),
+                saving_throw: None,
                 attack_bonus: bonus,
                 formula: formula
                     .as_ref()
@@ -586,7 +587,9 @@ pub(super) async fn options(
         &sheet.state,
         crate::platform::game::effects::CheckScope::Attack,
     )?;
+    let saving_throw = saving_throw::declaration(&data);
     for option in &mut rows {
+        option.saving_throw = saving_throw;
         option.damage_profile = damage_profile
             .as_ref()
             .and_then(|profile| profile.resolve(option.level))

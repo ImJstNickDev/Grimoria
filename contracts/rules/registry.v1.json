@@ -231,6 +231,12 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/castPolicy",
       "owner": "Magic"
     },
+    "spellSaveDamage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/spell/properties/save",
+      "owner": "Magic, Combat and Hit Points",
+      "documentation": "../../docs/magic-conditions.md"
+    },
     "creatureSummon": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/summon",

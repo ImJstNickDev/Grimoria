@@ -710,6 +710,7 @@ impl Alternative {
                         .map(|n| n as i32)
                         .or(bonus),
                     formula: formula.and_then(|f| f.resolve(level, char_level, modifier)),
+                    saving_throw: None,
                     damage_profile: Vec::new(),
                     damage_upcast: None,
                     casting_time: fixed_time.unwrap_or(&data["castingTime"]).clone(),

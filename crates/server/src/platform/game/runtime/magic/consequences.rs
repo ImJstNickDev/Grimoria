@@ -6,6 +6,7 @@ use crate::platform::game::{
     effects, inventory, membership_epoch, require_session, transformation,
 };
 use axum::extract::Query;
+use grimoria_compendium::magic::Edition;
 
 mod object_form;
 mod reselection;
@@ -69,6 +70,7 @@ pub(super) struct Cast {
     pub(super) preview: Value,
     suppression_contacts: Option<DbJson<effects::suppression::CastContacts>>,
     spell_data: Option<DbJson<Value>>,
+    spell_edition: Option<String>,
     spell_release_id: Option<Uuid>,
     encounter_id: Option<Uuid>,
     turn_number: Option<i32>,
@@ -93,7 +95,7 @@ pub(super) async fn read(
             e.entry#>'{data,castEffectWindow,until}' AS effect_boundary,
             e.entry#>'{data,castEffectWindow,rounds}' AS effect_rounds,
             e.entry#>'{data,transformation}' AS transformation,
-            e.entry->'data' AS spell_data,
+            e.entry->'data' AS spell_data, e.edition AS spell_edition,
             v.membership_epoch AS epoch,c.account_id AS owner,m.joined_at AS joined
             FROM grimoria.magic_casts v JOIN grimoria.characters c ON c.id=v.character_id
             JOIN grimoria.memberships m ON (m.campaign_id,m.account_id)=(c.campaign_id,c.account_id)
@@ -127,6 +129,15 @@ pub(super) struct RecipientRow {
 }
 
 impl Cast {
+    pub(super) fn spell_definition(&self) -> Option<(&Value, Edition)> {
+        let edition = match self.spell_edition.as_deref()? {
+            "2014" => Edition::Classic,
+            "2024" => Edition::Revised,
+            _ => return None,
+        };
+        Some((&self.spell_data.as_ref()?.0, edition))
+    }
+
     fn completion_boundary(&self) -> Option<(Uuid, i32)> {
         match self.preview.get("completionBoundary") {
             Some(value) => value["encounterId"]

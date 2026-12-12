@@ -22,6 +22,8 @@ mod rest_reduction;
 mod rest_song;
 #[path = "game_rest/slot_recovery.rs"]
 mod slot_recovery;
+#[path = "game_rest/spell_saves.rs"]
+mod spell_saves;
 
 #[path = "game_rest/summon_timer.rs"]
 mod summon_timer;

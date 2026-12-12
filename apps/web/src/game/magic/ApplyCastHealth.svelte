@@ -2,10 +2,11 @@
   import { ApiError, errorMessage } from '../../ui/api';
   import { newCommandId } from '../command';
   import { uncertainHitPointResult } from '../hp-api';
-  import { damageDraft, damageTypes, hpInteger, maxHitPoints, type CastResultLink, type DamageBasis, type DamageType, type PreparedOperation } from '../hp-model';
+  import { damageDraft, damageTypes, hpInteger, maxHitPoints, type CastResultLink, type DamageBasis, type DamageType, type PreparedOperation, type SpellSaveOutcome } from '../hp-model';
   import {
     applyCastHealth, castHealthOperation, readCastHealthOptions, type CastHealthOptions, type CastHealthTarget,
   } from './api';
+  import { spellAbility } from './presentation';
 
   let {campaignId, castId, revision}: {campaignId: string; castId: string; revision: number} = $props();
 
@@ -20,6 +21,7 @@
   let edit = $state<{key: string; amount?: number} | null>(null);
   let typedEdit = $state<{key: string; amounts: Partial<Record<DamageType, number>>} | null>(null);
   let basis = $state<DamageBasis>('original');
+  let saveChoice = $state<{key: string; outcome: SpellSaveOutcome} | null>(null);
   let pending = $state<Attempt | null>(null);
   let busy = $state(false);
   let refreshing = $state(false);
@@ -37,7 +39,12 @@
   const target = $derived(recipients.length === 1 ? recipients[0] : recipients.find(row => targetKey(row) === pickedTarget));
   const editKey = $derived(result && target ? `${view?.castRevision}/${result.resultIndex}/${result.reportedTotal}/${targetKey(target)}` : '');
   const amount = $derived(edit?.key === editKey ? edit.amount : result?.reportedTotal);
+  const saveDamage = $derived(result?.saveDamage);
+  const saveOutcome = $derived(saveDamage && saveChoice?.key === editKey ? saveChoice.outcome : undefined);
   const parts = $derived.by(() => {
+    if (saveDamage && saveOutcome) {
+      return [{type: saveDamage.type, reported: saveDamage.failed, amount: saveDamage[saveOutcome]}];
+    }
     const sums = new Map<DamageType, number>();
     for (const part of result?.damageComponents ?? []) sums.set(part.type, (sums.get(part.type) ?? 0) + part.total);
     return [...sums].map(([type, reported]) => ({type, reported,
@@ -83,7 +90,7 @@
       if (!operation) return;
       attempt = {
         campaign: campaignId, target, link: {castId, resultIndex: result.resultIndex, reportedTotal: result.reportedTotal,
-          ...(parts.length ? {castRevision: view.castRevision} : {})},
+          ...(parts.length ? {castRevision: view.castRevision} : {}), ...(saveOutcome ? {saveOutcome} : {})},
         prepared: {
           revision: target.revision, sessionId: view.sessionId, membershipEpoch: view.membershipEpoch,
           operation,
@@ -106,10 +113,11 @@
       const match = targetKey(command.target);
       if (view) view = {...view, results:view.results.map(row => row.resultIndex === command.link.resultIndex ? {
         ...row, targets: row.targets.map(recipient => targetKey(recipient) === match
-          ? {...recipient, settled: {amount: command.amount, commandId: command.commandId}} : recipient),
+          ? {...recipient, settled: {amount: command.amount, commandId: command.commandId, saveOutcome: command.link.saveOutcome}} : recipient),
       } : row)};
       edit = null;
       typedEdit = null;
+      saveChoice = null;
       feedback = `Decisione registrata per ${command.target.name}.`;
       reload += 1;
     } catch (cause) {
@@ -140,7 +148,7 @@
         {#if openResults.length > 1}
           <label>Risultato fisico
             <select value={result.resultIndex} disabled={busy}
-              onchange={event => {pickedResult = Number(event.currentTarget.value); pickedTarget = ''; edit = null;}}>
+              onchange={event => {pickedResult = Number(event.currentTarget.value); pickedTarget = ''; edit = null; saveChoice = null;}}>
               {#each openResults as row (row.resultIndex)}
                 <option value={row.resultIndex}>{row.resultIndex + 1} · {row.kind === 'damage' ? 'Danni' : 'Cura'} · {row.reportedTotal}</option>
               {/each}
@@ -161,7 +169,7 @@
         {#if recipients.length > 1}
           <label>Destinatario
             <select aria-label="Destinatario dei punti ferita" value={target ? targetKey(target) : ''} disabled={busy}
-              onchange={event => {pickedTarget = event.currentTarget.value; edit = null;}}>
+              onchange={event => {pickedTarget = event.currentTarget.value; edit = null; saveChoice = null;}}>
               <option value="">Scegli un destinatario</option>
               {#each recipients as row (targetKey(row))}<option value={targetKey(row)}>{row.name}</option>{/each}
             </select>
@@ -170,9 +178,26 @@
           <p>Destinatario · <strong>{target.name}</strong></p>
         {/if}
         {#if recipients.length}
+          {#if saveDamage}
+            <label>Tiro salvezza su {spellAbility(saveDamage.ability)}
+              <select value={saveOutcome ?? ''} disabled={busy || !target} onchange={event => {
+                const outcome = event.currentTarget.value;
+                if (outcome === 'failed' || outcome === 'succeeded') {
+                  basis = 'original';
+                  saveChoice = {key: editKey, outcome};
+                } else {
+                  saveChoice = null;
+                }
+              }}>
+                <option value="">Importi decisi al tavolo</option>
+                <option value="failed">Fallito · {saveDamage.failed} prima delle difese</option>
+                <option value="succeeded">Riuscito · {saveDamage.succeeded} prima delle difese</option>
+              </select>
+            </label>
+          {/if}
           {#if parts.length}
             <label>Danni registrati
-              <select bind:value={basis} disabled={busy || !target}>
+              <select bind:value={basis} disabled={busy || !target || !!saveOutcome}>
                 <option value="original">Prima delle difese</option>
                 <option value="final">Danni finali al tavolo</option>
               </select>
@@ -183,7 +208,7 @@
                 <label>{damageTypes[part.type]} da applicare
                   <input type="number" value={Number.isFinite(part.amount) ? part.amount : ''} min="0"
                     max={basis === 'original' ? part.reported : maxHitPoints}
-                    step="1" inputmode="numeric" required disabled={busy || !target}
+                    step="1" inputmode="numeric" required disabled={busy || !target || !!saveOutcome}
                     oninput={event => typedEdit = {key: editKey, amounts: {
                       ...(typedEdit?.key === editKey ? typedEdit.amounts : {}), [part.type]: event.currentTarget.valueAsNumber,
                     }}} />
@@ -218,7 +243,7 @@
       <ul class="receipts" aria-label="Decisioni registrate">
         {#each completed as receipt (`${receipt.row.resultIndex}/${targetKey(receipt.recipient)}`)}
           <li><span>{receipt.recipient.name}<small class="effective">Comunicato · {receipt.row.reportedTotal}</small></span>
-            <span>{receipt.row.kind === 'damage' ? 'Danni finali' : 'Cura decisa'} · <strong>{receipt.amount} PF</strong>
+            <span>{receipt.saveOutcome === 'succeeded' ? 'Tiro salvezza riuscito' : receipt.saveOutcome === 'failed' ? 'Tiro salvezza fallito' : receipt.row.kind === 'damage' ? 'Danni finali' : 'Cura decisa'} · <strong>{receipt.amount} PF</strong>
               {#if receipt.effectiveAmount != null && receipt.effectiveAmount !== receipt.amount}
                 <small class="effective">{receipt.effectiveAmount} PF {receipt.row.kind === 'damage' ? 'sottratti' : 'recuperati'}</small>
               {/if}

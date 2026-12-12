@@ -108,6 +108,23 @@ pub(super) fn reroll(
     Ok(())
 }
 
+pub(super) fn monotype(components: &Value, rolled: u32) -> Result<Option<DamageType>> {
+    let parts: Vec<RecordedComponent> =
+        serde_json::from_value(components.clone()).map_err(|_| Problem::internal())?;
+    let Some(first) = parts.first() else {
+        return Ok(None);
+    };
+    let kind = first.damage_type;
+    if parts
+        .iter()
+        .any(|part| part.damage_type != kind || part.total < 0)
+    {
+        return Ok(None);
+    }
+    let total = parts.iter().map(|part| i64::from(part.total)).sum::<i64>();
+    Ok((total == i64::from(rolled)).then_some(kind))
+}
+
 pub(super) fn require_amounts(
     components: &Value,
     basis: DamageBasis,

@@ -1,4 +1,4 @@
-use super::target_usage;
+use super::{saving_throw, target_usage};
 use grimoria_compendium::{
     builder::EntryRef,
     magic::{Edition, Roll},
@@ -149,6 +149,8 @@ pub(super) struct OptionView {
     pub armor_training: Option<bool>,
     pub ability: Option<String>,
     pub save_dc: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saving_throw: Option<saving_throw::SavingThrow>,
     pub attack_bonus: Option<i32>,
     pub attack_bonus_dice: Vec<crate::platform::game::effects::BonusDie>,
     pub attack_mode: &'static str,

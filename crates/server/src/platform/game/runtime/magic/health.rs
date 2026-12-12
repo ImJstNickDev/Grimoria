@@ -10,6 +10,8 @@ pub(in crate::platform) struct CastResultLink {
     reported_total: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     cast_revision: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_outcome: Option<saving_throw::Outcome>,
 }
 
 pub(in crate::platform) enum HealthRecipient {
@@ -49,6 +51,7 @@ struct Settlement {
     amount: i64,
     effective_amount: i64,
     command_id: Uuid,
+    save_outcome: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -135,7 +138,7 @@ async fn view(
     {
         let sheets = cast.recipients(&mut tx, campaign, id).await?;
         let creatures = cast.creatures(&mut tx, &actor, campaign, id).await?;
-        let settled: Vec<Settlement> = sqlx::query_as("SELECT result_index,target_kind,target_id,amount,effective_amount,command_id FROM grimoria.magic_hit_point_results WHERE cast_id=$1")
+        let settled: Vec<Settlement> = sqlx::query_as("SELECT result_index,target_kind,target_id,amount,effective_amount,command_id,save_outcome FROM grimoria.magic_hit_point_results WHERE cast_id=$1")
             .bind(id).fetch_all(&mut *tx).await?;
         let wards = protections(&mut tx, id, &cast, None).await?;
         let budget = recipients::Budget::read(&mut tx, id, &cast).await?;
@@ -152,7 +155,13 @@ async fn view(
                             && row.target_kind == kind
                             && row.target_id == id
                     })
-                    .map(|r| json!({"amount":r.amount,"effectiveAmount":r.effective_amount,"commandId":r.command_id}))
+                    .map(|r| {
+                        let mut decision = json!({"amount":r.amount,"effectiveAmount":r.effective_amount,"commandId":r.command_id});
+                        if let Some(outcome) = &r.save_outcome {
+                            decision["saveOutcome"] = json!(outcome);
+                        }
+                        decision
+                    })
             };
             let protection = |kind: &str, id: Uuid| {
                 wards
@@ -195,6 +204,9 @@ async fn view(
             let mut result = json!({"resultIndex":index,"kind":entry["kind"],"reportedTotal":entry["total"],"targets":targets});
             if let Some(parts) = entry.get("damageComponents") {
                 result["damageComponents"] = parts.clone();
+            }
+            if let Some(save) = saving_throw::Damage::for_result(&cast, entry)? {
+                result["saveDamage"] = json!(save);
             }
             results.push(result);
         }
@@ -256,7 +268,19 @@ impl CastResultLink {
         {
             return Err(stale());
         }
-        if let Some((basis, parts)) = &decision.damage {
+        if let Some(outcome) = self.save_outcome {
+            if self.cast_revision != Some(cast.revision) {
+                return Err(stale());
+            }
+            let (basis, parts) = decision
+                .damage
+                .as_ref()
+                .ok_or_else(|| Problem::bad("L’esito del tiro salvezza richiede un danno."))?;
+            let rule = saving_throw::Damage::for_result(&cast, entry)?.ok_or_else(|| {
+                Problem::bad("Il tiro salvezza richiede la risoluzione al tavolo.")
+            })?;
+            rule.require_amount(outcome, *basis, parts)?;
+        } else if let Some((basis, parts)) = &decision.damage {
             if let Some(components) = entry.get("damageComponents") {
                 if self.cast_revision != Some(cast.revision) {
                     return Err(stale());
@@ -334,8 +358,8 @@ impl CastResultLink {
                 ));
             }
         }
-        let inserted=sqlx::query("INSERT INTO grimoria.magic_hit_point_results(cast_id,result_index,target_kind,target_id,command_id,amount,effective_amount) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING")
-            .bind(self.cast_id).bind(index).bind(recipient.kind()).bind(recipient.id()).bind(command).bind(i64::from(decision.amount)).bind(i64::from(decision.effective)).execute(&mut **tx).await?;
+        let inserted=sqlx::query("INSERT INTO grimoria.magic_hit_point_results(cast_id,result_index,target_kind,target_id,command_id,amount,effective_amount,save_outcome) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
+            .bind(self.cast_id).bind(index).bind(recipient.kind()).bind(recipient.id()).bind(command).bind(i64::from(decision.amount)).bind(i64::from(decision.effective)).bind(self.save_outcome.map(saving_throw::Outcome::key)).execute(&mut **tx).await?;
         if inserted.rows_affected() != 1 {
             return Err(Problem::conflict(
                 "Il risultato è già stato applicato a questo destinatario.",
