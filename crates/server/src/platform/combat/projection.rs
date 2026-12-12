@@ -420,6 +420,16 @@ pub(super) async fn read(
         if !s.enc.scene_choices.is_empty() {
             result["sceneChoices"] = json!(s.enc.scene_choices);
         }
+        let creation = created_objects::projection(tx, scope, s, include_mechanics).await?;
+        if creation["casts"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+            || creation["objects"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+        {
+            result["createdObjects"] = creation;
+        }
         if include_mechanics && !s.enc.vehicles.is_empty() {
             result["vehicles"] = json!(s.enc.vehicles);
         }

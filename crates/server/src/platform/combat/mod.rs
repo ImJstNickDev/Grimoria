@@ -2,6 +2,7 @@
 mod activation;
 mod bound_creature_calls;
 mod commands;
+mod created_objects;
 mod creature_action_results;
 mod creature_actions;
 mod creature_cones;

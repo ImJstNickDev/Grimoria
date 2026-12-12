@@ -79,6 +79,9 @@ pub(super) async fn apply(
         "chooseSceneBranch" => {
             detail = scene_branches::choose(tx, scope, &mut s.enc, p.clone()).await?;
         }
+        "createdObject" => {
+            detail = created_objects::command(tx, scope, s, p.clone()).await?;
+        }
         "attestMountedPosition" => {
             detail = mounted::attest(s, scope, p.clone())?;
         }

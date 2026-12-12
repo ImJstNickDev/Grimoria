@@ -878,6 +878,8 @@ mod simultaneous_damage;
 #[path = "game_rest/spell_grants.rs"]
 mod spell_grants;
 
+#[path = "game_rest/created_objects.rs"]
+mod created_objects;
 #[path = "game_rest/creature_antimagic.rs"]
 mod creature_antimagic;
 #[path = "game_rest/environmental_suppression.rs"]

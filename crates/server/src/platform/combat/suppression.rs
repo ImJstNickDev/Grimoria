@@ -215,6 +215,9 @@ async fn reconcile_sources(
     retiring: Option<Uuid>,
 ) -> Result<()> {
     let mut ids = BTreeSet::new();
+    for object in &stored.enc.created_objects {
+        ids.extend(object.suppressor_ids());
+    }
     for participant in &stored.enc.participants {
         ids.extend(summon_links(participant)?);
         ids.extend(positions(participant)?.into_keys());
@@ -244,6 +247,9 @@ async fn reconcile_sources(
 
 pub(super) fn release(stored: &mut Stored, id: Uuid) -> Result<bool> {
     let mut any = false;
+    for object in &mut stored.enc.created_objects {
+        any |= object.release(id);
+    }
     for participant in &mut stored.enc.participants {
         let mut profiles = positions(participant)?;
         let exited = profiles.remove(&id).is_some();

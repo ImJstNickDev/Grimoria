@@ -156,6 +156,8 @@ pub(super) struct Encounter {
     pub scene_choices: Vec<super::scene_branches::Choice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vehicles: Vec<super::vehicles::Vehicle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_objects: Vec<super::created_objects::Object>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mounted: BTreeMap<Uuid, Uuid>,
     pub rows: Vec<Row>,
@@ -184,6 +186,7 @@ impl Encounter {
             help: Vec::new(),
             scene_choices: Vec::new(),
             vehicles: Vec::new(),
+            created_objects: Vec::new(),
             mounted: BTreeMap::new(),
             rows: vec![],
             participants: vec![],
