@@ -26,6 +26,7 @@ mod projection;
 mod retaliations;
 mod rules;
 mod scene_branches;
+mod sidekick;
 mod spell_effects;
 mod summons;
 pub(in crate::platform) use summons::{available_variant_ids, confirm_recast};

@@ -30,6 +30,7 @@
   import SummonLifecycle from './SummonLifecycle.svelte';
   import CreatureConcentration from './CreatureConcentration.svelte';
   import CreatureFormExit from './CreatureFormExit.svelte';
+  import CreatureSidekick from './CreatureSidekick.svelte';
   import SurvivorAdvancement from './SurvivorAdvancement.svelte';
 
   let { campaignId, participant, participants, session, revision }: {
@@ -189,6 +190,7 @@
 {#if participant.kind !== 'character' && !session.view?.mechanicsSuspended}
   {#key participant.id}
     <CreatureConcentration {campaignId} {participant} {participants} {session} isDm />
+    <CreatureSidekick {campaignId} {participant} {session} />
     <CreatureFormExit {participant} {session} isDm />
   {/key}
 {/if}

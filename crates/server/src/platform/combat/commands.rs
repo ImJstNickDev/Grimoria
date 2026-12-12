@@ -332,6 +332,9 @@ pub(super) async fn apply(
         "conclude" => {
             finish(tx, scope, s).await?;
         }
+        "adoptSidekick" | "advanceSidekick" => {
+            detail = sidekick::command(tx, scope, s, kind, p).await?;
+        }
         kind if creature_focus::is_command(kind) => {
             detail = creature_focus::command(tx, scope, s, kind, p).await?;
         }

@@ -265,6 +265,7 @@ export type CombatParticipant = {
     lair?: { ability: 'int'; sensor: {location: string; distanceFeet: number; familiarity: 'familiar' | 'obvious'; sense: 'seeing' | 'hearing'} };
   };
   creatureProgression?: { source: NonNullable<CreatureSeed['reference']>; level: number } | null;
+  sidekick?: { classSource: NonNullable<CreatureSeed['reference']>; level: 1 | 2; hitDice: { count: number; sides: number } };
   survivorAdvancement?: { level: 1 | 2 | 3; hitDice: { count: number; sides: number } };
 };
 export type CreatureEffectSave = {

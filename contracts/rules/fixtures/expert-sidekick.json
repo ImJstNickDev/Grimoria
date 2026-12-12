@@ -1,0 +1,45 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "official.tasha",
+    "name": "Private Sidekick Test",
+    "version": "1.0.0",
+    "sources": [{"id": "sidekick-test", "name": "Sidekick Test", "family": "demo", "edition": "2014"}],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "creature.sidekick-test.guard", "kind": "creature", "source": "sidekick-test", "revision": 1,
+      "visibility": "public", "translations": {"en": {"name": "Test Guard", "description": "A synthetic creature with fixed hit dice."}},
+      "data": {"statBlock": {"size": "medium", "type": "humanoid", "armorClass": 12,
+        "hitPoints": 11, "hitDice": {"count": 2, "sides": 8, "bonus": 2}, "challenge": 0.125,
+        "abilities": {"str": 13, "dex": 12, "con": 12, "int": 10, "wis": 11, "cha": 10},
+        "movement": [{"mode": "walk", "feet": 30}], "languages": [{"target": "language.sidekick-test.common"}]}},
+      "relations": []
+    },
+    {
+      "id": "language.sidekick-test.common", "kind": "language", "source": "sidekick-test", "revision": 1,
+      "visibility": "public", "translations": {"en": {"name": "Test Common", "description": "A synthetic spoken language."}},
+      "data": {}, "relations": []
+    },
+    {
+      "id": "class.tasha.expert-sidekick", "kind": "class", "source": "sidekick-test", "revision": 1,
+      "visibility": "public", "translations": {"en": {"name": "Expert Sidekick", "description": "A synthetic progression for a creature."}},
+      "data": {"levels": [
+        {"level": 1, "features": [{"target": "feature.sidekick-test.instruction"}]},
+        {"level": 2, "features": [{"target": "feature.sidekick-test.quick-steps"}]}
+      ]}, "relations": []
+    },
+    {
+      "id": "feature.sidekick-test.instruction", "kind": "feature", "source": "sidekick-test", "revision": 1,
+      "visibility": "public", "translations": {"en": {"name": "Instruction", "description": "A synthetic first-level feature."}},
+      "data": {}, "relations": []
+    },
+    {
+      "id": "feature.sidekick-test.quick-steps", "kind": "feature", "source": "sidekick-test", "revision": 1,
+      "visibility": "dm", "translations": {"en": {"name": "Quick Steps", "description": "A synthetic second-level bonus action."}},
+      "data": {"bonusActionOptions": {"version": 1, "actions": ["dash", "disengage", "hide"]}}, "relations": []
+    }
+  ]
+}

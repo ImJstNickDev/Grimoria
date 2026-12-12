@@ -315,6 +315,11 @@ pub(super) async fn command(
         "setCreatureProgression" => {
             let input: SetProgression = model::decode(payload.clone())?;
             check_id(input.participant_id, participant)?;
+            if super::sidekick::adopted(&stored.enc.participants[index]) {
+                return Err(Problem::conflict(
+                    "Usa la progressione del compagno per cambiare il livello Expert.",
+                ));
+            }
             if let Some(progression) = &input.progression {
                 validate_progression(tx, scope.campaign, progression).await?;
             }

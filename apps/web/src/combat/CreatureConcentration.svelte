@@ -168,7 +168,7 @@
         <button type="button" class="shell-button" disabled={busy} onclick={() => open('environment')}>Tiro ambientale</button>
       {/if}
     {/if}
-    {#if isDm}
+    {#if isDm && !participant.sidekick}
       <button type="button" class="shell-button" disabled={busy} onclick={() => open('class')}>
         {participant.creatureProgression ? 'Progressione · Livello ' + participant.creatureProgression.level : 'Configura progressione'}
       </button>

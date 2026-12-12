@@ -1500,6 +1500,11 @@ impl Mechanics {
             && !object_form
             && !is_dead(participant)
             && number(participant, "hp").is_none_or(|hp| hp > 0);
+        let bonus_options = if playable {
+            super::sidekick::bonus_options(tx, participant).await?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             effects,
             tags,
@@ -1509,7 +1514,7 @@ impl Mechanics {
             sheet: None,
             surge: None,
             playable,
-            bonus_options: Vec::new(),
+            bonus_options,
         })
     }
 
