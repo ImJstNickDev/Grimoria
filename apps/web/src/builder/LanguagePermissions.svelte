@@ -130,7 +130,7 @@
             <option value={key(candidate)}>{candidate.languageName} · {candidate.choiceName}</option>
           {/each}
         </select>
-        <label for={uid + '-reason'}>Motivazione</label>
+        <label for={uid + '-reason'}>Motivazione riservata al Dungeon Master</label>
         <textarea id={uid + '-reason'} bind:value={reason} disabled={busy} required></textarea>
         <button type="submit" class="campaign-primary" disabled={busy || !selected || reasonLength < 1 || reasonLength > 1000}>
           Autorizza lingua

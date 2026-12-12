@@ -103,8 +103,231 @@ async fn campaign_copy(db: &PgPool, campaign: Uuid, original: &Value) -> Uuid {
         SELECT $2,entry_id,kind,CASE WHEN target_release_id=$1 THEN $2 ELSE target_release_id END,target_entry_id
         FROM grimoria.catalog_relations WHERE release_id=$1")
         .bind(original).bind(release).execute(&mut *tx).await.unwrap();
+    sqlx::query(
+        "INSERT INTO grimoria.catalog_dependencies (release_id,dependency_release_id)
+        SELECT $2,dependency_release_id FROM grimoria.catalog_dependencies WHERE release_id=$1",
+    )
+    .bind(original)
+    .bind(release)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     release
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn language_permission_does_not_follow_a_replaced_source_when_its_dependency_is_unchanged(
+    db: PgPool,
+) {
+    migrate(&db).await;
+    let (dm, dm_cookie) = account(&db, "owner").await;
+    let (player, player_cookie) = account(&db, "member").await;
+    let campaign_id = campaign(&db, dm, player).await;
+    let app = grimoria_server::platform::router(db.clone());
+    let mut handbook = language_book();
+    let entries = handbook["entries"].as_array_mut().unwrap();
+    let languages: Vec<_> = entries
+        .iter()
+        .filter(|row| row["kind"] == "language")
+        .cloned()
+        .collect();
+    entries.retain(|row| row["kind"] != "language");
+    let mut dictionary = handbook["manifest"].clone();
+    dictionary["id"] = json!("qa.languages");
+    dictionary["name"] = json!("Synthetic Languages");
+    dictionary["languages"] = json!(["en"]);
+    let installed = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        json!({"manifest":dictionary,"entries":languages}),
+        StatusCode::OK,
+    )
+    .await;
+    let language_release = installed["releaseId"].clone();
+    handbook["manifest"]["dependencies"] = json!([{"id":"qa.languages","version":"1.0.0"}]);
+    let installed = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        "/api/v1/admin/catalog/install",
+        handbook,
+        StatusCode::OK,
+    )
+    .await;
+    let original = installed["releaseId"].clone();
+    let lock = path(campaign_id, "catalog/lock");
+    expect(
+        &app,
+        &dm_cookie,
+        Method::PUT,
+        &lock,
+        json!({"ruleset":"2024","releaseIds":[original,language_release]}),
+        StatusCode::OK,
+    )
+    .await;
+    let (draft, created) = create_draft(&app, &player_cookie, campaign_id).await;
+    let saved = save_draft(
+        &app,
+        &player_cookie,
+        &draft,
+        &created["revision"],
+        json!({}),
+        build(),
+    )
+    .await;
+    let endpoint = format!("{draft}/language-permissions");
+    let before = expect(
+        &app,
+        &dm_cookie,
+        Method::GET,
+        &endpoint,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    let extra = |page: &Value| {
+        page["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["permission"]["language"]["entryId"] == EXTRA)
+            .unwrap()
+            .clone()
+    };
+    let a = extra(&before);
+    assert_eq!(a["sourceReleaseId"], original);
+    assert_eq!(a["languageReleaseId"], language_release);
+    let allowed = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        &endpoint,
+        change(&before, authorize(&a)),
+        StatusCode::OK,
+    )
+    .await;
+    let replacement = campaign_copy(&db, campaign_id, &original).await;
+    expect(
+        &app,
+        &dm_cookie,
+        Method::PUT,
+        &lock,
+        json!({"ruleset":"2024","releaseIds":[replacement,language_release]}),
+        StatusCode::OK,
+    )
+    .await;
+    let denied = expect(
+        &app,
+        &player_cookie,
+        Method::GET,
+        &draft,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(denied["revision"], allowed["revision"]);
+    assert_eq!(
+        language_group(&denied, "/other-language")["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        &endpoint,
+        change(&allowed, authorize(&a)),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let after = expect(
+        &app,
+        &dm_cookie,
+        Method::GET,
+        &endpoint,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    let b = extra(&after);
+    assert_eq!(b["permission"], a["permission"]);
+    assert_eq!(b["languageReleaseId"], a["languageReleaseId"]);
+    assert_eq!(b["sourceReleaseId"], json!(replacement));
+    let permitted = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        &endpoint,
+        change(&after, authorize(&b)),
+        StatusCode::OK,
+    )
+    .await;
+    let named_choice = language_group(&saved, "/named-language")["id"]
+        .as_str()
+        .unwrap();
+    let other_choice = language_group(&saved, "/other-language")["id"]
+        .as_str()
+        .unwrap();
+    let mut selected = build();
+    selected["choices"] = json!({(named_choice):["star"], (other_choice):["whistle"]});
+    let saved = save_draft(
+        &app,
+        &player_cookie,
+        &draft,
+        &permitted["revision"],
+        json!({}),
+        selected,
+    )
+    .await;
+    let current = expect(
+        &app,
+        &dm_cookie,
+        Method::GET,
+        &endpoint,
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(current["revision"], saved["revision"]);
+    let revoked = expect(
+        &app,
+        &dm_cookie,
+        Method::POST,
+        &endpoint,
+        change(
+            &current,
+            json!({"kind":"revoke","id":allowed["decisions"][0]["id"]}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let sheet = expect(
+        &app,
+        &player_cookie,
+        Method::POST,
+        &format!("{draft}/activate"),
+        json!({"revision":revoked["revision"]}),
+        StatusCode::CREATED,
+    )
+    .await;
+    let acquisition: (Uuid, Uuid) = sqlx::query_as(
+        "SELECT source_release_id,language_release_id FROM grimoria.builder_language_choice_permissions
+         WHERE campaign_id=$1 AND acquired_character_id=$2",
+    ).bind(campaign_id).bind(Uuid::parse_str(sheet["id"].as_str().unwrap()).unwrap())
+     .fetch_one(&db).await.unwrap();
+    assert_eq!(
+        acquisition,
+        (
+            replacement,
+            Uuid::parse_str(language_release.as_str().unwrap()).unwrap()
+        )
+    );
 }
 
 #[sqlx::test(migrations = false)]
