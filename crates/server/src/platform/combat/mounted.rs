@@ -44,8 +44,9 @@ pub(super) fn attest(stored: &mut Stored, scope: &Scope<'_>, value: Value) -> Re
             return Err(Problem::missing());
         }
         let mut current = Some(mount);
+        let mut seen = BTreeSet::from([rider_id]);
         while let Some(next) = current {
-            if next == rider_id {
+            if !seen.insert(next) {
                 return Err(Problem::bad(
                     "Scegli una cavalcatura distinta e disponibile.",
                 ));

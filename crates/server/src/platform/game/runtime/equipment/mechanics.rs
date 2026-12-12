@@ -62,7 +62,7 @@ pub(in crate::platform) struct CombatItem {
     pub(in crate::platform::game::runtime) visible: bool,
     pub(in crate::platform::game::runtime) visible_reference: bool,
     pub(in crate::platform::game::runtime) name: String,
-    pub(super) allocation: Option<(u8, bool)>,
+    pub(super) allocation: Option<(u8, weapon_allocation::Holding)>,
 }
 
 impl CombatItem {
@@ -117,14 +117,24 @@ impl CombatItem {
             "total": rule.total,
             "trigger": rule.trigger,
             "armor": self.allocation.map(|(armor, _)| armor),
-            "held": self.allocation.is_some_and(|(_, held)| held),
+            "held": self.holding() == weapon_allocation::Holding::Held,
         }))
+    }
+
+    pub(in crate::platform::game::runtime) fn holding(&self) -> weapon_allocation::Holding {
+        self.allocation
+            .map_or(weapon_allocation::Holding::Unobserved, |(_, holding)| {
+                holding
+            })
     }
 
     fn allocated_armor(&self) -> Option<u8> {
         let (armor, held) = self.allocation?;
         let rule = weapon_allocation::definition(&self.definition)?;
-        (armor > 0 && self.magic_available() && (!rule.requires_held() || (self.equipped && held)))
+        (armor > 0
+            && self.magic_available()
+            && (!rule.requires_held()
+                || (self.equipped && held == weapon_allocation::Holding::Held)))
             .then_some(armor)
     }
 }
@@ -189,7 +199,7 @@ pub(in crate::platform) async fn combat_items(
             allocation: allocations
                 .iter()
                 .find(|allocation| allocation.item_id == item.id && allocation.matches(&definition))
-                .map(|allocation| (allocation.armor(), allocation.held(item.revision))),
+                .map(|allocation| (allocation.armor(), allocation.holding(item.revision))),
             definition,
             equipped: item.runtime["equipped"] == true,
             magically_suppressed: crate::platform::game::effects::suppression::item_suppressed(

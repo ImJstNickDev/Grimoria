@@ -62,7 +62,8 @@ async function setup(t, role, scenario, viewport, lifecycle, vehicleFixture) {
   }, { timeout: 15_000 });
   try {
     await Promise.all([
-      page.goto(origin + '/test/browser/rules-parity/?role=' + role + (['scene', 'vehicle'].includes(scenario) ? '&scene=1' : ''), {
+      page.goto(origin + '/test/browser/rules-parity/?role=' + role
+        + (['scene', 'vehicle'].includes(scenario) ? '&scene=1' : scenario === 'grip' ? '&grip=1' : ''), {
         waitUntil: 'domcontentloaded', timeout: 15_000,
       }),
       initialCombat,
@@ -123,6 +124,47 @@ test('A custodian offers an encounter branch only to the Dungeon Master and keep
   await player.page.getByRole('heading',{name:sceneTitle,exact:true}).waitFor();
   assert.equal(await player.page.getByRole('button',{name:'Rami della scena in Combattimento'}).count(),0);
   assert.deepEqual(player.api.sceneReads,[]);
+  assert.deepEqual(player.api.commands,[]);
+});
+
+test('Posizione in sella e mani attestate nel tiro fisico del Dungeon Master', async t => {
+  const {page,api} = await setup(t,'dm','grip',compact);
+  const mountButton = page.getByRole('button',{name:'Posizione in sella'});
+  await press(page,mountButton);
+  const modal = page.getByRole('dialog',{name:'Posizione in sella'});
+  await modal.getByLabel('Partecipante in sella',{exact:true}).selectOption(bearerId);
+  const applyMount = modal.getByRole('button',{name:'Conferma la posizione'});
+  assert.equal(await applyMount.isDisabled(),true);
+  await modal.getByLabel('Posizione del partecipante',{exact:true}).selectOption(holderId);
+  await applyMount.click();
+  await modal.waitFor({state:'hidden'});
+  checkEnvelope(api.commands[0],api,40,'attestMountedPosition',{riderId:bearerId,mountId:holderId});
+
+  await page.getByRole('button',{name:'Nuova richiesta',exact:true}).click();
+  await page.locator('.n-roll-form select').first().selectOption('attack');
+  const form = page.locator('.n-roll-form.attack-form');
+  await form.getByLabel('Chi tira').selectOption({label:'Lina Cartografa'});
+  await form.getByLabel('Bersaglio del tiro').selectOption('creature:' + holderId);
+  await form.getByText('Circostanze del tiro').click();
+  await form.getByLabel('Arma impugnata',{exact:true}).selectOption(itemId);
+  await form.getByLabel('Titolo della richiesta').fill('Colpo di prova in sella');
+  const send = form.getByRole('button',{name:'Invia richiesta',exact:true});
+  assert.equal(await send.isDisabled(),true);
+  await form.getByLabel('Mani usate nel tiro',{exact:true}).selectOption({label:'Una mano'});
+  assert.equal(await form.getByLabel('Mani occupate da altri oggetti',{exact:true}).evaluate(field=>field.required),true);
+  await form.getByLabel('Posizione per questo tiro',{exact:true}).selectOption({label:'In sella al tavolo'});
+  await form.getByLabel('Mani occupate da altri oggetti',{exact:true}).selectOption({label:'Nessuna'});
+  await record(page,'conditional-grip-compact');
+  await send.click();
+  await page.getByText('Richiesta inviata.',{exact:true}).waitFor();
+  assert.equal(api.attackRequests.length,1);
+  assert.deepEqual(api.attackRequests[0].attackContext.weaponGrip,
+    {itemId,itemRevision:7,grip:{hands:1,mountedAtTable:true,otherHandsAtTable:0}});
+  assert.equal(api.attackRequests[0].attackContext.weaponUse,undefined);
+  assert.equal(api.commands.length,1,'L’attestazione del tiro non modifica la sella registrata');
+
+  const player = await setup(t,'player','grip',compact);
+  assert.equal(await player.page.getByRole('button',{name:'Posizione in sella'}).count(),0);
   assert.deepEqual(player.api.commands,[]);
 });
 

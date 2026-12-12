@@ -101,7 +101,7 @@ fn statistic(stats: &RuntimeStatistics, key: &str) -> Option<i32> {
     (n.fract() == 0. && n >= i32::MIN as f64 && n <= i32::MAX as f64).then_some(n as i32)
 }
 
-fn property(data: &Value, name: &str) -> bool {
+pub(super) fn property(data: &Value, name: &str) -> bool {
     rows(&data["properties"])
         .filter_map(|row| row["target"].as_str())
         .any(|target| {
@@ -112,7 +112,7 @@ fn property(data: &Value, name: &str) -> bool {
         })
 }
 
-fn weapon_mode(data: &Value) -> Option<&'static str> {
+pub(super) fn weapon_mode(data: &Value) -> Option<&'static str> {
     let tags: BTreeSet<_> = rows(&data["tags"]).filter_map(Value::as_str).collect();
     match (
         tags.contains("m") || tags.contains("melee"),
@@ -168,7 +168,7 @@ struct WeaponLoadout {
     damage: i32,
     item_proficiency: bool,
     mounted: bool,
-    occupied_hands: usize,
+    other_hands: grip::OtherHands,
 }
 
 fn weapon_loadout(
@@ -186,7 +186,7 @@ fn weapon_loadout(
         damage: 0,
         item_proficiency: false,
         mounted,
-        occupied_hands: 0,
+        other_hands: grip::OtherHands::default(),
     };
     for item in items.iter().filter(|item| item.equipped) {
         if item.id == item_id {
@@ -200,14 +200,15 @@ fn weapon_loadout(
                 .saturating_add(bonuses.damage);
             loadout.item_proficiency = bonuses.proficiency;
         } else {
+            loadout
+                .other_hands
+                .observe(mechanics::kind(&item.definition), item.holding());
             match mechanics::kind(&item.definition) {
                 Some("weapon") => {
                     loadout.other_weapons = true;
-                    loadout.occupied_hands += 1;
                 }
                 Some("shield") => {
                     loadout.shield = true;
-                    loadout.occupied_hands += 1;
                 }
                 _ => {}
             }
@@ -243,10 +244,18 @@ fn weapon_options(
     let needs_two = minimum.map_or_else(|| property(data, "two-handed"), |hands| hands == 2);
     let versatile =
         mode == "melee" && property(data, "versatile") && data["alternateDamage"].is_array();
-    let dueling = styles.dueling && mode == "melee" && !held.other_weapons && !needs_two;
+    let other_weapon = if minimum.is_some() {
+        held.other_hands.needs_attestation
+    } else {
+        held.other_weapons
+    };
+    let dueling = styles.dueling && mode == "melee" && !other_weapon && !needs_two;
     let two_hands = !held.other_weapons && !held.shield;
     let standard_available = minimum.map_or(!needs_two || two_hands, |hands| {
-        held.occupied_hands.saturating_add(usize::from(hands)) <= 2
+        held.other_hands
+            .observed_minimum
+            .saturating_add(usize::from(hands))
+            <= 2
     });
     let variants = [
         (
@@ -272,7 +281,11 @@ fn weapon_options(
                 primary_names
             },
             0,
-            two_hands,
+            if minimum.is_some() {
+                held.other_hands.observed_minimum == 0
+            } else {
+                two_hands
+            },
             minimum.map(|_| 2),
         ),
         (
@@ -828,7 +841,7 @@ mod tests {
             shield: true,
             item_proficiency: false,
             mounted: false,
-            occupied_hands: 1,
+            other_hands: grip::OtherHands::default(),
         };
         let names = json!({"cut":"Tagliente"});
         let results = weapon_options(&data, [&names; 2], &stats, Some(true), &styles, loadout);
@@ -1143,6 +1156,7 @@ pub(super) fn inventory_weapon_details(
             .map(|row| &row.damage_names)
             .unwrap_or(&Value::Null)
     });
+    let other_hands_unverified = loadout.other_hands.needs_attestation;
     let options = weapon_options(
         data,
         names,
@@ -1180,13 +1194,17 @@ pub(super) fn inventory_weapon_details(
         .into_iter().flatten().filter(|row|property_ids.contains(row.entry_id.as_str())).map(|row| {
         serde_json::json!({"name":row.name,"description":row.description,"reference":row.reference()})
     }).collect();
-    serde_json::json!({
+    let mut result = serde_json::json!({
         "abilities":weapon_abilities(data),"proficient":proficiency,
         "attackBonus":attack_bonus,"damage":damage,"properties":properties,
         "mastery":mastery,"reachFeet":reach_feet,"options":options,
         "rangeFeet":data["rangeFeet"],"longRangeFeet":data["longRangeFeet"],
         "allocation":allocation,
-        "gripRequirement":grip::requirement(data),
-        "minimumHands":grip::requirement(data).map(|rule| rule.minimum(*mounted)),
-    })
+    });
+    if let Some(rule) = grip::requirement(data) {
+        result["gripRequirement"] = serde_json::json!(rule);
+        result["minimumHands"] = serde_json::json!(rule.minimum(*mounted));
+        result["otherHandsUnverified"] = serde_json::json!(other_hands_unverified);
+    }
+    result
 }

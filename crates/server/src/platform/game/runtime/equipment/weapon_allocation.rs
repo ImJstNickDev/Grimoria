@@ -57,6 +57,14 @@ pub(super) struct Active {
     total: i16,
     armor: i16,
     held_revision: Option<i32>,
+    released_revision: Option<i32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::platform::game::runtime) enum Holding {
+    Held,
+    Released,
+    Unobserved,
 }
 
 impl Active {
@@ -74,6 +82,16 @@ impl Active {
     pub(super) fn held(&self, revision: i32) -> bool {
         self.held_revision == Some(revision)
     }
+
+    pub(super) fn holding(&self, revision: i32) -> Holding {
+        if self.held(revision) {
+            Holding::Held
+        } else if self.released_revision == Some(revision) {
+            Holding::Released
+        } else {
+            Holding::Unobserved
+        }
+    }
 }
 
 pub(super) async fn active(
@@ -82,7 +100,7 @@ pub(super) async fn active(
     character: Uuid,
 ) -> Result<Vec<Active>> {
     Ok(sqlx::query_as(
-        "SELECT a.item_id,a.encounter_id,a.visit,a.source_release_id,a.source,a.total,a.armor,a.held_revision
+        "SELECT a.item_id,a.encounter_id,a.visit,a.source_release_id,a.source,a.total,a.armor,a.held_revision,a.released_revision
          FROM grimoria.weapon_bonus_allocations a
          JOIN grimoria.combat_encounters e ON (e.id,e.campaign_id)=(a.encounter_id,a.campaign_id)
          JOIN grimoria.game_sessions s ON (s.id,s.campaign_id)=(e.session_id,e.campaign_id)
@@ -182,17 +200,18 @@ pub(in crate::platform) async fn attack(
             "Aggiorna l’arma equipaggiata e in sintonia prima del tiro.",
         ));
     }
+    let active = active(tx, campaign, character).await?;
     let grip = super::grip::require(
         item,
         &items,
         &state,
+        &active,
         combat
             .as_ref()
             .is_some_and(|active| active.mounted(Some(session))),
         usage.grip,
     )?;
-    let existing = active(tx, campaign, character)
-        .await?
+    let existing = active
         .into_iter()
         .find(|allocation| allocation.item_id == item.id);
     if existing
@@ -236,7 +255,8 @@ pub(in crate::platform) async fn attack(
             "INSERT INTO grimoria.weapon_bonus_allocations AS a
              (campaign_id,encounter_id,visit,participant_id,character_id,item_id,source_release_id,source,total,armor,held_revision)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-             ON CONFLICT (encounter_id,visit,character_id,item_id) DO UPDATE SET armor=EXCLUDED.armor
+             ON CONFLICT (encounter_id,visit,character_id,item_id)
+             DO UPDATE SET armor=EXCLUDED.armor,held_revision=EXCLUDED.held_revision,released_revision=NULL
              WHERE $12 AND a.ended_at IS NULL AND (a.source_release_id,a.source,a.total)=
                  (EXCLUDED.source_release_id,EXCLUDED.source,EXCLUDED.total)",
         )
@@ -258,7 +278,7 @@ pub(in crate::platform) async fn attack(
         }
         let changed = rule.requires_held() && !allocation.held(item.revision);
         if changed {
-            set_held(tx, campaign, character, &allocation, Some(item.revision)).await?;
+            set_held(tx, campaign, character, &allocation, item.revision, true).await?;
         }
         (allocation.armor(), changed)
     } else {
@@ -311,10 +331,11 @@ async fn set_held(
     campaign: Uuid,
     character: Uuid,
     allocation: &Active,
-    revision: Option<i32>,
+    revision: i32,
+    held: bool,
 ) -> Result<()> {
     let updated = sqlx::query(
-        "UPDATE grimoria.weapon_bonus_allocations SET held_revision=$6
+        "UPDATE grimoria.weapon_bonus_allocations SET held_revision=$6,released_revision=$7
          WHERE (campaign_id,encounter_id,visit,character_id,item_id)=($1,$2,$3,$4,$5)
            AND ended_at IS NULL",
     )
@@ -323,7 +344,8 @@ async fn set_held(
     .bind(allocation.visit)
     .bind(character)
     .bind(allocation.item_id)
-    .bind(revision)
+    .bind(held.then_some(revision))
+    .bind((!held).then_some(revision))
     .execute(&mut **tx)
     .await?;
     if updated.rows_affected() != 1 {
@@ -338,7 +360,7 @@ pub(super) async fn change_holding(
     actor: &GameActor,
     item: &inventory::Item,
     held: bool,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let character = item.character_id.ok_or_else(Problem::missing)?;
     if !definition(&item.definition).is_some_and(WeaponBonusAllocation::requires_held) {
         return Err(Problem::bad(
@@ -359,18 +381,15 @@ pub(super) async fn change_holding(
             "Equipaggia l’arma in sintonia prima di attestarne l’impugnatura.",
         ));
     }
-    let before = allocation.held(item.revision);
-    if before == held {
+    let before = match allocation.holding(item.revision) {
+        Holding::Held => Some(true),
+        Holding::Released => Some(false),
+        Holding::Unobserved => None,
+    };
+    if before == Some(held) {
         return Err(Problem::conflict("L’impugnatura è già quella indicata."));
     }
-    set_held(
-        tx,
-        campaign,
-        character,
-        &allocation,
-        held.then_some(item.revision),
-    )
-    .await?;
+    set_held(tx, campaign, character, &allocation, item.revision, held).await?;
     Ok(before)
 }
 

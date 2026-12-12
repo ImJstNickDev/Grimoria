@@ -26,6 +26,14 @@ In **Incontro attivo**, la sezione **Veicoli** apre il dettaglio dello scafo e d
 
 Il primo percorso copre attacchi contro componenti di veicoli già introdotti. L’incontro registra la meccanica fisica dichiarata dal Dungeon Master. Distanza, equipaggio e spesa delle azioni vengono dal tavolo. Navigazione, attivazione del timone, trasporto, collisioni, riparazioni e consumo di munizioni restano fuori dal profilo operativo.
 
+### Posizione in sella e impugnatura
+
+In **Incontro attivo**, Il Dungeon Master può registrare **Posizione in sella** con due partecipanti presenti. La posizione termina allo smontaggio attestato o quando uno dei due esce dall’incontro. Il giocatore riceve solo lo stato del proprio partecipante. Chiamata, controllo e disponibilità di una cavalcatura restano fatti distinti. Idoneità fisica, movimento e caduta si risolvono al tavolo.
+
+Il profilo condizionale compare in Inventario. Lo stesso profilo passa alla variante che acquisisce la base esatta. Nel compositore dei tiri fisici Il Dungeon Master sceglie l’esemplare e il numero di mani usate. Quando la cavalcatura è al tavolo o fuori incontro può attestare la posizione solo per quel tiro. Questa attestazione lascia intatta la posizione registrata nell’incontro. [Contratto del profilo](../contracts/compendium/README.md#impugnatura-condizionale)
+
+Uno scudo equipaggiato occupa una mano. Un’arma con presa attestata per l’esemplare e la revisione correnti occupa almeno una mano. Un rilascio esplicito prova che quella mano è libera e l’arma rimane equipaggiata. Una semplice posizione di equipaggiamento, un’attestazione scaduta o una revisione diversa lasciano incerta l’occupazione. Il Dungeon Master può precisare al tavolo quante mani occupano gli altri oggetti, tenendo conto anche di quelli assenti dall’inventario. Il server confronta il totale attestato con il minimo osservato e il limite delle due mani.
+
 Per un’imboscata, aggiungi un capitano e tre sentinelle. Assegna alle sentinelle lo stesso gruppo di iniziativa. Il capitano ha una riga propria. Seleziona **Discover** e scegli quali identità e informazioni sulla salute i giocatori potranno vedere. Salva. La duplicazione crea una nuova definizione. All’avvio di ciascuna istanza il server registra la revisione scelta e assegna nuovi identificatori alle creature. Puoi quindi preparare una variante in Libreria mentre conduci l’originale.
 
 ## Tirare iniziativa

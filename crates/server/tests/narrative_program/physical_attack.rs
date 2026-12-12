@@ -1698,7 +1698,10 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
             .unwrap()
             .clone()
     };
-    let roll = async |selected: &Value, grip: Option<Value>, allocated: bool| {
+    let roll_with_armor = async |selected: &Value,
+                                 grip: Option<Value>,
+                                 allocated: bool,
+                                 armor: Option<u8>| {
         let equipment = item(selected).await;
         let mut context = json!({"target":{"kind":"character","characterId":defender.character},
                                  "attackMode":"melee","attackSource":"meleeWeapon"});
@@ -1708,6 +1711,9 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
         }
         if allocated {
             chosen["held"] = json!(true);
+            if let Some(armor) = armor {
+                chosen["armor"] = json!(armor);
+            }
             context["weaponUse"] = chosen;
         } else {
             context["weaponGrip"] = chosen;
@@ -1715,6 +1721,9 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
         let data = request(&f,&f.dm,json!({"kind":"attack","label":"Tiro fisico","mode":"normal","adjustment":0,
                                           "recipients":[attacker.character],"attackContext":context})).await;
         f.api(&f.dm, Method::POST, "/rolls", Some(data)).await
+    };
+    let roll = async |selected: &Value, grip: Option<Value>, allocated: bool| {
+        roll_with_armor(selected, grip, allocated, None).await
     };
     let hands = |hands| Some(json!({"hands":hands}));
     assert_eq!(item(&base).await["gear"]["weapon"]["minimumHands"], 2);
@@ -1729,7 +1738,7 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
     let table_view = success(f.api(&f.dm, Method::GET, &table_path, None).await).await;
     assert_eq!(
         table_view["attackContext"]["verifiedGrip"],
-        json!({"hands":1,"mounted":true,"evidence":"table"})
+        json!({"hands":1,"mounted":true,"evidence":"table","otherHands":0,"otherHandsAtTable":false})
     );
     assert_eq!(
         roll(&base, hands(1), false).await.status(),
@@ -1768,6 +1777,12 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
     assert!(combat::snapshot(&f, attacker).await["active"]["mounted"].is_null());
     assert_eq!(item(&base).await["gear"]["weapon"]["minimumHands"], 1);
     success(roll(&base, hands(1), false).await).await;
+    assert_eq!(
+        roll(&base, Some(json!({"hands":1,"otherHandsAtTable":2})), false)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
     assert_eq!(
         roll(
             &base,
@@ -1813,4 +1828,48 @@ async fn conditional_weapon_grip_reconciles_exact_and_table_attested_mounts(db: 
         roll(&inherited, hands(1), true).await.status(),
         StatusCode::CONFLICT
     );
+
+    let before_turns = combat::snapshot(&f, &f.dm).await;
+    for row in before_turns["active"]["rows"].as_array().unwrap() {
+        let total = if row["members"].as_array().unwrap().contains(rider) {
+            20
+        } else {
+            10
+        };
+        combat::apply(
+            &f,
+            &f.dm,
+            "initiative",
+            json!({"rowId":row["id"],"total":total}),
+        )
+        .await;
+    }
+    combat::apply(&f, &f.dm, "startTurns", json!({})).await;
+    success(roll_with_armor(&inherited, hands(2), true, Some(1)).await).await;
+    change(json!({"kind":"equip","itemId":base,"equipped":true})).await;
+    assert!(item(&base).await["gear"]["weapon"]["otherHandsUnverified"] == true);
+    assert_eq!(
+        roll(&base, Some(json!({"hands":2,"otherHandsAtTable":0})), false)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    change(json!({"kind":"holdAllocatedWeapon","itemId":inherited,"held":false})).await;
+    assert_eq!(item(&inherited).await["gear"]["equipped"], true);
+    assert_eq!(
+        item(&base).await["gear"]["weapon"]["otherHandsUnverified"],
+        false
+    );
+    success(roll(&base, hands(2), false).await).await;
+    change(json!({"kind":"equip","itemId":inherited,"equipped":false})).await;
+    change(json!({"kind":"equip","itemId":inherited,"equipped":true})).await;
+    assert_eq!(
+        item(&base).await["gear"]["weapon"]["otherHandsUnverified"],
+        true
+    );
+    assert_eq!(
+        roll(&base, hands(2), false).await.status(),
+        StatusCode::CONFLICT
+    );
+    success(roll(&base, Some(json!({"hands":2,"otherHandsAtTable":0})), false).await).await;
 }

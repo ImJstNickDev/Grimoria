@@ -149,17 +149,19 @@ impl Context {
         crate::platform::catalog::provenance::ensure_safe(tx, campaign).await?;
         game::concentration::lock(tx, campaign).await?;
         let grip = if let Some(physical) = &self.weapon_grip {
-            if self.weapon_use.is_some()
-                || !matches!(
-                    self.attack_source,
-                    Some(AttackSource::MeleeWeapon | AttackSource::RangedWeapon)
-                )
-            {
+            let Some(source @ (AttackSource::MeleeWeapon | AttackSource::RangedWeapon)) =
+                self.attack_source
+            else {
+                return Err(Problem::bad(
+                    "Attesta il tipo di attacco con l’arma impugnata.",
+                ));
+            };
+            if self.weapon_use.is_some() {
                 return Err(Problem::bad(
                     "Attesta un solo uso fisico della stessa arma.",
                 ));
             }
-            Some(grip::attest(tx, campaign, session, attacker, actor, physical).await?)
+            Some(grip::attest(tx, campaign, session, attacker, actor, physical, source).await?)
         } else {
             None
         };

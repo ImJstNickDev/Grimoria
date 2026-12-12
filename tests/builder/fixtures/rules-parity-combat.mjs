@@ -48,11 +48,13 @@ const actors = [
 export async function mockCombat(context, origin, role, scenario, lifecycle, vehicleFixture) {
   const membershipEpoch = lifecycle && role === 'dm' ? '10000000-0000-4000-8000-000000000018' : epoch;
   const commands = [];
+  const attackRequests = [];
   const unexpected = [];
   const reads = [];
   const sceneReads = [];
   let sceneAuthorized = true;
   let sceneChosen = false;
+  let mounted = false;
   let revision = 40;
   let actionRevision = 12;
   let available = true;
@@ -165,6 +167,10 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       }
     }
     vehicleFixture?.project(role, active);
+    if (scenario === 'grip' && mounted) {
+      if (role === 'dm') active.mounted = [{riderId:bearerId,mountId:holderId}];
+      else if (role === 'player') bearer.mounted = true;
+    }
     return { membershipEpoch, sessionId: session, active };
   }
 
@@ -174,6 +180,14 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       return;
     }
     switch (command.kind) {
+      case 'attestMountedPosition':
+        assert.equal(scenario,'grip');
+        assert.equal(role,'dm');
+        assert.equal(command.expectedRevision,revision);
+        assert.equal(command.payload.riderId,bearerId);
+        assert.ok(command.payload.mountId === null || command.payload.mountId === holderId);
+        mounted = command.payload.mountId === holderId;
+        break;
       case 'economy':
         assert.equal(scenario, 'dash');
         assert.equal(role, 'player');
@@ -272,6 +286,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
     }
     if (!url.pathname.startsWith('/api/')) return route.continue();
     if (request.method() === 'GET') {
+      if (scenario === 'grip' && url.pathname === path + '/narrative/rolls') {
+        return route.fulfill({ json:{items:[],nextCursor:null} });
+      }
+      if (scenario === 'grip' && url.pathname === path + '/narrative/rolls/missile-attraction') {
+        return route.fulfill({ json:{candidates:[]} });
+      }
       if (url.pathname === path + '/combat') {
         const view = projection();
         lifecycle?.project(role, view.active);
@@ -304,6 +324,9 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
           description:'Synthetic profile.', data:{}, links:[]} });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/inventory') {
+        if (scenario === 'grip') return route.fulfill({ json: { items: [{ id:itemId, name:'Asta di prova', revision:7,
+          gear:{equipped:true,weapon:{gripRequirement:{hands:2,whileMounted:1},minimumHands:mounted ? 1 : 2,
+            otherHandsUnverified:true,options:[{attackMode:'melee'}]}} }] } });
         return route.fulfill({ json: { items: [] } });
       }
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/runtime') {
@@ -319,6 +342,10 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       if (url.pathname === path + '/characters/' + actors[0].characterId + '/hp/reactions') {
         return route.fulfill({ json: { pending: null } });
       }
+    }
+    if (request.method() === 'POST' && scenario === 'grip' && url.pathname === path + '/narrative/rolls') {
+      attackRequests.push(request.postDataJSON());
+      return route.fulfill({json:{id:rollId}});
     }
     if (request.method() === 'POST' && url.pathname === path + '/combat/commands') {
       const command = request.postDataJSON();
@@ -345,7 +372,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   });
 
   return {
-    commands, reads, sceneReads, unexpected, epoch: membershipEpoch, session,
+    commands, attackRequests, reads, sceneReads, unexpected, epoch: membershipEpoch, session,
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },

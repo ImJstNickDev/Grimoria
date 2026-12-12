@@ -24,7 +24,7 @@ export type MissileAttraction = {kind: 'noneInRange'}
 export const missileAttractionReady = (value: MissileAttraction | undefined) =>
   !value || value.kind === 'noneInRange' || (value.distanceFeet != null
     && Number.isInteger(value.distanceFeet) && value.distanceFeet >= 0 && value.distanceFeet <= 10);
-export type PhysicalGrip = { hands?: 1 | 2; mountedAtTable?: boolean };
+export type PhysicalGrip = { hands?: 1 | 2; mountedAtTable?: boolean; otherHandsAtTable?: 0 | 1 | 2 };
 export type AttackContext = {
   target: AttackTarget;
   redirect?: AttackRedirect;

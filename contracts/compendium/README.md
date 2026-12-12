@@ -133,6 +133,10 @@ Il ramo `kind: "introduceVehicle"` dichiara `vehicle.target` e può fissare `dis
 
 Il profilo dichiarato con `availability: "operational"` entra nell’incontro solo per scelta del Dungeon Master dal custode competente. [Esempio sintetico](domains/vehicle-scene.fixture.json) · [Operazioni in incontro](../../docs/combat-encounters.md#veicoli-in-un-ramo)
 
+## Impugnatura condizionale
+
+`gripRequirement` dichiara `{ "hands": 2, "whileMounted": 1 }` su `weapon.data` o su un `weaponProfile`. Una variante con base acquisita eredita il requisito dall’esatta definizione base, a meno che il suo profilo dichiari esplicitamente il proprio. Il minimo a una mano richiede una posizione in sella attestata dal Dungeon Master. [Attestazione fisica e mani occupate](../../docs/combat-encounters.md#posizione-in-sella-e-impugnatura)
+
 ## Estensioni per il lancio e gli effetti
 
 I profili di classe, concessione, oggetto, reazione, metamagia e lifecycle dichiarano la propria versione nel campo della voce. Il resolver fissa i riferimenti meccanici alle release del pack importato. Il registro identifica il dominio che applica ciascun contratto. [Registro operativo](../rules/registry.v1.json) · [Guida alle definizioni](../../docs/declarative-rules-engine.md#adattatori-della-magia)

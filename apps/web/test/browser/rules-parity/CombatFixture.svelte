@@ -4,6 +4,7 @@
   import CombatPlayer from '../../../src/combat/CombatPlayer.svelte';
   import CombatWorkspace from '../../../src/combat/CombatWorkspace.svelte';
   import CampaignCatalog from '../../../src/catalog/CampaignCatalog.svelte';
+  import Rolls from '../../../src/narrative/Rolls.svelte';
   import type { CombatSceneContext } from '../../../src/combat/api';
   import { createCombatSession } from '../../../src/combat/session.svelte';
   import '../../../src/combat/combat.css';
@@ -12,6 +13,7 @@
   const query = new URLSearchParams(location.search);
   const dm = query.get('role') === 'dm';
   const sceneMode = query.get('scene') === '1';
+  const gripMode = query.get('grip') === '1';
   const session = createCombatSession(() => campaignId);
   const encounter = $derived(session.view?.active);
   let scene = $state.raw<CombatSceneContext>();
@@ -42,6 +44,10 @@
   {#if encounter}
     <CombatEncounter {campaignId} {encounter} {session} people={[]} compendiumAvailable={false}
       revision={encounter.revision ?? 0} combatRevision={encounter.revision ?? 0} rollsRevision={0} />
+  {/if}
+  {#if gripMode && session.view}
+    <Rolls {campaignId} epoch={session.view.membershipEpoch} isDm={dm} {revision} onUpdate={() => {}}
+      people={[{name:'Lina Cartografa',accountId:'fixture-rider',characterId:'10000000-0000-4000-8000-000000000013'}]} />
   {/if}
 {:else}
   <CombatPlayer {campaignId} {session} suppressed={false} revision={encounter?.revision ?? 0} />

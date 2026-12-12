@@ -20,6 +20,7 @@
   const weaponId = helpId + '-weapon';
   const handsId = helpId + '-hands';
   const mountedId = helpId + '-mounted';
+  const otherHandsId = helpId + '-other-hands';
   let encounter = $state<Encounter | null>(null);
   let weapons = $state<Item[]>([]);
   type AttractionBearer = {characterId: string; name: string; effectId: string};
@@ -183,6 +184,16 @@
             <option value={undefined}>Usa la posizione dell’incontro, se registrata</option>
             <option value={true}>In sella al tavolo</option>
             <option value={false}>Fuori sella al tavolo</option>
+          </select>
+        </div>
+        <div class="shell-field">
+          <label for={otherHandsId}>Mani occupate da altri oggetti</label>
+          <select id={otherHandsId} bind:value={grip.otherHandsAtTable}
+            required={attackWeapon?.gear?.weapon?.otherHandsUnverified ?? false}>
+            <option value={undefined}>{attackWeapon?.gear?.weapon?.otherHandsUnverified ? 'Attesta le altre mani occupate' : 'Usa i dati registrati'}</option>
+            <option value={0}>Nessuna</option>
+            <option value={1}>Una</option>
+            <option value={2}>Due</option>
           </select>
         </div>
       {/if}

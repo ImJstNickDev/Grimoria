@@ -1,9 +1,13 @@
 //! Grip is resolved from the acquired weapon's profile and an authorized physical fact.
+use grimoria_compendium::hit_points::AttackSource;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::mechanics;
+use super::{
+    mechanics,
+    weapon_allocation::{self, Active, Holding},
+};
 use crate::platform::{
     Problem, Result,
     combat::AbilityCombat,
@@ -42,6 +46,8 @@ pub(super) struct Attestation {
     hands: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     mounted_at_table: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other_hands_at_table: Option<u8>,
 }
 
 #[derive(Serialize)]
@@ -50,12 +56,52 @@ pub(in crate::platform) struct ResolvedGrip {
     hands: u8,
     mounted: Option<bool>,
     evidence: &'static str,
+    other_hands: u8,
+    other_hands_at_table: bool,
+}
+
+#[derive(Default)]
+pub(in crate::platform::game::runtime) struct OtherHands {
+    pub(in crate::platform::game::runtime) observed_minimum: usize,
+    pub(in crate::platform::game::runtime) needs_attestation: bool,
+}
+
+impl OtherHands {
+    pub(in crate::platform::game::runtime) fn observe(
+        &mut self,
+        kind: Option<&str>,
+        holding: Holding,
+    ) {
+        match (kind, holding) {
+            (Some("shield"), _) => self.observed_minimum += 1,
+            (Some("weapon"), Holding::Held) => {
+                self.observed_minimum += 1;
+                self.needs_attestation = true;
+            }
+            (Some("weapon"), Holding::Unobserved) => self.needs_attestation = true,
+            _ => {}
+        }
+    }
+
+    fn resolve(&self, attested: Option<u8>) -> Result<usize> {
+        match attested.map(usize::from) {
+            Some(count) if (self.observed_minimum..=2).contains(&count) => Ok(count),
+            Some(_) => Err(Problem::conflict(
+                "Le mani attestate non corrispondono all’equipaggiamento osservato.",
+            )),
+            None if self.needs_attestation => Err(Problem::conflict(
+                "Attesta quante mani sono occupate da altri oggetti.",
+            )),
+            None => Ok(self.observed_minimum),
+        }
+    }
 }
 
 pub(super) fn require(
     item: &inventory::Item,
     items: &[inventory::Item],
     character_state: &Value,
+    allocations: &[Active],
     mounted: bool,
     attestation: Option<Attestation>,
 ) -> Result<Option<ResolvedGrip>> {
@@ -78,20 +124,25 @@ pub(super) fn require(
             "L’impugnatura attestata non è disponibile in questa posizione.",
         ));
     }
-    let mut occupied = usize::from(attestation.hands);
+    let mut other_hands = OtherHands::default();
     for other in items
         .iter()
         .filter(|other| other.id != item.id && other.runtime["equipped"] == true)
     {
-        if matches!(
-            mechanics::kind(&other.definition),
-            Some("weapon" | "shield")
-        ) && game::transformation::equipment_available(character_state, Some(other.id))?
-        {
-            occupied += 1;
+        if game::transformation::equipment_available(character_state, Some(other.id))? {
+            let holding = allocations
+                .iter()
+                .find(|allocation| {
+                    allocation.item_id == other.id && allocation.matches(&other.definition)
+                })
+                .map_or(Holding::Unobserved, |allocation| {
+                    allocation.holding(other.revision)
+                });
+            other_hands.observe(mechanics::kind(&other.definition), holding);
         }
     }
-    if occupied > 2 {
+    let occupied = other_hands.resolve(attestation.other_hands_at_table)?;
+    if occupied.saturating_add(usize::from(attestation.hands)) > 2 {
         return Err(Problem::conflict(
             "Libera una mano prima di usare quest’impugnatura.",
         ));
@@ -100,6 +151,8 @@ pub(super) fn require(
         hands: attestation.hands,
         mounted,
         evidence,
+        other_hands: occupied as u8,
+        other_hands_at_table: attestation.other_hands_at_table.is_some(),
     }))
 }
 
@@ -118,6 +171,7 @@ pub(in crate::platform) async fn attest(
     character: Uuid,
     actor: &GameActor,
     physical: &PhysicalGrip,
+    source: AttackSource,
 ) -> Result<ResolvedGrip> {
     if !actor.is_dm {
         return Err(Problem::forbidden());
@@ -133,6 +187,21 @@ pub(in crate::platform) async fn attest(
         .iter()
         .find(|item| item.id == physical.item_id && item.quantity > 0)
         .ok_or_else(Problem::missing)?;
+    let data = mechanics::base_data(&item.definition);
+    let mode = super::super::offense::weapon_mode(data);
+    let allowed = match (mode, source) {
+        (Some("melee"), AttackSource::MeleeWeapon)
+        | (Some("ranged"), AttackSource::RangedWeapon) => true,
+        (Some("melee"), AttackSource::RangedWeapon) => {
+            super::super::offense::property(data, "thrown")
+        }
+        _ => false,
+    };
+    if !allowed {
+        return Err(Problem::bad(
+            "Il tipo di attacco non corrisponde all’arma impugnata.",
+        ));
+    }
     if item.revision != physical.item_revision
         || item.runtime["equipped"] != true
         || !game::transformation::equipment_available(&state, Some(item.id))?
@@ -141,7 +210,24 @@ pub(in crate::platform) async fn attest(
             "Aggiorna l’arma equipaggiata prima di attestare l’impugnatura.",
         ));
     }
-    require(item, &items, &state, mounted, Some(physical.grip))?.ok_or_else(Problem::internal)
+    let allocations = if items.iter().any(|other| {
+        other.id != item.id
+            && other.runtime["equipped"] == true
+            && weapon_allocation::definition(&other.definition).is_some()
+    }) {
+        weapon_allocation::active(tx, campaign, character).await?
+    } else {
+        Vec::new()
+    };
+    require(
+        item,
+        &items,
+        &state,
+        &allocations,
+        mounted,
+        Some(physical.grip),
+    )?
+    .ok_or_else(Problem::internal)
 }
 
 #[cfg(test)]
@@ -175,31 +261,50 @@ mod tests {
             Some(Attestation {
                 hands,
                 mounted_at_table,
+                other_hands_at_table: None,
             })
         };
-        assert!(require(&weapon, &[], &state, false, None).is_err());
-        assert!(require(&weapon, &[], &state, false, hands(1, None)).is_err());
-        let ordinary = require(&weapon, &[], &state, false, hands(2, None))
+        assert!(require(&weapon, &[], &state, &[], false, None).is_err());
+        assert!(require(&weapon, &[], &state, &[], false, hands(1, None)).is_err());
+        let ordinary = require(&weapon, &[], &state, &[], false, hands(2, None))
             .unwrap()
             .unwrap();
         assert_eq!((ordinary.mounted, ordinary.evidence), (None, "unobserved"));
-        assert!(require(&weapon, &[], &state, true, hands(1, Some(false))).is_err());
+        assert!(require(&weapon, &[], &state, &[], true, hands(1, Some(false))).is_err());
         let held = [shield];
-        assert!(require(&weapon, &held, &state, true, hands(2, None)).is_err());
-        let mounted = require(&weapon, &held, &state, true, hands(1, None))
+        assert!(require(&weapon, &held, &state, &[], true, hands(2, None)).is_err());
+        let mounted = require(&weapon, &held, &state, &[], true, hands(1, None))
             .unwrap()
             .unwrap();
         assert_eq!((mounted.hands, mounted.evidence), (1, "encounter"));
-        let table = require(&weapon, &held, &state, false, hands(1, Some(true)))
+        let table = require(&weapon, &held, &state, &[], false, hands(1, Some(true)))
             .unwrap()
             .unwrap();
         assert_eq!((table.mounted, table.evidence), (Some(true), "table"));
-        assert!(require(&weapon, &held, &state, false, hands(1, None)).is_err());
+        assert!(require(&weapon, &held, &state, &[], false, hands(1, None)).is_err());
         let unprofiled = item("weapon", json!({}));
         assert!(
-            require(&unprofiled, &held, &state, false, None)
+            require(&unprofiled, &held, &state, &[], false, None)
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn other_hands_distinguish_release_from_unknown_and_preserve_known_occupancy() {
+        let mut hands = OtherHands::default();
+        hands.observe(Some("weapon"), Holding::Released);
+        assert_eq!(hands.resolve(None).unwrap(), 0);
+        hands.observe(Some("weapon"), Holding::Unobserved);
+        assert!(hands.resolve(None).is_err());
+        assert_eq!(hands.resolve(Some(0)).unwrap(), 0);
+        assert_eq!(hands.resolve(Some(2)).unwrap(), 2);
+        assert!(hands.resolve(Some(3)).is_err());
+        hands.observe(Some("weapon"), Holding::Held);
+        assert!(hands.resolve(Some(0)).is_err());
+        assert_eq!(hands.resolve(Some(1)).unwrap(), 1);
+        hands.observe(Some("shield"), Holding::Unobserved);
+        assert!(hands.resolve(Some(1)).is_err());
+        assert_eq!(hands.resolve(Some(2)).unwrap(), 2);
     }
 }

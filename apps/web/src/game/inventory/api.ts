@@ -83,6 +83,7 @@ export type Weapon = {
   allocation?: { total: number; armor: number | null; held: boolean; trigger: 'firstAttackOnOwnTurn' | 'attackAction' } | null;
   gripRequirement?: { hands: 2; whileMounted: 1 } | null;
   minimumHands?: 1 | 2 | null;
+  otherHandsUnverified?: boolean;
 };
 export type Gear = {
   weapon?: Weapon;
