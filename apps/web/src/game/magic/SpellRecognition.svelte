@@ -2,10 +2,13 @@
   import { referenceKey, type EntryRef } from '../../builder/api';
   import { readLanguage, searchCatalog, type CatalogItem } from '../../catalog/api';
   import { errorMessage } from '../../ui/api';
+  import { newCommandId } from '../command';
+  import { uncertainHitPointResult } from '../hp-api';
   import {
     openSpellRecognition, readDungeonMasterCasts, readSpellRecognition,
     type CastRecord, type RecognitionContext, type RecognitionOrigin, type RecognitionPhase,
   } from './api';
+  import { castingTerms } from './presentation';
 
   let {campaignId, characterId, revision, onUpdate}: {
     campaignId: string; characterId: string; revision: number; onUpdate: () => void;
@@ -17,8 +20,8 @@
   let origin = $state<'tracked' | 'table'>('tracked');
   let profile = $state('');
   let castId = $state('');
-  let spell = $state<EntryRef>();
-  let castingClass = $state<EntryRef>();
+  let spellKey = $state('');
+  let castingClassKey = $state('');
   let spellSearch = $state('');
   let classSearch = $state('');
   let spells = $state<CatalogItem[]>([]);
@@ -35,9 +38,12 @@
   let reload = $state(0);
 
   const relevantCasts = $derived(casts.filter(cast => cast.characterId !== characterId &&
-    (phase === 'duringCasting' ? ['announced', 'casting'].includes(cast.status) :
+    (phase === 'duringCasting' ? ['announced', 'casting'].includes(cast.status) &&
+      castingTerms(cast.preview.option.components ?? {}) :
       ['confirmed', 'resolved'].includes(cast.status))));
   const selectedCast = $derived(relevantCasts.find(cast => cast.id === castId));
+  const spell = $derived(spells.map(reference).find(entry => referenceKey(entry) === spellKey));
+  const castingClass = $derived(classes.map(reference).find(entry => referenceKey(entry) === castingClassKey));
   const action = $derived(context?.sources.length === 1 ? context.sources[0].reference :
     context?.sources.find(source => referenceKey(source.reference) === profile)?.reference);
   const available = $derived(context?.sessionId && action && observed && (context.recordedCombat
@@ -113,8 +119,19 @@
     busy = true;
     problem = '';
     message = '';
+    const snapshot = context;
+    const campaign = campaignId;
+    const character = characterId;
+    const rule = action;
+    const commandId = newCommandId();
+    const timing = phase;
+    const payment = tablePayment;
+    const send = () => openSpellRecognition(campaign, character, snapshot, rule, timing, source, payment, commandId);
     try {
-      await openSpellRecognition(campaignId, characterId, context, action, phase, source, tablePayment, crypto.randomUUID());
+      try { await send(); } catch (cause) {
+        if (!uncertainHitPointResult(cause)) throw cause;
+        await send();
+      }
       message = 'Prova di Arcana inviata in privato.';
       observed = false;
       tablePayment = false;
@@ -165,12 +182,12 @@
             </select>
           </label>
         {:else}
-          <label>Cerca nel Compendium <input type="search" bind:value={spellSearch} oninput={() => { spell = undefined; observed = false; }} /></label>
+          <label>Cerca nel Compendium <input type="search" bind:value={spellSearch} oninput={() => { spellKey = ''; observed = false; }} /></label>
           <label>Incantesimo
-            <select bind:value={spell} onchange={() => { observed = false; }} required>
-              <option value={undefined}>Scegli un incantesimo</option>
+            <select bind:value={spellKey} onchange={() => { observed = false; }} required>
+              <option value="">Scegli un incantesimo</option>
               {#each spells as entry (entry.releaseId + ':' + entry.id)}
-                <option value={reference(entry)}>{entry.name} · {entry.sourceName}</option>
+                <option value={referenceKey(reference(entry))}>{entry.name} · {entry.sourceName}</option>
               {/each}
             </select>
           </label>
@@ -188,12 +205,12 @@
           {/if}
           <label><input type="checkbox" bind:checked={classSpell} /> È stato lanciato come incantesimo di classe</label>
           {#if classSpell}
-            <label>Cerca classe <input type="search" bind:value={classSearch} oninput={() => { castingClass = undefined; }} /></label>
+            <label>Cerca classe <input type="search" bind:value={classSearch} oninput={() => { castingClassKey = ''; }} /></label>
             <label>Classe di lancio
-              <select bind:value={castingClass} required>
-                <option value={undefined}>Scegli la classe</option>
+              <select bind:value={castingClassKey} required>
+                <option value="">Scegli la classe</option>
                 {#each classes as entry (entry.releaseId + ':' + entry.id)}
-                  <option value={reference(entry)}>{entry.name} · {entry.sourceName}</option>
+                  <option value={referenceKey(reference(entry))}>{entry.name} · {entry.sourceName}</option>
                 {/each}
               </select>
             </label>
