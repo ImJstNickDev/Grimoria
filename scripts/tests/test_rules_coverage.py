@@ -1,6 +1,8 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -365,6 +367,46 @@ class RulesCoverageTests(unittest.TestCase):
         self.assertIn("\\u003c/script", html)
         self.assertIn("SENTINEL SECRET", html)
         self.assertIn('id="search"', html)
+
+    def test_dashboard_render_command_preserves_order_and_script_safe_json(self):
+        snapshots = [
+            {"z": "</sCrIpT><img src=x>{{REGISTRY}}", "label": "Corrente フェイ 🔑", "number": -0.0},
+            {"nested": [{"b": 1.0, "a": None}, "prima\nseconda"], "label": "Precedente I II"},
+            {"label": "Storico", "summary": "\\"},
+        ]
+        paths = []
+        for index, report in enumerate(snapshots):
+            paths.append(self.artifacts / f"snapshot-{index}.json")
+            paths[-1].write_text(json.dumps(report, ensure_ascii=False, indent=4), encoding="utf-8")
+        output = self.artifacts / "dashboard.html"
+        subprocess.run(
+            [sys.executable, "-B", coverage.__file__, "--dashboard", str(output),
+             "--render-report", str(paths[0]), "--history", str(paths[1]), "--history", str(paths[2])],
+            check=True,
+        )
+        html = output.read_text(encoding="utf-8")
+        payload = re.search(r'<script type="application/json" id="reports">(.*?)</script>', html, re.DOTALL)[1]
+        expected = json.dumps(snapshots, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        self.assertEqual(payload, expected.replace("<", "\\u003c"))
+        self.assertEqual(json.loads(payload), snapshots)
+        self.assertEqual(html, coverage.dashboard(snapshots[0], snapshots[1:]))
+
+    def test_failed_streams_leave_existing_output_and_no_temporary_file(self):
+        output = self.artifacts / "existing"
+        output.write_bytes(b"previous")
+        files = set(self.artifacts.iterdir())
+        with self.assertRaises(ValueError):
+            coverage.write_dashboard(output, iter([{"ok": "</script>"}, {"float": float("nan")}]))
+        with self.assertRaises(ValueError):
+            coverage.write_json(output, {"ok": [1] * 20000, "z": float("nan")})
+        self.assertEqual(output.read_bytes(), b"previous")
+        self.assertEqual(set(self.artifacts.iterdir()), files)
+
+    def test_streamed_json_preserves_pretty_serialization(self):
+        output = self.artifacts / "report.json"
+        report = {"z": ["<" * 2300, "🤖\n"] * 20, "audit": self.audit()}
+        coverage.write_json(output, report)
+        self.assertEqual(output.read_bytes(), coverage.json_text(report).encode("utf-8"))
 
     def test_denominator_requires_every_entity_and_becomes_stale_after_a_new_entry_or_trigger(self):
         manifest, entry = self.pack["manifest"], self.pack["entries"][0]

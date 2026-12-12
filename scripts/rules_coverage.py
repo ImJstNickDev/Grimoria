@@ -5,7 +5,10 @@ import argparse
 from base64 import b64encode
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from hashlib import file_digest, sha256
+from io import StringIO
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -33,6 +36,41 @@ def read(path):
 
 def json_text(data):
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+
+
+@contextmanager
+def atomic_text(path):
+    path = path.resolve()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            yield stream
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def write_json_chunks(stream, encoder, value, *, script=False):
+    chunks = []
+    length = 0
+    for chunk in encoder.iterencode(value):
+        chunks.append(chunk)
+        length += len(chunk)
+        if length >= 32768:
+            text = "".join(chunks)
+            stream.write(text.replace("<", "\\u003c") if script else text)
+            chunks.clear()
+            length = 0
+    text = "".join(chunks)
+    stream.write(text.replace("<", "\\u003c") if script else text)
+
+
+def write_json(path, value):
+    encoder = json.JSONEncoder(ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+    with atomic_text(path) as stream:
+        write_json_chunks(stream, encoder, value)
+        stream.write("\n")
 
 
 def load_packs(root, index_paths):
@@ -277,7 +315,7 @@ def public_summary(report, *, parity=False):
     return summary
 
 
-def dashboard(current, history):
+def render_dashboard(stream, reports):
     scripts = Path(__file__).parent
     product = scripts.parent
     assets = scripts / "rules_coverage_dashboard_assets"
@@ -289,11 +327,22 @@ def dashboard(current, history):
     def safe_json(value):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
 
+    def write_reports():
+        encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        stream.write("[")
+        separator = ""
+        for report in reports:
+            stream.write(separator)
+            write_json_chunks(stream, encoder, report, script=True)
+            # Release a file-backed report before the iterator loads the next one.
+            del report
+            separator = ","
+        stream.write("]")
+
     styles = (scripts / "rules_coverage_dashboard.css").read_text(encoding="utf-8")
     styles = styles.replace("{{MARCELLUS}}", data_uri(assets / "marcellus.woff2", "font/woff2"))
     styles = styles.replace("{{DM_SANS}}", data_uri(assets / "dm-sans.woff2", "font/woff2"))
     compiled = {
-        "REPORTS": safe_json([current, *history]),
         "REGISTRY": safe_json(read(product / "contracts/rules/registry.v1.json")),
         "TOKENS": (web / "design-tokens.css").read_text(encoding="utf-8"),
         "STYLES": styles,
@@ -302,7 +351,28 @@ def dashboard(current, history):
         "APPLICATION": (scripts / "rules_coverage_dashboard.js").read_text(encoding="utf-8"),
     }
     template = (scripts / "rules_coverage_dashboard.html").read_text(encoding="utf-8")
-    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda placeholder: compiled[placeholder[1]], template)
+    if template.count("{{REPORTS}}") != 1:
+        raise ValueError("The dashboard template requires one reports placeholder")
+    start = 0
+    for placeholder in re.finditer(r"\{\{([A-Z_]+)\}\}", template):
+        stream.write(template[start:placeholder.start()])
+        if placeholder[1] == "REPORTS":
+            write_reports()
+        else:
+            stream.write(compiled[placeholder[1]])
+        start = placeholder.end()
+    stream.write(template[start:])
+
+
+def dashboard(current, history):
+    stream = StringIO()
+    render_dashboard(stream, chain((current,), history))
+    return stream.getvalue()
+
+
+def write_dashboard(path, reports):
+    with atomic_text(path) as stream:
+        render_dashboard(stream, reports)
 
 
 def main():
@@ -324,7 +394,7 @@ def main():
     if args.render_report:
         if not args.dashboard:
             parser.error("--render-report needs --dashboard")
-        args.dashboard.write_text(dashboard(read(args.render_report), [read(path) for path in args.history]), encoding="utf-8")
+        write_dashboard(args.dashboard, map(read, chain((args.render_report,), args.history)))
         return
 
     required = ("root", "index", "cli", "configuration", "proofs", "report", "summary")
@@ -335,10 +405,10 @@ def main():
     packs = load_packs(args.root, args.index)
     validate_packs(args.cli.resolve(), packs)
     report = audit(packs, read(args.configuration), read(args.proofs), args.artifact_root)
-    args.report.write_text(json_text(report), encoding="utf-8")
-    args.summary.write_text(json_text(public_summary(report, parity=args.parity_summary)), encoding="utf-8")
+    write_json(args.report, report)
+    write_json(args.summary, public_summary(report, parity=args.parity_summary))
     if args.dashboard:
-        args.dashboard.write_text(dashboard(report, [read(path) for path in args.history]), encoding="utf-8")
+        write_dashboard(args.dashboard, chain((report,), map(read, args.history)))
 
 
 if __name__ == "__main__":
