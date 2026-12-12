@@ -765,6 +765,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn consolidated_dwarven_resilience_retains_the_exact_source() {
+        for (pack, entry) in [
+            (
+                "official.phb-2014",
+                "trait.phb-2014.dwarf-phb-dwarven-resilience",
+            ),
+            (
+                "official.phb-2024",
+                "trait.phb-2024.dwarf-xphb-dwarven-resilience",
+            ),
+        ] {
+            let exact = EntryRef {
+                pack_version: "1.6.0-alpha.10.consolidated.1".into(),
+                ..source(pack, entry, 1)
+            };
+            let unqualified = EntryRef {
+                pack_version: "1.6.0-alpha.10.consolidated.2".into(),
+                ..exact.clone()
+            };
+            let grants = [rule(exact.clone()), rule(unqualified)];
+            let defenses = qualified_defenses(&grants, &RuntimeSources::default());
+            assert_eq!(defenses.len(), 1);
+            assert_eq!(defenses[0].source, exact);
+            assert_eq!(defenses[0].defense.kind, DefenseKind::Resistance);
+            assert_eq!(defenses[0].defense.damage_type, Some(DamageType::Poison));
+        }
+    }
+
     fn change(
         source: EntryRef,
         stat: &str,

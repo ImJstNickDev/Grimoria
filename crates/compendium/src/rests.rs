@@ -78,3 +78,37 @@ pub fn long_rest_hit_points(points: HitPoints) -> HitPoints {
         ..points
     }
 }
+
+#[cfg(test)]
+#[test]
+fn consolidated_bardic_inspiration_retains_its_short_rest_source() {
+    for (pack, entry, font, revision) in [
+        (
+            "official.phb-2014",
+            "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
+            "feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration",
+            12,
+        ),
+        (
+            "official.phb-2024",
+            "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+            "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+            14,
+        ),
+    ] {
+        let inspiration = EntryRef {
+            pack_id: pack.into(),
+            pack_version: "1.6.0-alpha.10.consolidated.1".into(),
+            entry_id: entry.into(),
+            revision,
+        };
+        assert_eq!(bardic_inspiration_font(&inspiration), Some(font));
+        assert_eq!(
+            bardic_inspiration_font(&EntryRef {
+                revision: revision - 1,
+                ..inspiration
+            }),
+            None
+        );
+    }
+}

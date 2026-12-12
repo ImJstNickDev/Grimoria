@@ -790,38 +790,33 @@ fn condition_modes(effects: &[Effect], key: &str) -> (bool, bool) {
 #[cfg(test)]
 #[test]
 fn haste_save_advantage_requires_an_eligible_source_and_dexterity() {
-    let active = |revision, entry| {
+    let active = |version, revision, entry| {
         json!({"effects":[{"id":Uuid::new_v4(),"operational":true,"reference":{
-            "packId":"official.phb-2024","packVersion":"1.6.0-alpha.7",
+            "packId":"official.phb-2024","packVersion":version,
             "entryId":entry,"revision":revision
         }}]})
     };
     let haste = "spell.phb-2024.n-3-haste";
-    let exact = active(11, haste);
-    assert_eq!(
-        roll_condition_modes(&exact, "saving-throw.dex").unwrap(),
-        (true, false)
-    );
-    assert_eq!(
-        roll_condition_modes(&exact, "saving-throw.wis").unwrap(),
-        (false, false)
-    );
-    assert_eq!(
-        roll_condition_modes(&exact, "check.ability.dex").unwrap(),
-        (false, false)
-    );
-    assert_eq!(
-        roll_condition_modes(&active(10, haste), "saving-throw.dex").unwrap(),
-        (false, false)
-    );
-    assert_eq!(
-        roll_condition_modes(
-            &active(11, "spell.phb-2024.haste-lookalike"),
-            "saving-throw.dex"
-        )
-        .unwrap(),
-        (false, false)
-    );
+    for (version, revision) in [("1.6.0-alpha.7", 11), ("1.6.0-alpha.10.consolidated.1", 14)] {
+        let exact = active(version, revision, haste);
+        assert_eq!(
+            roll_condition_modes(&exact, "saving-throw.dex").unwrap(),
+            (true, false)
+        );
+        for key in ["saving-throw.wis", "check.ability.dex"] {
+            assert_eq!(roll_condition_modes(&exact, key).unwrap(), (false, false));
+        }
+        for unqualified in [
+            active(version, revision - 1, haste),
+            active(version, revision, "spell.phb-2024.haste-lookalike"),
+            active("1.6.0-alpha.10", revision, haste),
+        ] {
+            assert_eq!(
+                roll_condition_modes(&unqualified, "saving-throw.dex").unwrap(),
+                (false, false)
+            );
+        }
+    }
 }
 
 pub(super) fn concentration_incapacitated(state: &Value) -> Result<bool> {

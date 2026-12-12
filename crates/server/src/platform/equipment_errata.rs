@@ -308,6 +308,19 @@ mod tests {
     }
 
     #[test]
+    fn consolidated_equipment_projection_applies_only_the_recorded_errata() {
+        let dmg = "official.dmg";
+        let version = "1.6.0-alpha.10.consolidated.1";
+        let staff = "magic-item.dmg.staff-of-power";
+        assert!(matches!(
+            EquipmentRule::for_entry(dmg, version, staff, 15),
+            Some(EquipmentRule::StaffOfPower)
+        ));
+        assert!(EquipmentRule::for_entry(dmg, version, staff, 14).is_none());
+        assert!(EquipmentRule::for_entry(dmg, "1.6.0-alpha.10", staff, 15).is_none());
+    }
+
+    #[test]
     fn alpha_four_groups_use_their_cleaned_catalog_definitions() {
         let version = "1.6.0-alpha.4";
         let dmg = "official.dmg";

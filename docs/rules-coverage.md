@@ -61,6 +61,12 @@ Su un clone di prova con i dodici pack del Builder già installati, l’Owner ha
 
 Le prove di runtime sintetiche verificano il comportamento attraverso scheda, combattimento, riposo e RTDungeon. Il rapporto del corpus associa a ogni obbligo il livello dimostrabile per le revisioni e i digest verificati. [Magia e condizioni](magic-conditions.md) · [Test PF e runtime](../crates/server/tests/game_hp.rs) · [Test del tiro fisico](../crates/server/tests/narrative_program/physical_attack.rs)
 
+## Compatibilità degli adattatori Rules Parity
+
+La release `1.6.0-alpha.10.consolidated.1` usa tabelle proprie per gli adattatori storici e le correzioni dell’equipaggiamento. Il confronto con il lock misto `alpha.9` ammette una corrispondenza quando la definizione, il pacchetto sorgente e le definizioni dei riferimenti risultano equivalenti negli archivi verificati. Il resolver richiede l’identità della fonte, la versione esatta del pacchetto e la revisione registrata nella tabella. [Adattatori storici](../contracts/rules/legacy-bindings.v1-1.6.0-alpha.10.consolidated.1.json) · [Correzioni dell’equipaggiamento](../contracts/rules/equipment-errata.v1-1.6.0-alpha.10.consolidated.1.json)
+
+La corrispondenza consente l’uso dell’adattatore per la revisione verificata. La qualifica del comportamento richiede prove eseguite sui digest del lock selezionato.
+
 ## Riprodurre l’audit
 
 Serve Python 3.11 o successivo e la CLI `grimoria-compendium` compilata con `cargo build --locked -p grimoria-compendium --bin grimoria-compendium`. Lo script pubblico accetta gli indici con i percorsi relativi alla radice degli archivi, la configurazione secondo lo schema v1 e le prove secondo `#/$defs/proofs`. `--artifact-root` indica la radice locale degli artefatti di qualifica e dell’inventario legacy. I file sono risolti sotto questa radice e verificati col digest del manifest. Accetta `--index` più volte per indici complementari nello stesso lock. `--history` aggiunge una fotografia precedente alla dashboard; si può ripetere per più fotografie. Gli input con la stessa fotografia, configurazione, evidenza e storico producono gli stessi file. [Audit v1](../scripts/rules_coverage.py)
