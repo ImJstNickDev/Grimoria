@@ -1,4 +1,6 @@
 //! An acquired item calls one already recorded participant. An absence is not a despawn.
+mod service;
+
 use super::{model::*, *};
 use crate::platform::builder::storage::combat_runtime;
 use game::{
@@ -15,6 +17,8 @@ struct Pins {
     item_revision: i32,
     creature: Reference,
     range_feet: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    service: Option<service::Profile>,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -25,9 +29,13 @@ enum State {
     Arrived,
     Unavailable,
     Detached,
+    Dismissed,
+    Expired,
+    CreatureDead,
+    BearerDead,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Call {
     id: Uuid,
@@ -36,9 +44,11 @@ struct Call {
     requested_visit: i32,
     arrival_visit: Option<i32>,
     placement: Option<Placement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    presence: Option<service::Presence>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Placement {
     position: String,
@@ -82,6 +92,8 @@ struct Bind {
     item_revision: i32,
     wearer_confirmed: bool,
     association_confirmed: bool,
+    #[serde(default)]
+    control_confirmed: bool,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +173,7 @@ async fn item_pin(tx: &mut Tx<'_>, item: &Item) -> Result<Option<Pins>> {
         return Ok(None);
     };
     let range_feet = decode(raw["rangeFeet"].clone())?;
+    let service = raw.get("service").cloned().map(decode).transpose()?;
     let relation: Option<(Uuid, String, i32)> = sqlx::query_as(
         "SELECT creature.release_id,creature.entry_id,creature.revision
          FROM grimoria.catalog_relations l
@@ -185,6 +198,7 @@ async fn item_pin(tx: &mut Tx<'_>, item: &Item) -> Result<Option<Pins>> {
         item_release,
         item_revision: item.revision,
         range_feet,
+        service,
         creature: Reference {
             release_id,
             entry_id,
@@ -216,32 +230,65 @@ fn available_creature(member: &Value, pins: &Pins) -> bool {
         && suppression::present(member)
 }
 
-async fn visible_item(
+async fn holder(
     tx: &mut Tx<'_>,
-    scope: &Scope<'_>,
+    campaign: Uuid,
     s: &Stored,
     binding: &Binding,
-) -> Result<Option<Item>> {
+) -> Result<Option<game::GameActor>> {
     let Some((member, character)) = bearer(s, binding.bearer_id) else {
         return Ok(None);
     };
     let Some(account) = uid(member, "account") else {
         return Ok(None);
     };
-    let Some(viewer) = projection::viewers(tx, scope.campaign)
+    let current = projection::viewers(tx, campaign)
         .await?
         .into_iter()
-        .find(|v| {
-            v.character == character
-                && v.account == account
-                && Some(v.epoch) == uid(member, "epoch")
-        })
-    else {
-        return Ok(None);
-    };
-    if !scope.actor.is_dm && scope.actor.account_id != account {
+        .any(|viewer| {
+            viewer.character == character
+                && viewer.account == account
+                && Some(viewer.epoch) == uid(member, "epoch")
+        });
+    if !current {
         return Ok(None);
     }
+    Ok(Some(game::enroll(tx, campaign, account, false).await?))
+}
+
+async fn visible_item(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &Stored,
+    binding: &Binding,
+) -> Result<Option<Item>> {
+    let Some((_, character)) = bearer(s, binding.bearer_id) else {
+        return Ok(None);
+    };
+    let Some(actor) = holder(tx, scope.campaign, s, binding).await? else {
+        return Ok(None);
+    };
+    if !scope.actor.is_dm && scope.actor.account_id != actor.account_id {
+        return Ok(None);
+    }
+    visible_item_for_owner(
+        tx,
+        &Scope {
+            actor: &actor,
+            ..*scope
+        },
+        character,
+        binding,
+    )
+    .await
+}
+
+async fn visible_item_for_owner(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    character: Uuid,
+    binding: &Binding,
+) -> Result<Option<Item>> {
     let item = inventory::items(tx, scope.campaign, character)
         .await?
         .into_iter()
@@ -249,12 +296,7 @@ async fn visible_item(
     let Some(item) = item.filter(|item| matches_source(item, &binding.pins)) else {
         return Ok(None);
     };
-    let actor = game::enroll(tx, scope.campaign, viewer.account, false).await?;
-    let subject = Scope {
-        actor: &actor,
-        ..*scope
-    };
-    if !item_attack_replacement::item_available(tx, &subject, &item).await? {
+    if !item_attack_replacement::item_available(tx, scope, &item).await? {
         return Ok(None);
     }
     Ok(Some(item))
@@ -300,6 +342,11 @@ async fn bind(
     )
     .await?;
     let pins = item_pin(tx, &item).await?.ok_or_else(unavailable)?;
+    if pins.service.is_some() != input.control_confirmed {
+        return Err(Problem::bad(
+            "Conferma l’autorità del portatore prevista per questo servizio.",
+        ));
+    }
     let existing = if reattest {
         Some(binding(tx, scope, s, input.item_id).await?)
     } else {
@@ -326,6 +373,7 @@ async fn bind(
             || existing.pins.item != pins.item
             || existing.pins.item_release != pins.item_release
             || existing.pins.range_feet != pins.range_feet
+            || existing.pins.service != pins.service
             || json!(existing.pins.creature) != json!(pins.creature)
         {
             return Err(unavailable());
@@ -432,6 +480,7 @@ async fn request(
         requested_visit: s.enc.frontier,
         arrival_visit: None,
         placement: None,
+        presence: None,
     };
     persist_call(tx, s, binding.item_id, &call).await?;
     Ok(
@@ -505,6 +554,16 @@ async fn arrival(
     )
     .bind(s.enc.id).bind(binding.creature_id).execute(&mut **tx).await?;
     call.state = State::Arrived;
+    call.presence = binding.pins.service.as_ref().map(|_| service::Presence {
+        elapsed_minutes: 0,
+        appearance_visit: s.enc.frontier,
+    });
+    if call.presence.is_some()
+        && let Some((_, character)) = bearer(s, binding.bearer_id)
+    {
+        s.bound_creature_controllers
+            .insert(binding.creature_id, character);
+    }
     scope.log(tx, s, "combat.boundCreature.arrived", json!({
         "itemId":binding.item_id,"participantId":binding.creature_id,"callId":call.id,
         "arrivalVisit":call.arrival_visit,"resolvedVisit":s.enc.frontier,"placement":placement
@@ -531,36 +590,35 @@ async fn locate(
     }
     // A placement may be attested before the boundary. Resolving a late
     // placement does not reopen a historical turn.
-    let mut update = Call {
-        placement: Some(input.placement),
-        id: call.id,
-        state: call.state,
-        item_revision: call.item_revision,
-        requested_visit: call.requested_visit,
-        arrival_visit: call.arrival_visit,
-    };
-    if update.state == State::AwaitingPlacement
+    let mut update = call.clone();
+    update.placement = Some(input.placement);
+    let active_join = update.state == State::AwaitingPlacement
         && arrival(tx, scope, s, &binding, &mut update).await?
         && update.arrival_visit == Some(s.enc.frontier)
-        && s.enc.active_visit()
-    {
+        && s.enc.active_visit();
+    persist_call(tx, s, binding.item_id, &update).await?;
+    if active_join {
         turns::join_current(tx, scope, s, binding.bearer_id, binding.creature_id).await?;
     }
-    persist_call(tx, s, binding.item_id, &update).await?;
     if update.state != call.state {
         notify_bearer(tx, scope, s, &binding).await?;
     }
     Ok(json!({"itemId":input.item_id,"callId":update.id,"state":update.state}))
 }
 
-async fn detach(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Detach) -> Result<Value> {
+async fn detach(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    input: Detach,
+) -> Result<Value> {
     let binding = binding(tx, scope, s, input.item_id).await?;
     if !binding.attached {
         return Err(unavailable());
     }
     sqlx::query(
         "UPDATE grimoria.combat_bound_creature_calls SET attached=false,
-          call_state=CASE WHEN call_state->>'state' IN ('scheduled','awaitingPlacement')
+          call_state=CASE WHEN call_state->>'state' IN ('scheduled','awaitingPlacement','arrived')
                     THEN jsonb_set(call_state,'{state}','\"detached\"') ELSE call_state END
          WHERE encounter_id=$1 AND item_id=$2",
     )
@@ -568,6 +626,16 @@ async fn detach(tx: &mut Tx<'_>, scope: &Scope<'_>, s: &Stored, input: Detach) -
     .bind(binding.item_id)
     .execute(&mut **tx)
     .await?;
+    if s.bound_creature_controllers
+        .remove(&binding.creature_id)
+        .is_some()
+        && s.enc
+            .participant(binding.creature_id)
+            .is_ok_and(|member| uid(member, "controller").is_none())
+    {
+        creature_focus::retire_checks(tx, scope.campaign, s.enc.id, binding.creature_id, None)
+            .await?;
+    }
     if binding
         .absence
         .as_ref()
@@ -594,10 +662,16 @@ pub(super) async fn command(
     if kind == "scheduleBoundCreatureCall" {
         return request(tx, scope, s, decode(input.clone())?).await;
     }
+    if kind == "dismissBoundCreatureCall" {
+        return service::dismiss(tx, scope, s, decode(input.clone())?).await;
+    }
     if !scope.actor.is_dm {
         return Err(Problem::forbidden());
     }
     match kind {
+        "attestBoundCreatureElapsedTime" => {
+            service::elapse(tx, scope, s, decode(input.clone())?).await
+        }
         "bindCreatureCall" | "reattestCreatureCall" => {
             bind(
                 tx,
@@ -626,7 +700,8 @@ pub(super) async fn record_absence(
         "UPDATE grimoria.combat_bound_creature_calls SET
               absence=CASE WHEN creature_id=$2 THEN $3 ELSE absence END,
               attached=attached AND NOT ($4 AND creature_id=$2),
-              call_state=CASE WHEN bearer_id=$2 AND call_state->>'state' IN ('scheduled','awaitingPlacement')
+              call_state=CASE WHEN (bearer_id=$2 AND call_state->>'state' IN ('scheduled','awaitingPlacement'))
+                        OR (creature_id=$2 AND call_state->>'state'='arrived' AND call_state->'presence' IS NOT NULL)
                         THEN jsonb_set(call_state,'{state}','\"unavailable\"') ELSE call_state END
          WHERE encounter_id=$1 AND (creature_id=$2 OR bearer_id=$2) RETURNING item_id",
     )
@@ -650,6 +725,24 @@ pub(super) async fn record_absence(
         notify_bearer(tx, scope, s, &current).await?;
     }
     Ok(())
+}
+
+pub(super) async fn controllers(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    s: &Stored,
+) -> Result<std::collections::BTreeMap<Uuid, Uuid>> {
+    service::controllers(tx, campaign, s).await
+}
+
+pub(super) async fn on_death(
+    tx: &mut Tx<'_>,
+    scope: &Scope<'_>,
+    s: &mut Stored,
+    participant: Uuid,
+    event: Option<Uuid>,
+) -> Result<bool> {
+    service::on_death(tx, scope, s, participant, event).await
 }
 
 pub(super) async fn regrouping_with_bearer(
@@ -811,6 +904,16 @@ pub(super) async fn projection(
                     .as_ref()
                     .and_then(|call| call.placement.as_ref())
             );
+            view["requiresControlConfirmation"] = json!(binding.pins.service.is_some());
+            if let Some(profile) = &binding.pins.service
+                && let Some(call) = binding.call.as_ref()
+                && let Some(presence) = &call.presence
+            {
+                view["presence"] = json!({
+                    "id":call.id,"state":call.state,"elapsedMinutes":presence.elapsed_minutes,
+                    "durationMinutes":profile.duration_minutes,"appearanceVisit":presence.appearance_visit,
+                });
+            }
             view["canReattest"] = json!(
                 binding.attached
                     && item.as_ref().is_some_and(|item| {
@@ -840,6 +943,16 @@ pub(super) async fn projection(
             } else {
                 json!("unavailable")
             };
+            if receipt
+                && s.enc.active_visit()
+                && s.is_acting(binding.bearer_id)
+                && binding
+                    .call
+                    .as_ref()
+                    .is_some_and(|call| call.state == State::Arrived && call.presence.is_some())
+            {
+                view["canDismiss"] = json!(true);
+            }
             if !receipt {
                 view.as_object_mut()
                     .ok_or_else(Problem::internal)?
@@ -909,7 +1022,7 @@ pub(super) async fn projection(
                         inventory::view_item(tx, scope.campaign, scope.actor, &item).await?;
                     candidates.push(json!({
                         "itemId":item.id,"itemRevision":item.revision,"itemName":item_view["name"],
-                        "participantId":bearer["id"],"bearerName":bearer["name"],"creatures":creatures
+                        "participantId":bearer["id"],"bearerName":bearer["name"],"creatures":creatures,"requiresControlConfirmation":pins.service.is_some()
                     }));
                 }
             }

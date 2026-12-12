@@ -134,6 +134,7 @@ pub(super) async fn start(
         roll: None,
         enc,
         object_characters: Default::default(),
+        bound_creature_controllers: Default::default(),
         settled_cast_effects: Vec::new(),
     })
 }

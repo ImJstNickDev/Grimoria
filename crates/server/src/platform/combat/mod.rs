@@ -44,7 +44,7 @@ use model::{Encounter, Phase};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 pub(in crate::platform) use activation::{AbilityCombat, AbilityTurn};
@@ -104,6 +104,7 @@ struct Stored {
     roll: Option<Uuid>,
     enc: Encounter,
     object_characters: BTreeSet<Uuid>,
+    bound_creature_controllers: BTreeMap<Uuid, Uuid>,
     settled_cast_effects: Vec<Uuid>,
 }
 struct Scope<'a> {
@@ -141,6 +142,14 @@ impl Scope<'_> {
     }
 }
 impl Stored {
+    fn controller(&self, participant: &Value) -> Option<Uuid> {
+        model::uid(participant, "controller").or_else(|| {
+            self.bound_creature_controllers
+                .get(&model::uid(participant, "id")?)
+                .copied()
+        })
+    }
+
     fn is_object(&self, id: Uuid) -> bool {
         self.enc.participant(id).is_ok_and(|member| {
             game::transformation::object::is_effective(member)
@@ -196,6 +205,7 @@ impl Stored {
                 .filter(|id| self.is_acting(*id))
                 .collect(),
             frontier: self.enc.frontier,
+            bound_creature_controllers: self.bound_creature_controllers.clone(),
         }
     }
     async fn reconcile(
@@ -210,7 +220,10 @@ impl Stored {
         if reconcile_suppression {
             suppression::reconcile(tx, campaign, self).await?;
         }
-        self.refresh_object_turns(tx, campaign).await
+        self.refresh_object_turns(tx, campaign).await?;
+        self.bound_creature_controllers =
+            bound_creature_calls::controllers(tx, campaign, self).await?;
+        Ok(())
     }
     async fn persist(&mut self, tx: &mut Tx<'_>) -> Result<()> {
         self.revision = sqlx::query_scalar(
@@ -294,6 +307,7 @@ async fn read_stored(
                 roll,
                 enc,
                 object_characters: BTreeSet::new(),
+                bound_creature_controllers: BTreeMap::new(),
                 settled_cast_effects: Vec::new(),
             },
         );
@@ -330,6 +344,39 @@ pub(in crate::platform) async fn notify_character_object_transition(
         before.object_characters.remove(&character);
     }
     projection::notify(tx, campaign, Some(&before), Some(&after)).await
+}
+
+pub(in crate::platform) async fn bound_creature_bearer_finalized(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &game::GameActor,
+    character: Uuid,
+    death_event: Uuid,
+) -> Result<()> {
+    let Some(mut stored) = load(tx, campaign, None, true).await? else {
+        return Ok(());
+    };
+    let Some(bearer) = stored
+        .enc
+        .participants
+        .iter()
+        .find(|row| model::uid(row, "characterId") == Some(character))
+        .and_then(|row| model::uid(row, "id"))
+    else {
+        return Ok(());
+    };
+    let scope = Scope {
+        campaign,
+        actor,
+        cmd: None,
+    };
+    let before = stored.clone();
+    if bound_creature_calls::on_death(tx, &scope, &mut stored, bearer, Some(death_event)).await? {
+        grapples::reconcile(tx, &scope, &mut stored).await?;
+        stored.persist(tx).await?;
+        projection::notify(tx, campaign, Some(&before), Some(&stored)).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn attack_conditions(
@@ -453,6 +500,7 @@ async fn command(
                 | "escapeCreatureWeb"
                 | "endCreatureForm"
                 | "scheduleBoundCreatureCall"
+                | "dismissBoundCreatureCall"
         )
         && !creature_focus::accepts_player(&c.kind)
     {
@@ -481,18 +529,22 @@ async fn command(
         "summon" | "attestSummonProperty" | "recoverSummon"
     ) {
         game::inventory::lock_campaign(&mut tx, campaign, true).await?;
-    } else if matches!(
-        c.kind.as_str(),
-        "startTurns"
-            | "nextTurn"
-            | "skipTurn"
-            | "prepareItemAttackReplacement"
-            | "cleanseItemCondition"
-            | "bindCreatureCall"
-            | "reattestCreatureCall"
-            | "scheduleBoundCreatureCall"
-            | "placeBoundCreatureCall"
-    ) {
+    } else if !actor.is_dm
+        || matches!(
+            c.kind.as_str(),
+            "startTurns"
+                | "nextTurn"
+                | "skipTurn"
+                | "prepareItemAttackReplacement"
+                | "cleanseItemCondition"
+                | "bindCreatureCall"
+                | "reattestCreatureCall"
+                | "scheduleBoundCreatureCall"
+                | "placeBoundCreatureCall"
+                | "attestBoundCreatureElapsedTime"
+                | "dismissBoundCreatureCall"
+        )
+    {
         game::inventory::lock_campaign(&mut tx, campaign, false).await?;
     }
     if parked_end && (c.encounter_id.is_some() || c.expected_revision != 0) {
@@ -529,7 +581,7 @@ async fn command(
         let member = s
             .enc
             .participant(model::required(&c.payload, "participantId")?)?;
-        if !projection::owns(member, &viewer) {
+        if !projection::owns(s, member, &viewer) {
             return Err(Problem::missing());
         }
     }
@@ -610,6 +662,8 @@ async fn command(
         commands::apply(&mut tx, &scope, s, &c).await?;
         crate::platform::combat::creature_cones::reconcile(&mut tx, &scope, s).await?;
         grapples::reconcile(&mut tx, &scope, s).await?;
+        s.bound_creature_controllers =
+            bound_creature_calls::controllers(&mut tx, campaign, s).await?;
         s.persist(&mut tx).await?;
         projection::notify(&mut tx, campaign, Some(&before), Some(s)).await?;
         let revision = if actor.is_dm {

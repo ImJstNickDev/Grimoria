@@ -13,6 +13,7 @@
     scheduled: 'Richiamo in attesa del prossimo turno',
     awaitingPlacement: 'Collocazione da confermare', arrived: 'Richiamo risolto',
     unavailable: 'Richiamo indisponibile', detached: 'Associazione terminata',
+    dismissed: 'Creatura congedata', expired: 'Servizio scaduto', bearerDead: 'Portatore morto', creatureDead: 'Creatura morta',
   };
   const calls = $derived(encounter.boundCreatureCalls?.calls.filter(call =>
     !participant || participant.id === call.participantId) ?? []);
@@ -20,20 +21,23 @@
   const busy = $derived(session.busy || session.uncertain);
 
   let form = $state<{ mode: 'bind' | 'reattest'; source: BoundCallCandidate }
-    | { mode: 'schedule' | 'place' | 'detach'; source: BoundCreatureCall }>();
+    | { mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed'; source: BoundCreatureCall }>();
   let revision = $state<number>();
   let creatureId = $state('');
   let wearer = $state(false);
   let association = $state(false);
+  let controlConfirmed = $state(false);
   let position = $state('');
   let distanceFeet = $state<number>();
   let unoccupied = $state(false);
+  let elapsedMinutes = $state<number>();
 
   const stale = $derived(revision !== (participant ? participant.economy?.revision : encounter.revision));
   function openBind(source: BoundCallCandidate, reattest = false) {
     creatureId = reattest ? source.creatures[0].id : '';
     wearer = false;
     association = false;
+    controlConfirmed = false;
     revision = encounter.revision;
     form = { mode: reattest ? 'reattest' : 'bind', source };
   }
@@ -43,13 +47,15 @@
       itemId: source.itemId, itemRevision: source.itemRevision, itemName: source.itemName,
       participantId: source.participantId, bearerName: '',
       creatures: [{ id: source.creatureId, name: source.creatureName }],
+      requiresControlConfirmation: source.requiresControlConfirmation,
     }, true);
   }
-  function openCall(mode: 'schedule' | 'place' | 'detach', source: BoundCreatureCall) {
+  function openCall(mode: 'schedule' | 'place' | 'detach' | 'dismiss' | 'elapsed', source: BoundCreatureCall) {
     revision = participant ? participant.economy?.revision : encounter.revision;
     position = source.placement?.position ?? '';
     distanceFeet = source.placement?.distanceFeet;
     unoccupied = false;
+    elapsedMinutes = undefined;
     form = { mode, source };
   }
   async function submit(event: SubmitEvent) {
@@ -57,10 +63,11 @@
     if (!form || busy || stale) return;
     const { mode, source } = form;
     let done = false;
-    if ((mode === 'bind' || mode === 'reattest') && wearer && association) {
+    if ((mode === 'bind' || mode === 'reattest') && wearer && association
+      && (!source.requiresControlConfirmation || controlConfirmed)) {
       done = await session.command(mode === 'reattest' ? 'reattestCreatureCall' : 'bindCreatureCall', {
         itemId: source.itemId, itemRevision: source.itemRevision, participantId: source.participantId,
-        creatureId, wearerConfirmed: wearer, associationConfirmed: association,
+        creatureId, wearerConfirmed: wearer, associationConfirmed: association, controlConfirmed,
       }, revision);
     } else if (mode === 'schedule' && participant) {
       done = await session.command('scheduleBoundCreatureCall', {
@@ -73,6 +80,14 @@
       }, revision);
     } else if (mode === 'detach') {
       done = await session.command('detachBoundCreatureCall', { itemId: source.itemId }, revision);
+    } else if (mode === 'dismiss' && participant) {
+      done = await session.command('dismissBoundCreatureCall', {
+        itemId: source.itemId, itemRevision: source.itemRevision, participantId: participant.id, callId: source.callId,
+      }, revision);
+    } else if (mode === 'elapsed' && source.presence && elapsedMinutes !== undefined) {
+      done = await session.command('attestBoundCreatureElapsedTime', {
+        itemId: source.itemId, callId: source.presence.id, elapsedMinutes,
+      }, revision);
     }
     if (done) form = undefined;
   }
@@ -100,6 +115,14 @@
           {/if}
           {#if !participant && source.canReattest}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openReattestation(source)}>Rinnova attestazione</button>
+          {/if}
+          {#if participant && source.canDismiss}
+            <button type="button" class="shell-button"
+              disabled={busy || !participant.economy?.pools?.some(pool => pool.id === 'action' && pool.available)}
+              onclick={() => openCall('dismiss', source)}>Congeda</button>
+          {/if}
+          {#if !participant && source.presence?.state === 'arrived'}
+            <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('elapsed', source)}>Registra il tempo trascorso</button>
           {/if}
           {#if !participant && source.state !== 'detached'}
             <button type="button" class="shell-button" disabled={busy} onclick={() => openCall('detach', source)}>Termina associazione</button>
@@ -129,6 +152,9 @@
         {/if}
         <label><input type="checkbox" bind:checked={wearer} required /> Il personaggio indossa l’esemplare e ne soddisfa i requisiti.</label>
         <label><input type="checkbox" bind:checked={association} required /> Attesto che la creatura è già legata a questo esemplare.</label>
+        {#if form.source.requiresControlConfirmation}
+          <label><input type="checkbox" bind:checked={controlConfirmed} required /> Affido la creatura al portatore durante il servizio.</label>
+        {/if}
       {:else if form.mode === 'place'}
         <label>Posizione <input type="text" bind:value={position} required maxlength="200" /></label>
         <label>Distanza dal portatore (ft)
@@ -137,6 +163,13 @@
         <label><input type="checkbox" bind:checked={unoccupied} required /> Lo spazio è libero.</label>
       {:else if form.mode === 'schedule'}
         <p>Spendi un’azione. Il richiamo si attiva all’inizio del tuo prossimo turno effettivo.</p>
+      {:else if form.mode === 'dismiss'}
+        <p>Spendi un’azione e congeda la creatura.</p>
+      {:else if form.mode === 'elapsed' && form.source.presence}
+        <p>Minuti registrati {form.source.presence.elapsedMinutes} di {form.source.presence.durationMinutes}.</p>
+        <label>Minuti complessivi di gioco dalla comparsa
+          <input type="number" min={form.source.presence.elapsedMinutes + 1} max="4294967295" step="1" bind:value={elapsedMinutes} required />
+        </label>
       {:else}
         <p>Confermi la rimozione del legame con questo esemplare?</p>
       {/if}

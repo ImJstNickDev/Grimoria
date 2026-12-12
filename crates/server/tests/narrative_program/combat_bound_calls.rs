@@ -5,17 +5,17 @@ const ITEM: &str = "magic-item.brasswork.clock";
 const CREATURE: &str = "creature.brasswork.messenger";
 const NAME: &str = "Messaggero riservato";
 
-struct CallFixture {
-    f: Fixture,
-    bearer: Value,
-    second: Value,
-    individual: Value,
-    item: Value,
-    item_revision: Value,
-    bearer_row: Value,
+pub(super) struct CallFixture {
+    pub(super) f: Fixture,
+    pub(super) bearer: Value,
+    pub(super) second: Value,
+    pub(super) individual: Value,
+    pub(super) item: Value,
+    pub(super) item_revision: Value,
+    pub(super) bearer_row: Value,
 }
 
-fn member(view: &Value, id: &Value) -> Option<Value> {
+pub(super) fn member(view: &Value, id: &Value) -> Option<Value> {
     view["active"]["participants"]
         .as_array()
         .unwrap()
@@ -24,11 +24,11 @@ fn member(view: &Value, id: &Value) -> Option<Value> {
         .cloned()
 }
 
-fn projected_call(view: &Value) -> Value {
+pub(super) fn projected_call(view: &Value) -> Value {
     view["active"]["boundCreatureCalls"]["calls"][0].clone()
 }
 
-async fn checked(response: Response, expected: StatusCode) -> Value {
+pub(super) async fn checked(response: Response, expected: StatusCode) -> Value {
     let status = response.status();
     let result = body(response).await;
     assert_eq!(status, expected, "{result}");
@@ -71,7 +71,7 @@ async fn inventory_operation(f: &Fixture, operation: Value, expected: StatusCode
     .await
 }
 
-async fn reveal(f: &Fixture, item: &Value, revealed: bool) {
+pub(super) async fn reveal(f: &Fixture, item: &Value, revealed: bool) {
     let bag = inventory_view(f).await;
     let item = bag["items"]
         .as_array()
@@ -103,6 +103,10 @@ async fn reveal(f: &Fixture, item: &Value, revealed: bool) {
 }
 
 async fn setup(db: &PgPool, dead: bool) -> CallFixture {
+    setup_with_service(db, dead, false).await
+}
+
+pub(super) async fn setup_with_service(db: &PgPool, dead: bool, service: bool) -> CallFixture {
     let f = Fixture::new(db).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
         .bind(f.dm.id)
@@ -125,6 +129,12 @@ async fn setup(db: &PgPool, dead: bool) -> CallFixture {
         "version":1,"actor":"bearer","timing":"action","arrival":"startOfNextBearerTurn",
         "initiative":"withBearer","rangeFeet":20,"statBlock":{"target":CREATURE}
     });
+    if service {
+        source["data"]["boundCreatureCall"]["service"] = json!({
+            "durationMinutes":1440,"dismissal":"action","endsOn":"bearerOrCreatureDeath",
+            "control":"attestedBearer"
+        });
+    }
     let installed = checked(
         call(
             &f.app,
@@ -222,12 +232,27 @@ async fn setup(db: &PgPool, dead: bool) -> CallFixture {
         "bindCreatureCall",
         json!({
             "itemId":item,"itemRevision":item_revision,"participantId":bearer,"creatureId":lookalike,
-            "wearerConfirmed":true,"associationConfirmed":true,
+            "wearerConfirmed":true,"associationConfirmed":true,"controlConfirmed":service,
         }),
     );
     checked(send(&f, &f.dm, &bind).await, StatusCode::CONFLICT).await;
     bind["commandId"] = json!(Uuid::new_v4());
     bind["payload"]["creatureId"] = individual.clone();
+    if service {
+        let missing_control = command(
+            &dm,
+            "bindCreatureCall",
+            json!({
+                "itemId":item,"itemRevision":item_revision,"participantId":bearer,"creatureId":individual,
+                "wearerConfirmed":true,"associationConfirmed":true,
+            }),
+        );
+        checked(
+            send(&f, &f.dm, &missing_control).await,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
     checked(send(&f, &f.dm, &bind).await, StatusCode::OK).await;
     apply(
         &f,
@@ -279,7 +304,7 @@ async fn setup(db: &PgPool, dead: bool) -> CallFixture {
     }
 }
 
-async fn request(c: &CallFixture, player: usize, participant: &Value) -> Value {
+pub(super) async fn request(c: &CallFixture, player: usize, participant: &Value) -> Value {
     let f = &c.f;
     let view = snapshot(f, &f.players[player]).await;
     let mut cmd = command(
