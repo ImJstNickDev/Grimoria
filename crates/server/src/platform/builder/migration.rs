@@ -16,7 +16,10 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction, types::Json as DbJson};
 use uuid::Uuid;
 
-use super::{catalog, lifecycle, policy, storage};
+use super::{
+    REST_PROFICIENCY_ADVANCEMENTS, catalog, lifecycle, policy, saved_proficiency_advancements,
+    storage,
+};
 use crate::platform::{Problem, Result, events, game::effects::rest_reduction, options};
 
 type Tx<'a> = Transaction<'a, Postgres>;
@@ -280,6 +283,19 @@ fn state_reference_paths(state: &Value) -> Vec<String> {
             }
         }
     }
+    if let Some(levels) = state[REST_PROFICIENCY_ADVANCEMENTS].as_object() {
+        for (level, swaps) in levels {
+            if let Some(swaps) = swaps.as_array() {
+                for index in 0..swaps.len() {
+                    for field in ["source", "initial", "selected"] {
+                        paths.push(format!(
+                            "/{REST_PROFICIENCY_ADVANCEMENTS}/{level}/{index}/{field}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
     for (index, preparation) in state["restPreparedSpells"]
         .as_array()
         .into_iter()
@@ -442,6 +458,13 @@ fn remap_ref(reference: &mut EntryRef, mapping: &Mapping) {
     }
 }
 
+fn remap_choice_key(key: &str, keys: &BTreeMap<String, String>) -> String {
+    key.split('/')
+        .map(|part| keys.get(part).map_or(part, String::as_str))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn remap_build(build: &mut BuilderInput, mapping: &Mapping) -> Result<()> {
     for reference in build
         .species
@@ -463,12 +486,7 @@ fn remap_build(build: &mut BuilderInput, mapping: &Mapping) -> Result<()> {
         .map(|(from, to)| (from.key(), to.key()))
         .collect();
     let option = |key: String| keys.get(&key).cloned().unwrap_or(key);
-    let choice = |key: String| -> String {
-        key.split('/')
-            .map(|part| keys.get(part).map_or(part, String::as_str))
-            .collect::<Vec<_>>()
-            .join("/")
-    };
+    let choice = |key: String| remap_choice_key(&key, &keys);
     for (id, selected) in std::mem::take(&mut build.choices) {
         if build
             .choices
@@ -525,35 +543,42 @@ fn validate_rest_proficiency_migration(
     mapping: &Mapping,
     catalog: &catalog::ResolvedCatalog,
 ) -> Result<()> {
+    let check = |source: &EntryRef, initial: &EntryRef, selected: &EntryRef, group: &str| {
+        if !mapping
+            .values()
+            .any(|target| [source, initial, selected].contains(&target))
+        {
+            return Ok(());
+        }
+        let source = &catalog.find(source).ok_or_else(selection_conflict)?.engine;
+        let initial = &catalog.find(initial).ok_or_else(selection_conflict)?.engine;
+        let selected = &catalog
+            .find(selected)
+            .ok_or_else(selection_conflict)?
+            .engine;
+        if !rest_proficiency_compatible(source, group, initial, selected) {
+            return Err(selection_conflict());
+        }
+        Ok(())
+    };
     for swap in state["restProficiencyChoices"]
         .as_array()
         .into_iter()
         .flatten()
     {
-        let [source, initial, selected] = [
-            read_reference(&swap["source"])?,
-            read_reference(&swap["initial"])?,
-            read_reference(&swap["selected"])?,
-        ];
-        if !mapping
-            .values()
-            .any(|target| [&source, &initial, &selected].contains(&target))
-        {
-            continue;
-        }
-        let source = &catalog.find(&source).ok_or_else(selection_conflict)?.engine;
-        let initial = &catalog
-            .find(&initial)
-            .ok_or_else(selection_conflict)?
-            .engine;
-        let selected = &catalog
-            .find(&selected)
-            .ok_or_else(selection_conflict)?
-            .engine;
-        let group = swap["group"].as_str().ok_or_else(selection_conflict)?;
-        if !rest_proficiency_compatible(source, group, initial, selected) {
-            return Err(selection_conflict());
-        }
+        check(
+            &read_reference(&swap["source"])?,
+            &read_reference(&swap["initial"])?,
+            &read_reference(&swap["selected"])?,
+            swap["group"].as_str().ok_or_else(selection_conflict)?,
+        )?;
+    }
+    for swap in saved_proficiency_advancements(state)?.values().flatten() {
+        let (_, group) = swap
+            .choice_id
+            .rsplit_once('/')
+            .ok_or_else(selection_conflict)?;
+        check(&swap.source, &swap.initial, &swap.selected, group)?;
     }
     Ok(())
 }
@@ -586,6 +611,23 @@ fn remap_state(
                     }
                 }
             }
+        }
+    }
+    if let Some(levels) = state
+        .get_mut(REST_PROFICIENCY_ADVANCEMENTS)
+        .and_then(Value::as_object_mut)
+    {
+        let keys = mapping
+            .iter()
+            .map(|(from, to)| (from.key(), to.key()))
+            .collect();
+        for swap in levels
+            .values_mut()
+            .filter_map(Value::as_array_mut)
+            .flatten()
+        {
+            let id = swap["choiceId"].as_str().ok_or_else(selection_conflict)?;
+            swap["choiceId"] = Value::String(remap_choice_key(id, &keys));
         }
     }
     // Alias evidence may mention authorized alternatives the sheet never acquired.
@@ -717,6 +759,7 @@ async fn apply(
         let catalog =
             catalog::with_pins(&mut tx, campaign, sheet.account_id, owner_is_dm, character).await?;
         validate_rest_proficiency_migration(&sheet.state, &mapping, &catalog)?;
+        sheet.build.0.advancement_proficiencies = saved_proficiency_advancements(&sheet.state)?;
         sheet.build.0.historical_references = prior
             .iter()
             .filter(|reference| !mapping.contains_key(*reference))
@@ -872,6 +915,39 @@ mod tests {
                 "initialAliases":[initial,alias], "selectedAliases":[updated_selected]
             })
         );
+    }
+
+    #[test]
+    fn migration_remaps_the_exact_advancement_snapshot_and_its_choice_key() {
+        let source = reference("trait.fixture.training", "1.0.0");
+        let initial = reference("skill.fixture.listen", "1.0.0");
+        let selected = reference("equipment.fixture.forge-tools", "1.0.0");
+        let choice_id = format!("{}/species/training", source.key());
+        let mut state = json!({(REST_PROFICIENCY_ADVANCEMENTS):{"2":[{
+            "source":source, "choiceId":choice_id, "initial":initial, "selected":selected
+        }]}});
+        assert_eq!(
+            references(&BuilderInput::default(), &state, None).unwrap(),
+            BTreeSet::from([source.clone(), initial.clone(), selected.clone()])
+        );
+        let updated_source = reference(&source.entry_id, "2.0.0");
+        let new_selection = reference(&selected.entry_id, "2.0.0");
+        let choices = BTreeMap::from([
+            (source, updated_source.clone()),
+            (selected, new_selection.clone()),
+        ]);
+        remap_state(&mut state, &choices, None).unwrap();
+        let history = saved_proficiency_advancements(&state).unwrap();
+        let [snapshot] = history[&2].as_slice() else {
+            panic!("expected one snapshot")
+        };
+        assert_eq!(snapshot.source, updated_source);
+        assert_eq!(
+            snapshot.choice_id,
+            format!("{}/species/training", updated_source.key())
+        );
+        assert_eq!(snapshot.initial, initial);
+        assert_eq!(snapshot.selected, new_selection);
     }
 
     #[test]

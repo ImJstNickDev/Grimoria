@@ -170,6 +170,7 @@ pub(super) struct PredicateContext<'a> {
     pub subclasses: &'a BTreeMap<EntryRef, &'a CatalogEntry>,
     pub abilities: &'a BTreeMap<String, i32>,
     pub acquired: &'a BTreeSet<EntryRef>,
+    pub proficiency_rules: &'a super::choices::proficiencies::Rules,
 }
 
 impl PredicateContext<'_> {
@@ -263,7 +264,11 @@ impl PredicateContext<'_> {
                     .catalog
                     .target(source, &entry.target)
                     .ok_or_else(unavailable)?;
-                if !self.acquired.contains(&row.reference) {
+                if !self
+                    .proficiency_rules
+                    .rest_skill_acquired(row, self.level)
+                    .unwrap_or_else(|| self.acquired.contains(&row.reference))
+                {
                     return Err(failed(format!("Richiede {}.", row.name)));
                 }
             }

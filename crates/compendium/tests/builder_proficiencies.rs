@@ -1104,3 +1104,143 @@ fn skill_or_tool_selection_schema_requires_one_proficiency_choice() {
     }
     assert!(validate_data("equipment", &json!({"category":"tool"}), "").is_empty());
 }
+
+#[test]
+fn advancement_uses_the_proficiency_from_its_own_rest_snapshot() {
+    let source = row(
+        "species.demo.marsh-guide",
+        json!({"traits":[{"target":"trait.demo.field-training"}]}),
+    );
+    let provider = row(
+        "trait.demo.field-training",
+        json!({"choices":[{"id":"field-training","min":1,"max":1,
+            "selection":{"kind":"skillOrToolProficiency"}}]}),
+    );
+    let original = row("skill.demo.listen", json!({"ability":"wis"}));
+    let replacement = row("skill.demo.survey", json!({"ability":"wis"}));
+    let later = row("skill.demo.trace", json!({"ability":"wis"}));
+    let class = row(
+        "class.demo.scout",
+        json!({"hitDie":"d8","levels":[{"level":1},{"level":2,"choices":[
+            {"id":"expertise","min":1,"max":1,"selection":{"kind":"skillExpertise"}},
+            {"id":"practice","min":1,"max":1,"options":[
+                {"id":"listen","prerequisites":[{"kind":"entry","entry":{"target":"skill.demo.listen"}}]},
+                {"id":"survey","prerequisites":[{"kind":"entry","entry":{"target":"skill.demo.survey"}}]}
+            ]}
+        ]},{"level":3}]}),
+    );
+    let catalog = vec![
+        source.clone(),
+        provider.clone(),
+        original.clone(),
+        replacement.clone(),
+        later.clone(),
+        class.clone(),
+    ];
+    let mut input = BuilderInput {
+        species: Some(source.reference),
+        classes: vec![class.reference.clone()],
+        ..Default::default()
+    };
+    let draft = evaluate(&catalog, &input);
+    let skill_choice = choice(&draft, "field-training").id.clone();
+    select(
+        &mut input,
+        &draft,
+        "field-training",
+        &[&original.reference.key()],
+    );
+    input.classes.push(class.reference.clone());
+
+    let without_swap = evaluate_advancement(&catalog, &input, 1);
+    let available = |report: &BuilderResult, group: &str, target: &str| {
+        choice(report, group)
+            .options
+            .iter()
+            .any(|option| option.id == target && option.available)
+    };
+    assert!(available(
+        &without_swap,
+        "expertise",
+        &original.reference.key()
+    ));
+    assert!(!available(
+        &without_swap,
+        "expertise",
+        &replacement.reference.key()
+    ));
+
+    let snapshot = |selected: &CatalogEntry| grimoria_compendium::builder::AdvancementProficiency {
+        source: provider.reference.clone(),
+        choice_id: skill_choice.clone(),
+        initial: original.reference.clone(),
+        selected: selected.reference.clone(),
+    };
+    input
+        .advancement_proficiencies
+        .insert(2, vec![snapshot(&replacement)]);
+    let with_swap = evaluate_advancement(&catalog, &input, 1);
+    assert!(!available(
+        &with_swap,
+        "expertise",
+        &original.reference.key()
+    ));
+    assert!(available(
+        &with_swap,
+        "expertise",
+        &replacement.reference.key()
+    ));
+    assert!(!available(&with_swap, "practice", "listen"));
+    assert!(available(&with_swap, "practice", "survey"));
+
+    let mut independent = catalog.clone();
+    independent.last_mut().unwrap().data["levels"][1]["grants"] =
+        json!([proficiency("skill.demo.listen")]);
+    let multisource = evaluate_advancement(&independent, &input, 1);
+    assert!(available(
+        &multisource,
+        "expertise",
+        &original.reference.key()
+    ));
+    assert!(available(
+        &multisource,
+        "expertise",
+        &replacement.reference.key()
+    ));
+
+    select(
+        &mut input,
+        &with_swap,
+        "expertise",
+        &[&replacement.reference.key()],
+    );
+    select(&mut input, &with_swap, "practice", &["survey"]);
+    let confirmed = evaluate_advancement(&catalog, &input, 1);
+    assert!(confirmed.grants.iter().any(|grant| grant.source == class.reference
+        && matches!(&grant.benefit, Benefit::Expertise {entry} if entry == &replacement.reference)));
+    assert!(confirmed.grants.iter().any(|grant| grant.source == provider.reference
+        && matches!(&grant.benefit, Benefit::Proficiency {entry} if entry == &original.reference)));
+    assert_eq!(
+        confirmed.retained_choices[&skill_choice],
+        vec![original.reference.key()]
+    );
+
+    input.classes.push(class.reference.clone());
+    input
+        .advancement_proficiencies
+        .insert(3, vec![snapshot(&later)]);
+    let advanced = evaluate_advancement(&catalog, &input, 2);
+    assert_eq!(
+        advanced.retained_choices[&skill_choice],
+        vec![original.reference.key()]
+    );
+    assert!(advanced.grants.iter().any(|grant|
+        matches!(&grant.benefit, Benefit::Expertise {entry} if entry == &replacement.reference)));
+    assert_eq!(
+        advanced.retained_choices[&choice(&with_swap, "practice").id],
+        vec!["survey"]
+    );
+
+    let encoded = serde_json::to_value(&input).unwrap();
+    assert!(encoded.get("advancementProficiencies").is_none());
+}

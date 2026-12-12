@@ -188,6 +188,16 @@ impl TranscribedProficiencies {
     }
 }
 
+/// A recorded rest proficiency applied only while evaluating a particular advancement level.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvancementProficiency {
+    pub source: EntryRef,
+    pub choice_id: String,
+    pub initial: EntryRef,
+    pub selected: EntryRef,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuilderInput {
@@ -216,6 +226,9 @@ pub struct BuilderInput {
     pub transcribed_scores: BTreeMap<String, i32>,
     #[serde(skip)]
     pub transcribed_proficiencies: Option<TranscribedProficiencies>,
+    /// Server-attested choices at confirmed levels, plus the active choices for a preview.
+    #[serde(skip)]
+    pub advancement_proficiencies: BTreeMap<u8, Vec<AdvancementProficiency>>,
     #[serde(skip)]
     pub overrides: BTreeMap<String, f64>,
     #[serde(skip)]

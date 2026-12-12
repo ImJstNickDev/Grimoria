@@ -14,16 +14,33 @@ pub(in crate::platform) mod runtime_statistics;
 pub(in crate::platform) mod storage;
 mod transcription;
 
+const REST_PROFICIENCY_ADVANCEMENTS: &str = "restProficiencyAdvancements";
+
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::HeaderMap,
     routing::get,
 };
+use grimoria_compendium::builder::AdvancementProficiency;
+use serde::Deserialize;
+use serde_json::Value;
 use sqlx::PgPool;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use super::Result;
+
+fn saved_proficiency_advancements(
+    state: &Value,
+) -> Result<BTreeMap<u8, Vec<AdvancementProficiency>>> {
+    state
+        .get(REST_PROFICIENCY_ADVANCEMENTS)
+        .map(BTreeMap::deserialize)
+        .transpose()
+        .map(|saved| saved.unwrap_or_default())
+        .map_err(|_| super::Problem::internal())
+}
 
 pub(super) fn routes() -> Router<PgPool> {
     Router::new()

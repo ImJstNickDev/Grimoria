@@ -16,7 +16,7 @@ use super::{dynamic_choices, origin, progression};
 
 mod gaming;
 mod presentation;
-mod proficiencies;
+pub(super) mod proficiencies;
 mod spells;
 
 /// Return the declared canonical proficiency identities of active and authorized historical entries.
@@ -313,6 +313,7 @@ impl<'a> Evaluation<'a> {
             proficiency_rules: proficiencies::Rules::new(
                 catalog,
                 input.transcribed_proficiencies.as_ref(),
+                &input.advancement_proficiencies,
             ),
             blocked_proficiencies,
             proficiency_owners: BTreeMap::new(),
@@ -356,6 +357,7 @@ impl<'a> Evaluation<'a> {
             subclasses: &self.subclasses,
             abilities: scores,
             acquired: &self.acquired,
+            proficiency_rules: &self.proficiency_rules,
         }
     }
 
@@ -2685,7 +2687,7 @@ fn evaluate_proficiencies(
         // A winning choice may depend on a different choice that was rejected. Allow
         // a contender to return once the claim that displaced it has disappeared.
         let restored: Vec<_> = rules
-            .restorable(&blocked)
+            .restorable(&blocked, proficiency_baseline)
             .filter(|key| retried.insert((*key).clone()))
             .cloned()
             .collect();

@@ -6,8 +6,8 @@ use axum::{
     http::HeaderMap,
 };
 use grimoria_compendium::builder::{
-    AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult, ProficiencyRank,
-    TranscribedProficiencies, evaluate_advancement,
+    AdvancementProficiency, AppliedGrant, AppliedReplacement, Benefit, BuilderInput, BuilderResult,
+    ProficiencyRank, TranscribedProficiencies, evaluate_advancement,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,8 +16,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::super::{
+    REST_PROFICIENCY_ADVANCEMENTS,
     catalog::{self, Metadata, ResolvedCatalog},
     policy::{self, GuidedEvaluation},
+    saved_proficiency_advancements,
     storage::{self, Sheet},
     transcription,
 };
@@ -47,6 +49,7 @@ struct AdvancementWork {
     catalog: ResolvedCatalog,
     replacements: Vec<AppliedReplacement>,
     retired_choices: BTreeMap<String, Vec<String>>,
+    active_proficiency_changes: Vec<AdvancementProficiency>,
 }
 
 impl Command<'_> {
@@ -66,12 +69,51 @@ impl Command<'_> {
             })
     }
 
+    async fn active_proficiency_changes(&mut self) -> Result<Vec<AdvancementProficiency>> {
+        if self.sheet.state["restProficiencyChoices"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+        {
+            return Ok(Vec::new());
+        }
+        let report: Option<Value> = sqlx::query_scalar(
+            "SELECT evaluation FROM grimoria.character_sheets WHERE campaign_id=$1 AND character_id=$2",
+        )
+        .bind(self.campaign)
+        .bind(self.character)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        let Some(report) = report else {
+            return Ok(Vec::new());
+        };
+        let pins = storage::sheet_references(
+            &mut self.tx,
+            self.campaign,
+            self.sheet.account_id,
+            false,
+            self.character,
+        )
+        .await?;
+        Ok(
+            crate::platform::game::active_rest_proficiencies(&self.sheet.state, &report, &pins)
+                .into_iter()
+                .map(|swap| AdvancementProficiency {
+                    source: swap.source,
+                    choice_id: swap.choice_id,
+                    initial: swap.initial,
+                    selected: swap.selected,
+                })
+                .collect(),
+        )
+    }
+
     async fn review(
         &mut self,
         input: &AdvanceInput,
         advancement: Advancement,
     ) -> Result<AdvancementWork> {
         crate::platform::catalog::provenance::ensure_safe(&mut self.tx, self.campaign).await?;
+        let active_proficiency_changes = self.active_proficiency_changes().await?;
         let previous = &self.sheet.build.0;
         let mut build = input.build.clone();
         let catalog = catalog::with_pins(
@@ -125,6 +167,44 @@ impl Command<'_> {
         candidate
             .historical_references
             .extend(previous.classes.iter().cloned());
+        let saved_choices: BTreeSet<_> = previous
+            .choices
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let historical_choices = catalog
+            .historical_sheet_pins()
+            .filter(|reference| saved_choices.contains(reference.key().as_str()));
+        basis
+            .historical_references
+            .extend(historical_choices.cloned());
+        basis.advancement_proficiencies = saved_proficiency_advancements(&self.sheet.state)?;
+        basis.historical_references.extend(
+            basis
+                .advancement_proficiencies
+                .values()
+                .flatten()
+                .flat_map(|swap| [&swap.source, &swap.initial, &swap.selected])
+                .cloned(),
+        );
+        candidate
+            .historical_references
+            .extend(basis.historical_references.iter().cloned());
+        candidate.historical_references.extend(
+            active_proficiency_changes
+                .iter()
+                .flat_map(|swap| [&swap.source, &swap.initial, &swap.selected])
+                .cloned(),
+        );
+        candidate
+            .advancement_proficiencies
+            .clone_from(&basis.advancement_proficiencies);
+        if !active_proficiency_changes.is_empty() {
+            candidate
+                .advancement_proficiencies
+                .insert(advancement.to_level, active_proficiency_changes.clone());
+        }
         if !scores.is_empty() {
             basis.abilities = None;
             candidate.abilities = None;
@@ -219,6 +299,7 @@ impl Command<'_> {
             catalog,
             replacements,
             retired_choices,
+            active_proficiency_changes,
         })
     }
 }
@@ -265,11 +346,16 @@ pub(super) async fn complete(
     }
     let advancement = command.require_advancement(&input)?;
     let work = command.review(&input, advancement).await?;
-    let state = work.preview.state.ok_or_else(|| {
+    let mut state = work.preview.state.ok_or_else(|| {
         Problem::bad(
             "Il passaggio di livello ha ancora scelte o valori non validi. Controlla l’anteprima.",
         )
     })?;
+    if !work.active_proficiency_changes.is_empty() {
+        let mut history = saved_proficiency_advancements(&state)?;
+        history.insert(advancement.to_level, work.active_proficiency_changes);
+        state[REST_PROFICIENCY_ADVANCEMENTS] = storage::serialize(history)?;
+    }
     let before_disclosure =
         crate::platform::people::visible_stats(&mut command.tx, campaign, character).await?;
     for reference in &work.preview.evaluation.result.references {

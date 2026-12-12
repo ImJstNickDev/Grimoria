@@ -225,12 +225,6 @@ pub(super) async fn sheet(
     .fetch_all(&mut **tx)
     .await?;
     let lifecycle = lifecycle::view(tx, character).await?;
-    if let Some(report) = &mut evaluation {
-        // Invitations to make new choices are recomputed by the relevant workflow.
-        for field in ["choices", "replacements"] {
-            report[field] = Value::Array(Vec::new());
-        }
-    }
     let profile = super::profile::take_from_build(&mut build);
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
     let conflicts = crate::platform::catalog::provenance::conflicts(tx, campaign).await?;
@@ -253,19 +247,6 @@ pub(super) async fn sheet(
     };
     crate::platform::game::equipment::project_owned_items(
         tx, campaign, &viewer, character, &mut state, &inventory,
-    )
-    .await?;
-    let projection = projection::visible(
-        tx,
-        campaign,
-        account,
-        is_dm,
-        Some(character),
-        [&build, &state]
-            .into_iter()
-            .chain(evaluation.iter())
-            .chain(history.iter().map(|event| &event.details)),
-        &references,
     )
     .await?;
     let mut runtime_statistics = RuntimeStatistics::default();
@@ -294,19 +275,40 @@ pub(super) async fn sheet(
     {
         *applied = serialize(armor.value)?;
     }
+    let training = if !mechanics_suspended && state.get("restProficiencyChoices").is_some() {
+        evaluation
+            .as_ref()
+            .map(|report| crate::platform::game::effective_training(&state, report, &references))
+    } else {
+        None
+    };
+    if let Some(report) = &mut evaluation {
+        // The acquired selection is needed for runtime training. Candidate lists
+        // remain private, including during reference visibility resolution.
+        for field in ["choices", "replacements"] {
+            report[field] = Value::Array(Vec::new());
+        }
+    }
+    omit_advancement_training(&mut state);
+    let projection = projection::visible(
+        tx,
+        campaign,
+        account,
+        is_dm,
+        Some(character),
+        [&build, &state]
+            .into_iter()
+            .chain(evaluation.iter())
+            .chain(history.iter().map(|event| &event.details)),
+        &references,
+    )
+    .await?;
     projection.redact_runtime_statistics(&mut runtime_statistics);
-    let effective_proficiencies =
-        if !mechanics_suspended && state.get("restProficiencyChoices").is_some() {
-            evaluation.as_ref().map(|report| {
-                let mut projected = serde_json::json!({"stats":{"proficiencies":
-                    crate::platform::game::effective_training(&state, report, &references)
-                }});
-                projection.redact_report(&mut projected);
-                std::mem::take(&mut projected["stats"]["proficiencies"])
-            })
-        } else {
-            None
-        };
+    let effective_proficiencies = training.map(|training| {
+        let mut projected = serde_json::json!({"stats":{"proficiencies":training}});
+        projection.redact_report(&mut projected);
+        std::mem::take(&mut projected["stats"]["proficiencies"])
+    });
     // Price and currency dependencies are projected on the quote itself.
     let mechanics = evaluation
         .as_ref()
@@ -577,6 +579,12 @@ pub(in crate::platform) async fn sheet_references(
     Ok(references)
 }
 
+fn omit_advancement_training(state: &mut Value) {
+    if let Some(data) = state.as_object_mut() {
+        data.remove(super::REST_PROFICIENCY_ADVANCEMENTS);
+    }
+}
+
 pub(super) async fn project_state(
     tx: &mut Transaction<'_, Postgres>,
     campaign: Uuid,
@@ -585,6 +593,7 @@ pub(super) async fn project_state(
     character: Uuid,
     state: &mut Value,
 ) -> Result<()> {
+    omit_advancement_training(state);
     let viewer = crate::platform::game::enroll(tx, campaign, account, is_dm).await?;
     crate::platform::game::equipment::project_sheet_items(tx, campaign, &viewer, character, state)
         .await?;

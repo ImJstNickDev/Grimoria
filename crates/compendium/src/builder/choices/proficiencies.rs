@@ -7,7 +7,9 @@ use super::{
     Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, Target, issue,
     values,
 };
-use crate::builder::{ProficiencyRank, TranscribedProficiencies, is_skill_or_tool_proficiency};
+use crate::builder::{
+    AdvancementProficiency, ProficiencyRank, TranscribedProficiencies, is_skill_or_tool_proficiency,
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -174,8 +176,9 @@ pub(super) fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef>
     canonical
 }
 
-pub(super) struct Rules {
+pub(in crate::builder) struct Rules {
     equivalents: BTreeMap<EntryRef, EntryRef>,
+    advancement: BTreeMap<u8, BTreeMap<String, (Identity, Identity)>>,
     claims: Vec<Claim>,
     recorded: Option<(u8, BTreeMap<EntryRef, ProficiencyRank>)>,
     trained_weapons: BTreeSet<String>,
@@ -188,8 +191,41 @@ impl Rules {
     pub(super) fn new(
         catalog: &Catalog<'_>,
         transcription: Option<&TranscribedProficiencies>,
+        advancement: &BTreeMap<u8, Vec<AdvancementProficiency>>,
     ) -> Self {
         let equivalents = equivalents(catalog);
+        let proficiency = |reference: &EntryRef| {
+            Identity(
+                Kind::Proficiency,
+                equivalents.get(reference).unwrap_or(reference).clone(),
+            )
+        };
+        let advancement = advancement
+            .iter()
+            .map(|(level, swaps)| {
+                let groups = swaps
+                    .iter()
+                    .filter(|swap| {
+                        swap.choice_id
+                            .starts_with(&format!("{}/", swap.source.key()))
+                            && [&swap.initial, &swap.selected]
+                                .into_iter()
+                                .all(|reference| {
+                                    catalog.get(reference).is_some_and(|row| {
+                                        is_skill_or_tool_proficiency(&row.kind, &row.data)
+                                    })
+                                })
+                    })
+                    .map(|swap| {
+                        (
+                            swap.choice_id.clone(),
+                            (proficiency(&swap.initial), proficiency(&swap.selected)),
+                        )
+                    })
+                    .collect();
+                (*level, groups)
+            })
+            .collect();
         let recorded = transcription.map(|transcription| {
             let ranks = catalog
                 .entries()
@@ -204,6 +240,7 @@ impl Rules {
         });
         Self {
             equivalents,
+            advancement,
             recorded,
             claims: Vec::new(),
             trained_weapons: BTreeSet::new(),
@@ -292,6 +329,33 @@ impl Rules {
         }
     }
 
+    fn identity_at<'a>(&'a self, claim: &'a Claim, level: u8) -> &'a Identity {
+        self.advancement
+            .get(&level)
+            .and_then(|groups| groups.get(&claim.owners.last()?.0))
+            .filter(|(initial, _)| initial == &claim.identity)
+            .map_or(&claim.identity, |(_, selected)| selected)
+    }
+
+    pub(in crate::builder) fn rest_skill_acquired(
+        &self,
+        entry: &CatalogEntry,
+        level: u8,
+    ) -> Option<bool> {
+        if entry.kind != "skill" {
+            return None;
+        }
+        let reference = self.canonical(&entry.reference);
+        self.advancement
+            .get(&level)?
+            .values()
+            .any(|(initial, selected)| &initial.1 == reference || &selected.1 == reference)
+            .then(|| {
+                self.skill_rank(entry, level)
+                    .is_some_and(|rank| rank >= ProficiencyRank::Proficient)
+            })
+    }
+
     pub(super) fn skill_rank(&self, entry: &CatalogEntry, level: u8) -> Option<ProficiencyRank> {
         let reference = self.canonical(&entry.reference);
         let snapshot = self.recorded.as_ref().filter(|(at, _)| *at < level);
@@ -299,11 +363,11 @@ impl Rules {
         self.claims
             .iter()
             .filter(|claim| {
-                &claim.identity.1 == reference
+                &self.identity_at(claim, level).1 == reference
                     && claim.level <= level
                     && recorded.is_none_or(|(at, _)| claim.level > at)
             })
-            .filter_map(|claim| claim.identity.0.skill_rank())
+            .filter_map(|claim| self.identity_at(claim, level).0.skill_rank())
             .chain(recorded.map(|(_, rank)| rank))
             .max()
             .or_else(|| snapshot.is_none().then_some(ProficiencyRank::None))
@@ -440,18 +504,19 @@ impl Rules {
             .iter()
             .filter(|claim| self.effective_claim(claim, baseline))
         {
+            let identity = self.identity_at(claim, baseline.saturating_add(1));
             let fixed_lineage = claim
                 .owners
                 .last()
                 .and_then(|owner| self.fixed_lineage_grants.get(owner))
                 .is_some_and(|fixed| fixed.contains(&claim.identity));
             if claim.level <= baseline || claim.owners.is_empty() || fixed_lineage {
-                owned.insert(claim.identity.clone());
+                owned.insert(identity.clone());
             } else {
                 choices
                     .entry((claim.level, claim.owners.len(), &claim.owners))
                     .or_default()
-                    .insert(claim.identity.clone());
+                    .insert(identity.clone());
             }
         }
         let mut rejected = Blocked::new();
@@ -472,12 +537,18 @@ impl Rules {
         rejected
     }
 
-    pub(super) fn restorable<'a>(&'a self, blocked: &'a Blocked) -> impl Iterator<Item = &'a Key> {
-        blocked.keys().filter(|key| {
+    pub(super) fn restorable<'a>(
+        &'a self,
+        blocked: &'a Blocked,
+        baseline: u8,
+    ) -> impl Iterator<Item = &'a Key> {
+        blocked.keys().filter(move |key| {
             self.offered.get(*key).is_some_and(|offered| {
-                !offered
-                    .iter()
-                    .any(|identity| self.claims.iter().any(|claim| claim.identity == *identity))
+                !offered.iter().any(|identity| {
+                    self.claims.iter().any(|claim| {
+                        self.identity_at(claim, baseline.saturating_add(1)) == identity
+                    })
+                })
             })
         })
     }
@@ -490,13 +561,14 @@ impl Rules {
             .iter()
             .filter(|claim| self.effective_claim(claim, baseline))
         {
+            let identity = self.identity_at(claim, baseline.saturating_add(1));
             if claim.conditional {
                 conditional
-                    .entry(&claim.identity)
+                    .entry(identity)
                     .and_modify(|level| *level = (*level).min(claim.level))
                     .or_insert(claim.level);
             } else {
-                owned.insert(claim.identity.clone());
+                owned.insert(identity.clone());
             }
         }
         for choice in &mut result.choices {

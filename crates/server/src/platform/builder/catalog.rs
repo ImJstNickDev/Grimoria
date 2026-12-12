@@ -62,6 +62,13 @@ impl ResolvedCatalog {
             .or_else(|| self.active.get(reference))
     }
 
+    pub(super) fn historical_sheet_pins(&self) -> impl Iterator<Item = &EntryRef> {
+        self.pinned
+            .iter()
+            .filter(|(_, row)| row.sheet_pin)
+            .map(|(reference, _)| reference)
+    }
+
     pub(super) fn pinned_creation_language_rules(&self) -> impl Iterator<Item = &EntryRef> {
         self.active
             .values()
