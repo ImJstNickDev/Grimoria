@@ -24,6 +24,7 @@ use crate::platform::{
             typed_hit::Consequence,
         },
         hp::{Operation, PartInput},
+        transformation::object,
     },
 };
 
@@ -365,6 +366,15 @@ pub(super) async fn apply(
         .iter()
         .position(|row| uid(row, "id") == Some(target))
         .ok_or_else(Problem::missing)?;
+    if object::is_effective(&participants[target_index]) {
+        return if requested.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err(Problem::conflict(
+                "Il beneficio richiede un bersaglio in forma di creatura.",
+            ))
+        };
+    }
     let character = uid(&participants[attacker], "characterId").ok_or_else(Problem::missing)?;
     let active = super::suppression::present(&participants[attacker]);
     let qualified = if active {
@@ -601,11 +611,16 @@ pub(super) async fn annotate_attacks(
                 .and_then(|visit| i32::try_from(visit).ok()),
             context,
         );
+        let target = uid(attack, "targetId");
+        let object_body = participants
+            .iter()
+            .any(|row| uid(row, "id") == target && object::is_effective(row));
         let melee = attack.get("physicalMelee").and_then(Value::as_bool) == Some(true);
         let fields = attack.as_object_mut().ok_or_else(Problem::internal)?;
         fields.remove("observedVisit");
         fields.remove("physicalMelee");
-        fields.insert("retaliationEligible".into(), json!(melee));
+        fields.insert("retaliationEligible".into(), json!(melee && !object_body));
+        let mut keep_link = melee;
         if let Some(visit) = visit
             && let Some(attacker) = uid(attack, "attackerId")
             && let Some(participant) = participants
@@ -618,6 +633,9 @@ pub(super) async fn annotate_attacks(
                 slot.insert(acquired(tx, context, character).await?);
             }
             let rules = &lines[&character];
+            if object_body && !rules.is_empty() {
+                continue;
+            }
             let uses = Uses::read(participant)?;
             let timed_available =
                 rules.is_empty() || duration_available(tx, context, attacker, visit).await?;
@@ -647,9 +665,10 @@ pub(super) async fn annotate_attacks(
                 .collect();
             if !benefits.is_empty() {
                 attack["typedHitFeats"] = json!(benefits);
+                keep_link = true;
             }
         }
-        if !melee && attack["typedHitFeats"].is_null() {
+        if !keep_link {
             attack["omit"] = json!(true);
         }
     }

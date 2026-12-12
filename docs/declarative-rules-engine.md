@@ -165,7 +165,7 @@ Un effetto può impostare un minimo di CA con `armor.class`, operazione `minimum
 
 I riferimenti nel registro identificano lo schema e il dominio proprietario. La fotografia privata specifica per ogni obbligo la revisione del pack, il livello dimostrato e le interazioni provate. [Registro delle primitive e degli adattatori](../contracts/rules/registry.v1.json)
 
-`data.typedHitFeat` dichiara `version: 1`, un `damageType` e almeno una conseguenza fra `onHit` e `onCritical`. Il beneficio `onHit` è facoltativo e ciascuna concessione può usarlo una volta per turno effettivo, durante il turno di qualsiasi partecipante. L’eventuale `onCritical` segue il risultato registrato per lo stesso colpo. Le durate fino al turno seguente si ancorano all’inizio effettivo del turno dell’attaccante. Combat conserva sia le attestazioni sia il consumo con il comando che applica il danno. [Colpi fisici e talenti](combat-encounters.md#colpi-fisici-e-talenti)
+`data.typedHitFeat` dichiara `version: 1`, un `damageType` e almeno una conseguenza fra `onHit` e `onCritical`. Il beneficio `onHit` è facoltativo e ciascuna concessione può usarlo una volta per turno effettivo, durante il turno di qualsiasi partecipante. Il gruppo facoltativo `exclusiveGroup` condivide questo limite fra concessioni equivalenti e permette di usare una sola fonte del gruppo per colpo. L’eventuale `onCritical` segue il risultato registrato per lo stesso colpo. Le durate fino al turno seguente si ancorano all’inizio effettivo del turno dell’attaccante. Combat conserva sia le attestazioni sia il consumo con il comando che applica il danno. [Colpi fisici e talenti](combat-encounters.md#colpi-fisici-e-talenti)
 
 ## Profili di trasformazione
 

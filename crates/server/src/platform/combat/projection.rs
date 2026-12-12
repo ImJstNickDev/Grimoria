@@ -266,12 +266,15 @@ pub(super) async fn read(
                 if !grips.is_empty() {
                     p["grapples"] = json!(grips);
                 }
-                let conditions = game::effects::attacks::Conditions::read(p.get("ruleEffects"))?;
-                if conditions.typed_attacks_against_advantage() {
-                    p["typedHitAttacksAgainstAdvantage"] = json!(true);
-                }
-                if conditions.typed_attack_disadvantage() {
-                    p["typedHitAttackDisadvantage"] = json!(true);
+                if !game::transformation::object::is_effective(p) {
+                    let conditions =
+                        game::effects::attacks::Conditions::read(p.get("ruleEffects"))?;
+                    if conditions.typed_attacks_against_advantage() {
+                        p["typedHitAttacksAgainstAdvantage"] = json!(true);
+                    }
+                    if conditions.typed_attack_disadvantage() {
+                        p["typedHitAttackDisadvantage"] = json!(true);
+                    }
                 }
             }
             let webs = super::webs::view(p, true, fields.get("effects"));

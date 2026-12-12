@@ -1,5 +1,8 @@
 //! Physical d20 observations for creature attacks affected by a typed hit.
-use crate::platform::{Problem, Result, game::effects::attacks::Circumstances};
+use crate::platform::{
+    Problem, Result,
+    game::effects::attacks::{Circumstances, Conditions},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -72,6 +75,7 @@ async fn mode(
     context: &rules::Context<'_>,
     attacker: &Value,
     target: &Value,
+    target_is_object: bool,
     table: &TableCircumstances,
     recorded_within: Option<bool>,
 ) -> Result<Mode> {
@@ -88,9 +92,13 @@ async fn mode(
         ..Circumstances::default()
     };
     let effects = rules::attack_effects(tx, context, attacker).await?;
-    let target_conditions = rules::attack_effects(tx, context, target)
-        .await?
-        .attack_conditions();
+    let target_conditions = if target_is_object {
+        Conditions::default()
+    } else {
+        rules::attack_effects(tx, context, target)
+            .await?
+            .attack_conditions()
+    };
     let (own_advantage, own_disadvantage) = effects.condition_modes("roll.attack");
     let (advantage, disadvantage) = effects
         .attack_conditions()
@@ -116,7 +124,16 @@ pub(in crate::platform::combat) async fn preview(
     let value: Preview = serde_json::from_value(payload)
         .map_err(|_| Problem::bad("Attestazioni del tiro non valide."))?;
     let (attacker, target) = participants(stored, value.participant_id, value.target_id)?;
-    let mode = mode(tx, context, attacker, target, &value.circumstances, None).await?;
+    let mode = mode(
+        tx,
+        context,
+        attacker,
+        target,
+        stored.is_object(value.target_id),
+        &value.circumstances,
+        None,
+    )
+    .await?;
     Ok(json!({"mode":mode,"dice":if mode == Mode::Normal {1} else {2},"revision":stored.revision}))
 }
 
@@ -132,12 +149,11 @@ pub(in crate::platform::combat) async fn validate(
 ) -> Result<Option<Value>> {
     let attacker = stored.enc.participant(attacker_id)?;
     let target = stored.enc.participant(target_id)?;
-    let attacker_conditions =
-        crate::platform::game::effects::attacks::Conditions::read(attacker.get("ruleEffects"))?;
-    let target_conditions =
-        crate::platform::game::effects::attacks::Conditions::read(target.get("ruleEffects"))?;
-    let required = attacker_conditions.typed_attack_disadvantage()
-        || target_conditions.typed_attacks_against_advantage();
+    let target_is_object = stored.is_object(target_id);
+    let attacker_conditions = Conditions::read(attacker.get("ruleEffects"))?;
+    let target_requires_evidence = !target_is_object
+        && Conditions::read(target.get("ruleEffects"))?.typed_attacks_against_advantage();
+    let required = attacker_conditions.typed_attack_disadvantage() || target_requires_evidence;
     let Some(evidence) = evidence else {
         return if required {
             Err(Problem::bad(
@@ -153,6 +169,7 @@ pub(in crate::platform::combat) async fn validate(
         context,
         attacker,
         target,
+        target_is_object,
         &evidence.circumstances,
         recorded_within,
     )
