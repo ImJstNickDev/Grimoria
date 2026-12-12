@@ -946,6 +946,22 @@ async fn weapon_allocation_uses_the_first_attack_and_survives_until_the_next_own
         .await
         .unwrap();
     assert_eq!(armor_class().await, 12.0);
+    let unavailable = attack_request(None).await;
+    assert_eq!(
+        f.api(&f.dm, Method::POST, "/rolls", Some(unavailable))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let mut mundane = attack_request(None).await;
+    mundane["attackContext"]
+        .as_object_mut()
+        .unwrap()
+        .remove("weaponUse");
+    let ordinary = success(f.api(&f.dm, Method::POST, "/rolls", Some(mundane)).await).await;
+    let detail = format!("/rolls/{}", ordinary["id"].as_str().unwrap());
+    let roll = success(f.api(attacker, Method::GET, &detail, None).await).await;
+    assert!(roll["weaponDamageBonus"].is_null());
     sqlx::query("UPDATE grimoria.character_sheets SET state=state - 'magicSuppression' WHERE character_id=$1")
         .bind(attacker.character)
         .execute(&db)

@@ -147,8 +147,8 @@ pub(in crate::platform) async fn attack(
     let own_visit = combat
         .as_ref()
         .and_then(|combat| combat.own_attack_visit(session));
-    let owner: Uuid = sqlx::query_scalar(
-        "SELECT account_id FROM grimoria.character_sheets WHERE (campaign_id,character_id)=($1,$2) FOR UPDATE",
+    let (owner, state): (Uuid, Value) = sqlx::query_as(
+        "SELECT account_id,state FROM grimoria.character_sheets WHERE (campaign_id,character_id)=($1,$2) FOR UPDATE",
     )
     .bind(campaign)
     .bind(character)
@@ -162,6 +162,13 @@ pub(in crate::platform) async fn attack(
     let rule = definition(&item.definition)
         .ok_or_else(|| Problem::bad("Questa variante dell’arma non offre una ripartizione."))?;
     let (release, reference) = source(&item.definition).ok_or_else(Problem::missing)?;
+    if !game::transformation::equipment_available(&state, Some(item.id))?
+        || game::effects::suppression::item_suppressed(&state, item.id, &item.definition)?
+    {
+        return Err(Problem::conflict(
+            "La proprietà magica dell’arma non è disponibile per questo tiro.",
+        ));
+    }
     if item.revision != usage.item_revision
         || item.runtime["equipped"] != true
         || item.runtime["attuned"] != true
