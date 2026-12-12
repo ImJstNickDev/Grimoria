@@ -168,24 +168,88 @@ fn printing_options_respect_historical_class_and_homebrew_equivalence() {
         kind: "equivalentTo".into(),
         target: local.reference.entry_id.clone(),
     });
-    let classes = vec![class.reference.clone()];
+    let build = base_build(vec![class.reference.clone()]);
     let proposed = [local.reference.clone(), modern.reference.clone()].into();
     let expected = [local.reference.clone()].into();
     let catalog = [class, local, modern];
 
     assert!(
-        legacy_asi_printing_options(&catalog, &classes, None, &Default::default(), &proposed)
+        legacy_asi_printing_options(&catalog, &build, None, &Default::default(), &proposed)
             .is_empty()
     );
     assert_eq!(
-        legacy_asi_printing_options(&catalog, &classes, Some(1), &Default::default(), &proposed),
+        legacy_asi_printing_options(&catalog, &build, Some(1), &Default::default(), &proposed),
         expected
     );
     assert!(
-        legacy_asi_printing_options(&catalog, &classes, Some(2), &expected, &proposed).is_empty()
+        legacy_asi_printing_options(&catalog, &build, Some(2), &expected, &proposed).is_empty()
     );
     assert!(
-        legacy_asi_printing_options(&catalog, &classes, Some(1), &expected, &proposed).is_empty()
+        legacy_asi_printing_options(&catalog, &build, Some(1), &expected, &proposed).is_empty()
+    );
+}
+
+#[test]
+fn printing_options_follow_subclass_selection_and_its_reachable_levels() {
+    let class = entry(
+        "class.modern.warden",
+        "2024",
+        json!({"hitDie":"d8","levels":[{"level":1},{"level":2,"subclasses":[
+            {"target":"subclass.legacy.shoal"},{"target":"subclass.legacy.foam"}
+        ]},{"level":3}]}),
+    );
+    let older = |id| {
+        let mut feat = entry(id, "2014", json!({}));
+        feat.selectable = false;
+        feat
+    };
+    let shoal_feat = older("feat.legacy.shoal-sense");
+    let foam_feat = older("feat.legacy.foam-sense");
+    let subclass = |id, feat: &CatalogEntry| {
+        let level = |level| {
+            let mut record = legacy_level(level);
+            record["featChoices"][0] = json!({
+                "id":"optional-feat","alternativeTo":"ability-package","requiresPolicy":"legacyAsiFeats",
+                "entries":[{"target":feat.reference.entry_id}]
+            });
+            record
+        };
+        entry(
+            id,
+            "2014",
+            json!({"parent":{"target":class.reference.entry_id},
+            "levels":[level(1),level(3)]}),
+        )
+    };
+    let shoal = subclass("subclass.legacy.shoal", &shoal_feat);
+    let foam = subclass("subclass.legacy.foam", &foam_feat);
+    let both = [shoal_feat.reference.clone(), foam_feat.reference.clone()].into();
+    let selected = [shoal_feat.reference.clone()].into();
+    let mut build = base_build(vec![class.reference.clone()]);
+    let mut catalog = [class.clone(), shoal.clone(), foam, shoal_feat, foam_feat];
+
+    assert_eq!(
+        legacy_asi_printing_options(&catalog, &build, Some(1), &Default::default(), &both),
+        both
+    );
+    build.classes.push(class.reference.clone());
+    assert!(
+        legacy_asi_printing_options(&catalog, &build, Some(2), &Default::default(), &both)
+            .is_empty()
+    );
+    let evaluation = evaluate(&catalog, &build);
+    let group_id = group(&evaluation, 2, "/subclass").id.clone();
+    build.choices.insert(group_id, vec![shoal.reference.key()]);
+    assert_eq!(
+        legacy_asi_printing_options(&catalog, &build, None, &Default::default(), &both),
+        selected
+    );
+
+    catalog[1].selectable = false;
+    build.historical_references.insert(shoal.reference);
+    assert_eq!(
+        legacy_asi_printing_options(&catalog, &build, Some(2), &Default::default(), &both),
+        selected
     );
 }
 

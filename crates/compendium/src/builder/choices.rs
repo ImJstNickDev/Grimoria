@@ -2519,7 +2519,7 @@ impl<'a> Evaluation<'a> {
         }
         self.acquired.insert(step.class.clone());
         self.references.insert(step.class.clone());
-        let scope = format!("levels/{}/{}", class.reference.key(), step.class_level);
+        let scope = progression::class_level_scope(class, step.class_level);
         let before = self.subclasses.get(&step.class).copied();
         if step.level == 1 {
             self.round(first);

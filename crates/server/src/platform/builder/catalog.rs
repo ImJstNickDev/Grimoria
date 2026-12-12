@@ -87,6 +87,14 @@ impl ResolvedCatalog {
             .map(|row| &row.engine.reference)
     }
 
+    pub(super) fn acquired_subclasses(&self) -> impl Iterator<Item = &EntryRef> {
+        self.active
+            .values()
+            .chain(self.pinned.values())
+            .filter(|row| row.sheet_pin && row.engine.kind == "subclass")
+            .map(|row| &row.engine.reference)
+    }
+
     pub(super) fn entries(&self) -> Vec<CatalogEntry> {
         self.active
             .values()

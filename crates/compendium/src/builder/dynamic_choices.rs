@@ -5,7 +5,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    Catalog, CatalogEntry, EntryRef, SpellPurpose, SpellSchoolChoice, Target, progression,
+    BuilderInput, Catalog, CatalogEntry, EntryRef, SpellPurpose, SpellSchoolChoice, Target,
+    progression,
 };
 
 pub(super) const KNOWN_SELECTION: &str = "spells-known";
@@ -724,27 +725,55 @@ pub(super) fn with_legacy_feat_alternatives(
 /// Eligibility and repeats are still checked when the character makes a choice.
 pub fn legacy_asi_printing_options(
     entries: &[CatalogEntry],
-    classes: &[EntryRef],
+    build: &BuilderInput,
     advancing_from: Option<u8>,
     current: &BTreeSet<EntryRef>,
     proposed: &BTreeSet<EntryRef>,
 ) -> BTreeSet<EntryRef> {
+    let classes = &build.classes;
     let mut class_counts = BTreeMap::<_, u8>::new();
     for class in classes.iter().take(20) {
         *class_counts.entry(class.clone()).or_default() += 1;
     }
-    let historical = if advancing_from.is_some() {
-        classes.iter().cloned().collect()
-    } else {
-        BTreeSet::new()
-    };
+    let mut historical = build.historical_references.clone();
+    if advancing_from.is_some() {
+        historical.extend(classes.iter().cloned());
+    }
     let catalog = Catalog::new(entries).with_history(&historical);
     let expanded = current.union(proposed).cloned().collect();
     let mut result = BTreeSet::new();
-    for class in catalog
-        .entries()
-        .filter(|class| class.kind == "class" && class.edition == "2014")
-    {
+    let mut record = |source: &CatalogEntry, level: &Value| {
+        if source.edition != "2014" {
+            return;
+        }
+        for group in rows(level, "choices").filter(|group| group["options"].is_array()) {
+            let Some(rule) = legacy_asi_rule(level, group) else {
+                continue;
+            };
+            let before: BTreeSet<_> =
+                legacy_asi_entries(&catalog, source, &rule, true, &[], current)
+                    .into_iter()
+                    .map(|entry| &entry.reference)
+                    .collect();
+            result.extend(
+                legacy_asi_entries(&catalog, source, &rule, true, &[], &expanded)
+                    .into_iter()
+                    .map(|entry| &entry.reference)
+                    .filter(|reference| {
+                        proposed.contains(*reference) && !before.contains(reference)
+                    })
+                    .cloned(),
+            );
+        }
+    };
+    for class in catalog.entries().filter(|class| class.kind == "class") {
+        if advancing_from.is_some()
+            && classes.iter().any(|previous| {
+                previous.entry_id == class.reference.entry_id && previous != &class.reference
+            })
+        {
+            continue;
+        }
         let count = class_counts.get(&class.reference).copied().unwrap_or(0);
         let levels = match advancing_from {
             Some(from) if from < 20 && (class.selectable || count > 0) => {
@@ -753,38 +782,53 @@ pub fn legacy_asi_printing_options(
                 } else {
                     0
                 };
-                // A first level as a multiclass entry never adds its initial ASI.
-                (count + 1).max(2)..=count + unrecorded + 1
+                count + 1..=count + unrecorded + 1
             }
-            None if class.selectable => {
-                let first = if classes.first() == Some(&class.reference) {
-                    1
-                } else {
-                    2
-                };
-                first..=count
-            }
+            None if class.selectable => 1..=count,
             _ => continue,
         };
-        for level in levels.filter_map(|level| progression::level_records(class, level)) {
-            for group in rows(level, "choices").filter(|group| group["options"].is_array()) {
-                let Some(rule) = legacy_asi_rule(level, group) else {
-                    continue;
-                };
-                let before: BTreeSet<_> =
-                    legacy_asi_entries(&catalog, class, &rule, true, &[], current)
-                        .into_iter()
-                        .map(|entry| &entry.reference)
-                        .collect();
-                result.extend(
-                    legacy_asi_entries(&catalog, class, &rule, true, &[], &expanded)
-                        .into_iter()
-                        .map(|entry| &entry.reference)
-                        .filter(|reference| {
-                            proposed.contains(*reference) && !before.contains(reference)
-                        })
-                        .cloned(),
-                );
+        if levels.is_empty() {
+            continue;
+        }
+        for level in levels.clone().filter(|level| {
+            *level > 1 || (advancing_from.is_none() && classes.first() == Some(&class.reference))
+        }) {
+            if let Some(level) = progression::level_records(class, level) {
+                record(class, level);
+            }
+        }
+        let subclasses: Vec<_> = progression::subclasses(&catalog, class).collect();
+        let saved = subclasses.iter().find(|(subclass, activation)| {
+            historical.contains(&subclass.reference)
+                || build
+                    .choices
+                    .get(&progression::subclass_choice_key(class, *activation))
+                    .is_some_and(|options| options.contains(&subclass.reference.key()))
+        });
+        for (subclass, activation) in subclasses.iter().copied() {
+            if saved.is_some_and(|(selected, _)| selected.reference != subclass.reference)
+                || (saved.is_none() && !subclass.selectable)
+            {
+                continue;
+            }
+            if advancing_from.is_none() && activation <= count {
+                for level in progression::subclass_level_records(subclass, count, true) {
+                    record(subclass, level);
+                }
+            } else if advancing_from.is_some() {
+                for next in levels.clone().filter(|level| {
+                    if saved.is_some() {
+                        *level > activation
+                    } else {
+                        *level == activation
+                    }
+                }) {
+                    for level in
+                        progression::subclass_level_records(subclass, next, saved.is_none())
+                    {
+                        record(subclass, level);
+                    }
+                }
             }
         }
     }

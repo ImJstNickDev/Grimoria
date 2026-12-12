@@ -58,7 +58,7 @@ struct Scope {
     epoch: OffsetDateTime,
     revision: i32,
     target: Target,
-    classes: Vec<EntryRef>,
+    build: BuilderInput,
     advancing_from: Option<u8>,
 }
 
@@ -223,7 +223,7 @@ async fn scope(
         epoch,
         revision,
         target,
-        classes: build.classes,
+        build,
         advancing_from,
     })
 }
@@ -264,7 +264,7 @@ async fn candidates(
     scope: &Scope,
     reference: Option<&EntryRef>,
 ) -> Result<Vec<Printing>> {
-    if scope.advancing_from.is_none() && scope.classes.is_empty() {
+    if scope.advancing_from.is_none() && scope.build.classes.is_empty() {
         return Ok(Vec::new());
     }
     let mut visible = visible_printings(tx, campaign, scope.account, reference).await?;
@@ -293,9 +293,15 @@ async fn candidates(
         .difference(&current_refs)
         .cloned()
         .collect();
+    let mut build = scope.build.clone();
+    if character.is_some() {
+        build
+            .historical_references
+            .extend(catalog.acquired_subclasses().cloned());
+    }
     let alternatives = legacy_asi_printing_options(
         &catalog.entries(),
-        &scope.classes,
+        &build,
         scope.advancing_from,
         &current_refs,
         &proposed,
@@ -332,7 +338,7 @@ async fn page(tx: &mut Tx<'_>, campaign: Uuid, scope: &Scope) -> Result<Page> {
         membership_epoch: scope.epoch,
         advancement_id: window,
         enabled,
-        class_plan_required: scope.advancing_from.is_none() && scope.classes.is_empty(),
+        class_plan_required: scope.advancing_from.is_none() && scope.build.classes.is_empty(),
         printings,
         decisions,
     })
