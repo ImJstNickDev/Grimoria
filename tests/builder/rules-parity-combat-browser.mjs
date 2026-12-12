@@ -27,7 +27,7 @@ before(async () => {
     cacheDir: join(temporary, 'vite'),
     clearScreen: false,
     plugins: [svelte()],
-    optimizeDeps: { entries: ['test/browser/rules-parity/index.html'] },
+    optimizeDeps: { noDiscovery: true, include: ['markdown-it', 'socket.io-client'] },
     server: { host: '127.0.0.1', port: 0, watch: null, ws: false },
   });
   await vite.listen();
@@ -54,9 +54,23 @@ async function setup(t, role, scenario, viewport, lifecycle) {
     assert.deepEqual(errors, [], 'Client exceptions');
     assert.deepEqual(api.unexpected, [], 'Unmocked network or unexpected commands');
   });
-  await page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
-    waitUntil: 'domcontentloaded', timeout: 15_000,
-  });
+  const initialCombat = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith('/synthetic-combat/combat') && !url.search;
+  }, { timeout: 15_000 });
+  try {
+    await Promise.all([
+      page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
+        waitUntil: 'domcontentloaded', timeout: 15_000,
+      }),
+      initialCombat,
+    ]);
+  } catch (error) {
+    t.diagnostic('Stato del caricamento ' + role + ': ' + JSON.stringify({
+      clientErrors: errors, reads: api.reads.length, document: await page.locator('body').textContent(),
+    }));
+    throw error;
+  }
   return { page, api };
 }
 
