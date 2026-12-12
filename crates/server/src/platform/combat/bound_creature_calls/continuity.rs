@@ -292,8 +292,8 @@ struct Candidate {
     source_encounter_id: Uuid,
     source_title: String,
     creature_name: String,
-    item_id: Uuid,
-    character_id: Uuid,
+    #[sqlx(flatten)]
+    item: inventory::Item,
     pins: DbJson<Pins>,
     call_state: Option<DbJson<Call>>,
     absent: bool,
@@ -323,7 +323,8 @@ pub(super) async fn candidates(
                 COALESCE(b.absence->>'name',
                     (SELECT p->>'name' FROM jsonb_array_elements(e.state->'participants') AS p
                       WHERE p->>'id'=b.creature_id::text), 'Creatura legata') AS creature_name,
-                b.item_id, i.character_id,b.pins,b.call_state,(b.absence IS NOT NULL) AS absent
+                i.id,i.character_id,i.deposit_id,i.quantity,i.revision,i.definition,i.runtime,i.secrets,
+                i.acquired_at,b.pins,b.call_state,(b.absence IS NOT NULL) AS absent
          FROM grimoria.combat_bound_creature_calls b
          JOIN grimoria.combat_encounters e ON e.id=b.encounter_id
          JOIN grimoria.inventory_items i ON (i.campaign_id,i.id)=(b.campaign_id,b.live_item_id)
@@ -343,24 +344,19 @@ pub(super) async fn candidates(
     .bind(scope.campaign).bind(&characters).fetch_all(&mut **tx).await?;
     let mut result = Vec::new();
     for row in rows {
+        let item = &row.item;
         let Some((_, participant)) = bearers
             .iter()
-            .find(|(character, _)| *character == row.character_id)
+            .find(|(character, _)| Some(*character) == item.character_id)
         else {
             continue;
         };
-        let item = inventory::items(tx, scope.campaign, row.character_id)
-            .await?
-            .into_iter()
-            .find(|item| item.id == row.item_id);
-        let Some(item) = item.filter(|item| {
-            matches_source(item, &row.pins)
-                && (!equipment::attunement_required(&item.definition)
-                    || item.runtime["attuned"] == true)
-        }) else {
+        if !matches_source(item, &row.pins)
+            || (equipment::attunement_required(&item.definition) && item.runtime["attuned"] != true)
+        {
             continue;
-        };
-        let item_view = inventory::view_item(tx, scope.campaign, scope.actor, &item).await?;
+        }
+        let item_view = inventory::view_item(tx, scope.campaign, scope.actor, item).await?;
         let call = row.call_state.as_ref();
         let state = match call.map(|call| call.state) {
             Some(State::Scheduled) => "scheduled",
@@ -379,7 +375,7 @@ pub(super) async fn candidates(
         };
         result.push(json!({
             "sourceEncounterId":row.source_encounter_id,"sourceTitle":row.source_title,
-            "creatureName":row.creature_name,"itemId":row.item_id,"itemName":item_view["name"],
+            "creatureName":row.creature_name,"itemId":item.id,"itemName":item_view["name"],
             "itemRevision":item.revision,"participantId":participant,"state":state,
             "rangeFeet":row.pins.range_feet,"requiresControlConfirmation":row.pins.service.is_some(),
             "service":service,
