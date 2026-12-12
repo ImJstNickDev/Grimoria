@@ -10,6 +10,7 @@ import { createServer } from 'vite';
 import {
   attemptId, bearerId, callId, candidateId, createCallContinuity, createCallReformation, creatureId, effectId, holderId, itemId, itemLabel,
   mockCombat, privateCreature, sources, survivorName, survivorReference,
+  sceneReference, sceneTitle,
 } from './fixtures/rules-parity-combat.mjs';
 
 const web = fileURLToPath(new URL('../../apps/web/', import.meta.url));
@@ -60,7 +61,7 @@ async function setup(t, role, scenario, viewport, lifecycle) {
   }, { timeout: 15_000 });
   try {
     await Promise.all([
-      page.goto(origin + '/test/browser/rules-parity/?role=' + role, {
+      page.goto(origin + '/test/browser/rules-parity/?role=' + role + (scenario === 'scene' ? '&scene=1' : ''), {
         waitUntil: 'domcontentloaded', timeout: 15_000,
       }),
       initialCombat,
@@ -82,6 +83,39 @@ function checkEnvelope(command, api, revision, kind, payload) {
     encounterId: api.id, expectedRevision: revision, kind, payload,
   });
 }
+
+test('A custodian offers an encounter branch only to the Dungeon Master and keeps an uncertain command intact', async t => {
+  const {page,api} = await setup(t,'dm','scene',compact);
+  await page.getByRole('button',{name:new RegExp(sceneTitle)}).click();
+  await page.getByRole('button',{name:'Rami della scena in Combattimento'}).click();
+  const panel = page.getByRole('region',{name:'Rami della scena · ' + sceneTitle});
+  await panel.getByLabel('Ramo',{exact:true}).selectOption('paper-gate/open-way');
+  const submit = panel.getByRole('button',{name:'Conferma il ramo'});
+  assert.equal(await submit.isDisabled(),true);
+  await panel.getByLabel('Disposizione',{exact:true}).selectOption('neutral');
+  const pending = api.holdNextWrite();
+  await submit.click();
+  const requested = await pending.requested;
+  checkEnvelope(requested,api,40,'chooseSceneBranch',{
+    source:sceneReference,sceneId:'paper-gate',branchId:'open-way',disposition:'neutral',
+  });
+  assert.equal(await submit.isDisabled(),true);
+  pending.reply(503);
+  await page.getByRole('button',{name:'Verifica l’operazione'}).first().click();
+  await panel.getByText('Nessun ramo disponibile per questa fonte nell’incontro.').waitFor();
+  assert.equal(api.commands.length,2);
+  assert.deepEqual(api.commands[0],api.commands[1]);
+  assert.equal(api.sceneReads[0].path.endsWith('/combat/scene-branches'),true);
+  assert.equal(api.sceneReads[1].path.endsWith(`/combat/${api.id}/scene-branches`),true);
+  assert.deepEqual(api.sceneReads[1].query,{...sceneReference,revision:String(sceneReference.revision)});
+
+  const player = await setup(t,'player','scene',compact);
+  await player.page.getByRole('button',{name:new RegExp(sceneTitle)}).click();
+  await player.page.getByRole('heading',{name:sceneTitle,exact:true}).waitFor();
+  assert.equal(await player.page.getByRole('button',{name:'Rami della scena in Combattimento'}).count(),0);
+  assert.deepEqual(player.api.sceneReads,[]);
+  assert.deepEqual(player.api.commands,[]);
+});
 
 async function press(page, target) {
   await target.focus();

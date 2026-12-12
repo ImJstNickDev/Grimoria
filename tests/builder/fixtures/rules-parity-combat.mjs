@@ -17,6 +17,15 @@ export const survivorName = 'Custode di terracotta';
 export const survivorReference = {
   entryId: 'creature.synthetic.custode', releaseId: '10000000-0000-4000-8000-000000000022', revision: 3,
 };
+export const sceneReference = {
+  entryId:'lore.synthetic.paper-gates', releaseId:'10000000-0000-4000-8000-000000000023', revision:4,
+};
+export const sceneTitle = 'Le porte di carta';
+const sceneEntry = {
+  id:sceneReference.entryId, name:sceneTitle, kind:'lore', language:'it', source:'synthetic',
+  sourceName:'Atlante di prova', edition:'2024', family:'synthetic', packId:'synthetic.paper',
+  version:'1.0.0', releaseId:sceneReference.releaseId, revision:sceneReference.revision,
+};
 const makeProfile = (name, releaseId, book) => ({
   name,
   grapple: { releaseId, entryId: 'rule.synthetic-' + book + '.grapple', revision: 7 },
@@ -41,6 +50,8 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
   const commands = [];
   const unexpected = [];
   const reads = [];
+  const sceneReads = [];
+  let sceneChosen = false;
   let revision = 40;
   let actionRevision = 12;
   let available = true;
@@ -206,6 +217,13 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
             after:{...survivorState(), maxHp: survivorMaximum}}});
         break;
       }
+      case 'chooseSceneBranch':
+        assert.equal(scenario,'scene');
+        assert.equal(role,'dm');
+        assert.equal(sceneChosen,false);
+        assert.deepEqual(command.payload,{source:sceneReference,sceneId:'paper-gate',branchId:'open-way',disposition:'neutral'});
+        sceneChosen = true;
+        break;
       case 'resolveClassicGrappleEscape':
         grappling = false;
         resolved = true;
@@ -232,6 +250,26 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
         lifecycle?.project(role, view.active);
         reads.push({ search: url.search, view });
         return route.fulfill({ json: view });
+      }
+      if (scenario === 'scene') {
+        if (url.pathname === path + '/catalog/language') return route.fulfill({json:{language:'it'}});
+        if (url.pathname === path + '/catalog/search') {
+          return route.fulfill({json:{items:[sceneEntry], total:1,
+            facets:{sources:[{id:'synthetic',name:'Atlante di prova'}],kinds:['lore']}}});
+        }
+        if (url.pathname === path + '/catalog/entries/' + sceneReference.entryId) {
+          return route.fulfill({json:{...sceneEntry, description:'Una scena sintetica.', visibility:'public', data:{}, relations:[]}});
+        }
+        if ([path + '/combat/scene-branches', path + `/combat/${id}/scene-branches`].includes(url.pathname)) {
+          sceneReads.push({path:url.pathname, query:Object.fromEntries(url.searchParams)});
+          if (role !== 'dm') {
+            unexpected.push('Scene request by ' + role);
+            return route.fulfill({status:404,json:{error:{code:'not_found'}}});
+          }
+          const branches = sceneChosen ? [] :
+            [{sceneId:'paper-gate',branchId:'open-way',quantity:1,disposition:null}];
+          return route.fulfill({json:{source:sceneReference,encounterId:id,revision,branches}});
+        }
       }
       if (scenario === 'survivor' && url.pathname === path + '/catalog/entries/' + survivorReference.entryId) {
         return route.fulfill({ json: {id:survivorReference.entryId, name:survivorName, sourceName:'Atlante di prova',
@@ -277,7 +315,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle) {
   });
 
   return {
-    commands, reads, unexpected, epoch: membershipEpoch, session,
+    commands, reads, sceneReads, unexpected, epoch: membershipEpoch, session,
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },
     moveActionRevision() { actionRevision++; },

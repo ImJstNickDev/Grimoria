@@ -6,7 +6,9 @@ Il Dungeon Master apre **Combattimento → Libreria** anche a sessione chiusa. C
 
 ### Rami di scena
 
-Il Dungeon Master può scegliere i rami operativi dichiarati da una fonte di ambientazione durante un incontro. L’ingresso Combattimento legge le opportunità dal custode esatto con `GET /combat/{encounterId}/scene-branches` e i parametri `releaseId`, `entryId` e `revision`. Il comando `chooseSceneBranch` riceve il riferimento al custode in `source` e le chiavi `sceneId` e `branchId`. Se la fonte lascia libera la disposizione, Il Dungeon Master sceglie `enemy`, `ally` o `neutral`.
+Il Dungeon Master apre la fonte nel Compendium e seleziona **Rami della scena in Combattimento** quando l’incontro attivo offre un ramo. In Combattimento sceglie il ramo e lo conferma. Se la fonte lascia libera la disposizione, può sceglierla prima della conferma.
+
+Il Compendium usa `GET /combat/scene-branches` per l’incontro attivo. Combattimento rilegge le opportunità con `GET /combat/{encounterId}/scene-branches`. Entrambe le richieste passano `releaseId`, `entryId` e `revision` del custode. Il comando `chooseSceneBranch` riceve quel riferimento in `source` e le chiavi `sceneId` e `branchId`.
 
 La scena fornisce la quantità e lega la creatura alla revisione esatta che contiene nome, punti ferita e CA di base. Gli esemplari entrano nell’incontro con visibilità privata, pronti per l’iniziativa ordinaria. La scelta registra account, comando e partecipanti. Ogni scena del custode può essere scelta una volta per incontro. La rimozione di un esemplare e il passaggio a un’altra revisione dello stesso custode conservano la scelta. Custodi appartenenti a pack distinti conservano occorrenze indipendenti. Le scene ripetibili richiedono un contratto di occorrenza distinto.
 

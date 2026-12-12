@@ -24,6 +24,24 @@ export function readEncounter(campaignId: string, encounterId: string, signal: A
   return api<Encounter>(combatPath(campaignId) + '/' + encodeURIComponent(encounterId), { signal });
 }
 
+export type CombatSceneSource = {releaseId: string; entryId: string; revision: number};
+export type CombatSceneContext = {source: CombatSceneSource; sourceName: string; encounterId: string};
+export type SceneDisposition = 'enemy' | 'ally' | 'neutral';
+type SceneBranch = {
+  sceneId: string; branchId: string; quantity: number; disposition: SceneDisposition | null;
+};
+export type SceneBranchesView = {
+  source: CombatSceneSource; encounterId: string; revision: number; branches: SceneBranch[];
+};
+
+export function readSceneBranches(campaignId: string, source: CombatSceneSource, signal: AbortSignal, encounterId?: string) {
+  const encounter = encounterId ? '/' + encodeURIComponent(encounterId) : '';
+  const query = new URLSearchParams({
+    releaseId: source.releaseId, entryId: source.entryId, revision: String(source.revision),
+  });
+  return api<SceneBranchesView>(`${combatPath(campaignId)}${encounter}/scene-branches?${query}`, {signal});
+}
+
 type SummonSource = {
   characterId: string;
   name: string;

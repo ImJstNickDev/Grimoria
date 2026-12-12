@@ -5,16 +5,20 @@
   import EntryIllustration from './EntryIllustration.svelte';
   import EntryFacts from './EntryFacts.svelte';
   import CatalogTable from './CatalogTable.svelte';
+  import CatalogSceneLink from './CatalogSceneLink.svelte';
   import EntryRevelations from './EntryRevelations.svelte';
   import { kindLabel } from './homebrew/fields/schema';
+  import type { CombatSceneContext } from '../combat/api';
   import type { CatalogDetail, CatalogItem, EntryTarget, Language, SearchFilters, SearchResult } from './api';
 
-  let { campaignId, revision, target = $bindable(), onDuplicate, onBack }: {
+  let { campaignId, revision, target = $bindable(), onDuplicate, onBack, onOpenCombatScene, sceneRevision = 0 }: {
     campaignId: string;
     revision: number;
     target?: EntryTarget;
     onDuplicate?: (entry: CatalogItem) => void;
     onBack?: () => void;
+    onOpenCombatScene?: (scene: CombatSceneContext) => void;
+    sceneRevision?: number;
   } = $props();
 
   const languageReads = latestRequest();
@@ -312,6 +316,9 @@
             <dd>{detail.version} · Revisione {detail.revision}</dd>
           </div>
         </dl>
+        {#if detail.kind === 'lore' && onOpenCombatScene}
+          <CatalogSceneLink {campaignId} entry={detail} revision={revision + sceneRevision} onOpen={onOpenCombatScene} />
+        {/if}
         {#if detail.illustrations?.length}
           <section class="catalog-stack" aria-labelledby="entry-illustrations-heading">
             <h4 id="entry-illustrations-heading">Illustrazioni</h4>
