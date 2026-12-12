@@ -16,6 +16,7 @@ mod progression;
 mod shop;
 mod stats;
 
+pub use choices::proficiency_equivalences;
 pub use dynamic_choices::{
     PreparationOptions, preparation_options, preparation_options_with_modifier, preparation_rank,
 };
@@ -67,6 +68,25 @@ pub struct CatalogEntry {
     pub relations: Vec<Relation>,
     pub dependencies: BTreeMap<String, String>,
     pub selectable: bool,
+}
+
+/// Classify a candidate from the already authorized catalog. Callers must also
+/// enforce the campaign lock and availability of its exact revision.
+pub fn is_skill_or_tool_proficiency(kind: &str, data: &Value) -> bool {
+    kind == "skill"
+        || kind == "equipment"
+            && (matches!(data["category"].as_str(), Some("tool" | "gaming-set"))
+                || mechanics::values(data, "tags").iter().any(|tag| tag == "t")
+                || mechanics::values(data, "semanticTags").iter().any(|tag| {
+                    matches!(
+                        tag.as_str(),
+                        Some(
+                            "grimoria:focus/artisan-tool"
+                                | "grimoria:focus/instrument"
+                                | "grimoria:focus/thieves-tools"
+                        )
+                    )
+                }))
 }
 
 pub(crate) struct Catalog<'a> {
@@ -308,6 +328,8 @@ pub struct ChoiceView {
     pub subclass: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub lineage: bool,
+    #[serde(skip)]
+    pub skill_or_tool_proficiency: bool,
     pub equipment: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub equipment_note: Option<String>,

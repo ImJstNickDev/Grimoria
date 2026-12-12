@@ -19,6 +19,16 @@ mod presentation;
 mod proficiencies;
 mod spells;
 
+/// Return the declared canonical proficiency identities of active and authorized historical entries.
+pub fn proficiency_equivalences(entries: &[CatalogEntry]) -> BTreeMap<EntryRef, EntryRef> {
+    let history = entries
+        .iter()
+        .filter(|entry| !entry.selectable)
+        .map(|entry| entry.reference.clone())
+        .collect();
+    proficiencies::equivalents(&Catalog::new(entries).with_history(&history))
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Group {
@@ -1123,10 +1133,16 @@ impl<'a> Evaluation<'a> {
             Ok(mut rule)
                 if rule.min <= rule.max
                     && rule.max > 0
+                    && (rule.selection
+                        != Some(proficiencies::Selection::SkillOrToolProficiency)
+                        || (rule.min, rule.max) == (1, 1)
+                            && rule.options.is_empty()
+                            && rule.equipment != Some(true))
                     && (rule.dynamic
                         || rule.selection.is_some() && rule.options.is_empty()
                         || rule.max <= rule.options.len()) =>
             {
+                let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if let Some(selection) = rule.selection {
                     rule.step = Some(selection.step());
                     rule.label.get_or_insert_with(|| selection.label().into());
@@ -1134,8 +1150,19 @@ impl<'a> Evaluation<'a> {
                         .rows(self.catalog)
                         .filter(|row| {
                             row.selectable
-                                || self.input.historical_references.contains(&row.reference)
-                                || self.replay && self.level <= self.baseline
+                                || if selection == proficiencies::Selection::SkillOrToolProficiency
+                                {
+                                    // Guided sheets replay their stored build with a zero baseline.
+                                    self.replay
+                                        && (self.baseline == 0 || self.level <= self.baseline)
+                                        && self.input.historical_references.contains(&row.reference)
+                                        && self.input.choices.get(&id).is_some_and(|saved| {
+                                            saved.contains(&row.reference.key())
+                                        })
+                                } else {
+                                    self.input.historical_references.contains(&row.reference)
+                                        || self.replay && self.level <= self.baseline
+                                }
                         })
                         .map(|row| OptionRule {
                             id: row.reference.key(),
@@ -1148,7 +1175,6 @@ impl<'a> Evaluation<'a> {
                 for option in &mut rule.options {
                     option.ability_increase_cap = rule.ability_increase_cap;
                 }
-                let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
                 if self.choice_keys.insert(id.clone()) {
                     let parent = self.choice_parents.get(scope);
                     let presentation =
@@ -1424,8 +1450,12 @@ impl<'a> Evaluation<'a> {
     ) -> Option<&'a CatalogEntry> {
         let target = self.option_target(source, option);
         if let Some(selection) = option.specialization {
-            if let Some(benefit) = target.and_then(|row| selection.benefit(self.catalog, row)) {
-                self.apply_specialization(source, benefit, scope);
+            if let Some(row) = target {
+                match selection.benefit(self.catalog, row) {
+                    Some(Benefit::Proficiency { .. }) => self.train(source, row, scope),
+                    Some(benefit) => self.apply_specialization(source, benefit, scope),
+                    None => {}
+                }
             }
             return target;
         }
@@ -1752,6 +1782,8 @@ impl<'a> Evaluation<'a> {
             step: choice.presentation.step,
             subclass: choice.subclass,
             lineage: choice.presentation.lineage,
+            skill_or_tool_proficiency: choice.rule.selection
+                == Some(proficiencies::Selection::SkillOrToolProficiency),
             equipment: choice.presentation.equipment,
             equipment_note: fallback.then(|| gaming::MANUAL_SET.to_owned()),
             parent_choice_id: choice
@@ -1956,6 +1988,7 @@ impl<'a> Evaluation<'a> {
                     equipment_note: None,
                     subclass: false,
                     lineage: false,
+                    skill_or_tool_proficiency: false,
                     parent_choice_id: None,
                     parent_option_id: None,
                     min: 1,

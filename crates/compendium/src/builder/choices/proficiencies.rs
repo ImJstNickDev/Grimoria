@@ -7,19 +7,20 @@ use super::{
     Benefit, BuilderResult, Catalog, CatalogEntry, ChoiceStep, EntryRef, Grant, Target, issue,
     values,
 };
-use crate::builder::{ProficiencyRank, TranscribedProficiencies};
+use crate::builder::{ProficiencyRank, TranscribedProficiencies, is_skill_or_tool_proficiency};
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Selection {
     SkillExpertise,
+    SkillOrToolProficiency,
     WeaponMastery,
 }
 
 impl Selection {
     pub(super) fn step(self) -> ChoiceStep {
         match self {
-            Self::SkillExpertise => ChoiceStep::Proficiencies,
+            Self::SkillExpertise | Self::SkillOrToolProficiency => ChoiceStep::Proficiencies,
             Self::WeaponMastery => ChoiceStep::Options,
         }
     }
@@ -27,6 +28,7 @@ impl Selection {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::SkillExpertise => "Maestria nelle abilità",
+            Self::SkillOrToolProficiency => "Competenza in un’abilità o con uno strumento",
             Self::WeaponMastery => "Maestria delle armi",
         }
     }
@@ -34,6 +36,7 @@ impl Selection {
     pub(super) fn kind(self) -> Kind {
         match self {
             Self::SkillExpertise => Kind::Expertise,
+            Self::SkillOrToolProficiency => Kind::Proficiency,
             Self::WeaponMastery => Kind::WeaponMastery,
         }
     }
@@ -44,6 +47,7 @@ impl Selection {
     ) -> impl Iterator<Item = &'a CatalogEntry> {
         catalog.entries().filter(move |entry| match self {
             Self::SkillExpertise => entry.kind == "skill",
+            Self::SkillOrToolProficiency => is_skill_or_tool_proficiency(&entry.kind, &entry.data),
             Self::WeaponMastery => weapon_mastery(catalog, entry).is_some(),
         })
     }
@@ -52,6 +56,9 @@ impl Selection {
         let entry = row.reference.clone();
         match self {
             Self::SkillExpertise if row.kind == "skill" => Some(Benefit::Expertise { entry }),
+            Self::SkillOrToolProficiency if is_skill_or_tool_proficiency(&row.kind, &row.data) => {
+                Some(Benefit::Proficiency { entry })
+            }
             Self::WeaponMastery => Some(Benefit::WeaponMastery {
                 entry,
                 mastery: weapon_mastery(catalog, row)?.reference.clone(),
@@ -127,7 +134,7 @@ struct Claim {
 
 /// Equivalence is scoped to the authorized catalog and always preserves the original references
 /// on the applied benefits. A variant may change the rule and does not imply equality.
-fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
+pub(super) fn equivalents(catalog: &Catalog<'_>) -> BTreeMap<EntryRef, EntryRef> {
     let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
     let mut connect = |left, right| {
         groups.entry(left).or_default().insert(right);
@@ -342,6 +349,9 @@ impl Rules {
 
     pub(super) fn eligible(&self, selection: Selection, entry: &CatalogEntry, level: u8) -> bool {
         match selection {
+            Selection::SkillOrToolProficiency => {
+                is_skill_or_tool_proficiency(&entry.kind, &entry.data)
+            }
             Selection::SkillExpertise => self
                 .skill_rank(entry, level)
                 .is_some_and(|rank| rank >= ProficiencyRank::Proficient),

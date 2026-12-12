@@ -98,6 +98,10 @@ Una scelta linguistica usa `options` e riferimenti espliciti alle voci della tab
 
 Un gruppo con `selection: {"kind":"skillExpertise"}` sceglie abilità già competenti. Un gruppo con `selection: {"kind":"weaponMastery"}` sceglie tipi di arma con una proprietà `mastery` autorizzata. Ogni arma richiede competenza diretta oppure una voce di competenza con la relativa categoria in `weaponCategories`. Entrambi i gruppi usano `min` e `max`. I benefici tipizzati `expertise` e `weaponMastery` registrano la fonte e il grado acquisito. Nelle statistiche dell’abilità, la Maestria aggiunge il secondo contributo del bonus di competenza. La Maestria di un’arma registra il tipo e la proprietà senza aggiungere l’arma all’inventario.
 
+Un gruppo con `selection: {"kind":"skillOrToolProficiency"}` richiede una sola scelta totale nella tappa Competenze, con `min: 1` e `max: 1`. Il Builder propone le abilità e gli strumenti individuali selezionabili nel catalogo attivo della campagna. Le opzioni conservano il riferimento esatto, l’edizione e la fonte. Il gruppo conserva l’opzione selezionata. La concessione `proficiency` registra la fonte e il livello di acquisizione.
+
+Per dichiarare un singolo strumento in Homebrew usare `kind: "equipment"` e `data.category: "tool"`. Il Builder riconosce anche i singoli set con `category: "gaming-set"`, i tag semantici `grimoria:focus/artisan-tool`, `grimoria:focus/instrument`, `grimoria:focus/thieves-tools` e il tipo di provenienza `t` in `tags`. Le voci generiche con i soli tag `at`, `gs` o `ins` rimangono consultabili come categorie. Le equivalenze di competenza seguono le relazioni dichiarate nel catalogo.
+
 ## Verifica
 
 Dalla radice del repository eseguire `cargo test -p grimoria-compendium --test contract`. Le prove controllano lo schema completo in modalità offline, le edizioni omonime, l’identità dopo un’errata e l’estensione della lista di classe mediante una dipendenza.

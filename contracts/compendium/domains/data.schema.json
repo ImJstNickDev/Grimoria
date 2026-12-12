@@ -2059,6 +2059,7 @@
             "kind": {
               "enum": [
                 "skillExpertise",
+                "skillOrToolProficiency",
                 "weaponMastery"
               ]
             }
@@ -2085,6 +2086,24 @@
           "required": [
             "selection"
           ]
+        }
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": ["selection"],
+            "properties": {
+              "selection": {"properties": {"kind": {"const": "skillOrToolProficiency"}}}
+            }
+          },
+          "then": {
+            "properties": {
+              "min": {"const": 1},
+              "max": {"const": 1},
+              "step": {"const": "proficiencies"},
+              "equipment": {"const": false}
+            }
+          }
         }
       ]
     },
@@ -4964,7 +4983,8 @@
       "properties": {
         "category": {
           "enum": [
-            "gaming-set"
+            "gaming-set",
+            "tool"
           ]
         },
         "base": {

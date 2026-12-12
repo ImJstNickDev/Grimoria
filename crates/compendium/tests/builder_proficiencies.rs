@@ -916,3 +916,191 @@ fn lineage_can_repeat_a_fixed_language_without_allowing_a_duplicate_language_cho
             .contains_key(&choice(&nested, "local-language").id)
     );
 }
+
+#[test]
+fn skill_or_tool_selection_resolves_one_exact_proficiency_from_the_active_catalog() {
+    let source = row(
+        "species.demo.marsh-guide",
+        json!({"traits":[{"target":"trait.demo.field-training"}]}),
+    );
+    let provider = row(
+        "trait.demo.field-training",
+        json!({"choices":[{"id":"field-training","min":1,"max":1,
+            "selection":{"kind":"skillOrToolProficiency"}}]}),
+    );
+    assert!(validate_data("trait", &provider.data, "").is_empty());
+    let mut catalog = vec![source.clone(), provider.clone()];
+    let mut cases = Vec::new();
+    for (id, data, allowed) in [
+        ("skill.demo.navigation", json!({"ability":"wis"}), true),
+        (
+            "equipment.demo.dyes",
+            json!({"semanticTags":["grimoria:focus/artisan-tool"]}),
+            true,
+        ),
+        (
+            "equipment.demo.horn",
+            json!({"semanticTags":["grimoria:focus/instrument"]}),
+            true,
+        ),
+        (
+            "equipment.demo.picks",
+            json!({"semanticTags":["grimoria:focus/thieves-tools"]}),
+            true,
+        ),
+        ("equipment.demo.kit", json!({"tags":["t"]}), true),
+        (
+            "equipment.demo.tiles",
+            json!({"category":"gaming-set"}),
+            true,
+        ),
+        (
+            "equipment.studio.survey-kit",
+            json!({"category":"tool"}),
+            true,
+        ),
+        (
+            "equipment.demo.artisan-tools",
+            json!({"tags":["at"]}),
+            false,
+        ),
+        (
+            "equipment.demo.musical-instrument",
+            json!({"tags":["ins"]}),
+            false,
+        ),
+        ("equipment.demo.gaming-set", json!({"tags":["gs"]}), false),
+        (
+            "equipment.demo.wagon",
+            json!({"tags":["vehicle","land"]}),
+            false,
+        ),
+        ("equipment.demo.rope", json!({"tags":["g"]}), false),
+        ("language.demo.marsh", json!({}), false),
+        (
+            "proficiency.demo.weapons",
+            json!({"category":"simple"}),
+            false,
+        ),
+        (
+            "weapon.demo.blade",
+            json!({"semanticTags":["grimoria:focus/artisan-tool"]}),
+            false,
+        ),
+    ] {
+        let mut candidate = row(id, data);
+        if id.starts_with("equipment.studio.") {
+            candidate.homebrew = true;
+            candidate.reference.pack_id = "homebrew.studio".into();
+        }
+        cases.push((candidate.reference.clone(), allowed));
+        catalog.push(candidate);
+    }
+    let mut earlier = catalog[2].clone();
+    earlier.reference.pack_id = "demo.earlier".into();
+    earlier.edition = "2014".into();
+    cases.push((earlier.reference.clone(), true));
+    catalog.push(earlier);
+
+    let mut retired = catalog[3].clone();
+    retired.reference.pack_version = "1.0.0".into();
+    retired.selectable = false;
+    cases.push((retired.reference.clone(), false));
+    catalog.push(retired.clone());
+
+    let mut input = BuilderInput {
+        species: Some(source.reference),
+        ..Default::default()
+    };
+    input
+        .historical_references
+        .insert(retired.reference.clone());
+    let initial = evaluate(&catalog, &input);
+    let group = choice(&initial, "field-training");
+    assert_eq!(group.source, provider.reference);
+    assert_eq!(
+        group.step,
+        grimoria_compendium::builder::ChoiceStep::Proficiencies
+    );
+    assert_eq!((group.min, group.max), (1, 1));
+    for (target, allowed) in &cases {
+        let option_id = target.key();
+        let option = group.options.iter().find(|row| row.id == option_id);
+        assert_eq!(option.is_some(), *allowed, "{option_id}");
+        if let Some(option) = option {
+            assert!(option.available, "{option_id}");
+            assert_eq!(option.entry.as_ref(), Some(target));
+            assert!(
+                matches!(&option.benefits[0].benefit, Benefit::Proficiency {entry} if entry == target)
+            );
+        }
+        select(&mut input, &initial, "field-training", &[&option_id]);
+        let result = evaluate(&catalog, &input);
+        let grants = result
+            .grants
+            .iter()
+            .filter(|row| row.source == provider.reference)
+            .collect::<Vec<_>>();
+        assert_eq!(grants.len(), usize::from(*allowed), "{option_id}");
+        if let Some(grant) = grants.first() {
+            assert!(matches!(&grant.benefit, Benefit::Proficiency {entry} if entry == target));
+            assert!(result.references.contains(target));
+        } else {
+            assert!(
+                result
+                    .issues
+                    .iter()
+                    .any(|issue| issue.code == "invalid_choice")
+            );
+        }
+    }
+
+    let two = [cases[0].0.key(), cases[1].0.key()];
+    select(&mut input, &initial, "field-training", &[&two[0], &two[1]]);
+    assert!(
+        evaluate(&catalog, &input)
+            .issues
+            .iter()
+            .any(|issue| issue.code == "too_many_choices")
+    );
+
+    select(
+        &mut input,
+        &initial,
+        "field-training",
+        &[&retired.reference.key()],
+    );
+    for baseline in [0, 1] {
+        let replayed = evaluate_advancement(&catalog, &input, baseline);
+        assert!(replayed.grants.iter().any(|grant| grant.source == provider.reference
+            && matches!(&grant.benefit, Benefit::Proficiency {entry} if entry == &retired.reference)));
+    }
+    let equivalents = grimoria_compendium::builder::proficiency_equivalences(&catalog);
+    assert_eq!(
+        equivalents.get(&retired.reference),
+        equivalents.get(&catalog[3].reference)
+    );
+    assert!(equivalents.contains_key(&retired.reference));
+}
+
+#[test]
+fn skill_or_tool_selection_schema_requires_one_proficiency_choice() {
+    let selector = json!({"id":"field-training","min":1,"max":1,
+        "selection":{"kind":"skillOrToolProficiency"}});
+    assert!(validate_data("trait", &json!({"choices":[selector]}), "").is_empty());
+    for (key, wrong) in [
+        ("min", json!(0)),
+        ("max", json!(2)),
+        ("equipment", json!(true)),
+        ("step", json!("equipment")),
+        ("options", json!([{"id":"extra"}])),
+    ] {
+        let mut invalid = selector.clone();
+        invalid[key] = wrong;
+        assert!(
+            !validate_data("trait", &json!({"choices":[invalid]}), "").is_empty(),
+            "{key}"
+        );
+    }
+    assert!(validate_data("equipment", &json!({"category":"tool"}), "").is_empty());
+}

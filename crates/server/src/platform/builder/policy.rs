@@ -342,7 +342,7 @@ pub(super) async fn evaluate(
     for choice in result
         .choices
         .iter_mut()
-        .filter(|choice| choice.subclass || choice.lineage)
+        .filter(|choice| choice.subclass || choice.lineage || choice.skill_or_tool_proficiency)
     {
         for option in &mut choice.options {
             if let Some(entry) = option
