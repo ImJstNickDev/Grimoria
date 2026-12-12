@@ -24,13 +24,20 @@ SELECT e.release_id,e.pack_id,e.version AS pack_version,e.entry_id,e.revision,
                        AND native.kind ~ '^/spellcasting/list/entries/[0-9]+/target$'
                        AND (native.target_release_id,native.target_entry_id)=(e.release_id,e.entry_id))) AS native
 FROM contents
-JOIN grimoria.catalog_entry_details e USING (release_id,entry_id)
+CROSS JOIN LATERAL (
+    -- Check the exact written or printed entry before expanding catalog and
+    -- visibility joins. Keep this lookup scoped to one contents row.
+    SELECT entry.release_id,entry.entry_id,entry.pack_id,entry.version,entry.revision,entry.entry
+    FROM grimoria.catalog_entry_details entry
+    WHERE (entry.release_id,entry.entry_id)=(contents.release_id,contents.entry_id)
+      AND entry.kind='spell' AND (entry.entry #>> '{data,level}')::integer BETWEEN 1 AND $8
+      AND ($9::text IS NULL OR lower(entry.entry #>> '{data,school}')=$9)
+      AND grimoria.catalog_entry_visible($3,$4,$5,entry.release_id,entry.entry_id,entry.visibility)
+      AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries current
+                      WHERE current.campaign_id=$3 AND current.entry_id=entry.entry_id
+                        AND NOT grimoria.catalog_entry_visible($3,$4,$5,current.release_id,current.entry_id,current.visibility))
+    OFFSET 0
+) e
 CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
     COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$4),'it')) local
-WHERE e.kind='spell' AND (e.entry #>> '{data,level}')::integer BETWEEN 1 AND $8
-  AND ($9::text IS NULL OR lower(e.entry #>> '{data,school}')=$9)
-  AND grimoria.catalog_entry_visible($3,$4,$5,e.release_id,e.entry_id,e.visibility)
-  AND NOT EXISTS (SELECT FROM grimoria.campaign_catalog_entries current
-                  WHERE current.campaign_id=$3 AND current.entry_id=e.entry_id
-                    AND NOT grimoria.catalog_entry_visible($3,$4,$5,current.release_id,current.entry_id,current.visibility))
 ORDER BY level,name,e.entry_id,e.revision

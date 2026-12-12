@@ -221,6 +221,33 @@ async fn study_spends_the_selected_book_and_preserves_independent_preparations(d
             .len(),
         2
     );
+    sqlx::query(
+        "UPDATE grimoria.catalog_entries SET visibility='dm' WHERE release_id=$1 AND entry_id=$2",
+    )
+    .bind(release)
+    .bind(shared)
+    .execute(&table.db)
+    .await
+    .unwrap();
+    let restricted = table.view(owner, owner).await;
+    assert_eq!(gear(&restricted, &first)["spellbookStudy"], json!([]));
+    let candidates = &gear(&restricted, &second)["spellbookStudy"][0]["candidates"];
+    assert_eq!(candidates.as_array().unwrap().len(), 1);
+    assert_eq!(candidates[0]["reference"], reference(alternate));
+    let manager = table.view(dm, owner).await;
+    assert_eq!(
+        gear(&manager, &first)["spellbookStudy"][0]["candidates"][0]["reference"],
+        reference(shared)
+    );
+    let hidden = table
+        .intent(owner, owner, choice(&first, shared, true))
+        .await;
+    assert_eq!(
+        table.submit(owner, owner, hidden, true).await.0,
+        StatusCode::CONFLICT
+    );
+    sqlx::query("UPDATE grimoria.catalog_entries SET visibility='public' WHERE release_id=$1 AND entry_id=$2")
+        .bind(release).bind(shared).execute(&table.db).await.unwrap();
     for spell in [wrong, high, alternate, former] {
         let forbidden = table
             .intent(owner, owner, choice(&first, spell, true))
