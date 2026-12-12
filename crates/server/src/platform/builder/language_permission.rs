@@ -42,9 +42,7 @@ pub(super) fn routes() -> Router<PgPool> {
 #[serde(rename_all = "camelCase")]
 struct Decision {
     id: Uuid,
-    #[serde(skip)]
     source_release_id: Uuid,
-    #[serde(skip)]
     language_release_id: Uuid,
     reason: String,
     revoked: bool,
@@ -132,16 +130,23 @@ pub(super) async fn check_migration(
     character: Uuid,
     mapping: &BTreeMap<EntryRef, EntryRef>,
 ) -> Result<()> {
+    let replaced_keys: BTreeSet<_> = mapping.keys().map(EntryRef::key).collect();
     if acquired_rows(tx, campaign, character)
         .await?
         .into_iter()
         .any(|row| {
             mapping.contains_key(&row.permission.0.source)
                 || mapping.contains_key(&row.permission.0.language)
+                || row
+                    .permission
+                    .0
+                    .choice_id
+                    .split('/')
+                    .any(|part| replaced_keys.contains(part))
         })
     {
         return Err(Problem::conflict(
-            "La migrazione deve conservare i riferimenti esatti delle lingue già autorizzate.",
+            "La migrazione deve conservare la lingua, la fonte e le scelte precedenti del percorso già autorizzato.",
         ));
     }
     Ok(())
@@ -192,6 +197,8 @@ pub(super) async fn record_acquisition(
 struct Candidate {
     choice_name: String,
     language_name: String,
+    source_release_id: Uuid,
+    language_release_id: Uuid,
     permission: LanguageChoicePermission,
 }
 
@@ -215,10 +222,17 @@ struct Change {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum Operation {
     Authorize {
         permission: LanguageChoicePermission,
+        source_release_id: Uuid,
+        language_release_id: Uuid,
         reason: String,
     },
     Revoke {
@@ -268,10 +282,12 @@ async fn page(
             group.options.into_iter().filter_map(move |option| {
                 let permission = option.language_permission?;
                 let language = catalog.find_active(&permission.language)?;
-                catalog.find_active(&permission.source)?;
+                let source = catalog.find_active(&permission.source)?;
                 Some(Candidate {
                     choice_name: group.label.clone(),
                     language_name: language.metadata.name.clone(),
+                    source_release_id: source.release_id,
+                    language_release_id: language.release_id,
                     permission,
                 })
             })
@@ -330,7 +346,12 @@ async fn write(
     }
     let catalog = drafts::guided_catalog(&mut tx, campaign, &draft).await?;
     let (decision, action) = match input.operation {
-        Operation::Authorize { permission, reason } => {
+        Operation::Authorize {
+            permission,
+            source_release_id,
+            language_release_id,
+            reason,
+        } => {
             crate::platform::catalog::provenance::ensure_safe(&mut tx, campaign).await?;
             let reason = reason.trim();
             if !(1..=1000).contains(&reason.chars().count()) || reason.contains('\0') {
@@ -338,20 +359,19 @@ async fn write(
                     "Inserisci una motivazione da 1 a 1000 caratteri.",
                 ));
             }
-            if !page(&mut tx, campaign, &draft, epoch, &catalog)
+            let candidate = page(&mut tx, campaign, &draft, epoch, &catalog)
                 .await?
                 .candidates
-                .iter()
-                .any(|candidate| candidate.permission == permission)
+                .into_iter()
+                .find(|candidate| candidate.permission == permission)
+                .ok_or_else(Problem::missing)?;
+            if (candidate.source_release_id, candidate.language_release_id)
+                != (source_release_id, language_release_id)
             {
-                return Err(Problem::missing());
+                return Err(Problem::conflict(
+                    "La selezione delle release è cambiata. Riapri i permessi.",
+                ));
             }
-            let source = catalog
-                .find_active(&permission.source)
-                .ok_or_else(Problem::missing)?;
-            let language = catalog
-                .find_active(&permission.language)
-                .ok_or_else(Problem::missing)?;
             let decision = Uuid::new_v4();
             let inserted = sqlx::query(
                 "INSERT INTO grimoria.builder_language_choice_permissions
@@ -360,8 +380,8 @@ async fn write(
                  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT DO NOTHING"
             ).bind(decision).bind(campaign).bind(draft.account_id).bind(id).bind(epoch).bind(viewer.account)
              .bind(reason).bind(&permission.choice_id).bind(&permission.option_id)
-             .bind(source.release_id).bind(&permission.source.entry_id).bind(permission.source.revision)
-             .bind(language.release_id).bind(&permission.language.entry_id).bind(permission.language.revision)
+             .bind(source_release_id).bind(&permission.source.entry_id).bind(permission.source.revision)
+             .bind(language_release_id).bind(&permission.language.entry_id).bind(permission.language.revision)
              .execute(&mut *tx).await?;
             if inserted.rows_affected() != 1 {
                 return Err(Problem::conflict(
@@ -371,24 +391,34 @@ async fn write(
             (decision, "builder.language_permission.authorized")
         }
         Operation::Revoke { id: decision } => {
-            let (choice, option): (String, String) = sqlx::query_as(
+            let revoked = active(&mut tx, campaign, draft.account_id, id)
+                .await?
+                .into_iter()
+                .find(|row| row.id == decision)
+                .ok_or_else(Problem::missing)?;
+            let updated = sqlx::query(
                 "UPDATE grimoria.builder_language_choice_permissions SET revoked_at=clock_timestamp(),revoked_by=$5
                  WHERE (id,campaign_id,draft_id,membership_joined_at)=($1,$2,$3,$4)
-                   AND revoked_at IS NULL AND acquired_character_id IS NULL
-                 RETURNING choice_id,option_id"
+                   AND revoked_at IS NULL AND acquired_character_id IS NULL"
             ).bind(decision).bind(campaign).bind(id).bind(epoch).bind(viewer.account)
-             .fetch_optional(&mut *tx).await?.ok_or_else(Problem::missing)?;
-            if let Some(choices) = draft
-                .build
-                .get_mut("choices")
-                .and_then(serde_json::Value::as_object_mut)
+             .execute(&mut *tx).await?;
+            if updated.rows_affected() != 1 {
+                return Err(Problem::missing());
+            }
+            let choice = &revoked.permission.0.choice_id;
+            let option = &revoked.permission.0.option_id;
+            if revoked.matches_catalog(&catalog, false)
+                && let Some(choices) = draft
+                    .build
+                    .get_mut("choices")
+                    .and_then(serde_json::Value::as_object_mut)
                 && let Some(selected) = choices
-                    .get_mut(&choice)
+                    .get_mut(choice)
                     .and_then(serde_json::Value::as_array_mut)
             {
                 selected.retain(|id| id.as_str() != Some(option.as_str()));
                 if selected.is_empty() {
-                    choices.remove(&choice);
+                    choices.remove(choice);
                 }
             }
             (decision, "builder.language_permission.revoked")

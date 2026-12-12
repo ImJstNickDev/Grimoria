@@ -34,7 +34,8 @@ CREATE TABLE grimoria.builder_language_choice_permissions (
 );
 
 CREATE UNIQUE INDEX builder_language_choice_permission_active
-    ON grimoria.builder_language_choice_permissions(draft_id,membership_joined_at,choice_id,option_id)
+    ON grimoria.builder_language_choice_permissions
+       (draft_id,membership_joined_at,source_release_id,language_release_id,choice_id,option_id)
     WHERE revoked_at IS NULL AND acquired_character_id IS NULL;
 
 CREATE INDEX builder_language_choice_permission_acquired

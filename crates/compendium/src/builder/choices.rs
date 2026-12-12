@@ -201,6 +201,7 @@ struct Evaluation<'a> {
     choice_views: Vec<ChoiceView>,
     choice_keys: BTreeSet<String>,
     retained: BTreeMap<String, Vec<String>>,
+    acquired_language_choices: BTreeSet<super::LanguageChoicePermission>,
     selected: Vec<SelectedOption<'a>>,
     tracks: BTreeMap<String, BTreeSet<EntryRef>>,
     preparation_limits: BTreeMap<EntryRef, u64>,
@@ -354,6 +355,7 @@ impl<'a> Evaluation<'a> {
             choice_views: Vec::new(),
             choice_keys: BTreeSet::new(),
             retained: BTreeMap::new(),
+            acquired_language_choices: BTreeSet::new(),
             selected: Vec::new(),
             tracks: BTreeMap::new(),
             preparation_limits: BTreeMap::new(),
@@ -1422,6 +1424,21 @@ impl<'a> Evaluation<'a> {
                         || rule.max <= rule.options.len()) =>
             {
                 let id = format!("{}/{scope}/{}", source.reference.key(), rule.id);
+                if crate::domain_schema::choice_requires_language_permission(definition) {
+                    let mut options = BTreeSet::new();
+                    if rule
+                        .options
+                        .iter()
+                        .any(|option| !options.insert(&option.id))
+                    {
+                        self.issues.push(issue(
+                            &id,
+                            "ambiguous_language_choice_options",
+                            "Il gruppo con permessi linguistici contiene opzioni con lo stesso identificativo.",
+                        ));
+                        return;
+                    }
+                }
                 if let Some(cap) = self.feat_ability_increase_cap(source) {
                     rule.ability_increase_cap = Some(
                         rule.ability_increase_cap
@@ -1840,6 +1857,16 @@ impl<'a> Evaluation<'a> {
         track: Option<&str>,
         projected_as_spell_choice: bool,
     ) -> Option<&'a CatalogEntry> {
+        if option.requires_language_permission {
+            if option.language_permitted
+                && let Some(permission) = &option.language_permission
+                && let Some(language) = self.catalog.get(&permission.language)
+            {
+                self.train(source, language, scope, None);
+                self.acquired_language_choices.insert(permission.clone());
+            }
+            return None;
+        }
         let target = self.option_target(source, option);
         if let Some(selection) = option.specialization {
             if let Some(row) = target {
@@ -3063,21 +3090,8 @@ impl<'a> Evaluation<'a> {
             .into_iter()
             .map(|(class, level)| ClassLevel { class, level })
             .collect();
-        let acquired_language_choices = self
-            .choice_views
-            .iter()
-            .flat_map(|view| {
-                let selected = self.retained.get(&view.id);
-                view.options.iter().filter_map(move |option| {
-                    selected
-                        .is_some_and(|ids| ids.contains(&option.id) && option.available)
-                        .then(|| option.language_permission.clone())
-                        .flatten()
-                })
-            })
-            .collect();
         let result = BuilderResult {
-            acquired_language_choices,
+            acquired_language_choices: self.acquired_language_choices,
             origin_rules: self.input.origin_rules,
             armor_training,
             origin_ability_plan: None,

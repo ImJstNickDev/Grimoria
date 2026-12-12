@@ -682,10 +682,38 @@ pub(crate) fn check_source_edition(
     }
 }
 
+pub(crate) fn choice_requires_language_permission(group: &Value) -> bool {
+    group["options"].as_array().is_some_and(|options| {
+        options.iter().any(|option| {
+            option["requiresLanguagePermission"] == true
+                || option["choices"].as_array().is_some_and(|children| {
+                    children.iter().any(choice_requires_language_permission)
+                })
+        })
+    })
+}
+
 fn check_semantics(data: &Value, root: &str, errors: &mut Vec<ValidationError>) {
     let mut report = |path: String, message: &str| {
         errors.push(ValidationError::new(path, "domain_value", message));
     };
+    walk(data, "", &mut |node, path| {
+        if choice_requires_language_permission(node)
+            && let Some(options) = node["options"].as_array()
+        {
+            let mut ids = HashSet::new();
+            for (index, option) in options.iter().enumerate() {
+                if let Some(id) = option["id"].as_str()
+                    && !ids.insert(id)
+                {
+                    report(
+                        format!("{root}{path}/options/{index}/id"),
+                        "I gruppi con permessi linguistici richiedono identificativi di opzione distinti.",
+                    );
+                }
+            }
+        }
+    });
     if let Some(profile) = data.get("armorTraining")
         && !crate::builder::armor_training::valid_definition(profile)
     {

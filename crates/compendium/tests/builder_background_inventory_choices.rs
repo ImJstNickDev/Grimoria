@@ -368,3 +368,119 @@ fn language_permission_reserves_one_option_and_preserves_the_confirmed_pair() {
             .contains_key(&other)
     );
 }
+
+#[test]
+fn protected_groups_reject_ordinary_and_protected_options_with_the_same_id() {
+    let ordinary = json!({"id":"pick","grants":[
+        {"kind":"proficiency","entry":{"target":"language.demo.common"}}
+    ]});
+    let protected = json!({"id":"pick","requiresLanguagePermission":true,"grants":[
+        {"kind":"proficiency","entry":{"target":"language.demo.astral"}}
+    ]});
+    let group = |options| json!({"id":"outer","min":1,"max":1,"options":options});
+    for data in [
+        json!({"choices":[group(vec![ordinary.clone(), protected.clone()])]}),
+        json!({"choices":[group(vec![ordinary.clone(), json!({"id":"pick","choices":[{
+            "id":"inner","min":1,"max":1,"options":[protected.clone()]
+        }]})])]}),
+        json!({"choices":[group(vec![json!({"id":"nest","choices":[{
+            "id":"inner","min":1,"max":1,"options":[ordinary.clone(), protected.clone()]
+        }]})])]}),
+    ] {
+        assert!(!validate_data("background", &data, "").is_empty());
+        let nested = data["choices"][0]["options"][0]["id"] == "nest";
+        let background = entry("background.demo.wanderer", data);
+        let mut input = BuilderInput {
+            background: Some(background.reference.clone()),
+            show_language_permission_candidates: true,
+            ..Default::default()
+        };
+        let catalog = [
+            background,
+            entry("language.demo.common", json!({})),
+            entry("language.demo.astral", json!({})),
+        ];
+        if nested {
+            let id = choice(&evaluate(&catalog, &input), "/outer").id.clone();
+            select(&mut input, &id, &["nest"]);
+        }
+        let result = evaluate(&catalog, &input);
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.code == "ambiguous_language_choice_options")
+        );
+        assert!(result.acquired_language_choices.is_empty());
+        assert!(
+            result
+                .choices
+                .iter()
+                .flat_map(|group| &group.options)
+                .all(|option| option.language_permission.is_none())
+        );
+    }
+}
+
+#[test]
+fn language_permission_cannot_move_to_a_revised_ancestor_choice() {
+    let background = entry(
+        "background.demo.wanderer",
+        json!({"choices":[{
+            "id":"ancestry","min":1,"max":1,"options":[{"id":"grant","entry":{"target":"feature.demo.training"}}]
+        }]}),
+    );
+    let feature = entry(
+        "feature.demo.training",
+        json!({"choices":[{
+            "id":"language","min":1,"max":1,"step":"proficiencies","options":[
+                {"id":"astral","requiresLanguagePermission":true,"grants":[
+                    {"kind":"proficiency","entry":{"target":"language.demo.astral"}}
+                ]}
+            ]
+        }]}),
+    );
+    let mut catalog = [
+        background,
+        feature,
+        entry("language.demo.astral", json!({})),
+    ];
+    let mut input = BuilderInput {
+        background: Some(catalog[0].reference.clone()),
+        show_language_permission_candidates: true,
+        ..Default::default()
+    };
+    let ancestry = choice(&evaluate(&catalog, &input), "/ancestry").id.clone();
+    select(&mut input, &ancestry, &["grant"]);
+    let candidates = evaluate(&catalog, &input);
+    let permission = choice(&candidates, "/language").options[0]
+        .language_permission
+        .clone()
+        .unwrap();
+    let previous_scope = permission.choice_id.clone();
+    assert!(
+        previous_scope
+            .split('/')
+            .any(|part| part == catalog[0].reference.key())
+    );
+    input.language_choice_permissions.insert(permission);
+    select(&mut input, &previous_scope, &["astral"]);
+    assert_eq!(
+        evaluate(&catalog, &input).acquired_language_choices.len(),
+        1
+    );
+    catalog[0].reference.revision = 2;
+    input.choices.clear();
+    input.background = Some(catalog[0].reference.clone());
+    let ancestry = choice(&evaluate(&catalog, &input), "/ancestry").id.clone();
+    select(&mut input, &ancestry, &["grant"]);
+    let changed = evaluate(&catalog, &input);
+    let revised_scope = choice(&changed, "/language").id.clone();
+    assert_ne!(revised_scope, previous_scope);
+    select(&mut input, &revised_scope, &["astral"]);
+    assert!(
+        evaluate(&catalog, &input)
+            .acquired_language_choices
+            .is_empty()
+    );
+}
