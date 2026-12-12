@@ -26,16 +26,33 @@ fn creature(id: &str, hp: u8, ac: u8) -> Value {
     )
 }
 
+async fn campaign(
+    fixture: &Fixture,
+    actor: &Member,
+    method: Method,
+    path: &str,
+    input: Option<Value>,
+) -> Response {
+    call(
+        &fixture.app,
+        actor,
+        method,
+        &format!("{}{path}", fixture.base),
+        input,
+    )
+    .await
+}
+
 async fn select_lock(fixture: &Fixture, releases: Value) {
     checked(
-        fixture
-            .api(
-                &fixture.dm,
-                Method::PUT,
-                "/catalog/lock",
-                Some(json!({"ruleset":"2024","releaseIds":releases})),
-            )
-            .await,
+        campaign(
+            fixture,
+            &fixture.dm,
+            Method::PUT,
+            "/catalog/lock",
+            Some(json!({"ruleset":"2024","releaseIds":releases})),
+        )
+        .await,
         StatusCode::OK,
     )
     .await;
@@ -84,9 +101,40 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
     .await;
     let release = &installed["releaseId"];
     select_lock(&f, json!([release])).await;
-    checked(
-        f.api(&f.dm, Method::POST, "/sessions", Some(json!({})))
+    for actor in [&f.dm, &f.players[0]] {
+        let query = format!(
+            "?releaseId={}&revision=1&includeLinks=true",
+            release.as_str().unwrap()
+        );
+        let ordinary = checked(
+            campaign(
+                &f,
+                actor,
+                Method::GET,
+                &format!("/catalog/entries/{SOURCE}{query}"),
+                None,
+            )
             .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert!(!ordinary.to_string().contains("encounterScenes"));
+        assert!(!ordinary.to_string().contains(HIDDEN));
+        checked(
+            campaign(
+                &f,
+                actor,
+                Method::GET,
+                &format!("/catalog/entries/{HIDDEN}{query}"),
+                None,
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    checked(
+        campaign(&f, &f.dm, Method::POST, "/sessions", Some(json!({}))).await,
         StatusCode::OK,
     )
     .await;
@@ -123,7 +171,7 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
         release.as_str().unwrap(),
     );
     let available = checked(
-        f.api(&f.codm, Method::GET, &path, None).await,
+        campaign(&f, &f.codm, Method::GET, &path, None).await,
         StatusCode::OK,
     )
     .await;
@@ -131,7 +179,7 @@ async fn exact_scene_branches_are_private_pinned_and_repeat_safe(db: PgPool) {
     assert_eq!(available["branches"].as_array().unwrap().len(), 3);
     assert!(!available.to_string().contains(HIDDEN));
     checked(
-        f.api(&f.players[0], Method::GET, &path, None).await,
+        campaign(&f, &f.players[0], Method::GET, &path, None).await,
         StatusCode::NOT_FOUND,
     )
     .await;
