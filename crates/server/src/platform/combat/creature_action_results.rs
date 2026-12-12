@@ -489,7 +489,8 @@ pub(super) async fn saving_throws(
             expected_mode: entry.expected_mode,
         };
         let receipt = if supported {
-            physical_save_dice::confirm(tx, stored, subject, confirmation).await?
+            physical_save_dice::confirm(tx, &mut stored.enc.participants, subject, confirmation)
+                .await?
         } else {
             physical_save_dice::guard_unhandled(tx, stored, subject, confirmation).await?;
             None

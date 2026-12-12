@@ -63,6 +63,8 @@ Per le creature dell’incontro i dadi monouso dedicati alla concentrazione si c
 
 Quando un’azione o un soffio di una creatura richiede un tiro salvezza in Combattimento, Il Dungeon Master vede la modalità e i dadi disponibili per ogni bersaglio. La conferma conserva il totale fisico e una ricevuta per bersaglio, anche se il tiro riuscito evita ogni danno. Per un attacco sostitutivo contro un personaggio, Combattimento usa il tiro già registrato in RTDungeon. Per un bersaglio creatura la conferma usa il tiro dell’attacco sostitutivo. Il consumo avviene nella stessa transazione dell’esito e il dato del personaggio compare nel suo storico.
 
+Per un effetto che concede un tiro a fine turno, la finestra identifica la creatura, l’effetto e l’abilità. Combattimento mostra i dadi disponibili e registra il totale e l’eventuale conclusione dell’effetto insieme. Se il tiro fallisce, l’effetto resta e il dado monouso già usato non torna disponibile alla finestra successiva. I personaggi rispondono alla richiesta collegata in RTDungeon.
+
 ## Chat privata
 
 Ogni giocatore condivide una sola conversazione con tutti i Dungeon Master della campagna. Ogni messaggio conserva autore, ruolo, sessione e timestamp. Prima dell’invio soltanto chi ha caricato un allegato può ritrovarlo e scartarlo nel compositore. Dopo l’invio le citazioni e gli allegati vengono rivalutati alla lettura. Il compositore e la cronologia supportano risposte, ricerca, filtri per sessione e messaggi fissati. L’autore può modificare i propri messaggi. Il Dungeon Master può fissarli e revocarli. Lo storico amministrativo delle correzioni rimane riservato.

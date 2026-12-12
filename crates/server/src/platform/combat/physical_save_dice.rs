@@ -27,6 +27,7 @@ pub(super) enum Mode {
 pub(super) enum Origin<'a> {
     Action { source: Uuid, action_id: &'a str },
     Replacement(Uuid),
+    EffectWindow(Uuid),
 }
 
 impl Origin<'_> {
@@ -36,6 +37,7 @@ impl Origin<'_> {
                 "kind":"action","source":source,"action":action_id,"visit":context.frontier,
             }),
             Self::Replacement(id) => json!({"kind":"replacement","id":id}),
+            Self::EffectWindow(id) => json!({"kind":"effectWindow","id":id}),
         }
     }
 }
@@ -66,6 +68,7 @@ impl Subject<'_> {
                 "actor":self.context.actor.account_id})
             }
             Origin::Replacement(id) => json!({"replacement":id}),
+            Origin::EffectWindow(id) => json!({"effectWindow":id}),
         };
         Ok(identity(
             "combat.physical-saving-throw.result.v1",
@@ -208,10 +211,9 @@ fn offer(source: &SourceState, subject: Subject<'_>) -> Result<Offer> {
 
 pub(super) async fn projection(
     tx: &mut Tx<'_>,
-    stored: &Stored,
+    member: &Value,
     subject: Subject<'_>,
 ) -> Result<Offer> {
-    let member = stored.enc.participant(subject.participant)?;
     let state = source_state(tx, member, subject.context, false).await?;
     offer(&state, subject)
 }
@@ -222,7 +224,8 @@ pub(super) async fn guard_unhandled(
     subject: Subject<'_>,
     confirmation: Attestation<'_>,
 ) -> Result<()> {
-    let effects = projection(tx, stored, subject).await?;
+    let member = stored.enc.participant(subject.participant)?;
+    let effects = projection(tx, member, subject).await?;
     if effects.physical_dice.is_some()
         || confirmation.expected_token.is_some()
         || confirmation.expected_mode.is_some()
@@ -236,11 +239,14 @@ pub(super) async fn guard_unhandled(
 
 pub(super) async fn confirm(
     tx: &mut Tx<'_>,
-    stored: &mut Stored,
+    participants: &mut [Value],
     subject: Subject<'_>,
     confirmation: Attestation<'_>,
 ) -> Result<Option<Receipt>> {
-    let member = stored.enc.participant(subject.participant)?;
+    let member = participants
+        .iter_mut()
+        .find(|member| uid(member, "id") == Some(subject.participant))
+        .ok_or_else(Problem::missing)?;
     let context = subject.context;
     let mut state = source_state(tx, member, context, true).await?;
     let mut offered = offer(&state, subject)?;
@@ -273,12 +279,6 @@ pub(super) async fn confirm(
             game::changed_for_character(tx, context.campaign, owner, "character.sheet_changed")
                 .await?;
         } else {
-            let member = stored
-                .enc
-                .participants
-                .iter_mut()
-                .find(|member| uid(member, "id") == Some(subject.participant))
-                .ok_or_else(Problem::missing)?;
             member["ruleEffects"] = std::mem::take(&mut state.state["effects"]);
         }
         offered.bonus_dice.extend(consumed);
@@ -384,7 +384,7 @@ async fn preview(
         }
         let facts = projection(
             &mut tx,
-            &stored,
+            member,
             Subject {
                 context: &context,
                 participant: target,

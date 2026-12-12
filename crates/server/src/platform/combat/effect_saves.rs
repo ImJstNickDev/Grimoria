@@ -1,4 +1,6 @@
-use super::{DbJson, Problem, Result, Tx, Value, json, model::uid, rules::Context};
+use super::{
+    DbJson, Problem, Result, Tx, Value, json, model::uid, physical_save_dice, rules::Context,
+};
 use crate::platform::game::effects::combat::{EffectSave, Effects, stale_effect_save};
 use uuid::Uuid;
 
@@ -186,30 +188,43 @@ pub(in crate::platform) async fn consume_character(
 
 pub(super) async fn creature_windows(
     tx: &mut Tx<'_>,
-    encounter: Uuid,
-    participant: Uuid,
+    context: &Context<'_>,
+    member: &Value,
     effects: &Effects,
 ) -> Result<Vec<Value>> {
     if effects.turn_saves().next().is_none() {
         return Ok(Vec::new());
     }
+    let participant = uid(member, "id").ok_or_else(Problem::internal)?;
     let open: Vec<(Uuid, i32, DbJson<EffectSave>)> = sqlx::query_as(
         "SELECT id,visit,link FROM grimoria.effect_turn_saves
          WHERE encounter_id=$1 AND participant_id=$2 AND character_id IS NULL AND status='open'
          ORDER BY visit,id",
     )
-    .bind(encounter)
+    .bind(context.encounter)
     .bind(participant)
     .fetch_all(&mut **tx)
     .await?;
-    Ok(open
-        .into_iter()
-        .filter_map(|(id, visit, DbJson(link))| {
-            (effects.save_for(link.effect_id).as_ref() == Some(&link)).then_some(
-                json!({"id":id,"visit":visit,"effectId":link.effect_id,"ability":link.ability}),
-            )
-        })
-        .collect())
+    let mut windows = Vec::new();
+    for (id, visit, DbJson(link)) in open {
+        if effects.save_for(link.effect_id).as_ref() != Some(&link) {
+            continue;
+        }
+        let offer = physical_save_dice::projection(
+            tx,
+            member,
+            physical_save_dice::Subject {
+                context,
+                participant,
+                ability: link.ability,
+                origin: physical_save_dice::Origin::EffectWindow(id),
+            },
+        )
+        .await?;
+        windows.push(json!({"id":id,"visit":visit,"effectId":link.effect_id,
+            "ability":link.ability,"physicalSaveOffer":offer}));
+    }
+    Ok(windows)
 }
 
 pub(super) async fn consume_creature(
@@ -219,7 +234,7 @@ pub(super) async fn consume_creature(
     window: Uuid,
     effects: &Effects,
     (dc, total): (i32, i32),
-) -> Result<Uuid> {
+) -> Result<EffectSave> {
     let link: DbJson<EffectSave> = sqlx::query_scalar(
         "UPDATE grimoria.effect_turn_saves SET dc=$4,total=$5,status='resolved'
          WHERE id=$1 AND encounter_id=$2 AND participant_id=$3 AND character_id IS NULL AND status='open'
@@ -229,5 +244,5 @@ pub(super) async fn consume_creature(
     if effects.save_for(link.effect_id).as_ref() != Some(&link.0) {
         return Err(stale_effect_save());
     }
-    Ok(link.effect_id)
+    Ok(link.0)
 }

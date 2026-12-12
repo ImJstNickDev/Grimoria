@@ -230,6 +230,7 @@ export type CreatureEffectSave = {
   effectId: string;
   ability: 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
   visit: number;
+  physicalSaveOffer?: PhysicalSaveOffer;
 };
 export type LogEvent = { id?: string; kind: string; at: string; detail: unknown };
 export type ReplacementPayment = { pool: 'action' | 'actionSurge'; available: boolean; recordedActionId: string | null };

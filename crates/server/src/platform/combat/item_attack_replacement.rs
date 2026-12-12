@@ -280,7 +280,7 @@ pub(super) async fn resolve(
         (None, None, Some(total)) if (-1000..=1000).contains(&total) => {
             let receipt = physical_save_dice::confirm(
                 tx,
-                stored,
+                &mut stored.enc.participants,
                 physical_save_dice::Subject {
                     context: &context,
                     participant: pending.target_participant_id,
@@ -423,14 +423,17 @@ pub(super) async fn projection(
         let (Some(id), Some(target)) = (uid(row, "id"), uid(row, "targetId")) else {
             continue;
         };
-        if row["recordPhysicalSave"] != true || target_present(stored, target).is_err() {
+        let Ok(member) = target_present(stored, target) else {
+            continue;
+        };
+        if row["recordPhysicalSave"] != true {
             continue;
         }
         let ability: Ability =
             serde_json::from_value(row["saveAbility"].clone()).map_err(|_| Problem::internal())?;
         let offer = physical_save_dice::projection(
             tx,
-            stored,
+            member,
             physical_save_dice::Subject {
                 context: &context,
                 participant: target,

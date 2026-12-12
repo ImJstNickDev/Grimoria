@@ -1151,7 +1151,10 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
         "vincolo-di-turno",
         json!({
             "version":1,"condition":{"kind":"paralyzed","edition":"2024"},
-            "endOnSave":{"ability":"wis","when":"endOfTargetTurn"}
+            "endOnSave":{"ability":"wis","when":"endOfTargetTurn"},
+            "savingThrowAdvantages":["wis"],
+            "physicalRollBonus":{"scopes":["save"],"sign":"subtract","count":1,"sides":6,
+                "consume":"nextEligibleRoll"}
         }),
     )
     .await;
@@ -1236,12 +1239,22 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
     let combat = t.get(&t.dm, "/combat").await;
     let window = creature_row(&combat)["effectSaves"][0].clone();
     assert_eq!(window["ability"], "wis");
+    let offer = &window["physicalSaveOffer"];
+    let token = &offer["physicalDice"]["token"];
+    assert_eq!(offer["mode"], "advantage");
+    assert_eq!(
+        offer["physicalDice"]["dice"],
+        json!([{"count":1,"sides":6,"sign":"subtract"}])
+    );
+    assert!(token.is_string());
     let creature_save = |view: &Value, window: &Value, total: i32| {
         json!({
             "commandId":Uuid::new_v4(),"protocolVersion":1,"kind":"resolveCreatureEffectSave",
             "expectedRevision":view["active"]["revision"],"encounterId":view["active"]["id"],
             "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"],
-            "payload":{"participantId":creature,"opportunityId":window["id"],"dc":15,"total":total}
+            "payload":{"participantId":creature,"opportunityId":window["id"],"dc":15,"total":total,
+                "expectedPhysicalDice":window["physicalSaveOffer"]["physicalDice"]["token"],
+                "expectedMode":window["physicalSaveOffer"]["mode"]}
         })
     };
     let mut forbidden = creature_save(&combat, &window, 20);
@@ -1253,12 +1266,43 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
             .0,
         StatusCode::FORBIDDEN
     );
+    let mut stale_token = creature_save(&combat, &window, 14);
+    stale_token["payload"]["expectedPhysicalDice"] = json!("token-superato");
+    assert_eq!(
+        t.request(&t.dm, Method::POST, "/combat/commands", stale_token)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        creature_row(&t.get(&t.dm, "/combat").await)["effectSaves"][0],
+        window
+    );
     let fail = creature_save(&combat, &window, 14);
+    let failed_command = fail["commandId"].clone();
     let receipt = t.post(&t.dm, "/combat/commands", fail.clone()).await;
     assert_eq!(t.post(&t.dm, "/combat/commands", fail).await, receipt);
     let after = creature_row(&t.get(&t.dm, "/combat").await);
     assert!(after.get("effectSaves").is_none());
     assert_eq!(after["effects"].as_array().unwrap().len(), 2);
+    let recorded: Value = sqlx::query_scalar(
+        "SELECT after_state FROM grimoria.game_events
+        WHERE campaign_id=$1 AND command_id=$2::uuid AND after_state ? 'savingThrow'",
+    )
+    .bind(t.campaign)
+    .bind(failed_command.as_str().unwrap())
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(recorded["opportunityId"], window["id"]);
+    assert_eq!(recorded["total"], 14);
+    assert_eq!(recorded["savingThrow"]["total"], 14);
+    assert_eq!(
+        recorded["savingThrow"]["bonusDice"],
+        offer["physicalDice"]["dice"]
+    );
+    assert_eq!(recorded["success"], false);
+    assert!(recorded["savingThrow"]["id"].is_string());
     reaction::combat(&t, "nextTurn", json!({})).await;
     let path = format!("/narrative/rolls/{}", first["id"].as_str().unwrap());
     assert_eq!(
@@ -1286,6 +1330,17 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
     let combat = t.get(&t.dm, "/combat").await;
     let next = creature_row(&combat)["effectSaves"][0].clone();
     assert_ne!(window["id"], next["id"]);
+    assert_eq!(next["physicalSaveOffer"]["mode"], "advantage");
+    assert!(next["physicalSaveOffer"]["physicalDice"].is_null());
+    let mut replayed = creature_save(&combat, &next, 15);
+    replayed["payload"]["expectedPhysicalDice"] = token.clone();
+    assert_eq!(
+        t.request(&t.dm, Method::POST, "/combat/commands", replayed)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+
     assert_eq!(
         t.request(
             &t.dm,
@@ -1307,10 +1362,14 @@ async fn real_turn_ends_open_one_persistent_save_for_each_affected_participant(d
     let pending = t.get(&t.player, &path).await;
     assert_eq!(pending["recipients"][0]["status"], "pending");
     let player = t.get(&t.player, &sheet).await;
+    let token = &pending["recipients"][0]["physicalDice"]["token"];
+    assert!(token.is_string());
+    assert_eq!(pending["recipients"][0]["mode"], "advantage");
     let target = format!("{path}/{}", t.character);
     assert_eq!(t.request(&t.player, Method::PUT, &target, json!({
         "protocolVersion":1,"commandId":Uuid::new_v4(),"expectedMembershipEpoch":player["membershipEpoch"],
-        "expectedRevision":pending["recipients"][0]["revision"],"action":"answer","total":15
+        "expectedRevision":pending["recipients"][0]["revision"],"action":"answer","total":15,
+        "expectedPhysicalDice":token
     })).await.0, StatusCode::OK);
     let answered = t.get(&t.dm, &path).await;
     let result = t.request(&t.dm, Method::PUT, &target, json!({

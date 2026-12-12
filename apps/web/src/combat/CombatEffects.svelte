@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { CatalogLink } from '../catalog/api';
+  import { advantages } from '../narrative/rolls';
   import { abilityLabels } from '../builder/labels';
   import { describeEffectModifier } from '../game/runtime/effect-model';
   import EffectEditor from '../game/runtime/EffectEditor.svelte';
@@ -133,6 +134,16 @@
   function captureRevision() {
     openedRevision = session.view?.active?.revision;
     openedSheetRevision = participant.sheetRevision;
+    if (editing === 'resolveCreatureEffectSave' && opportunity) {
+      const current = participant.effectSaves?.find(window => window.id === opportunity?.id);
+      if (current) {
+        const previous = opportunity.physicalSaveOffer;
+        const next = current.physicalSaveOffer;
+        if (previous?.physicalDice?.token !== next?.physicalDice?.token
+          || previous?.mode !== next?.mode || previous?.automaticFailure !== next?.automaticFailure) saveTotal = undefined;
+        opportunity = current;
+      }
+    }
   }
   const stale = $derived(openedRevision !== session.view?.active?.revision || openedSheetRevision !== participant.sheetRevision);
   const unavailable = $derived(editing === 'resolveCreatureEffectSave'
@@ -155,11 +166,13 @@
   }
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!editing || !effect) return;
+    if (!editing || !effect || stale) return;
     if (editing === 'resolveCreatureEffectSave') {
       if (!opportunity || unavailable || saveDc === undefined || saveTotal === undefined) return;
       if (await session.command(editing, {
         participantId: participant.id, opportunityId: opportunity.id, dc: saveDc, total: saveTotal,
+        expectedPhysicalDice: opportunity.physicalSaveOffer?.physicalDice?.token,
+        expectedMode: opportunity.physicalSaveOffer?.mode,
       }, openedRevision)) close();
       return;
     }
@@ -312,7 +325,16 @@
     {:else}
       <form class="cb-form" onsubmit={submit}>
         {#if editing === 'resolveCreatureEffectSave' && opportunity}
+          {@const offer = opportunity.physicalSaveOffer}
           <p>Registra il tiro fisico di {abilityLabels[opportunity.ability]}.</p>
+          {#if offer?.automaticFailure}<small>Fallimento automatico previsto.</small>
+          {:else if offer}
+            <small>{advantages[offer.mode]}
+              {#each [...(offer.bonusDice ?? []), ...(offer.physicalDice?.dice ?? [])] as die}
+                · {die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}
+              {/each}
+            </small>
+          {/if}
           <label class="shell-field">Classe Difficoltà
             <input required type="number" step="1" min="0" max="2147483647" bind:value={saveDc} />
           </label>

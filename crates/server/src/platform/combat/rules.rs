@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Tx, effect_saves};
+use super::{Tx, effect_saves, physical_save_dice};
 use crate::platform::{
     Problem, Result,
     builder::storage::{CombatRuntime, combat_runtime},
@@ -112,6 +112,8 @@ struct CreatureEffectSaveInput {
     opportunity_id: Uuid,
     dc: i32,
     total: i32,
+    expected_physical_dice: Option<String>,
+    expected_mode: Option<physical_save_dice::Mode>,
 }
 
 #[derive(Deserialize)]
@@ -451,8 +453,8 @@ pub(super) async fn command(
         "magicSuppression" => super::suppression::apply(tx, context, participants, payload).await,
         "resolveCreatureEffectSave" => {
             let input: CreatureEffectSaveInput = decode(payload)?;
-            let participant =
-                &mut participants[participant_index(participants, input.participant_id)?];
+            let index = participant_index(participants, input.participant_id)?;
+            let participant = &participants[index];
             if uid(participant, "characterId").is_some()
                 || !super::suppression::present(participant)
                 || is_dead(participant)
@@ -462,19 +464,8 @@ pub(super) async fn command(
                     "Il tiro della creatura non è disponibile.",
                 ));
             }
-            if game::effects::next_physical_dice(
-                participant.get("ruleEffects"),
-                game::effects::CheckScope::Save,
-                input.opportunity_id,
-            )?
-            .is_some()
-            {
-                return Err(Problem::conflict(
-                    "Questo percorso non può confermare i dadi fisici monouso.",
-                ));
-            }
             let effects = Effects::read(participant.get("ruleEffects"))?;
-            let id = effect_saves::consume_creature(
+            let link = effect_saves::consume_creature(
                 tx,
                 context.encounter,
                 input.participant_id,
@@ -483,14 +474,39 @@ pub(super) async fn command(
                 (input.dc, input.total),
             )
             .await?;
+            let receipt = physical_save_dice::confirm(
+                tx,
+                participants,
+                physical_save_dice::Subject {
+                    context,
+                    participant: input.participant_id,
+                    ability: link.ability,
+                    origin: physical_save_dice::Origin::EffectWindow(input.opportunity_id),
+                },
+                physical_save_dice::Attestation {
+                    total: input.total,
+                    expected_token: input.expected_physical_dice.as_deref(),
+                    expected_mode: input.expected_mode,
+                },
+            )
+            .await?;
             let success = input.total >= input.dc;
             if success {
-                edit_effect(tx, context, participant, Edit::End(id), None).await?;
+                edit_effect(
+                    tx,
+                    context,
+                    &mut participants[index],
+                    Edit::End(link.effect_id),
+                    None,
+                )
+                .await?;
             }
-            Ok(
-                json!({"participantId":input.participant_id,"opportunityId":input.opportunity_id,
-                "effectId":id,"dc":input.dc,"total":input.total,"success":success,"_dmDetails":true}),
-            )
+            let mut outcome = json!({"participantId":input.participant_id,"opportunityId":input.opportunity_id,
+                "effectId":link.effect_id,"dc":input.dc,"total":input.total,"success":success,"_dmDetails":true});
+            if let Some(receipt) = receipt {
+                outcome["savingThrow"] = json!(receipt);
+            }
+            Ok(outcome)
         }
         "condition" => {
             let input: ConditionInput = decode(payload)?;
@@ -1440,12 +1456,10 @@ pub(super) async fn project(
         } else if uid(participant, "characterId").is_none() {
             fields["hpRules"] = json!(health::rules(participant)?);
             fields["dead"] = json!(is_dead(participant));
-            if context.running
-                && !is_dead(participant)
-                && let Some(id) = uid(participant, "id")
+            if context.running && !is_dead(participant) && super::suppression::present(participant)
             {
                 let windows =
-                    effect_saves::creature_windows(tx, context.encounter, id, &mechanics.effects)
+                    effect_saves::creature_windows(tx, context, participant, &mechanics.effects)
                         .await?;
                 if !windows.is_empty() {
                     fields["effectSaves"] = json!(windows);
