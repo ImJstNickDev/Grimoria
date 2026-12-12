@@ -526,25 +526,26 @@ pub(crate) fn spell_replacements(
     }
     let spells = spell_list(catalog, owner, &declaration["list"]);
     let scope = owner.reference.key();
-    let replacement = |selection, ranks, required_track, exclude_always_prepared| {
+    let book = declaration
+        .get("spellbook")
+        .map(|_| format!("{scope}/spellbook"));
+    let replacement = |selection, ranks, levelled| {
         let track = format!("{scope}/{selection}");
+        let required_track = if levelled { book.as_deref() } else { None };
         json!({
             "id": selection,
             "kind": "spell",
             "selectionTrack": track,
-            "options": spell_options(&spells, ranks, &track, required_track, exclude_always_prepared),
+            "options": spell_options(&spells, ranks, &track, required_track, levelled),
         })
     };
     let mut choices = Vec::new();
     if let Some((_, selection)) = levelled {
         let ceiling = spell_ceiling(catalog, owner, declaration, class_level);
-        let book = declaration
-            .get("spellbook")
-            .map(|_| format!("{scope}/spellbook"));
-        choices.push(replacement(selection, 1..=ceiling, book.as_deref(), true));
+        choices.push(replacement(selection, 1..=ceiling, true));
     }
     if cantrips {
-        choices.push(replacement(CANTRIP_SELECTION, 0..=0, None, false));
+        choices.push(replacement(CANTRIP_SELECTION, 0..=0, false));
     }
     choices
 }
