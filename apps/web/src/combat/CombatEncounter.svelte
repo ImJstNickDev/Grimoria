@@ -8,6 +8,7 @@
   import { combatError, readEncounter } from './api';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
   import CombatDetails from './CombatDetails.svelte';
+  import CombatCreatedObjects from './CombatCreatedObjects.svelte';
   import CombatLog from './CombatLog.svelte';
   import CombatRolls from './CombatRolls.svelte';
   import CombatSummons from './CombatSummons.svelte';
@@ -187,6 +188,7 @@
 
   <BoundCreatureCalls {encounter} {session} />
   <CombatVehicles {encounter} {session} />
+  <CombatCreatedObjects {encounter} {session} />
 
   {#if !running}
     <div class="cb-preparation">
