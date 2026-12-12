@@ -57,8 +57,8 @@
                 "target": "condition.stained-glass.condition-poisoned",
                 "predicate": {
                   "kind": "exceptRoleSource",
-                "role": "crystal-custodian",
-                "distinctFromTarget": true
+                  "role": "crystal-custodian",
+                  "distinctFromTarget": true
                 }
               },
               {
@@ -140,6 +140,56 @@
         }
       },
       "data": {},
+      "relations": []
+    },
+    {
+      "id": "spell.stained-glass.quiet-field",
+      "kind": "spell",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Quiet Field",
+          "description": "Suppresses spells and other magic."
+        }
+      },
+      "data": {
+        "level": 1,
+        "school": "abjuration",
+        "castingTime": {"amount": 1, "unit": "action"},
+        "range": {"kind": "self"},
+        "components": {"verbal": true},
+        "concentration": true,
+        "duration": {"kind": "timed", "amount": 1, "unit": "hour", "endsOn": ["elapsed", "concentration-lost"]},
+        "magicSuppression": {
+          "ongoingEffects": "spellAndOtherMagic",
+          "artifactOrDeityExemption": "spellAndOtherMagic",
+          "blocksMagicAction": false,
+          "suppressesSummons": false
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "rule.stained-glass.quiet-room",
+      "kind": "rule",
+      "source": "stained-glass",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Quiet Room",
+          "description": "The room is covered by a permanent Quiet Field."
+        }
+      },
+      "data": {
+        "magicSuppressionZone": {
+          "version": 1,
+          "field": {"target": "spell.stained-glass.quiet-field"},
+          "lifetime": {"kind": "permanent"}
+        }
+      },
       "relations": []
     }
   ]

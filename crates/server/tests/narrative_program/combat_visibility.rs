@@ -108,6 +108,29 @@ async fn private_transitions_and_familiar_control_follow_the_enrolled_character(
     );
 }
 
+async fn expect_response(response: Response, expected: StatusCode, step: &str) -> Value {
+    let status = response.status();
+    let result = body(response).await;
+    assert_eq!(status, expected, "{step}: {result}");
+    result
+}
+
+async fn condition_step(
+    f: &Fixture,
+    actor: &Member,
+    step: &str,
+    payload: &Value,
+    expected: StatusCode,
+    error_code: Option<&str>,
+) {
+    let view = snapshot(f, actor).await;
+    let response = send(f, actor, &command(&view, "condition", payload.clone())).await;
+    let result = expect_response(response, expected, step).await;
+    if let Some(code) = error_code {
+        assert_eq!(result["error"]["code"], code, "{step}: {result}");
+    }
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evidence_private(
@@ -208,51 +231,78 @@ async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evid
     let encounter: Uuid = serde_json::from_value(dm_view["active"]["id"].clone()).unwrap();
     let mut payload = json!({"participantId":prism,"operation":"apply",
         "effect":{"condition":"poisoned","name":"Avvelenato"}});
-    let unknown = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
-    assert_eq!(unknown.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        body(unknown).await["error"]["code"],
-        "manual_condition_required"
-    );
+    condition_step(
+        &f,
+        &f.dm,
+        "poisoned: unknown origin",
+        &payload,
+        StatusCode::CONFLICT,
+        Some("manual_condition_required"),
+    )
+    .await;
     payload["defenseAttestation"] = json!({"kind":"roleSource","role":"unrelated-role",
         "roleParticipantId":custodian,"effectSourceId":stranger});
     payload["reason"] = json!("Origine verificata al tavolo");
-    assert_eq!(
-        send(&f, &f.dm, &command(&dm_view, "condition", payload.clone()))
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+    condition_step(
+        &f,
+        &f.dm,
+        "poisoned: unrelated role",
+        &payload,
+        StatusCode::BAD_REQUEST,
+        None,
+    )
+    .await;
     payload["defenseAttestation"]["role"] = json!(ROLE);
     let mut invalid_role = payload.clone();
     invalid_role["defenseAttestation"]["roleParticipantId"] = json!(prism);
-    assert_eq!(
-        send(&f, &f.dm, &command(&dm_view, "condition", invalid_role))
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
-    let player_view = snapshot(&f, player).await;
-    assert_eq!(
-        send(
-            &f,
-            player,
-            &command(&player_view, "condition", payload.clone())
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
-    let immune = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
-    assert_eq!(immune.status(), StatusCode::CONFLICT);
-    assert_eq!(body(immune).await["error"]["code"], "conflict");
+    condition_step(
+        &f,
+        &f.dm,
+        "poisoned: role assigned to its target",
+        &invalid_role,
+        StatusCode::BAD_REQUEST,
+        None,
+    )
+    .await;
+    condition_step(
+        &f,
+        player,
+        "poisoned: player cannot attest",
+        &payload,
+        StatusCode::FORBIDDEN,
+        None,
+    )
+    .await;
+    condition_step(
+        &f,
+        &f.dm,
+        "poisoned: source differs from role holder",
+        &payload,
+        StatusCode::CONFLICT,
+        Some("conflict"),
+    )
+    .await;
     payload["defenseAttestation"]["effectSourceId"] = json!(custodian);
     payload["effect"] = json!({"condition":"frightened","name":"Spaventato"});
-    let absolute = send(&f, &f.dm, &command(&dm_view, "condition", payload.clone())).await;
-    assert_eq!(absolute.status(), StatusCode::CONFLICT);
-    assert_eq!(body(absolute).await["error"]["code"], "conflict");
+    condition_step(
+        &f,
+        &f.dm,
+        "frightened: absolute immunity wins",
+        &payload,
+        StatusCode::CONFLICT,
+        Some("conflict"),
+    )
+    .await;
     payload["effect"] = json!({"condition":"poisoned","name":"Avvelenato"});
-    apply(&f, &f.dm, "condition", payload.clone()).await;
+    condition_step(
+        &f,
+        &f.dm,
+        "poisoned: source matches role holder",
+        &payload,
+        StatusCode::OK,
+        None,
+    )
+    .await;
     let history_path = format!("{}/combat/{encounter}/history", f.base);
     let history = body(call(&f.app, &f.dm, Method::GET, &history_path, None).await).await;
     assert!(history["items"].as_array().unwrap().iter().any(|row| {
@@ -282,70 +332,163 @@ async fn homebrew_condition_defenses_resolve_imported_effects_and_keep_role_evid
 
     let mut override_payload = json!({"participantId":prism,"operation":"apply",
         "effect":{"condition":"frightened","name":"Spaventato"},"overrideImmunity":true});
-    let dm_view = snapshot(&f, &f.dm).await;
-    assert_eq!(
-        send(
-            &f,
-            &f.dm,
-            &command(&dm_view, "condition", override_payload.clone())
-        )
-        .await
-        .status(),
-        StatusCode::BAD_REQUEST
-    );
+    condition_step(
+        &f,
+        &f.dm,
+        "frightened: override without reason",
+        &override_payload,
+        StatusCode::BAD_REQUEST,
+        None,
+    )
+    .await;
     override_payload["reason"] = json!("Deroga concordata al tavolo");
-    apply(&f, &f.dm, "condition", override_payload).await;
+    condition_step(
+        &f,
+        &f.dm,
+        "frightened: motivated override",
+        &override_payload,
+        StatusCode::OK,
+        None,
+    )
+    .await;
 
     let charm = json!({"participantId":prism,"operation":"apply",
         "effect":{"condition":"charmed","name":"Affascinato"}});
-    let dm_view = snapshot(&f, &f.dm).await;
-    let unknown = send(&f, &f.dm, &command(&dm_view, "condition", charm.clone())).await;
-    assert_eq!(unknown.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        body(unknown).await["error"]["code"],
-        "manual_condition_required"
-    );
-    // Seed a serialized operational record to isolate exact binding and suppression from spell casting.
-    let mut active = json!([{"id":Uuid::new_v4(),"name":"Velo di zafferano","operational":true,
+    condition_step(
+        &f,
+        &f.dm,
+        "charmed: no observable instance",
+        &charm,
+        StatusCode::CONFLICT,
+        Some("manual_condition_required"),
+    )
+    .await;
+    // Seed a pinned operational effect and let normal reconciliation discard its orphan suppression link.
+    let effect = Uuid::new_v4();
+    let orphan = Uuid::new_v4();
+    let active = json!([{"id":effect,"name":"Velo di zafferano","operational":true,"suppressedBy":[orphan],
         "sourceReleaseId":release,"reference":{"entryId":EFFECT,"packId":"homebrew.stained-glass",
         "packVersion":"1.0.0","revision":1}}]);
-    async fn seed_effects(
-        db: &PgPool,
-        campaign: Uuid,
-        encounter: Uuid,
-        target: Uuid,
-        effects: &Value,
-    ) {
-        sqlx::query(
-            "UPDATE grimoria.combat_encounters SET state=jsonb_set(state,'{participants}',(
+    let updated = sqlx::query(
+        "UPDATE grimoria.combat_encounters SET state=jsonb_set(state,'{participants}',(
             SELECT jsonb_agg(CASE WHEN entry->>'id'=$3::uuid::text
-                THEN jsonb_set(entry,'{ruleEffects}',$4::jsonb) ELSE entry END ORDER BY pos)
+                THEN jsonb_set(entry,'{ruleEffects}',COALESCE(entry->'ruleEffects','[]'::jsonb) || $4::jsonb)
+                ELSE entry END ORDER BY pos)
             FROM jsonb_array_elements(state->'participants') WITH ORDINALITY AS member(entry,pos)))
             WHERE campaign_id=$1 AND id=$2",
-        )
-        .bind(campaign)
-        .bind(encounter)
-        .bind(target)
-        .bind(effects)
-        .execute(db)
-        .await
-        .unwrap();
-    }
-    seed_effects(&db, f.campaign, encounter, prism, &active).await;
-    let protected = send(&f, &f.dm, &command(&dm_view, "condition", charm.clone())).await;
-    assert_eq!(protected.status(), StatusCode::CONFLICT);
-    assert_eq!(body(protected).await["error"]["code"], "conflict");
+    ).bind(f.campaign).bind(encounter).bind(prism).bind(&active).execute(&db).await.unwrap();
+    assert_eq!(
+        updated.rows_affected(),
+        1,
+        "seed the exact encounter's operational effect"
+    );
+    let projected_effect = |view: &Value| {
+        let creature = view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(prism))
+            .unwrap();
+        creature["effects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(effect))
+            .expect("the seeded instance is still visible to the Dungeon Master")
+            .clone()
+    };
+    let current = snapshot(&f, &f.dm).await;
+    assert_eq!(
+        projected_effect(&current)["magicallySuppressed"],
+        false,
+        "orphan suppression is reconciled"
+    );
+    condition_step(
+        &f,
+        &f.dm,
+        "charmed: orphan source leaves the effect active",
+        &charm,
+        StatusCode::CONFLICT,
+        Some("conflict"),
+    )
+    .await;
     let mut contradicts = charm.clone();
     contradicts["defenseAttestation"] =
         json!({"kind":"effectState","effectTarget":EFFECT,"active":false});
     contradicts["reason"] = json!("Il velo risulterebbe assente");
-    assert_eq!(
-        send(&f, &f.dm, &command(&dm_view, "condition", contradicts))
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
+    condition_step(
+        &f,
+        &f.dm,
+        "charmed: attestation contradicts active effect",
+        &contradicts,
+        StatusCode::BAD_REQUEST,
+        None,
+    )
+    .await;
+
+    let zone_path = format!("{}/magic-suppression/zones", f.base);
+    let zone_command = |operation| {
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":current["membershipEpoch"],"expectedSessionId":current["sessionId"],
+        "operation":operation})
+    };
+    let attest = zone_command(
+        json!({"kind":"attest","name":"Stanza quieta","physicalTotal":null,"source":{
+        "entryId":"rule.stained-glass.quiet-room","packId":"homebrew.stained-glass",
+        "packVersion":"1.0.0","revision":1}}),
     );
-    active[0]["suppressedBy"] = json!([Uuid::new_v4()]);
-    seed_effects(&db, f.campaign, encounter, prism, &active).await;
-    apply(&f, &f.dm, "condition", charm).await;
+    let response = call(&f.app, &f.dm, Method::POST, &zone_path, Some(attest)).await;
+    let zone = expect_response(
+        response,
+        StatusCode::OK,
+        "attest live Homebrew suppression zone",
+    )
+    .await;
+    let source = &zone["zoneId"];
+    let current = snapshot(&f, &f.dm).await;
+    let suppress = command(
+        &current,
+        "magicSuppression",
+        json!({"participantId":prism,"sourceId":source,
+        "target":{"kind":"effect","effectId":effect,"origin":"ordinaryMagic","intersection":"area"},
+        "enabled":true}),
+    );
+    expect_response(
+        send(&f, &f.dm, &suppress).await,
+        StatusCode::OK,
+        "suppress pinned effect in the live zone",
+    )
+    .await;
+    assert_eq!(
+        projected_effect(&snapshot(&f, &f.dm).await)["magicallySuppressed"],
+        true,
+        "live suppression survives encounter reconciliation"
+    );
+    condition_step(
+        &f,
+        &f.dm,
+        "charmed: live suppression permits applying the condition",
+        &charm,
+        StatusCode::OK,
+        None,
+    )
+    .await;
+
+    let end = zone_command(json!({"kind":"end","zoneId":source,"elapsedMinutes":null}));
+    let response = call(&f.app, &f.dm, Method::POST, &zone_path, Some(end)).await;
+    expect_response(response, StatusCode::OK, "end the live suppression zone").await;
+    assert_eq!(
+        projected_effect(&snapshot(&f, &f.dm).await)["magicallySuppressed"],
+        false,
+        "the same operational effect resumes when its zone ends"
+    );
+    condition_step(
+        &f,
+        &f.dm,
+        "charmed: resumed effect protects again",
+        &charm,
+        StatusCode::CONFLICT,
+        Some("conflict"),
+    )
+    .await;
 }
