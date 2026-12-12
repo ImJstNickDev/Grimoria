@@ -134,8 +134,8 @@ export async function rulesRuntimeJourney(browser, owner, t) {
     };
     const roll = (page, title) => page.locator('article.n-roll').filter({ has: heading(page, title) });
     async function compose(kind, title) {
-      await button(dmPage, 'Nuova richiesta').click();
       const form = dmPage.locator('.n-roll-form');
+      if (!(await form.isVisible())) await button(dmPage, 'Nuova richiesta').click();
       await form.getByLabel('Tipo di tiro').selectOption(kind);
       await form.getByRole('checkbox', { name: playerName, exact: true }).check();
       await form.getByLabel('Titolo della richiesta').fill(title);
@@ -171,7 +171,7 @@ export async function rulesRuntimeJourney(browser, owner, t) {
       await interactions();
       await button(navigation(playerPage), 'RTDungeon').click();
       const form = await compose('skill', helpTitle);
-      await form.getByLabel('Abilità', { exact: true }).selectOption('sleight-of-hand');
+      await form.getByLabel(/^Abilità/u).selectOption('sleight-of-hand');
       await form.getByLabel('Compito favorito da Aiutare (facoltativo)').fill('Compito rimasto in bozza');
       await form.getByLabel('Contesto per Aiutare').selectOption('tool');
       await form.getByLabel('Strumento usato nella prova (facoltativo)').fill(toolName);
