@@ -857,7 +857,7 @@
         {@const pool = selectedResource}
         <dl class="detail-facts"><div><dt>Disponibili</dt><dd aria-live="polite">{pool.current} / {pool.maximum}</dd></div></dl>
         <div class="detail-actions">
-          {#if runtime?.capabilities.spendResource}
+          {#if runtime?.capabilities.spendResource && pool.canSpend !== false}
             <button type="button" class="shell-button" disabled={writing || pool.current === 0}
               onclick={() => command({kind: 'spendResource', resourceId: pool.id, amount: 1})}>
               {isSlot(pool) ? 'Usa uno slot' : 'Consuma un utilizzo'}

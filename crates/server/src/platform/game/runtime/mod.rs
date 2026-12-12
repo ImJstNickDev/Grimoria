@@ -35,10 +35,10 @@ pub(in crate::platform) use combat::{
     save_action_surge,
 };
 pub(in crate::platform::game) use magic::interrupt_casting_for_focus;
+pub(in crate::platform) use magic::recognition as spell_recognition;
 pub(in crate::platform::game) use magic::sentient::prevents_voluntary_detuning;
 pub(in crate::platform) use magic::sentient::{ItemTurn, sentient_suspend, sentient_turn};
 pub(in crate::platform) use magic::{CastResultLink, HealthDecision, HealthRecipient};
-pub(in crate::platform) use magic::recognition as spell_recognition;
 mod offense;
 mod resource_recovery;
 mod resources;
@@ -287,11 +287,20 @@ struct InspirationView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ResourceView {
+    #[serde(flatten)]
+    pool: Pool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_spend: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct View {
     revision: i32,
     membership_epoch: Uuid,
     session_id: Option<Uuid>,
-    resources: Vec<Pool>,
+    resources: Vec<ResourceView>,
     inspiration: InspirationView,
     portent: Vec<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -401,11 +410,19 @@ async fn view(
         inventory.owned(),
     )
     .await?;
+    let can_spend_item_charge = permissions.runtime[&RuntimeAction::SpendResource]
+        && permissions.inventory[&policy::InventoryAction::Use];
     let view = View {
         revision: sheet.revision,
         membership_epoch: actor.membership_epoch,
         session_id: permissions.session_id,
-        resources,
+        resources: resources
+            .into_iter()
+            .map(|pool| ResourceView {
+                can_spend: pool.charge_item.is_some().then_some(can_spend_item_charge),
+                pool,
+            })
+            .collect(),
         inspiration: InspirationView {
             available: private.inspiration.is_some(),
             excess: private.excess_inspiration.is_some(),
@@ -998,6 +1015,13 @@ async fn apply(
         } else {
             let legacy = equipment::legacy_pool_state(tx, sheet.character_id, &sheet.state).await?;
             let pools = resources::visible_pools(&legacy, &sheet.report, references);
+            if matches!(change, BalanceChange::Spend(_))
+                && pools
+                    .iter()
+                    .any(|pool| pool.id == resource_id && pool.charge_item.is_some())
+            {
+                equipment::require_item_charge_use(tx, campaign, actor, sheet).await?;
+            }
             resources::update_balance(&pools, &mut sheet.state, resource_id, change)?
         };
         return Ok(Mutation::Resources {

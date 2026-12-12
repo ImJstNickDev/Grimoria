@@ -27,7 +27,7 @@ pub(in crate::platform::game) use actions::{Operation, apply, item_views};
 pub(in crate::platform::game) use attunement::attunement_view;
 pub(super) use charges::{
     apply_balance, inventory_pools, legacy_pool_state, pools_from, recharge_at_rest,
-    spend_presence_met,
+    require_item_charge_use, spend_presence_met,
 };
 pub(in crate::platform) use mechanics::combat_items;
 pub(in crate::platform) use mechanics::{

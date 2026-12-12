@@ -442,6 +442,138 @@ async fn rest_recovers_instance_charges_and_attunes_once_per_short_rest(db: PgPo
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn item_charge_spending_from_resources_requires_inventory_use(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":4,"maximum":9,"temporary":0})).await;
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let item = insert_item(
+        &db,
+        &f,
+        json!({"name":"Bacchetta sintetica","mechanics":{"kind":"magic-item","data":{
+            "charges":{"maximum":3,"recharge":"short-rest","amount":1}
+        }}}),
+        json!({"equipped":false,"attuned":false,"charges":{"current":2,"maximum":3}}),
+        json!([]),
+    )
+    .await;
+    let inventory = path(&f, "inventory");
+    let runtime = path(&f, "runtime");
+    let key = format!("item-charge.{item}");
+    let charge_pool = |view: &Value| {
+        view["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    let balance = |view: &Value| {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(item))
+            .unwrap()["gear"]["charges"]["current"]
+            .clone()
+    };
+    let policy = async |use_item, spend_resource| {
+        let current = f.get(&f.dm, "/game/policy").await;
+        let (status, changed) = f
+            .request(
+                &f.dm,
+                Method::PUT,
+                "/game/policy",
+                json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+                    "expectedMembershipEpoch":current["membershipEpoch"],"expectedRevision":current["revision"],
+                    "outsideSession":false,"actions":{"currentHp":true,"profile":true},
+                    "details":{"inventory":{"use":use_item},"runtime":{"spendResource":spend_resource}}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+    };
+    let original = f.get(&f.player, &runtime).await;
+    let resource = charge_pool(&original)["id"].clone();
+    let spend = json!({"kind":"spendResource","resourceId":resource,"amount":1});
+    assert_eq!(charge_pool(&original)["canSpend"], true);
+
+    policy(false, true).await;
+    let denied_view = f.get(&f.player, &runtime).await;
+    assert_eq!(denied_view["capabilities"]["spendResource"], true);
+    assert_eq!(charge_pool(&denied_view)["canSpend"], false);
+    for (path, operation, view) in [
+        (&runtime, spend.clone(), denied_view),
+        (
+            &inventory,
+            json!({"kind":"useItem","itemId":item,"amount":1}),
+            f.get(&f.player, &inventory).await,
+        ),
+    ] {
+        let (status, error) = f
+            .request(&f.player, Method::POST, path, command(&view, operation))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    }
+    let unchanged = f.get(&f.player, &runtime).await;
+    assert_eq!(unchanged["revision"], original["revision"]);
+    assert_eq!(charge_pool(&unchanged)["current"], 2);
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    let dm_view = f.get(&f.dm, &runtime).await;
+    f.post(
+        &f.dm,
+        &runtime,
+        command(
+            &dm_view,
+            json!({"kind":"correctResource","resourceId":resource,"current":1,"maximum":3}),
+        ),
+    )
+    .await;
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 1);
+    let roster = f.get(&f.dm, "/rests").await;
+    let participant = roster["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["characterId"] == json!(f.character))
+        .unwrap();
+    f.post(
+        &f.dm,
+        "/rests",
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":session,
+        "kind":"short","requirementsConfirmed":true,
+        "participants":[{"characterId":f.character,"expectedRevision":participant["revision"]}]}),
+    )
+    .await;
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    policy(true, false).await;
+    let runtime_denied = f.get(&f.player, &runtime).await;
+    assert_eq!(runtime_denied["capabilities"]["spendResource"], false);
+    assert_eq!(charge_pool(&runtime_denied)["canSpend"], false);
+    let (status, error) = f
+        .request(
+            &f.player,
+            Method::POST,
+            &runtime,
+            command(&runtime_denied, spend.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    policy(true, true).await;
+    let allowed = f.get(&f.player, &runtime).await;
+    assert_eq!(charge_pool(&allowed)["canSpend"], true);
+    let payment = command(&allowed, spend);
+    let accepted = f.post(&f.player, &runtime, payment.clone()).await;
+    assert_eq!(f.post(&f.player, &runtime, payment).await, accepted);
+    assert_eq!(charge_pool(&f.get(&f.player, &runtime).await)["current"], 1);
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn imported_item_passive_rechecks_health_equipment_and_attunement(db: PgPool) {
     let f = Fixture::new(&db, json!({"current":5,"maximum":10,"temporary":12})).await;
     sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")

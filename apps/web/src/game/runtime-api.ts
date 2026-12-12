@@ -12,6 +12,7 @@ export type RuntimeResource = {
   current: number;
   maximum: number;
   recoverable?: number;
+  canSpend?: boolean;
   name: string;
   slotLevel?: number | null;
   reference?: EntryRef | null;

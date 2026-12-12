@@ -558,6 +558,20 @@ async fn save_charge_state(
     }
 }
 
+pub(in crate::platform::game::runtime) async fn require_item_charge_use(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    sheet: &LockedSheet,
+) -> Result<()> {
+    let access = sheet.playable(tx).await?;
+    let permissions = policy::effective(tx, campaign, actor, &access).await?;
+    if !permissions.inventory[&policy::InventoryAction::Use] {
+        return Err(Problem::forbidden());
+    }
+    Ok(())
+}
+
 pub(in crate::platform::game::runtime) async fn apply_balance(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -578,13 +592,8 @@ pub(in crate::platform::game::runtime) async fn apply_balance(
             }
         } else if let Some(pool) = visible_pool(tx, campaign, actor, &item).await? {
             let spending = matches!(change, BalanceChange::Spend(_));
-            let wearing_required = spending && spend_requires_wearing(&item.definition);
-            if wearing_required || controls_charges(&charge_rule(&item.definition)) {
-                let access = sheet.playable(tx).await?;
-                let permissions = policy::effective(tx, campaign, actor, &access).await?;
-                if !permissions.inventory[&policy::InventoryAction::Use] {
-                    return Err(Problem::forbidden());
-                }
+            if spending || controls_charges(&charge_rule(&item.definition)) {
+                require_item_charge_use(tx, campaign, actor, sheet).await?;
             }
             if spending {
                 if !crate::platform::game::transformation::equipment_available(
