@@ -193,7 +193,7 @@ pub(super) async fn sheet(
     is_dm: bool,
     character: Uuid,
 ) -> Result<Sheet> {
-    let (id, name, status, account_id, mode, revision, mut build, mut state, mut evaluation): (
+    let (id, name, status, account_id, mode, revision, mut build, mut state, mut evaluation, scoped): (
         Uuid,
         String,
         String,
@@ -203,8 +203,11 @@ pub(super) async fn sheet(
         Value,
         Value,
         Option<Value>,
+        bool,
     ) = sqlx::query_as(
-        "SELECT c.id,c.name,c.status,s.account_id,s.mode,s.revision,s.build,s.state,s.evaluation
+        "SELECT c.id,c.name,c.status,s.account_id,s.mode,s.revision,s.build,s.state,s.evaluation,
+           EXISTS (SELECT FROM grimoria.catalog_references p JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
+                   WHERE p.campaign_id=s.campaign_id AND p.character_id=s.character_id AND e.operational)
         FROM grimoria.characters c
         JOIN grimoria.character_sheets s ON c.campaign_id=s.campaign_id AND c.id=s.character_id
         WHERE s.campaign_id=$1 AND s.character_id=$2 AND ($4 OR s.account_id=$3)
@@ -226,7 +229,7 @@ pub(super) async fn sheet(
     .fetch_all(&mut **tx)
     .await?;
     if let Some(report) = &mut evaluation
-        && projection::OperationalAccess::needs_paths(report)
+        && scoped
     {
         let access = projection::acquired_grants(tx, campaign, account, is_dm, character).await?;
         access.redact(report);
@@ -494,10 +497,12 @@ async fn load_combat_runtime(
     } else {
         "FOR SHARE OF c, s"
     };
-    let record: Option<(String, Value, Value, Option<Value>, i32, bool)> =
+    let record: Option<(String, Value, Value, Option<Value>, i32, bool, bool)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT s.mode,s.build,s.state,s.evaluation,s.revision,
-            c.status='active' AND COALESCE(l.death_state='alive',true)
+            c.status='active' AND COALESCE(l.death_state='alive',true),
+            EXISTS (SELECT FROM grimoria.catalog_references p JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
+                    WHERE p.campaign_id=s.campaign_id AND p.character_id=s.character_id AND e.operational)
          FROM grimoria.character_sheets s
          JOIN grimoria.characters c ON (c.campaign_id,c.id)=(s.campaign_id,s.character_id)
          LEFT JOIN grimoria.character_sheet_lifecycle l ON l.character_id=c.id
@@ -509,10 +514,12 @@ async fn load_combat_runtime(
         .bind(actor.account_id)
         .fetch_optional(&mut **tx)
         .await?;
-    let Some((mode, build, state, mut report, revision, playable)) = record else {
+    let Some((mode, build, state, mut report, revision, playable, scoped)) = record else {
         return Ok(None);
     };
-    if let Some(report) = &mut report {
+    if let Some(report) = &mut report
+        && scoped
+    {
         redact_operational_grants(
             tx,
             campaign,
@@ -608,11 +615,9 @@ pub(in crate::platform) async fn redact_operational_grants(
     character: Uuid,
     report: &mut Value,
 ) -> Result<()> {
-    if projection::OperationalAccess::needs_paths(report) {
-        projection::acquired_grants(tx, campaign, account, is_dm, character)
-            .await?
-            .redact(report);
-    }
+    projection::acquired_grants(tx, campaign, account, is_dm, character)
+        .await?
+        .redact(report);
     Ok(())
 }
 

@@ -218,9 +218,17 @@ async fn lock_sheets(
     };
     // Two-character commands take both sheet locks in the same order, even
     // when the same players attempt to give inspiration to one another.
-    let mut sheets: Vec<LockedSheet> = sqlx::query_as(AssertSqlSafe(format!(
+    #[derive(sqlx::FromRow)]
+    struct ScopedSheet {
+        #[sqlx(flatten)]
+        sheet: LockedSheet,
+        scoped: bool,
+    }
+    let mut sheets: Vec<ScopedSheet> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT c.id AS character_id, c.account_id, c.status = 'active' AS active, s.mode, s.revision,
-                s.build, s.state, COALESCE(s.evaluation, '{{}}'::jsonb) AS report
+                s.build, s.state, COALESCE(s.evaluation, '{{}}'::jsonb) AS report,
+                EXISTS (SELECT FROM grimoria.catalog_references p JOIN grimoria.catalog_entries e USING(release_id,entry_id,revision)
+                        WHERE p.campaign_id=s.campaign_id AND p.character_id=s.character_id AND e.operational) AS scoped
          FROM grimoria.characters c
          JOIN grimoria.character_sheets s ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
          LEFT JOIN grimoria.memberships m ON (m.campaign_id, m.account_id) = (c.campaign_id, c.account_id)
@@ -243,19 +251,24 @@ async fn lock_sheets(
     .await?;
     let index = sheets
         .iter()
-        .position(|sheet| sheet.character_id == character)
+        .position(|row| row.sheet.character_id == character)
         .ok_or_else(Problem::missing)?;
-    let mut owner = sheets.swap_remove(index);
-    crate::platform::builder::storage::redact_operational_grants(
-        tx,
-        campaign,
-        actor.account_id,
-        actor.is_dm,
-        character,
-        &mut owner.report,
-    )
-    .await?;
-    Ok((owner, sheets.pop()))
+    let ScopedSheet {
+        sheet: mut owner,
+        scoped,
+    } = sheets.swap_remove(index);
+    if scoped {
+        crate::platform::builder::storage::redact_operational_grants(
+            tx,
+            campaign,
+            actor.account_id,
+            actor.is_dm,
+            character,
+            &mut owner.report,
+        )
+        .await?;
+    }
+    Ok((owner, sheets.pop().map(|row| row.sheet)))
 }
 
 #[derive(Serialize)]

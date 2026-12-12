@@ -417,4 +417,33 @@ mod tests {
         assert_eq!(report["alwaysPreparedSpells"][0]["grantPath"], second);
         assert_eq!(report["additions"], json!([]));
     }
+
+    #[test]
+    fn a_pathless_report_keeps_the_independent_unambiguous_origin() {
+        let ambiguous = json!({"entryId":"class.example.guide","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let authorized = json!({"entryId":"class.example.other","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let target = json!({"entryId":"spell.example.reserved","packId":"example.pack","packVersion":"1.0.0","revision":1});
+        let access = OperationalAccess {
+            providers: BTreeSet::from([object_reference(&target).unwrap()]),
+            paths: BTreeSet::from([(
+                object_reference(&authorized).unwrap(),
+                object_reference(&target).unwrap(),
+                None,
+            )]),
+        };
+        let mut report = json!({"grants":[
+            {"source":ambiguous,"level":1,"benefit":{"kind":"entry","entry":target},
+             "alsoGrantedBy":[{"source":authorized,"level":2}]}
+        ],"alwaysPreparedSpells":[
+            {"source":ambiguous,"entry":target,"class":ambiguous},
+            {"source":authorized,"entry":target,"class":authorized}
+        ]});
+        assert!(!OperationalAccess::needs_paths(&report));
+        access.redact(&mut report);
+        assert_eq!(report["grants"][0]["source"], authorized);
+        assert_eq!(report["grants"][0]["level"], 2);
+        assert_eq!(report["grants"][0]["alsoGrantedBy"], json!([]));
+        assert_eq!(report["alwaysPreparedSpells"].as_array().unwrap().len(), 1);
+        assert_eq!(report["alwaysPreparedSpells"][0]["class"], authorized);
+    }
 }

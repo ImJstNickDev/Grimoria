@@ -22,6 +22,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     const UNACQUIRED: &str = "class.scope.unacquired";
     const ITEM: &str = "magic-item.scope.private-relic";
     const SHARED: &str = "feature.scope.shared-recollection";
+    const PREPARED: &str = "spell.scope.reserved-note";
     const REPEATED: &str = "magic-item.scope.repeated-relic";
     const FIRST_PATH: &str = "/levels/2/grants/0/entry/target";
     const SECOND_PATH: &str = "/levels/3/grants/0/entry/target";
@@ -57,17 +58,37 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
         "Repeated Relic",
         json!({}),
     );
-    for row in [&mut relic, &mut shared, &mut repeated] {
+    let mut spell = entry(
+        "spell",
+        SRC,
+        "reserved-note",
+        "Reserved Note",
+        json!({"level":1,"school":"abjuration"}),
+    );
+    for row in [&mut relic, &mut shared, &mut repeated, &mut spell] {
         row["visibility"] = json!("dm");
         row["availability"] = json!("operational");
     }
     let mut left = class("left", "First Class", &[ITEM, SHARED]);
+    let mut right = class("right", "Other Class", &[SHARED]);
+    let prepared =
+        |owner| json!({"kind":"entry","entry":{"target":PREPARED},"preparedFor":{"target":owner}});
+    for (row, owner) in [(&mut left, LEFT), (&mut right, RIGHT)] {
+        row["data"]["levels"][1]["grants"]
+            .as_array_mut()
+            .unwrap()
+            .push(prepared(owner));
+    }
     let levels = left["data"]["levels"].as_array_mut().unwrap();
     for (level, quantity) in [(3, 1), (4, 2)] {
         levels.push(json!({"level":level,"grants":[
             {"kind":"entry","entry":{"target":REPEATED},"quantity":quantity}
         ]}));
     }
+    levels[3]["grants"].as_array_mut().unwrap().extend([
+        json!({"kind":"entry","entry":{"target":SHARED}}),
+        prepared(LEFT),
+    ]);
     let release = install(
         &app,
         &owner,
@@ -77,11 +98,12 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
             vec![source(SRC, "2024", "demo")],
             vec![
                 left,
-                class("right", "Other Class", &[SHARED]),
+                right,
                 class("unacquired", "Unused Class", &[ITEM]),
                 relic,
                 shared,
                 repeated,
+                spell,
                 entry(
                     "species",
                     SRC,
@@ -156,7 +178,7 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
             .0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(page["grants"].as_array().unwrap().len(), 5);
+    assert_eq!(page["grants"].as_array().unwrap().len(), 9);
     assert!(!page.to_string().contains(UNACQUIRED));
     let command = |page: &Value, row: &Value, revealed| {
         json!({"source":row["source"],"target":row["target"],"path":row["path"],"revealed":revealed,
@@ -245,7 +267,13 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     assert_eq!(blocked["evaluation"]["complete"], false);
     assert!(!blocked.to_string().contains(ITEM));
     let page = get(&app, &owner, &scoped).await;
-    for (from, to) in [(LEFT, ITEM), (LEFT, SHARED), (RIGHT, SHARED)] {
+    for (from, to) in [
+        (LEFT, ITEM),
+        (LEFT, SHARED),
+        (RIGHT, SHARED),
+        (LEFT, PREPARED),
+        (RIGHT, PREPARED),
+    ] {
         let command = operation(&page, from, to, true);
         let (status, receipt) = request(&app, &owner, Method::PUT, &scoped, command.clone()).await;
         assert_eq!(status, StatusCode::OK, "{receipt}");
@@ -336,20 +364,100 @@ async fn private_provider_disclosure_is_bound_to_an_acquired_edge_and_membership
     assert_eq!(refreshed["items"][0]["gear"]["charges"]["current"], balance);
     assert_eq!(refreshed["items"][0]["id"], item_id);
 
-    let mut active = get(&app, &owner, &sheet_url).await;
-    let page = get(&app, &owner, &scoped).await;
+    let granted = get(&app, &owner, &scoped).await;
     assert_eq!(
         request(
             &app,
             &owner,
             Method::PUT,
             &scoped,
-            operation(&page, LEFT, SHARED, true)
+            operation(&granted, LEFT, SHARED, true)
         )
         .await
         .0,
         StatusCode::OK
     );
+
+    // Reconstruct the pathless report format from a real acquired sheet. The
+    // first class has multiple declared paths for each target, while the other
+    // class has a unique path and independently disclosed it.
+    let id = Uuid::parse_str(character).unwrap();
+    let old_report: Value = sqlx::query_scalar(
+        "SELECT evaluation FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let mut legacy = old_report.clone();
+    for field in ["grants", "alwaysPreparedSpells", "grantedSpells"] {
+        for row in legacy[field].as_array_mut().into_iter().flatten() {
+            let object = row.as_object_mut().unwrap();
+            object.remove("grantPath");
+            object.remove("grantLevel");
+            for origin in object
+                .get_mut("alsoGrantedBy")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                origin.as_object_mut().unwrap().remove("grantPath");
+            }
+        }
+    }
+    let replace_report = |report| {
+        sqlx::query("UPDATE grimoria.character_sheets SET evaluation=$2 WHERE character_id=$1")
+            .bind(id)
+            .bind(report)
+            .execute(&db)
+    };
+    replace_report(legacy).await.unwrap();
+    let projected = get(&app, &player, &sheet_url).await;
+    for target in [SHARED, PREPARED] {
+        let grant = projected["evaluation"]["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["benefit"]["entry"]["entryId"] == target)
+            .unwrap();
+        assert_eq!(grant["source"]["entryId"], RIGHT, "{grant}");
+        assert!(grant["alsoGrantedBy"].as_array().is_none_or(Vec::is_empty));
+    }
+    let prepared = projected["evaluation"]["alwaysPreparedSpells"]
+        .as_array()
+        .unwrap();
+    assert_eq!(prepared.len(), 1, "{prepared:?}");
+    assert_eq!(prepared[0]["source"]["entryId"], RIGHT);
+    assert_eq!(prepared[0]["class"]["entryId"], RIGHT);
+    replace_report(old_report).await.unwrap();
+    let future = get(&app, &owner, &scoped).await;
+    for target in [SHARED, PREPARED] {
+        let row = future["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["source"]["entryId"] == LEFT
+                    && row["target"]["entryId"] == target
+                    && row["sourceLevel"] == 4
+            })
+            .unwrap();
+        assert_eq!(
+            request(
+                &app,
+                &owner,
+                Method::PUT,
+                &scoped,
+                command(&future, row, true)
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+
+    let mut active = get(&app, &owner, &sheet_url).await;
+    let page = get(&app, &owner, &scoped).await;
     // Consent for a future level cannot satisfy the earlier acquisition.
     let (status, consent) = request(
         &app,
