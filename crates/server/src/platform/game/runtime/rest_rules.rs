@@ -649,6 +649,7 @@ pub(super) fn preview(
         inspiration: private.inspiration.clone(),
         excess_inspiration: private.excess_inspiration.clone(),
         wild_shape_to_slot_used: private.wild_shape_to_slot_used,
+        slot_to_wild_shape_visit: private.slot_to_wild_shape_visit,
         sorcerous_restoration_used: private.sorcerous_restoration_used,
         slot_recovery_uses: private.slot_recovery_uses.clone(),
         resource_recovery_used: private.resource_recovery_used.clone(),
@@ -674,6 +675,7 @@ pub(super) fn preview(
             references,
             choice,
             Resolution::Skip,
+            SlotToWildShapeTurn::Physical,
         )?;
     }
     let pools = resources::visible_pools(&sheet.state, &sheet.report, references);

@@ -146,6 +146,7 @@ mod tests {
                 &references,
                 choice,
                 resolution,
+                SlotToWildShapeTurn::Physical,
             )
         };
         resolve_choice(&mut private, &mut sheet, Resolution::Skip).unwrap();
