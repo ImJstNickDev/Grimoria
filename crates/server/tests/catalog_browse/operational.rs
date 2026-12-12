@@ -183,7 +183,7 @@ async fn operational_references_follow_acquired_grants_without_becoming_catalog_
             assert_eq!(
                 request(&app, who, Method::GET, &url, Value::Null).await.0,
                 StatusCode::NOT_FOUND,
-                url
+                "{url}"
             );
         }
     }
@@ -254,7 +254,7 @@ async fn operational_references_follow_acquired_grants_without_becoming_catalog_
                 .await
                 .0,
             StatusCode::NOT_FOUND,
-            url
+            "{url}"
         );
     }
     assert_eq!(
