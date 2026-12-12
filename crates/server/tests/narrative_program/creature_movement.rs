@@ -3,6 +3,8 @@ use super::*;
 
 const CREATURE: &str = "creature.brasswork.messenger";
 const NAME: &str = "Messaggero di latta";
+const OVERRIDE_CREATURE: &str = "creature.brasswork.messenger-override";
+const OVERRIDE_NAME: &str = "Messaggero da traino";
 
 fn participant(view: &Value) -> &Value {
     view["active"]["participants"]
@@ -49,6 +51,12 @@ async fn setup(db: &PgPool) -> Fixture {
     ]);
     block["notes"] =
         json!([{"name":"Movement","description":"Può scavare soltanto in materiali attestati."}]);
+    let mut ambiguous = pack["entries"][0].clone();
+    ambiguous["id"] = json!(OVERRIDE_CREATURE);
+    ambiguous["data"]["statBlock"]["movement"] = json!([
+        {"mode":"walk","feet":40}, {"mode":"walk","feet":20}
+    ]);
+    pack["entries"].as_array_mut().unwrap().push(ambiguous);
     pack["manifest"]["sources"][0]["edition"] = json!("2024");
     let installed = call(
         &f.app,
@@ -86,7 +94,9 @@ async fn setup(db: &PgPool) -> Fixture {
         "title":"Movimento sintetico","mode":"public","characters":[f.players[0].character,f.players[1].character],
         "creatures":[{"name":NAME,"kind":"familiar","quantity":1,"controller":f.players[0].character,
             "visibility":{"identity":true,"initiative":true},
-            "reference":{"releaseId":release,"entryId":CREATURE,"revision":1}}]
+            "reference":{"releaseId":release,"entryId":CREATURE,"revision":1}},
+            {"name":OVERRIDE_NAME,"kind":"enemy","quantity":1,"speedFeet":40,
+                "reference":{"releaseId":release,"entryId":OVERRIDE_CREATURE,"revision":1}}]
     })).await;
     let initial = snapshot(&f, &f.dm).await;
     let row_id = &participant(&initial)["rowId"];
@@ -119,6 +129,15 @@ async fn creature_speed_modes_share_the_ledger_and_follow_private_combat_conditi
     let view = snapshot(&f, dm).await;
     let member = participant(&view);
     let id = &member["id"];
+    let explicit = view["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == OVERRIDE_NAME)
+        .unwrap();
+    assert_eq!(explicit["creatureMovement"]["speeds"][0]["baseFeet"], 40.0);
+    assert_eq!(explicit["creatureMovement"]["unresolvedModes"], json!([]));
+    assert!(explicit.get("movementWalkOverride").is_none());
     assert_eq!(member["creatureMovement"]["hover"], true);
     assert_eq!(
         member["creatureMovement"]["notes"][0],

@@ -44,6 +44,8 @@ enum Rate {
     Linked(Mode),
 }
 
+pub(super) const WALK_OVERRIDE: &str = "movementWalkOverride";
+
 const MODE_COUNT: usize = 5;
 const MODES: [Mode; MODE_COUNT] = [Mode::Walk, Mode::Fly, Mode::Climb, Mode::Swim, Mode::Burrow];
 
@@ -80,20 +82,23 @@ impl Profile {
             }
         }
         rates.retain(|mode, _| !ambiguous.contains(mode));
-        // The scalar can also be the first stamped rate copied when the participant was
-        // created. On an ambiguous block that copy cannot attest the Dungeon Master's choice.
+        // Older rows copied only the first stamped walking rate when the seed omitted it.
         // A transformed participant uses only its current block.
         let transformed = participant.get("formOriginalBlock").is_some()
             && participant["transformation"]["suspended"].is_null();
-        if !transformed
-            && let Some(walk) = feet(&participant["speedFeet"])
-            && (!ambiguous.contains(&Mode::Walk)
-                || !printed
-                    .clone()
-                    .any(|rate| rate["mode"] == "walk" && feet(&rate["feet"]) == Some(walk)))
-        {
-            rates.insert(Mode::Walk, Rate::Feet(walk));
-            ambiguous.remove(&Mode::Walk);
+        if !transformed && let Some(walk) = feet(&participant["speedFeet"]) {
+            let copied_walk = printed
+                .clone()
+                .find(|rate| rate["mode"] == "walk")
+                .and_then(|rate| rate["feet"].as_i64())
+                .map(|feet| feet as f64);
+            let chosen = participant[WALK_OVERRIDE]
+                .as_bool()
+                .unwrap_or(!ambiguous.contains(&Mode::Walk) || Some(walk) != copied_walk);
+            if chosen {
+                rates.insert(Mode::Walk, Rate::Feet(walk));
+                ambiguous.remove(&Mode::Walk);
+            }
         }
         let base: BTreeMap<_, _> = MODES
             .into_iter()
@@ -220,13 +225,27 @@ mod tests {
         let profile = Profile::read(&participant);
         assert_eq!(profile.statistics().count(), 0);
         assert!(profile.unresolved.contains(&Mode::Walk));
-        participant["speedFeet"] = json!(35);
-        let profile = Profile::read(&participant);
+        participant["speedFeet"] = json!(20);
+        let legacy_override = Profile::read(&participant);
         assert_eq!(
-            profile.statistics().collect::<Vec<_>>(),
-            vec![("movement.walk", 35.0)]
+            legacy_override.statistics().collect::<Vec<_>>(),
+            vec![("movement.walk", 20.0)]
         );
-        assert!(profile.unresolved.is_empty());
+        assert!(legacy_override.unresolved.is_empty());
+
+        participant["speedFeet"] = json!(40);
+        participant[WALK_OVERRIDE] = json!(true);
+        let explicit = Profile::read(&participant);
+        assert_eq!(
+            explicit.statistics().collect::<Vec<_>>(),
+            vec![("movement.walk", 40.0)]
+        );
+        assert!(explicit.unresolved.is_empty());
+
+        participant[WALK_OVERRIDE] = json!(false);
+        let inherited = Profile::read(&participant);
+        assert_eq!(inherited.statistics().count(), 0);
+        assert!(inherited.unresolved.contains(&Mode::Walk));
     }
 
     #[test]

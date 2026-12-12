@@ -277,6 +277,7 @@ pub(super) async fn read(
                 "ruleEconomy",
                 "ruleEffects",
                 "creatureActionState",
+                super::creature_movement::WALK_OVERRIDE,
                 super::damage_reactions::STATE,
                 "creatureConcentration",
                 creature_sphere::STATE_KEY,

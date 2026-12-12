@@ -29,8 +29,9 @@
   <label class="shell-field">Classe Armatura
     <input type="number" inputmode="numeric" min="0" max="1000" bind:value={seed.armorClass} />
   </label>
-  <label class="shell-field">Velocità (piedi)
-    <input type="number" inputmode="numeric" min="0" max="10000" bind:value={seed.speedFeet} />
+  <label class="shell-field">Velocità di cammino (piedi)
+    <input type="number" inputmode="numeric" min="0" max="10000"
+      placeholder={seed.reference ? 'Dal profilo' : undefined} bind:value={seed.speedFeet} />
   </label>
   <label class="shell-field">Gruppo di iniziativa
     <input maxlength="100" placeholder="Turno individuale" bind:value={seed.group} disabled={disabled || seed.sharedTurn} />

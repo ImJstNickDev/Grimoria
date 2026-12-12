@@ -284,7 +284,8 @@ pub(super) async fn add_creatures_with_provider(
                     members: vec![pid],
                 });
             }
-            let member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes,"creatureProgression":seed.creature_progression});
+            let mut member = json!({"id":pid,"presentationId":Uuid::new_v4(),"rowId":row,"kind":seed.kind,"name":name,"controller":seed.controller,"visibility":seed.visibility,"hp":hp,"maxHp":hp,"temporaryHp":0,"armorClass":ac,"speedFeet":speed,"reference":seed.reference,"statBlock":block,"notes":seed.notes,"creatureProgression":seed.creature_progression});
+            member[super::creature_movement::WALK_OVERRIDE] = json!(seed.speed_feet.is_some());
             creature_actions::validate(&member)?;
             enc.participants.push(member);
         }
