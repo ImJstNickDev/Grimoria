@@ -1197,3 +1197,6 @@ async fn skill_or_tool_choice_uses_locked_official_and_published_homebrew_pins(d
             .all(|row| row["reference"] != granted)
     );
 }
+
+#[path = "builder_policy/legacy_asi.rs"]
+mod legacy_asi;
