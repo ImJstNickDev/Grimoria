@@ -54,11 +54,12 @@ impl Context {
             return Err(Problem::conflict("La sessione della prova è cambiata."));
         }
         super::options::require_module_tx(tx, campaign, "compendium").await?;
-        let sql = format!(
-            "{PROFILES} SELECT pack_id,version,proficiency_id,proficiency_revision FROM profiles"
+        let sql = concat!(
+            include_str!("vehicle_control.sql"),
+            " SELECT pack_id,version,proficiency_id,proficiency_revision FROM profiles"
         );
         let (pack_id, pack_version, entry_id, revision) =
-            sqlx::query_as::<_, (String, String, String, i32)>(&sql)
+            sqlx::query_as::<_, (String, String, String, i32)>(sql)
                 .bind(campaign)
                 .bind(actor.account_id)
                 .bind(self.source.release_id)
@@ -77,27 +78,6 @@ impl Context {
     }
 }
 
-const PROFILES: &str = "WITH visible AS NOT MATERIALIZED (
-    SELECT release_id,entry_id,pack_id,version,revision,kind,entry,source_name
-    FROM grimoria.catalog_visible_entries($1,$2,true)
-), profiles AS (
-    SELECT source_entry.release_id,source_entry.entry_id,source_entry.revision,source_entry.source_name,
-        terrain.key,prof.pack_id,prof.version,prof.entry_id AS proficiency_id,prof.revision AS proficiency_revision
-    FROM visible source_entry
-    CROSS JOIN (VALUES ('land'::text), ('water')) AS terrain(key)
-    JOIN grimoria.catalog_relations link ON (link.release_id,link.entry_id)=(source_entry.release_id,source_entry.entry_id)
-        AND link.kind=('/vehicleControl/' || terrain.key || '/target')
-    JOIN visible prof ON (prof.release_id,prof.entry_id)=(link.target_release_id,link.target_entry_id)
-    WHERE ($3::uuid IS NULL OR (source_entry.release_id,source_entry.entry_id,source_entry.revision)=($3,$4::text,$5::integer))
-        AND ($6::text IS NULL OR terrain.key=$6)
-        AND source_entry.kind='rule'
-        AND source_entry.entry#>'{data,vehicleControl,version}'='1'::jsonb
-        AND source_entry.entry->>'availability' IS DISTINCT FROM 'operational'
-        AND prof.entry_id=source_entry.entry#>>ARRAY['data','vehicleControl',terrain.key,'target']
-        AND prof.kind='proficiency' AND prof.entry#>>'{data,category}'='vehicle'
-        AND prof.entry->>'availability' IS DISTINCT FROM 'operational'
-)";
-
 pub(super) async fn options(
     State(db): State<PgPool>,
     Path(campaign): Path<Uuid>,
@@ -109,8 +89,9 @@ pub(super) async fn options(
     }
     let mut sources = Vec::<Value>::new();
     if super::options::module_available_tx(&mut tx, campaign, "compendium").await? {
-        let sql = format!(
-            "{PROFILES}
+        let sql = concat!(
+            include_str!("vehicle_control.sql"),
+            "
              SELECT jsonb_build_object(
                  'source',jsonb_build_object('releaseId',p.release_id,'entryId',p.entry_id,'revision',p.revision),
                  'name',t.name,'manual',p.source_name,'terrains',jsonb_agg(DISTINCT p.key ORDER BY p.key))
@@ -123,7 +104,7 @@ pub(super) async fn options(
              GROUP BY p.release_id,p.entry_id,p.revision,p.source_name,t.name
              ORDER BY lower(t.name),p.source_name,p.entry_id,p.release_id"
         );
-        sources = sqlx::query_scalar(&sql)
+        sources = sqlx::query_scalar(sql)
             .bind(campaign)
             .bind(actor.account_id)
             .bind(None::<Uuid>)

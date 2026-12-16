@@ -91,7 +91,7 @@ pub(super) async fn open(
     .bind(&reference.entry_id)
     .bind(&reference.pack_id)
     .bind(&reference.pack_version)
-    .bind(i32::try_from(reference.revision).map_err(|_| unavailable())?)
+    .bind(reference.revision)
     .bind(campaign)
     .fetch_optional(&mut **tx)
     .await?
@@ -149,13 +149,13 @@ pub(super) async fn open(
     for (path, grant) in paths.iter().zip(grants) {
         let link = linked
             .get(path.as_str())
-            .filter(|link| link.entry_id == grant.entry.target)
+            .filter(|link| link.entry_id == grant.entry.target && link.revision > 0)
             .ok_or_else(unavailable)?;
         let reference = EntryRef {
             entry_id: link.entry_id.clone(),
             pack_id: link.pack_id.clone(),
             pack_version: link.version.clone(),
-            revision: u32::try_from(link.revision).map_err(|_| unavailable())?,
+            revision: link.revision,
         };
         let count = component_count(units, grant.quantity.unwrap_or(1))?;
         let component = item::prepare_component(tx, campaign, actor, reference, link.release_id)
