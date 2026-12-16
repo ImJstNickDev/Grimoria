@@ -6,6 +6,7 @@ use super::*;
 async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(db: PgPool) {
     let table = Table::new(&db).await;
     let character = table.character(&db, &table.player, 15).await;
+    let additional = table.character(&db, &table.other, 15).await;
     let catalog = Catalog::install(&db, &table).await;
     let class = "class.phb-2024.fixture-caster";
     let spell = "spell.phb-2024.fixture-pulse";
@@ -14,6 +15,7 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
     catalog.entry(&db,class,"class",1,json!({"spellcasting":{"ability":"wis","castPolicy":{"version":1,"edition":"2024","ritual":"prepared","focusTags":[]}}}),true).await;
     catalog.entry(&db,spell,"spell",1,json!({"level":1,"castingTime":{"amount":1,"unit":"action"},
         "range":{"kind":"touch"},"components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+        "castTargetLimit":{"version":1,"scale":"castLevel","kind":"recipients","steps":[{"at":1,"maximum":1}]},
         "castFormula":{"version":1,"kind":"healing","scale":"castLevel","addCastingModifier":false,
         "steps":[{"at":1,"count":1,"sides":6},{"at":2,"count":2,"sides":6}]}}),true).await;
     for id in [class, spell] {
@@ -38,7 +40,7 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
     assert_eq!(option["level"], 2);
     assert_eq!(option["formula"]["count"], 2);
     let choice = json!({"spell":spell_ref,"source":class_ref,"mode":"slot","level":2,"resourceId":charge,
-        "targets":[{"kind":"description","text":"Il ferito al tavolo"}],"attestations":{"voice":true}});
+        "targets":[{"kind":"area","text":"I feriti al tavolo"}],"attestations":{"voice":true}});
     let prepare = json!({"kind":"prepare","selection":choice,"expectedTurn":null,"expectedConcentrationId":null});
     let cmd = |op: Value| {
         json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"expectedRevision":1,
@@ -104,17 +106,34 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
         )
         .await;
     assert!(invalid.get("status").is_none());
+    let wrong_kind = cmd(
+        json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,
+        "total":9,"resultKind":"damage"}),
+    );
+    let (status, _) = table
+        .request(&table.player, Method::POST, &commands, Some(&wrong_kind))
+        .await;
+    assert_eq!(status, 400);
+
     let (status, reported) = table
         .request(
             &table.player,
             Method::POST,
             &commands,
             Some(&cmd(
-                json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,"total":9}),
+                json!({"kind":"report","intentId":next["intentId"],"intentRevision":2,"total":9,"finalResult":false}),
             )),
         )
         .await;
     assert_eq!(status, 200, "{reported}");
+    let second_report = cmd(
+        json!({"kind":"report","intentId":next["intentId"],"intentRevision":reported["intentRevision"],"total":9}),
+    );
+    let (status, result) = table
+        .request(&table.player, Method::POST, &commands, Some(&second_report))
+        .await;
+    assert_eq!(status, 200, "{result}");
+
     let (status, private) = table.request(&table.dm, Method::GET, "/magic", None).await;
     assert_eq!(status, 200, "{private}");
     assert_eq!(private["casts"].as_array().unwrap().len(), 1);
@@ -178,6 +197,29 @@ async fn ordinary_cast_preview_cancellation_upcast_and_private_physical_result(d
             .0,
         409
     );
+    let other = panel["results"][1]["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(additional))
+        .unwrap();
+    settle["commandId"] = json!(Uuid::new_v4());
+    settle["expectedRevision"] = other["revision"].clone();
+    settle["castResult"]["resultIndex"] = json!(1);
+    let other_hp = format!("/characters/{additional}/hp");
+    let (status, refused) = table
+        .request(&table.dm, Method::POST, &other_hp, Some(&settle))
+        .await;
+    assert_eq!(status, 409, "{refused}");
+    let other_health: i32 = sqlx::query_scalar(
+        "SELECT (state #>> '{hitPoints,current}')::integer
+        FROM grimoria.character_sheets WHERE character_id=$1",
+    )
+    .bind(additional)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(other_health, 15);
     let (_, after) = table
         .request(&table.dm, Method::GET, &settlement_path, None)
         .await;
@@ -434,22 +476,28 @@ async fn exercise_interruption(db: PgPool, resolver: &str, prolonged: bool, comp
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_dm_applies_one_linked_effect_per_recipient_of_a_confirmed_cast(db: PgPool) {
-    applied_cast_fixture(db, None).await;
+    applied_cast_fixture(db, None, false).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn a_confirmed_hit_anchors_the_effect_separately_from_spell_duration(db: PgPool) {
-    applied_cast_fixture(db, Some(json!({"until":"startOfCasterNextTurn"}))).await;
+    applied_cast_fixture(db, Some(json!({"until":"startOfCasterNextTurn"})), false).await;
 }
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn an_instantaneous_spell_can_leave_a_ten_round_condition(db: PgPool) {
-    applied_cast_fixture(db, Some(json!({"rounds":10}))).await;
+    applied_cast_fixture(db, Some(json!({"rounds":10})), false).await;
 }
 
-async fn applied_cast_fixture(db: PgPool, window: Option<Value>) {
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn declared_turn_effect_provides_independent_physical_actions_per_recipient(db: PgPool) {
+    applied_cast_fixture(db, None, true).await;
+}
+
+async fn applied_cast_fixture(db: PgPool, window: Option<Value>, compound: bool) {
     let concentrated = window.is_none();
     let table = Table::new(&db).await;
     let catalog = Catalog::install(&db, &table).await;
@@ -463,6 +511,12 @@ async fn applied_cast_fixture(db: PgPool, window: Option<Value>) {
     let mut data = json!({"level":0,"castingTime":{"amount":1,"unit":"action"},"components":{},
         "duration":{"kind":"timed","amount":1,"unit":"minute"},"concentration":concentrated,"range":{"kind":"touch"},
         "rules":{"version":1,"trigger":"effectApplied","contributions":[{"stat":"armor.class","operation":"add","value":{"op":"constant","value":2}}]}});
+    if compound {
+        data["duration"]["endsOn"] = json!(["elapsed", "concentration-lost"]);
+        data["rules"]["contributions"] = json!([{"stat":"movement.all","operation":"multiplyPercent","value":{"op":"constant","value":150}}]);
+        data["effectLifecycle"] =
+            json!({"version":1,"additionalAction":{"choices":["dodge","dash"]}});
+    }
     let trigger = if concentrated {
         "failedSave"
     } else {
@@ -587,6 +641,116 @@ async fn applied_cast_fixture(db: PgPool, window: Option<Value>) {
             assert_eq!(values[0]["duration"]["status"], "suspended");
         }
     }
+    if compound {
+        check_additional_actions(&table, caster, recipient).await;
+    }
+}
+
+async fn check_additional_actions(table: &Table, first: Uuid, second: Uuid) {
+    let combat = async || {
+        let (status, view) = table.request(&table.dm, Method::GET, "/combat", None).await;
+        assert_eq!(status, 200, "{view}");
+        view
+    };
+    let command = async |kind: &str, payload: Value| {
+        let view = combat().await;
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),"kind":kind,"payload":payload,
+          "expectedRevision":view["active"]["revision"].as_i64().unwrap_or(0),"encounterId":view["active"]["id"],
+          "expectedSessionId":view["sessionId"],"expectedMembershipEpoch":view["membershipEpoch"]})
+    };
+    let send = async |command: &Value| {
+        table
+            .request(&table.dm, Method::POST, "/combat/commands", Some(command))
+            .await
+    };
+    let apply = async |kind: &str, payload: Value| {
+        let (status, result) = send(&command(kind, payload).await).await;
+        assert_eq!(status, 200, "{kind}: {result}");
+    };
+    let participant = |view: &Value, id: Uuid| {
+        view["active"]["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["characterId"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    let extra = |member: &Value| {
+        member["economy"]["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("actionChoices").is_some())
+            .unwrap()
+            .clone()
+    };
+    apply("startEncounter", json!({"title":"Prova delle azioni aggiuntive","mode":"hidden","characters":[first,second]})).await;
+    let initial = combat().await;
+    let first_actor = participant(&initial, first);
+    let second_actor = participant(&initial, second);
+    for (actor, total) in [(&first_actor, 20), (&second_actor, 10)] {
+        apply("initiative", json!({"rowId":actor["rowId"],"total":total})).await;
+    }
+    let first_member = &first_actor["id"];
+    let second_member = &second_actor["id"];
+    apply("startTurns", json!({})).await;
+    let view = combat().await;
+    let first_pool = extra(&participant(&view, first));
+    let second_pool = extra(&participant(&view, second));
+    assert_eq!(first_pool["actionChoices"], json!(["dodge", "dash"]));
+    assert_ne!(first_pool["id"], second_pool["id"]);
+    let (status, private_view) = table
+        .request(&table.other, Method::GET, "/combat", None)
+        .await;
+    assert_eq!(status, 200);
+    let private_view = private_view.to_string();
+    assert!(!private_view.contains(first_pool["id"].as_str().unwrap()));
+    assert!(private_view.contains(second_pool["id"].as_str().unwrap()));
+    assert!(!private_view.contains("spell.phb-2024.fixture-ward"));
+    let action = |member: &Value, pool: &Value, choice: &str| {
+        json!({"participantId":member,
+        "poolId":pool["id"],"operation":"spend","amount":1,"choice":choice,"confirm":true})
+    };
+    let cross_scope = command("economy", action(second_member, &first_pool, "dodge")).await;
+    assert_eq!(send(&cross_scope).await.0, StatusCode::NOT_FOUND);
+    let disallowed = command("economy", action(first_member, &first_pool, "attackOnce")).await;
+    assert_eq!(send(&disallowed).await.0, StatusCode::BAD_REQUEST);
+    let spend = command("economy", action(first_member, &first_pool, "dodge")).await;
+    let (status, stored) = send(&spend).await;
+    assert_eq!(status, 200, "{stored}");
+    assert_eq!(send(&spend).await.1, stored);
+    let after_spend = combat().await;
+    assert_eq!(extra(&participant(&after_spend, first))["remaining"], 0);
+    assert_eq!(extra(&participant(&after_spend, second))["remaining"], 1);
+    apply("nextTurn", json!({})).await;
+    let (status, controlled) = table
+        .request(&table.other, Method::GET, "/combat", None)
+        .await;
+    assert_eq!(status, 200);
+    let own = controlled["active"]["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["own"] == true)
+        .unwrap();
+    let mut controlled_use = command("economy", action(&own["id"], &second_pool, "dodge")).await;
+    controlled_use["expectedRevision"] = own["economy"]["revision"].clone();
+    controlled_use["expectedMembershipEpoch"] = controlled["membershipEpoch"].clone();
+    let (status, stored) = table
+        .request(
+            &table.other,
+            Method::POST,
+            "/combat/commands",
+            Some(&controlled_use),
+        )
+        .await;
+    assert_eq!(status, 200, "{stored}");
+    assert_eq!(extra(&participant(&combat().await, second))["remaining"], 0);
+    apply("nextTurn", json!({})).await;
+    let next = combat().await;
+    assert_eq!(extra(&participant(&next, first))["remaining"], 1);
+    assert_eq!(extra(&participant(&next, second))["remaining"], 0);
 }
 
 #[sqlx::test(migrations = false)]
@@ -838,6 +1002,37 @@ async fn physical_casting_restrictions_spend_once_and_finish_the_exact_delayed_s
                 409
             );
             let finish = command(rev, duration_op(true));
+            let zone = Uuid::new_v4().to_string();
+            sqlx::query(
+                "UPDATE grimoria.character_sheets SET state=state||$2 WHERE character_id=$1",
+            )
+            .bind(character)
+            .bind(json!({"magicSuppression":{"character":{(zone):{
+                "blocksMagicAction":true,"suppressesSummons":false,
+                "artifactOrDeityExemption":"spell","ongoingEffects":"spell"
+            }}}}))
+            .execute(&db)
+            .await
+            .unwrap();
+            let (http, blocked) = table
+                .request(owner, Method::POST, &path, Some(&finish))
+                .await;
+            assert_eq!(http, 409, "delayed completion in antimagic: {blocked}");
+            assert!(
+                blocked
+                    .to_string()
+                    .contains("Una zona di soppressione magica")
+            );
+            let still_delayed: String = sqlx::query_scalar(
+                "SELECT status FROM grimoria.magic_casts WHERE id=($1::text)::uuid",
+            )
+            .bind(id.as_str().unwrap())
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            assert_eq!(still_delayed, "delayed");
+            sqlx::query("UPDATE grimoria.character_sheets SET state=state-'magicSuppression' WHERE character_id=$1")
+                .bind(character).execute(&db).await.unwrap();
             let (http, completed) = table
                 .request(owner, Method::POST, &path, Some(&finish))
                 .await;

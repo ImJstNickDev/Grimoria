@@ -15,6 +15,9 @@ from urllib.request import Request, urlopen
 
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?")
 SHA = re.compile(r"[0-9a-f]{40}")
+PARITY_TAG = "v0.5.11"
+PARITY_AGGREGATE = "contracts/rules/coverage-v0511.aggregate.json"
+SHA256 = re.compile(r"[0-9a-f]{64}")
 MILESTONES = """
 query($owner: String!, $repo: String!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -377,8 +380,121 @@ def milestone_pulls(github, issues, history):
     return pulls
 
 
+def read_candidate_coverage(sha):
+    try:
+        return subprocess.check_output(
+            ["git", "show", f"{sha}:{PARITY_AGGREGATE}"],
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        raise GateError(f"Manca l’aggregato di parità nel candidato {sha}") from None
+
+
+def coverage_counts(values, names):
+    counts = [values[name] for name in names]
+    if any(type(value) is not int or value < 0 for value in counts):
+        raise GateError("L’aggregato di parità richiede conteggi interi non negativi")
+    return counts
+
+
+def require_complete_coverage(aggregate):
+    scope = aggregate["scope"]
+    denominator = scope["mechanicalDenominator"]
+    if type(denominator) is not int or denominator <= 0:
+        raise GateError("La parità richiede un denominatore meccanico verificato e positivo")
+    censused, eligible, qualified, uncensused, unverified = coverage_counts(scope, (
+        "censusedObligations", "eligibleCensusedObligations", "eligibleL4", "uncensused", "unverified",
+    ))
+    if uncensused or unverified:
+        raise GateError("Il censimento contiene fonti da esaminare o verificare")
+    packs, releases, entries = coverage_counts(aggregate["inventory"], ("packs", "releases", "entries"))
+    reviewed, consultative, unreviewed, stale = coverage_counts(aggregate["entityReviews"], (
+        "reviewed", "consultative", "unreviewed", "stale",
+    ))
+    if packs != 14 or releases != packs or not entries or reviewed + consultative != entries or unreviewed or stale:
+        raise GateError("Il censimento richiede 14 archivi e il riesame corrente di tutte le voci")
+    original, complete, partial, pending = coverage_counts(aggregate["historicalReviewProgress"], (
+        "total", "complete", "partial", "pending",
+    ))
+    # The 5,746 operational Z8 reviews originally attested only Magic & Conditions.
+    if original != 5746 or complete != original or partial or pending:
+        raise GateError("La parità richiede il riesame trasversale delle 5.746 revisioni operative Z8")
+    legacy_reviewed, partial, unresolved, excluded = coverage_counts(aggregate["legacyRegister"], (
+        "reviewed", "partly-linked", "unreconciled", "out-of-scope",
+    ))
+    if legacy_reviewed + excluded != 51 or partial or unresolved:
+        raise GateError("Il raccordo delle 51 voci storiche è incompleto")
+    findings = aggregate["historicalRegisterReconciliation"]
+    total, reconciled, ignored, atoms = coverage_counts(findings, ("total", "reconciled", "excluded", "atoms"))
+    if (reconciled, ignored, total) != (legacy_reviewed, excluded, legacy_reviewed + excluded):
+        raise GateError("Le decisioni dettagliate non corrispondono alle 51 righe del registro storico")
+    resolutions = findings["resolutions"]
+    if not isinstance(resolutions, dict) or set(resolutions) - {"mapped", "workflow", "source-gap", "runtime-gap", "regression"}:
+        raise GateError("Il raccordo storico contiene un esito sconosciuto")
+    if atoms < total or sum(coverage_counts(resolutions, resolutions)) != atoms:
+        raise GateError("Il numero di riscontri storici differisce dal totale dichiarato")
+    if any(resolutions.get(key, 0) for key in ("source-gap", "runtime-gap", "regression")):
+        raise GateError("Il raccordo storico contiene lacune di fonte, di esecuzione o regressioni")
+    modes = aggregate["modes"]
+    mode_counts = coverage_counts(modes, (
+        "automatic", "interactive", "assisted", "manual-uncovered", "not-applicable",
+    ))
+    if modes["manual-uncovered"]:
+        raise GateError("L’aggregato contiene obblighi manual-uncovered")
+    levels = aggregate["levels"]
+    level_counts = coverage_counts(levels, ("L0", "L1", "L2", "L3", "L4"))
+    if (eligible != denominator or qualified != eligible or censused - modes["not-applicable"] != eligible
+            or sum(mode_counts) != censused or sum(level_counts) != censused or not qualified <= levels["L4"] <= censused):
+        raise GateError("La parità richiede L4 per ogni obbligo applicabile e conteggi coerenti")
+    missing, = coverage_counts(aggregate, ("missingProofObligations",))
+    backlog = aggregate["backlog"]
+    residual = coverage_counts(backlog, ("dependency", "integration", "legacyUnreconciled",
+                                         "platform", "qualification", "regression"))
+    residual += coverage_counts(backlog["content"], (
+        "acquisition", "activation", "conditions", "durations", "modifiers", "movement", "resources", "rolls",
+    ))
+    if missing or any(residual):
+        raise GateError("L’aggregato contiene prove mancanti, regressioni o obblighi residui")
+
+
+def require_parity(tag, sha, attestation):
+    if tag != PARITY_TAG:
+        return
+    if not attestation:
+        raise GateError("Manca l’attestazione di parità v0.5.11 nelle impostazioni di pubblicazione")
+    try:
+        approval = json.loads(attestation)
+        if (type(approval["schemaVersion"]) is not int or approval["schemaVersion"] != 1
+                or approval["tag"] != tag or approval["candidateSha"] != sha):
+            raise GateError("L’attestazione di parità deve identificare il candidato esatto v0.5.11")
+        payload = read_candidate_coverage(sha)
+        aggregate_digest = hashlib.sha256(payload).hexdigest()
+        if approval["aggregateSha256"] != aggregate_digest:
+            raise GateError("Il digest dell’aggregato nel candidato differisce dall’attestazione di parità")
+        aggregate = json.loads(payload)
+        if type(aggregate["schemaVersion"]) is not int or aggregate["schemaVersion"] != 1:
+            raise GateError("Il formato dell’aggregato di parità è sconosciuto")
+        require_complete_coverage(aggregate)
+        audit, qualification = approval["audit"], approval["qualification"]
+        lock = aggregate["lockSha256"]
+        digests = (lock, qualification["binarySha256"], qualification["evidenceSha256"], audit["reportSha256"])
+        if any(not SHA256.fullmatch(digest) for digest in digests):
+            raise GateError("L’attestazione di parità richiede i digest SHA-256 del lock, del binario e delle prove")
+        if lock != approval["lockSha256"] or lock != audit["lockSha256"] or lock != qualification["lockSha256"]:
+            raise GateError("La qualifica e l’audit devono riferirsi al lock esatto dell’aggregato")
+        if (qualification["candidateSha"] != sha or audit["candidateSha"] != sha
+                or audit["evidenceSha256"] != qualification["evidenceSha256"]
+                or audit["reportSha256"] != audit["replaySha256"]):
+            raise GateError("La qualifica deve identificare lo SHA candidato e coincidere con l’audit riprodotto")
+    except (KeyError, TypeError, ValueError):
+        raise GateError("L’aggregato o l’attestazione di parità sono incompleti o malformati") from None
+    print(f"{tag} · aggregato {aggregate_digest} · lock {lock} · audit {audit['reportSha256']} · "
+          f"evidenze {qualification['evidenceSha256']}")
+
+
 def select_candidate(
-    github, first_parent, *, resume_tag=None, expected_tag=None, expected_sha=None
+    github, first_parent, *, resume_tag=None, expected_tag=None, expected_sha=None,
+    parity_attestation="",
 ):
     history = {sha: position for position, sha in enumerate(first_parent)}
     if resume_tag and (sha := published_commit(github, resume_tag, history)):
@@ -387,6 +503,7 @@ def select_candidate(
                 f"Il tag {resume_tag} è già pubblicato su {sha}, atteso {expected_sha}"
             )
         require_latest_ancestry(github, resume_tag, sha, history)
+        require_parity(resume_tag, sha, parity_attestation)
         return Candidate(resume_tag, sha, published=True)
 
     for tag, milestone in milestone_versions(github.milestones()):
@@ -436,6 +553,7 @@ def select_candidate(
             checks.append((pr_number, run))
         else:
             require_latest_ancestry(github, tag, sha, history)
+            require_parity(tag, sha, parity_attestation)
             return Candidate(tag, sha, False, number, ci_run, tuple(checks))
     return None
 
@@ -462,7 +580,9 @@ def main():
             ["git", "rev-list", "--first-parent", "HEAD"], text=True
         ).splitlines()
         github = GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"])
-        candidate = select_candidate(github, first_parent, **vars(args))
+        candidate = select_candidate(
+            github, first_parent, parity_attestation=os.environ.get("GRIMORIA_V0511_PARITY", ""), **vars(args)
+        )
     except (
         GateError,
         KeyError,

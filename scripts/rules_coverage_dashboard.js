@@ -269,6 +269,19 @@
     });
   }
 
+  function historicalReviewProgress(report) {
+    const progress = report.historicalReviewProgress;
+    if (!progress) return null;
+    const {total, complete, partial, pending} = progress;
+    if (![total, complete, partial, pending].every(n => Number.isSafeInteger(n) && n >= 0)
+      || complete + partial + pending !== total) return null;
+    return section('Riesame delle fonti operative storiche', [
+      graph('Riesame esteso a tutti i domini', complete, total,
+        `${decimal(partial)} revisioni parziali · ${decimal(pending)} ancora da verificare`),
+      small('Le voci di questa coda avevano già un riscontro nel precedente censimento di Magia e Condizioni.'),
+    ]);
+  }
+
   function overview(model) {
     const parity = denominator(model);
     const reviewed = (model.reviewCounts.get('reviewed') ?? 0) + (model.reviewCounts.get('consultative') ?? 0);
@@ -286,7 +299,7 @@
           `${decimal(parity.qualified)} / ${decimal(parity.declared)} obblighi applicabili qualificati nel corpus.`, 'muted'),
       pageLink('Esplora il censimento', 'entities', {}, 'action primary', 'arrow')),
     node('div', {class: 'completeness'},
-      text('h3', 'Riesame del corpus'),
+      text('h3', model.report.historicalReviewProgress ? 'Voci con un riesame registrato' : 'Riesame del corpus'),
       text('p', inventoryKnown ? `${decimal(reviewed)} / ${decimal(model.entityCount)} voci` : 'Riepilogo del riesame assente', 'muted'),
       meter([{value: reviewed, tone: 'reviewed'}], inventoryKnown ? model.entityCount : null, 'Riesame delle voci'),
       small(inventoryKnown && model.entityCount > 0 ? `${formatPercent(fraction(reviewed, model.entityCount))} · ${decimal(model.entityCount - reviewed)} voci da riesaminare` :
@@ -318,6 +331,8 @@
             'Fra tutti gli obblighi censiti', level.toLowerCase());
         }))),
       ], pageLink('Obblighi', 'obligations', {}, 'text-action', 'arrow'))),
+      batchReviewProgress(model.report),
+      historicalReviewProgress(model.report),
       grid(section('Progresso per dominio', domainRows(model, 6), pageLink('Tutti i domini', 'domains', {}, 'text-action', 'arrow')),
       section('Lacune note', [
         text('p', `${decimal(uncovered)} obblighi con modalità Manuale da coprire.`, 'muted'),
@@ -463,11 +478,30 @@
           node('div', {}, entityControl(model, item, true), small(labelFor(kinds, item.kind))),
           node('div', {}, model.packById.get(item.pack)?.name ?? item.pack, small(item.edition)),
           labelFor(reviews, item.status),
-          item.obligations.length ? node('div', {}, decimal(item.obligations.length), small(
-            `${decimal(item.obligations.filter(id => model.obligationById.get(id)?.level === 'L4').length)} L4`)) : '—',
+          item.obligations.length || item.representedBy?.length ? node('div', {}, item.obligations.length ? decimal(item.obligations.length) : null,
+            item.obligations.length ? small(`${decimal(item.obligations.filter(id => model.obligationById.get(id)?.level === 'L4').length)} L4`) : null,
+            item.representedBy?.length ? small(`${decimal(item.representedBy.length)} rappresentati`) : null) : '—',
         ],
       }),
     ];
+  }
+
+  function batchReviewProgress(report) {
+    const progress = report.batchProgress;
+    if (progress?.schemaVersion !== 1 || progress.scope !== 'source-review-queue' || !progress.entries) return null;
+    const {assigned, accepted, partial, pending, entries} = progress;
+    const counts = [assigned, accepted, partial, pending, entries.total, entries.accepted, entries.pending];
+    if (counts.some(count => !Number.isSafeInteger(count) || count < 0)
+      || assigned > accepted + partial + pending || entries.total !== entries.accepted + entries.pending) return null;
+    return section('Lotti di riesame', [
+      text('p', active.snapshot === 0 ? 'Coda della fotografia corrente' : 'Coda della fotografia storica', 'muted'),
+      facts([
+        ['Lotti assegnati', decimal(assigned)], ['Lotti accettati', decimal(accepted)],
+        ['Lotti parziali', decimal(partial)], ['Lotti in attesa', decimal(pending)],
+        ['Voci accettate nella coda', `${decimal(entries.accepted)} / ${decimal(entries.total)}`],
+        ['Voci in attesa nella coda', decimal(entries.pending)],
+      ]),
+    ]);
   }
 
   function entityDetail(model, entity) {
@@ -486,8 +520,10 @@
         ]),
         pageLink('Apri il manuale', 'manuals', {detail: entity.pack}, 'text-action', 'arrow'),
       ])),
-      section('Obblighi collegati', rows.length ? list(rows.map(row => node('div', {},
-        obligationControl(row.id, model), small(`${row.level} · ${labelFor(modes, row.mode)}`)))) : empty('Nessun obbligo attribuito alla voce nella fotografia.')),
+      rows.length || !entity.representedBy?.length ? section('Obblighi collegati', rows.length ? list(rows.map(row => node('div', {},
+        obligationControl(row.id, model), small(`${row.level} · ${labelFor(modes, row.mode)}`)))) : empty('Nessun obbligo attribuito alla voce nella fotografia.')) : null,
+      entity.representedBy?.length ? section('Obblighi rappresentati', list(entity.representedBy.map(item => node('div', {},
+        obligationControl(item.obligation, model), referenceControl(item.reference, model))))) : null,
       grid(section('Segnali meccanici', [
         text('p', 'Screening per famiglia · il riesame della fonte è registrato separatamente.', 'muted'),
         Object.keys(entity.families).length ? facts(Object.entries(entity.families).map(([family, type]) =>
@@ -802,6 +838,26 @@
         empty('Nessuna fonte in sospeso per i criteri selezionati.'));
   }
 
+  function externalSourceReview(model, terms) {
+    const review = model.report.scope.externalSourceReview;
+    if (!review) return [];
+    if (review.status === 'stale') return [section('Riesame delle citazioni esterne', [
+      text('p', 'Il riesame richiede una prova valida per gli archivi di questa fotografia.'),
+    ])];
+    const labels = {
+      'context-only': 'Citazione di contesto',
+      'outside-lock-no-inbound-citation': 'Fonte esterna senza citazioni entranti',
+      'optional-external-operation': 'Operazione esterna facoltativa',
+      'selected-mechanics-dependency': 'Dipendenza della regola selezionata',
+      'selected-reprint-located': 'Ristampa individuata nel corpus',
+    };
+    const rows = review.sources.filter(row => model.includesTerm([row, labels[row.decision]], terms));
+    return [section('Riesame delle citazioni esterne', rows.length ? list(rows.map(row =>
+      node('details', {}, node('summary', {}, row.source, small(labels[row.decision])),
+        text('p', row.reason), text('p', row.remaining),
+        small(`${decimal(row.citationGroups)} gruppi di citazioni`)))) : empty('Nessuna fonte per la ricerca corrente.'))];
+  }
+
   function proofControl(model, id, row, previousProof) {
     const proof = model.proofById.get(id);
     return node('div', {}, pageLink(id, 'evidence', {detail: id, obligation: row?.id, previousProof}, 'line-button'),
@@ -990,6 +1046,52 @@
     return typeof value === 'number' ? decimal(value) : code(value);
   }
 
+  function historicalRegisterSummary(model) {
+    const register = model.report.historicalRegisterReconciliation;
+    if (!register) return null;
+    const {resolutions = {}, sourceGaps = []} = register;
+    return section('Disposizione verificata del registro', [
+      facts([
+        ['Voci raccordate', decimal(register.reconciled)],
+        ['Voci fuori perimetro', decimal(register.excluded)],
+        ['Parti valutate', decimal(register.atoms)],
+        ['Parti collegate a obblighi', decimal(resolutions.mapped ?? 0)],
+        ['Operazioni di flusso', decimal(resolutions.workflow ?? 0)],
+        ['Riscontri runtime da completare', decimal(resolutions['runtime-gap'] ?? 0)],
+        ['Riscontri di fonte da completare', decimal(resolutions['source-gap'] ?? 0)],
+        ['Obblighi collegati già qualificati L4', decimal(register.linkedQualifiedObligations)],
+      ]),
+      sourceGaps.length ? list(sourceGaps.map(gap => node('div', {},
+        pageLink(gap.behavior, 'origin', {tab: 'legacy', detail: gap.claim}, 'line-button'),
+        text('p', gap.remaining, 'muted')))) : null,
+    ]);
+  }
+
+  function historicalRegisterDetails(row, model) {
+    const reconciliation = row.reconciliation;
+    if (!reconciliation) return null;
+    const disposition = {
+      mapped: 'Collegata a un obbligo', workflow: 'Operazione di flusso',
+      'runtime-gap': 'Riscontro runtime da completare', 'source-gap': 'Riscontro di fonte da completare',
+      regression: 'Regressione da verificare',
+    };
+    return section('Parti valutate', [
+      text('p', reconciliation.scope),
+      text('p', `Stato precedente ${labelFor(legacyStatuses, reconciliation.priorStatus)}.`, 'muted'),
+      ...reconciliation.atoms.map(atom => collapse(atom.behavior,
+        facts([
+          ['Raccordo', labelFor(disposition, atom.resolution)],
+          ['Riscontro', atom.correspondence],
+          ['Da completare', atom.remaining],
+        ]),
+        list(atom.linkedObligations.map(id => {
+          const obligation = model.obligationById.get(id);
+          return node('div', {}, obligationControl(id, model), pillLevel(obligation.level));
+        })),
+      )),
+    ]);
+  }
+
   function originView(model) {
     if (active.tab === 'legacy') {
       const row = model.legacy.find(record => record.id === active.detail);
@@ -1000,6 +1102,7 @@
           ['Fonti storiche', row.sources?.map(technical)], ['Test', row.tests?.map(technical)],
           ['Test di integrazione', row.integrationTests?.map(technical)],
         ]),
+        historicalRegisterDetails(row, model),
         section('Obblighi collegati', row.linkedObligations.length ?
           list(row.linkedObligations.map(id => obligationControl(id, model))) : empty('Nessun obbligo collegato.')),
       ];
@@ -1007,6 +1110,7 @@
         && model.includesTerm(item, tokens(active.query)));
       return [
         heading('Registro precedente', `${decimal(model.legacy.length)} voci storiche nella fotografia.`),
+        historicalRegisterSummary(model),
         segments('Raccordo', model.legacyCounts, legacyStatuses, legacyStatus => navigate('origin', {tab: 'legacy', legacyStatus})),
         active.legacyStatus ? action('Mostra tutti gli stati', () => update({legacyStatus: undefined, page: 0}), 'text-action') : null,
         ...paginate(rows, {
@@ -1042,6 +1146,7 @@
       section('Stato del riesame delle fonti', list(model.sources.map(source => node('div', {},
         pageLink(model.packById.get(source.pack)?.name ?? source.pack, 'manuals', {detail: source.pack}, 'line-button'),
         small(`${source.version} · ${labelFor(reviews, source.status)}`), text('p', source.reason))))),
+      ...externalSourceReview(model, tokens(active.query)),
       section('Fonti da censire o verificare', sourceGaps(model, tokens(active.query))),
       section('Raccordo storico', [
         segments('Stato del raccordo', model.legacyCounts, legacyStatuses, legacyStatus => navigate('origin', {tab: 'legacy', legacyStatus})),

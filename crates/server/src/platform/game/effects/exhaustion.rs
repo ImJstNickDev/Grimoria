@@ -411,8 +411,14 @@ pub(in crate::platform) fn recover_at_resurrection(state: &mut Value) -> Result<
 }
 
 pub(in crate::platform) fn maximum(base: u32, effects: Option<&Value>) -> Result<u32> {
-    let halved = active(&decode_effects(effects)?).is_some_and(Exhaustion::halves_maximum);
-    Ok(if halved { (base / 2).max(1) } else { base })
+    let effects = decode_effects(effects)?;
+    let base = super::rest_reduction::maximum(base, &effects);
+    let halved = active(&effects).is_some_and(Exhaustion::halves_maximum);
+    Ok(if halved && base > 0 {
+        (base / 2).max(1)
+    } else {
+        base
+    })
 }
 
 /// Storage preserves the original maximum. All health operations and readers
@@ -421,6 +427,9 @@ pub(in crate::platform) fn maximum(base: u32, effects: Option<&Value>) -> Result
 pub(in crate::platform) fn hit_points(state: &Value) -> Result<HitPoints> {
     let mut points: HitPoints =
         serde_json::from_value(state["hitPoints"].clone()).map_err(|_| Problem::internal())?;
+    if crate::platform::game::transformation::object::is_effective(state) {
+        return Ok(points);
+    }
     points.maximum = maximum(points.maximum, state.get("effects"))?;
     points.current = points.current.min(points.maximum);
     Ok(points)

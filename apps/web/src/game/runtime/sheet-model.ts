@@ -152,7 +152,7 @@ export function sheetCompetences(sheet: Sheet | null): CompetenceGroup[] {
     {label: 'Lingue', icon: 'book-open', prefixes: ['language']},
   ] as const;
   const pins = new Map(sheet?.references.map(pin => [referenceKey(pin), pin]));
-  const proficiencies = sheet?.evaluation?.stats?.proficiencies ?? [];
+  const proficiencies = sheet?.effectiveProficiencies ?? sheet?.evaluation?.stats?.proficiencies ?? [];
   return groups.map(group => ({
     ...group,
     entries: proficiencies.flatMap(proficiency => {

@@ -1,4 +1,7 @@
+use std::num::NonZeroU8;
+
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{Problem, Result, Sheet};
 
@@ -13,6 +16,67 @@ pub(super) enum Denomination {
     Ep,
     Gp,
     Pp,
+}
+
+const CATALOG_DENOMINATIONS: [(&str, &str); 5] = [
+    ("copper-piece", "cp"),
+    ("silver-piece", "sp"),
+    ("electrum-piece", "ep"),
+    ("gold-piece", "gp"),
+    ("platinum-piece", "pp"),
+];
+
+fn catalog_index(target: &str) -> Option<usize> {
+    let name = target
+        .strip_prefix("currency.phb-2014.")
+        .or_else(|| target.strip_prefix("currency.phb-2024."))?;
+    CATALOG_DENOMINATIONS.iter().position(|(id, _)| *id == name)
+}
+
+pub(in crate::platform::game) fn catalog_denomination(target: &str) -> Option<&'static str> {
+    Some(CATALOG_DENOMINATIONS[catalog_index(target)?].1)
+}
+
+pub(in crate::platform::game) fn catalog_currency_matches(target: &str, data: &Value) -> bool {
+    let Some(index) = catalog_index(target) else {
+        return false;
+    };
+    if data["symbol"] != CATALOG_DENOMINATIONS[index].1.to_ascii_uppercase() {
+        return false;
+    }
+    if index == Denomination::Gp as usize {
+        return data["exchange"].is_null();
+    }
+    let Some((source, _)) = target.rsplit_once('.') else {
+        return false;
+    };
+    data["exchange"]["currency"]["target"] == format!("{source}.gold-piece")
+        && data["exchange"]["amount"].as_f64()
+            == Some(VALUE[index] as f64 / VALUE[Denomination::Gp as usize] as f64)
+}
+
+pub(in crate::platform::game) fn catalog_price(
+    target: &str,
+    quantity: i64,
+    divisor: NonZeroU8,
+) -> Result<Coins> {
+    let divisor = i64::from(divisor.get());
+    let index = catalog_index(target).ok_or_else(|| {
+        Problem::conflict("La moneta del costo non è disponibile nel portafoglio.")
+    })?;
+    let mut counts = [0; 5];
+    counts[index] = quantity;
+    let nominal = Coins::from_counts(counts).amount()?;
+    if nominal % divisor != 0 {
+        return Err(Problem::conflict(
+            "Il costo richiede una frazione di moneta indivisibile.",
+        ));
+    }
+    if quantity % divisor == 0 {
+        counts[index] /= divisor;
+        return Ok(Coins::from_counts(counts));
+    }
+    Ok(Coins::from_value(nominal / divisor))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,7 +233,7 @@ impl Coins {
 }
 
 impl Sheet {
-    pub(super) fn wallet(&self) -> Result<Coins> {
+    pub(in crate::platform::game) fn wallet(&self) -> Result<Coins> {
         let coins = match self.state.get("coins") {
             Some(data) if !data.is_null() => {
                 serde_json::from_value::<Coins>(data.clone()).map_err(|_| Problem::internal())?

@@ -115,6 +115,33 @@ try {
   await button('Salva preparazione').click();
   await page.getByText('Riposo completato.').waitFor();
   assert.deepEqual(choice.resolution,{kind:'prepareSpells',changes:[{class:ref('mage'),prepared:[ref('Luce')]}]});
+  pending.kind = 'long';
+  const transferable = {id:'training',canResolve:true,canSkip:true,choice:{kind:'replaceRestProficiency',plan:{
+    source:ref('versatility'),group:'training',name:'Versatilità nelle competenze',
+    current:{reference:ref('perception'),name:'Percezione',category:'skill'},
+    candidates:[
+      {reference:ref('athletics'),name:'Atletica',category:'skill'},
+      {reference:ref('chime-kit'),name:'Attrezzi per campane',category:'tool'},
+    ],
+  }}};
+  for (const replace of [false, true]) {
+    pending.choices = [transferable];
+    await page.reload();
+    await button('Riepilogo del riposo').click();
+    await page.getByText('Percezione', {exact:true}).waitFor();
+    assert.ok(await button('Sostituisci competenza').isDisabled());
+    if (replace) {
+      const field = page.getByLabel('Scegli una nuova competenza');
+      await field.locator('optgroup[label="Strumenti"]').waitFor({state:'attached'});
+      await field.selectOption({label:'Attrezzi per campane'});
+      await button('Sostituisci competenza').click();
+    } else await button('Mantieni competenza').click();
+    await page.getByText('Riposo completato.').waitFor();
+    assert.deepEqual(choice.resolution, replace
+      ? {kind:'replaceRestProficiency',selected:ref('chime-kit')}
+      : {kind:'skip'});
+  }
+  pending.kind = 'short';
   pending.choices = [{id:'hidden',choice:null,canResolve:false,canSkip:true}];
   await page.reload();
   await button('Riepilogo del riposo').click();
@@ -151,4 +178,4 @@ try {
   assert.deepEqual(choice.resolution,{kind:'grantResourceful'});
   assert.deepEqual(errors,[]);
 } finally { await browser?.close(); await vite.close(); }
-console.log('Riposi verificati in Chromium con deroga, retry, dadi fisici, rientro, preparazione, salto, Ki, Punti Stregoneria e Ispirazione in eccedenza.');
+console.log('Riposi verificati in Chromium con deroga, retry, dadi fisici, rientro, preparazione, sostituzione delle competenze, salto, Ki, Punti Stregoneria e Ispirazione in eccedenza.');

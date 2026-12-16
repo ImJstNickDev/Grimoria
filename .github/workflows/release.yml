@@ -58,6 +58,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_TAG: ${{ inputs.resume_tag }}
+          GRIMORIA_V0511_PARITY: ${{ vars.GRIMORIA_V0511_PARITY }}
         run: python3 scripts/release_gate.py --resume-tag="$RESUME_TAG"
 
   oci:

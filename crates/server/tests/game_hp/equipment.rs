@@ -442,6 +442,273 @@ async fn rest_recovers_instance_charges_and_attunes_once_per_short_rest(db: PgPo
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn item_charge_spending_from_resources_requires_inventory_use(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":4,"maximum":9,"temporary":0})).await;
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let item = insert_item(
+        &db,
+        &f,
+        json!({"name":"Bacchetta sintetica","mechanics":{"kind":"magic-item","data":{
+            "charges":{"maximum":3,"recharge":"short-rest","amount":1}
+        }}}),
+        json!({"equipped":false,"attuned":false,"charges":{"current":2,"maximum":3}}),
+        json!([]),
+    )
+    .await;
+    let inventory = path(&f, "inventory");
+    let runtime = path(&f, "runtime");
+    let key = format!("item-charge.{item}");
+    let charge_pool = |view: &Value| {
+        view["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pool| pool["key"] == key)
+            .unwrap()
+            .clone()
+    };
+    let balance = |view: &Value| {
+        view["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == json!(item))
+            .unwrap()["gear"]["charges"]["current"]
+            .clone()
+    };
+    let policy = async |use_item, spend_resource| {
+        let current = f.get(&f.dm, "/game/policy").await;
+        let (status, changed) = f
+            .request(
+                &f.dm,
+                Method::PUT,
+                "/game/policy",
+                json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+                    "expectedMembershipEpoch":current["membershipEpoch"],"expectedRevision":current["revision"],
+                    "outsideSession":false,"actions":{"currentHp":true,"profile":true},
+                    "details":{"inventory":{"use":use_item},"runtime":{"spendResource":spend_resource}}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{changed}");
+    };
+    let original = f.get(&f.player, &runtime).await;
+    let resource = charge_pool(&original)["id"].clone();
+    let spend = json!({"kind":"spendResource","resourceId":resource,"amount":1});
+    assert_eq!(charge_pool(&original)["canSpend"], true);
+
+    policy(false, true).await;
+    let denied_view = f.get(&f.player, &runtime).await;
+    assert_eq!(denied_view["capabilities"]["spendResource"], true);
+    assert_eq!(charge_pool(&denied_view)["canSpend"], false);
+    for (path, operation, view) in [
+        (&runtime, spend.clone(), denied_view),
+        (
+            &inventory,
+            json!({"kind":"useItem","itemId":item,"amount":1}),
+            f.get(&f.player, &inventory).await,
+        ),
+    ] {
+        let (status, error) = f
+            .request(&f.player, Method::POST, path, command(&view, operation))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    }
+    let unchanged = f.get(&f.player, &runtime).await;
+    assert_eq!(unchanged["revision"], original["revision"]);
+    assert_eq!(charge_pool(&unchanged)["current"], 2);
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    let dm_view = f.get(&f.dm, &runtime).await;
+    f.post(
+        &f.dm,
+        &runtime,
+        command(
+            &dm_view,
+            json!({"kind":"correctResource","resourceId":resource,"current":1,"maximum":3}),
+        ),
+    )
+    .await;
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 1);
+    let roster = f.get(&f.dm, "/rests").await;
+    let participant = roster["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["characterId"] == json!(f.character))
+        .unwrap();
+    f.post(
+        &f.dm,
+        "/rests",
+        json!({"protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":session,
+        "kind":"short","requirementsConfirmed":true,
+        "participants":[{"characterId":f.character,"expectedRevision":participant["revision"]}]}),
+    )
+    .await;
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    policy(true, false).await;
+    let runtime_denied = f.get(&f.player, &runtime).await;
+    assert_eq!(runtime_denied["capabilities"]["spendResource"], false);
+    assert_eq!(charge_pool(&runtime_denied)["canSpend"], false);
+    let (status, error) = f
+        .request(
+            &f.player,
+            Method::POST,
+            &runtime,
+            command(&runtime_denied, spend.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 2);
+
+    policy(true, true).await;
+    let allowed = f.get(&f.player, &runtime).await;
+    assert_eq!(charge_pool(&allowed)["canSpend"], true);
+    let payment = command(&allowed, spend);
+    let accepted = f.post(&f.player, &runtime, payment.clone()).await;
+    assert_eq!(f.post(&f.player, &runtime, payment).await, accepted);
+    assert_eq!(charge_pool(&f.get(&f.player, &runtime).await)["current"], 1);
+    assert_eq!(balance(&f.get(&f.player, &inventory).await), 1);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn imported_item_passive_rechecks_health_equipment_and_attunement(db: PgPool) {
+    let f = Fixture::new(&db, json!({"current":5,"maximum":10,"temporary":12})).await;
+    sqlx::query("UPDATE grimoria.accounts SET role='owner' WHERE id=$1")
+        .bind(f.dm.id)
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE grimoria.character_sheets SET state=state || $2 WHERE character_id=$1")
+        .bind(f.character)
+        .bind(
+            json!({"level":1,"abilityScores":{"strength":10,"dexterity":16,"constitution":10,
+            "intelligence":14,"wisdom":10,"charisma":10}}),
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+    let entry = "magic-item.synthetic.passive-sigil";
+    let reference =
+        json!({"packId":"qa.passive-item","packVersion":"1.0.0","entryId":entry,"revision":1});
+    let pack = json!({
+        "manifest":{"schemaVersion":1,"id":"qa.passive-item","name":"Passive Fixture",
+            "version":"1.0.0","sources":[{"id":"synthetic","name":"Synthetic","family":"test",
+                "edition":"system"}],"languages":["en"],"dependencies":[]},
+        "entries":[{"id":entry,"kind":"magic-item","source":"synthetic","revision":1,
+            "visibility":"public","translations":{"en":{"name":"Passive Sigil","description":"Synthetic example."}},
+            "data":{"attunement":true,"rules":{"version":1,"trigger":"itemPassive",
+                "requires":{"op":"all","terms":[{"op":"itemState","state":"possessed"},
+                    {"op":"itemState","state":"equipped"},{"op":"itemState","state":"attuned"},
+                    {"op":"hpThreshold","percent":50,"comparison":"atOrBelow"}]},
+                "contributions":[{"stat":"armor.class","operation":"add",
+                    "value":{"op":"abilityModifier","ability":"int"}}]}},
+            "relations":[]}]
+    });
+    let installed = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/admin/catalog/install")
+                .header(header::COOKIE, &f.dm.cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(pack.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, bytes) = (
+        installed.status(),
+        to_bytes(installed.into_body(), 1024 * 1024).await.unwrap(),
+    );
+    let installed: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(status, StatusCode::OK, "{installed}");
+    let (status, locked) = f
+        .request(
+            &f.dm,
+            Method::PUT,
+            "/catalog/lock",
+            json!({"ruleset":"2024","releaseIds":[installed["releaseId"]]}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();
+    let inventory = path(&f, "inventory");
+    let assign = command(
+        &f.get(&f.dm, &inventory).await,
+        json!({"kind":"assign","reward":{
+            "kind":"grantItem","distribution":"each","quantity":1,"item":{"reference":reference,
+            "secrets":[{"field":"mechanics","label":"Proprietà sintetica","value":null}]}
+        }}),
+    );
+    let item = f.post(&f.dm, &inventory, assign).await["itemId"].clone();
+    let armor_class = async |actor: &Actor| {
+        f.get(actor, &path(&f, "sheet")).await["runtimeStatistics"]["values"]["armor.class"].clone()
+    };
+    assert_eq!(armor_class(&f.player).await["value"], 13.0);
+    let equip = async |equipped: bool| {
+        let view = f.get(&f.dm, &inventory).await;
+        f.post(
+            &f.dm,
+            &inventory,
+            command(
+                &view,
+                json!({"kind":"equip","itemId":item,"equipped":equipped}),
+            ),
+        )
+        .await
+    };
+    equip(true).await;
+    assert_eq!(armor_class(&f.player).await["value"], 13.0);
+    let roster = f.get(&f.dm, "/rests").await;
+    let rest = f.post(&f.dm, "/rests", json!({
+        "protocolVersion":1,"commandId":Uuid::new_v4(),
+        "expectedMembershipEpoch":roster["membershipEpoch"],"expectedSessionId":session,
+        "kind":"short","requirementsConfirmed":true,
+        "participants":[{"characterId":f.character,"expectedRevision":roster["participants"][0]["revision"]}]
+    })).await;
+    let view = f.get(&f.dm, &inventory).await;
+    f.post(
+        &f.dm,
+        &inventory,
+        command(
+            &view,
+            json!({"kind":"attune","itemId":item,"attuned":true,"restId":rest["restId"]}),
+        ),
+    )
+    .await;
+    let projected = armor_class(&f.player).await;
+    assert_eq!(projected["value"], 15.0);
+    assert!(!projected.to_string().contains(entry));
+    assert!(armor_class(&f.dm).await.to_string().contains(entry));
+
+    let hp = f.hp();
+    let view = f.get(&f.dm, &hp).await;
+    f.post(
+        &f.dm,
+        &hp,
+        command(&view, json!({"kind":"setCurrent","current":6})),
+    )
+    .await;
+    assert_eq!(armor_class(&f.player).await["value"], 13.0);
+    let view = f.get(&f.dm, &hp).await;
+    f.post(
+        &f.dm,
+        &hp,
+        command(&view, json!({"kind":"setCurrent","current":5})),
+    )
+    .await;
+    assert_eq!(armor_class(&f.player).await["value"], 15.0);
+    equip(false).await;
+    assert_eq!(armor_class(&f.player).await["value"], 13.0);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn distinct_catalog_items_without_local_names_can_both_attune(db: PgPool) {
     let f = Fixture::new(&db, json!({"current":8,"maximum":12})).await;
     let session = f.post(&f.dm, "/sessions", json!({})).await["id"].clone();

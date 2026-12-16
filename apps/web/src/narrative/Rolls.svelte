@@ -5,9 +5,10 @@
   import AttackContextFields from './AttackContextFields.svelte';
   import NoticeFields from './NoticeFields.svelte';
   import RollResponse from './RollResponse.svelte';
+  import ToolReference, { toolCheck as exactToolCheck, type ToolOption } from './ToolReference.svelte';
   import { commandWriter, message, read } from './api';
   import { defaultNotice, type Person, type Target, type Page } from './model';
-  import { rollTypes, advantages, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
+  import { rollTypes, advantages, missileAttractionReady, redirectReady, vehicleSourceKey, vehicleTerrains, type VehicleOptions, type VehicleSelection, type VehicleTerrain, type AttackCircumstances, type AttackTarget, type RollKind, type Roll } from './rolls';
   let {
     campaignId,
     epoch,
@@ -41,6 +42,17 @@
     deadline = $state(saved?.deadline ?? ''),
     adjustment = $state(saved?.adjustment ?? 0),
     notice = $state(saved?.notice ?? defaultNotice());
+  let helpCheck = $state<'task' | 'tool'>(saved?.helpCheck ?? 'task');
+  let helpTask = $state(saved?.helpTask ?? '');
+  let helpTool = $state(saved?.helpTool ?? '');
+  let selectedTool = $state.raw<ToolOption | undefined>(saved?.selectedTool);
+  let vehicle = $state.raw<VehicleSelection | undefined>(
+    saved?.vehicle ? { ...saved.vehicle, confirmedSessionId: undefined } : undefined,
+  );
+  let vehicleOptions = $state.raw<VehicleOptions>();
+  let vehicleError = $state(false);
+  let vehicleLoading = $state(false);
+  let vehicleRefresh = $state(0);
   let attackTarget = $state<AttackTarget | undefined>(saved?.attackTarget);
   let attackCircumstances = $state<AttackCircumstances>(saved?.attackCircumstances ?? {});
   let rolls = $state<Roll[]>([]),
@@ -67,6 +79,11 @@
         publicDc,
         deadline,
         adjustment,
+        helpCheck,
+        helpTask,
+        helpTool,
+        selectedTool,
+        vehicle,
         attackTarget: $state.snapshot(attackTarget),
         attackCircumstances: $state.snapshot(attackCircumstances),
         notice: $state.snapshot(notice),
@@ -74,6 +91,42 @@
       };
   });
   const write = commandWriter();
+  const abilityCheck = $derived(kind === 'skill' || kind === 'ability');
+  const vehicleSource = $derived(vehicleOptions?.sources.find(option => vehicleSourceKey(option.source) === vehicle?.key));
+  const vehicleConfirmed = $derived(vehicle?.confirmedSessionId !== undefined
+    && vehicle.confirmedSessionId === vehicleOptions?.sessionId);
+  const vehicleControl = $derived(abilityCheck && !vehicleLoading && vehicleSource && vehicle?.terrain
+    && vehicleSource.terrains.includes(vehicle.terrain) && vehicleConfirmed
+    ? { source: vehicleSource.source, terrain: vehicle.terrain, confirmDifficult: true }
+    : undefined);
+  $effect(() => {
+    if (!isDm || !open || !abilityCheck) return;
+    void revision;
+    void vehicleRefresh;
+    const controller = new AbortController();
+    vehicleLoading = true;
+    vehicleError = false;
+    read<VehicleOptions>(campaignId, '/rolls/vehicle-options', controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        const selection = vehicle;
+        if (selection?.confirmedSessionId !== undefined && (selection.confirmedSessionId !== result.sessionId
+          || !result.sources.some(option => vehicleSourceKey(option.source) === selection.key
+            && selection.terrain && option.terrains.includes(selection.terrain)))) {
+          vehicle = { ...selection, confirmedSessionId: undefined };
+        }
+        vehicleOptions = result;
+        vehicleLoading = false;
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        vehicleOptions = undefined;
+        vehicleLoading = false;
+        vehicleError = true;
+      });
+    return () => controller.abort();
+  });
+  const toolCheck = $derived(kind === 'custom' || (abilityCheck && helpCheck === 'tool'));
   const stat = $derived(
     kind === 'skill'
       ? 'skill.' + skill
@@ -117,12 +170,20 @@
     const timer = setTimeout(() => local++, Math.min(until, 2147483647));
     return () => clearTimeout(timer);
   });
-  const ready = $derived(Boolean(label.trim() && (kind === 'attack'
+  const ready = $derived(Boolean(label.trim() && (!abilityCheck || !vehicle || vehicleControl) && (kind === 'attack'
     ? targets.length === 1 && targets[0].characterId && attackTarget
+      && (!attackCircumstances.weaponUse || attackCircumstances.weaponUse.held)
+      && (!attackCircumstances.weaponUse?.grip || attackCircumstances.weaponUse.grip.hands)
+      && (!attackCircumstances.weaponGrip || attackCircumstances.weaponGrip.grip.hands)
+      && redirectReady(attackCircumstances.redirect)
+      && missileAttractionReady(attackCircumstances.missileAttraction)
     : targets.length)));
   function selectAttacker(characterId: string) {
     const person = people.find(candidate => candidate.characterId === characterId);
     targets = person ? [{ characterId: person.characterId, accountId: person.accountId }] : [];
+    attackCircumstances.weaponUse = undefined;
+    attackCircumstances.weaponGrip = undefined;
+    attackCircumstances.redirect = undefined;
   }
   async function create() {
     if (!ready || busy) return;
@@ -138,6 +199,11 @@
         mode,
         dc: kind === 'attack' ? null : dc ?? null,
         publicDc: kind !== 'attack' && dc != null && publicDc,
+        helpContext: toolCheck && abilityCheck && selectedTool ? exactToolCheck(selectedTool)
+          : toolCheck && helpTool.trim() ? { kind: 'tool', tool: helpTool.trim() }
+          : abilityCheck && !toolCheck && helpTask.trim() ? { kind: 'task', task: helpTask.trim() } : undefined,
+        vehicleControl,
+        expectedSessionId: vehicleControl ? vehicleOptions?.sessionId : undefined,
         attackContext: kind === 'attack' && attackTarget ? { ...attackCircumstances, target: attackTarget } : undefined,
         deadline: deadline ? new Date(deadline).toISOString() : null,
         adjustment,
@@ -150,12 +216,17 @@
       instructions = '';
       targets = [];
       attackTarget = undefined;
+      helpTask = '';
+      helpTool = '';
+      selectedTool = undefined;
+      vehicle = undefined;
       attackCircumstances = {};
       cursor = '';
       previous = [];
       updated();
     } catch (e) {
       failed = message(e);
+      if (vehicleControl) vehicleRefresh++;
     } finally {
       busy = false;
     }
@@ -219,6 +290,54 @@
               {#each Object.entries(abilityLabels) as [key, title]}<option value={key}>{title}</option>{/each}
             </select>
           </label>
+        {/if}
+        {#if abilityCheck}
+          <label>Contesto per Aiutare<select bind:value={helpCheck}>
+            <option value="task">Compito</option>
+            <option value="tool">Strumento</option>
+          </select></label>
+        {/if}
+        {#if toolCheck}
+          {#if abilityCheck}<ToolReference {campaignId} bind:selected={selectedTool} />{/if}
+          {#if !abilityCheck || !selectedTool}
+            <label>Strumento usato nella prova (facoltativo)<input maxlength="125" bind:value={helpTool} /></label>
+          {/if}
+        {:else if abilityCheck}
+          <label>Compito favorito da Aiutare (facoltativo)<input maxlength="140" bind:value={helpTask} /></label>
+        {/if}
+        {#if abilityCheck && (vehicleOptions?.sources.length || vehicle || vehicleError)}
+          <label>Controllo del veicolo (facoltativo)
+            <select value={vehicle?.key ?? ''} onchange={event => {
+              const key = event.currentTarget.value;
+              vehicle = key ? { key } : undefined;
+            }}>
+              <option value="">Nessuna fonte</option>
+              {#if vehicle && !vehicleSource}<option value={vehicle.key} disabled>Fonte non disponibile</option>{/if}
+              {#each vehicleOptions?.sources ?? [] as option (vehicleSourceKey(option.source))}
+                <option value={vehicleSourceKey(option.source)}>{option.name} · {option.manual}</option>
+              {/each}
+            </select>
+          </label>
+          {#if vehicle && vehicleSource}
+            <label>Terreno
+              <select value={vehicle.terrain ?? ''} onchange={event => {
+                if (vehicle) vehicle = { key: vehicle.key, terrain: (event.currentTarget.value || undefined) as VehicleTerrain | undefined };
+              }}>
+                <option value="">Scegli il terreno</option>
+                {#each vehicleSource.terrains as terrain (terrain)}
+                  <option value={terrain}>{vehicleTerrains[terrain]}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="n-check">
+              <input type="checkbox" checked={vehicleConfirmed} disabled={!vehicle.terrain || vehicleLoading}
+                onchange={event => {
+                  if (vehicle) vehicle = { ...vehicle, confirmedSessionId: event.currentTarget.checked ? vehicleOptions?.sessionId : undefined };
+                }} />
+              Confermo le circostanze difficili
+            </label>
+          {/if}
+          {#if vehicleError}<p class="shell-hint" role="status">Fonti per il controllo dei veicoli non disponibili.</p>{/if}
         {/if}
         <label>Titolo della richiesta<input required maxlength="160" bind:value={label} /></label>
         <label>Istruzioni<textarea rows="3" maxlength="4000" bind:value={instructions}></textarea></label>

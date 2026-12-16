@@ -368,6 +368,60 @@ async fn field_permissions_reject_updates_to_one_field_and_allow_the_others(db: 
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn legacy_asi_policy_survives_old_clients_and_only_changes_for_the_campaign(db: PgPool) {
+    let test = Scenario::new(db).await;
+    let mut enable = policy_body(0, false, true, true);
+    enable["legacyAsiFeats"] = json!(true);
+    test.put(&test.player, POLICY, enable.clone(), StatusCode::FORBIDDEN)
+        .await;
+    let configured = test
+        .put(&test.dm, POLICY, enable.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(configured["legacyAsiFeats"], true);
+    assert_eq!(configured["revision"], 1);
+    let unchanged = test.put(&test.dm, POLICY, enable, StatusCode::OK).await;
+    assert_eq!(unchanged, configured);
+
+    let old = test
+        .put(
+            &test.other_dm,
+            POLICY,
+            policy_body(1, true, true, true),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(old["legacyAsiFeats"], true);
+    let mut disable = policy_body(2, true, true, true);
+    disable["legacyAsiFeats"] = json!(false);
+    let mut stale = disable.clone();
+    stale["expectedRevision"] = json!(1);
+    test.put(&test.dm, POLICY, stale, StatusCode::CONFLICT)
+        .await;
+
+    let character_policy = format!("game/characters/{}/policy", test.guided);
+    let mut individual = override_body(0, None, None);
+    individual["legacyAsiFeats"] = json!(true);
+    test.put(
+        &test.other_dm,
+        &character_policy,
+        individual,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+
+    let disabled = test
+        .put(&test.other_dm, POLICY, disable, StatusCode::OK)
+        .await;
+    assert_eq!(disabled["revision"], 3);
+    assert!(disabled.get("legacyAsiFeats").is_none());
+    assert_eq!(
+        test.get(&test.dm, POLICY, StatusCode::OK).await["revision"],
+        3
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn campaign_defaults_and_character_overrides_are_revisioned_and_dm_only(db: PgPool) {
     let test = Scenario::new(db).await;
     let overrides = format!("game/characters/{}/policy", test.guided);

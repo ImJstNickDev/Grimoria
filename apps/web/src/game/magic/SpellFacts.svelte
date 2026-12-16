@@ -11,7 +11,10 @@
 
   const level = $derived(typeof data.level === 'number' ? castRank(data.level) : '');
   const school = $derived(typeof data.school === 'string' ? optionLabel(data.school) : '');
-  const casting = $derived(castTime(record(data.castingTime) as MagicTime));
+  const casting = $derived([
+    data.castingTime,
+    ...(Array.isArray(data.castingAlternatives) ? data.castingAlternatives : []),
+  ].map(time => castTime(record(time) as MagicTime)).filter(Boolean).join(' / '));
   const duration = $derived(castTime(record(data.duration) as MagicTime));
   const range = $derived.by(() => {
     const details = record(data.range);

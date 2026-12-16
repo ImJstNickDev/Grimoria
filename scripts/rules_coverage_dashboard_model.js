@@ -145,7 +145,7 @@ const coverageModel = (() => {
     return candidates.filter(entity => (!filters.edition || entity.edition === filters.edition)
       && (!filters.review || entity.status === filters.review) && (!filters.kind || entity.kind === filters.kind)
       && (!hasObligationFilters || entity.obligations.some(id => selected.has(id)))
-      && (model.includesTerm(entity, search) || entity.obligations.some(id => {
+      && (model.includesTerm(entity, search) || [...entity.obligations, ...(entity.representedBy ?? []).map(row => row.obligation)].some(id => {
         const obligation = model.obligationById.get(id);
         return obligation && model.includesTerm(obligation, search);
       })));

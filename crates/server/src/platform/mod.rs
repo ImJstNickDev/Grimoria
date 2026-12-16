@@ -16,6 +16,7 @@ mod narrative_notices;
 mod narrative_rolls;
 pub mod options;
 pub mod people;
+mod physical_d20;
 mod runtime_timing;
 
 use axum::{

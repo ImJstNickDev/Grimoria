@@ -31,9 +31,9 @@ export function previewHitPoints(campaignId: string, characterId: string, prepar
 }
 
 export function applyHitPoints(campaignId: string, characterId: string, prepared: PreparedOperation, signal?: AbortSignal,
-    commandId = newCommandId(), castResult?: CastResultLink) {
+    commandId = newCommandId(), castResult?: CastResultLink, creatureActionResultId?: string) {
   return api<HitPointResult>(hpPath(campaignId, characterId), {
-    method: 'POST', body: {protocolVersion: 1, commandId, ...commandBody(prepared), castResult}, signal,
+    method: 'POST', body: {protocolVersion: 1, commandId, ...commandBody(prepared), castResult, creatureActionResultId}, signal,
   });
 }
 

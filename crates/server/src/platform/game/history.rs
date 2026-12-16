@@ -272,6 +272,9 @@ pub(super) async fn list(
         }
         let redacted = RestHistoryVisibility::default();
         for row in &mut rows {
+            if let Some(fields) = row.after.as_object_mut() {
+                fields.remove("_damageProvenance");
+            }
             if row.kind.starts_with("inventory.") {
                 for payload in row.before.iter_mut().chain(std::iter::once(&mut row.after)) {
                     if let Some(fields) = payload.as_object_mut() {

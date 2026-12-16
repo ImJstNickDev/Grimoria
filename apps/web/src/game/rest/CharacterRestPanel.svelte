@@ -10,8 +10,8 @@
   import ChoiceForm from './ChoiceForm.svelte';
   import { readRests, restError, restWriter } from './api';
   import { restName, type CharacterRests, type DeclaredRest, type Resolution } from './model';
-  let {campaignId, characterId, revision, resources, sourceLabel, onUpdate, inspirationFull, onManageInspiration, view = $bindable(null)}: {
-    campaignId:string; characterId:string; revision:number; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
+  let {campaignId, characterId, revision, combatRevision = 0, resources, sourceLabel, onUpdate, inspirationFull, onManageInspiration, view = $bindable(null)}: {
+    campaignId:string; characterId:string; revision:number; combatRevision?:number; resources:RuntimeResource[]; sourceLabel:(ref:EntryRef)=>string;
     inspirationFull?:boolean; onManageInspiration?:(resume:()=>void)=>void;
     onUpdate:()=>void; view:CharacterRests|null;
   } = $props();
@@ -36,7 +36,7 @@
     } finally { if (request.current()) loading = false; }
   }
   $effect(() => {
-    void revision; void campaignId; void characterId;
+    void revision; void combatRevision; void campaignId; void characterId;
     untrack(() => void load());
     return requests.cancel;
   });

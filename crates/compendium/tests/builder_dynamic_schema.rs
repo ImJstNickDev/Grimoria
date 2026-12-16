@@ -66,6 +66,46 @@ fn subclass_pact_uses_distinct_tracks_and_spell_slots_have_unique_levels() {
 }
 
 #[test]
+fn cantrip_replacement_requires_a_typed_progression_and_list() {
+    let legacy = json!({
+        "cantrips": {"target": "progression.demo.cantrips"},
+        "list": {"class": {"target": "class.demo.scholar"}}
+    });
+    let mut class = json!({"levels": [{"level": 1}], "spellcasting": legacy});
+    assert!(validate_data("class", &class, "/data").is_empty());
+    class["spellcasting"]["cantripReplacement"] = json!(true);
+    assert!(validate_data("class", &class, "/data").is_empty());
+
+    let mut definition = json!({
+        "parent": {"target": "class.demo.keeper"},
+        "levels": [{"level": 3}],
+        "spellcasting": legacy
+    });
+    definition["spellcasting"]["cantripReplacement"] = json!(true);
+    assert!(validate_data("subclass", &definition, "/data").is_empty());
+    for required in ["cantrips", "list"] {
+        let mut invalid = definition.clone();
+        invalid["spellcasting"]
+            .as_object_mut()
+            .unwrap()
+            .remove(required);
+        assert!(
+            validate_data("subclass", &invalid, "/data")
+                .iter()
+                .any(|error| {
+                    error.path.starts_with("/data/spellcasting") && error.message.contains(required)
+                })
+        );
+    }
+    definition["spellcasting"]["cantripReplacement"] = json!(false);
+    assert!(
+        validate_data("subclass", &definition, "/data")
+            .iter()
+            .any(|error| { error.path == "/data/spellcasting/cantripReplacement" })
+    );
+}
+
+#[test]
 fn always_prepared_grants_require_spell_targets_and_class_owners() {
     let mut class = json!({"levels": [{"level": 1, "grants": [{
         "kind": "entry", "entry": {"target": "spell.demo.light"},
@@ -79,4 +119,73 @@ fn always_prepared_grants_require_spell_targets_and_class_owners() {
     grant["entry"]["target"] = json!("spell.demo.light");
     grant["preparedFor"]["target"] = json!("spell.demo.light");
     assert!(!validate_data("class", &class, "/data").is_empty());
+}
+
+#[test]
+fn resource_grants_accept_character_and_class_thresholds() {
+    let mut definition = json!({"grants":[{
+        "kind":"resource", "entry":{"target":"resource.demo.reserve"}, "amount":1,
+        "minLevel":5
+    }]});
+    assert!(validate_data("feature", &definition, "/data").is_empty());
+    definition["grants"][0]["class"] = json!({"target":"class.demo.scholar"});
+    let errors = validate_data("feature", &definition, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(references(&definition).contains(&(
+        "/grants/0/class/target".to_owned(),
+        "class.demo.scholar".to_owned()
+    )));
+
+    for invalid in [json!(0), json!(21), json!(2.5)] {
+        definition["grants"][0]["minLevel"] = invalid;
+        assert!(!validate_data("feature", &definition, "/data").is_empty());
+    }
+    let grant = definition["grants"][0].as_object_mut().unwrap();
+    grant.remove("minLevel");
+    assert!(!validate_data("feature", &definition, "/data").is_empty());
+    definition["grants"][0].as_object_mut().unwrap().remove("class");
+    assert!(validate_data("feature", &definition, "/data").is_empty());
+}
+
+#[test]
+fn school_repertoires_require_typed_tracks_and_ordered_exceptions() {
+    let mut definition = json!({
+        "parent": {"target": "class.demo.keeper"},
+        "levels": [{"level": 3}],
+        "spellcasting": {
+            "cantrips": {"target": "progression.demo.cantrips"},
+            "fixedCantrips": [{"target": "spell.demo.light"}],
+            "known": {"target": "progression.demo.known"},
+            "knownReplacement": true,
+            "knownRepertoire": {
+                "schools": ["abjuration", "evocation"],
+                "unrestricted": [{"level": 3, "count": 1}, {"level": 8, "count": 1}]
+            },
+            "list": {"class": {"target": "class.demo.scholar"}},
+            "slots": [{"level": 1, "progression": {"target": "progression.demo.slots"}}]
+        }
+    });
+    let errors = validate_data("subclass", &definition, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(references(&definition).contains(&(
+        "/spellcasting/fixedCantrips/0/target".to_owned(),
+        "spell.demo.light".to_owned(),
+    )));
+
+    let repertoire = &mut definition["spellcasting"]["knownRepertoire"];
+    repertoire["unrestricted"][1]["level"] = json!(3);
+    let errors = validate_data("subclass", &definition, "/data");
+    assert_eq!(
+        errors[0].path,
+        "/data/spellcasting/knownRepertoire/unrestricted/1/level"
+    );
+    definition["spellcasting"]["knownRepertoire"]["unrestricted"][1]["level"] = json!(8);
+    definition["spellcasting"]["knownRepertoire"]["schools"][0] = json!("foreign");
+    assert!(!validate_data("subclass", &definition, "/data").is_empty());
+    definition["spellcasting"]["knownRepertoire"]["schools"][0] = json!("abjuration");
+    definition["spellcasting"]
+        .as_object_mut()
+        .unwrap()
+        .remove("known");
+    assert!(!validate_data("subclass", &definition, "/data").is_empty());
 }

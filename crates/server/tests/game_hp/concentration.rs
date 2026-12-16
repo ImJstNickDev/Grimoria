@@ -685,6 +685,15 @@ async fn acquired_homebrew_concentration_rules_filter_school_spell_and_trigger(d
         .bind(release).bind(entry).bind(spell).execute(&db).await.unwrap();
     damage().await;
     assert_eq!(count().await.unwrap(), 4);
+    change(json!({"version":1,"benefit":"maintain","on":"damage"}))
+        .await
+        .unwrap();
+    damage().await;
+    assert_eq!(
+        count().await.unwrap(),
+        5,
+        "an unscoped rule from another release cannot protect the cast"
+    );
     change(json!({"version":1,"benefit":"advantage","on":"anySave"}))
         .await
         .unwrap();

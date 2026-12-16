@@ -37,6 +37,8 @@ La v0.5.9 **Declarative Rules Foundation** introduce capacità componibili, tag 
 La selezione **v0.5.10 Magic & Conditions** riguarda il lancio, la risoluzione al tavolo e la qualifica delle meccaniche abilitate. Le decisioni del tavolo su incantesimi, effetti e oggetti sono registrate per revisione. La #457 conserva la coda del censimento residuo nella Development Pool. [Decisioni del tavolo](magic-conditions.md#decisioni-del-tavolo-per-revisione) · [Censimento #457](https://github.com/ImJstNickDev/Grimoria/issues/457) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/28)
 
 
+La selezione corrente è **v0.5.11 Rules Parity**. Il contratto di ciclo raccoglie le famiglie selezionate, la fotografia di partenza e i criteri di qualifica. Il lavoro sui pack riparte dalla stampa esatta delle dipendenze operative e dai rami facoltativi scelti al tavolo. [Dipendenze operative](rules-coverage.md#citazioni-esterne-al-lock) · [Talenti alternativi all’ASI di classe 2014](../contracts/compendium/README.md) · [Scatto con più velocità nel 2024](combat-encounters.md) · [Session Cycle](session-cycle-v05.md#selezione-v0511--rules-parity) · [Milestone](https://github.com/ImJstNickDev/Grimoria/milestone/29)
+
 La v0.6 orchestra i moduli con il Director e la Mappa VTT resta prevista per la v0.8.
 
 | Per lavorare su | Leggi | Contratto che attraversa più moduli |

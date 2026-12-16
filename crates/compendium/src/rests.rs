@@ -2,11 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{builder::EntryRef, hit_points::HitPoints};
+use crate::{builder::EntryRef, hit_points::HitPoints, legacy::rest_feature_revision};
 
 /// Returns the Font of Inspiration that extends a qualified Bardic Inspiration pool.
 pub fn bardic_inspiration_font(inspiration: &EntryRef) -> Option<&'static str> {
-    if inspiration.legacy_revision() != Some(3) {
+    if rest_feature_revision(
+        &inspiration.pack_id,
+        &inspiration.pack_version,
+        &inspiration.entry_id,
+        inspiration.revision,
+    ) != Some(3)
+    {
         return None;
     }
     match (inspiration.pack_id.as_str(), inspiration.entry_id.as_str()) {
@@ -77,4 +83,93 @@ pub fn long_rest_hit_points(points: HitPoints) -> HitPoints {
         temporary: 0,
         ..points
     }
+}
+
+#[cfg(test)]
+#[test]
+fn consolidated_bardic_inspiration_retains_its_short_rest_source() {
+    for (pack, entry, font, revisions) in [
+        (
+            "official.phb-2014",
+            "feature.phb-2014.classfeature-bard-phb-1-bardic-inspiration",
+            "feature.phb-2014.classfeature-bard-phb-5-font-of-inspiration",
+            [12, 13],
+        ),
+        (
+            "official.phb-2024",
+            "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration",
+            "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration",
+            [14, 15],
+        ),
+    ] {
+        for (version, revision) in [
+            "1.6.0-alpha.10.consolidated.1",
+            "1.6.0-alpha.11.consolidated.1",
+        ]
+        .into_iter()
+        .zip(revisions)
+        {
+            let inspiration = EntryRef {
+                pack_id: pack.into(),
+                pack_version: version.into(),
+                entry_id: entry.into(),
+                revision,
+            };
+            assert_eq!(bardic_inspiration_font(&inspiration), Some(font));
+            assert_eq!(
+                bardic_inspiration_font(&EntryRef {
+                    revision: revision - 1,
+                    ..inspiration
+                }),
+                None
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn editorial_rest_features_require_the_reviewed_printing() {
+    let official = "official.phb-2024";
+    let editorial = "1.6.0-alpha.14.consolidated.1";
+    let inspiration = "feature.phb-2024.classfeature-bard-xphb-1-bardic-inspiration";
+    let font = "feature.phb-2024.classfeature-bard-xphb-5-font-of-inspiration";
+    let resurgence = "feature.phb-2024.classfeature-druid-xphb-5-wild-resurgence";
+    for feature in [inspiration, font, resurgence] {
+        assert_eq!(
+            rest_feature_revision(official, editorial, feature, 18),
+            Some(3)
+        );
+        for (pack, version, revision) in [
+            (official, editorial, 17),
+            (official, editorial, 19),
+            ("official.phb-2014", editorial, 18),
+            ("homebrew.atelier", editorial, 18),
+            (official, "1.6.0-alpha.14.consolidated.2", 18),
+            (official, "1.6.0-alpha.13.consolidated.1", 18),
+        ] {
+            assert_eq!(
+                rest_feature_revision(pack, version, feature, revision),
+                None
+            );
+        }
+    }
+    assert_eq!(
+        rest_feature_revision(official, editorial, "spell.phb-2024.n-3-haste", 18),
+        None
+    );
+    let pool = EntryRef {
+        pack_id: official.into(),
+        pack_version: editorial.into(),
+        entry_id: inspiration.into(),
+        revision: 18,
+    };
+    assert_eq!(bardic_inspiration_font(&pool), Some(font));
+    assert_eq!(
+        bardic_inspiration_font(&EntryRef {
+            revision: 17,
+            ..pool
+        }),
+        None
+    );
 }

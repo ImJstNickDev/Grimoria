@@ -8,8 +8,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{GameActor, Problem, Result, Tx, equipment, quantity};
-use crate::platform::catalog::transcribed_item::{
-    PossessionDefinition, Publication, publish_possession,
+use crate::platform::{
+    catalog::transcribed_item::{PossessionDefinition, Publication, publish_possession},
+    equipment_errata::EquipmentRule,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -50,6 +51,8 @@ pub(super) struct Secret {
     pub(super) field: Field,
     pub(super) label: String,
     pub(super) value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog_label: Option<bool>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -68,6 +71,40 @@ pub(in crate::platform) struct Item {
 impl Item {
     pub(super) fn secret_rows(&self) -> Result<Vec<Secret>> {
         serde_json::from_value(self.secrets.clone()).map_err(|_| Problem::internal())
+    }
+
+    pub(in crate::platform::game) fn refresh_catalog_labels(
+        &self,
+        previous_names: &[String],
+        previous_descriptions: &[String],
+        name: &str,
+        description: &str,
+    ) -> Result<Value> {
+        let mut secrets = self.secret_rows()?;
+        for secret in &mut secrets {
+            let (label, previous, replacement) = match secret.field {
+                Field::Name => ("Nome identificato", previous_names, name),
+                Field::Description => (
+                    "Descrizione identificata",
+                    previous_descriptions,
+                    description,
+                ),
+                _ => continue,
+            };
+            // Legacy inventory rows stored catalog labels without explicit provenance.
+            let catalog_label = secret.catalog_label.unwrap_or_else(|| {
+                secret.label == label
+                    && secret
+                        .value
+                        .as_ref()
+                        .is_some_and(|value| previous.contains(value))
+            });
+            if catalog_label {
+                secret.value = Some(replacement.to_owned());
+                secret.catalog_label = Some(true);
+            }
+        }
+        serde_json::to_value(secrets).map_err(|_| Problem::internal())
     }
 
     pub(super) fn public_name(&self) -> &str {
@@ -165,8 +202,18 @@ pub(super) async fn catalog_definition(
     actor: &GameActor,
     reference: &EntryRef,
 ) -> Result<CatalogDefinition> {
+    catalog_definition_at(tx, campaign, actor, reference, None).await
+}
+
+async fn catalog_definition_at(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    reference: &EntryRef,
+    release: Option<Uuid>,
+) -> Result<CatalogDefinition> {
     let revision = i32::try_from(reference.revision).map_err(|_| Problem::missing())?;
-    sqlx::query_as(
+    let catalog: CatalogDefinition = sqlx::query_as(
         "SELECT e.release_id, e.kind, COALESCE(e.entry->'data', '{}'::jsonb) AS data,
                  tr.summary->>'name' AS name, tr.description,
                  e.visibility = 'public' AS public
@@ -175,12 +222,16 @@ pub(super) async fn catalog_definition(
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
             COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) tr
          WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6
+           AND ($8::uuid IS NULL OR e.release_id=$8)
+           AND NOT e.operational
            AND e.kind IN ('item','equipment','weapon','armor','shield','magic-item','currency')
-           AND (r.campaign_id=$1 OR (r.campaign_id IS NULL AND EXISTS (
-             SELECT FROM grimoria.campaign_catalog_entries p
-             WHERE p.campaign_id=$1 AND p.release_id=e.release_id AND p.entry_id=e.entry_id
-           )))
-           AND grimoria.catalog_entry_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility)
+           AND CASE WHEN $8::uuid IS NOT NULL THEN
+                 grimoria.catalog_dependency_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility,true)
+               ELSE (r.campaign_id=$1 OR (r.campaign_id IS NULL AND EXISTS (
+                 SELECT FROM grimoria.campaign_catalog_entries p
+                 WHERE p.campaign_id=$1 AND p.release_id=e.release_id AND p.entry_id=e.entry_id
+               ))) AND grimoria.catalog_entry_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility)
+               END
          ORDER BY r.campaign_id NULLS LAST LIMIT 1",
     )
     .bind(campaign)
@@ -190,9 +241,24 @@ pub(super) async fn catalog_definition(
     .bind(&reference.entry_id)
     .bind(revision)
     .bind(actor.is_dm)
+    .bind(release)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(Problem::missing)
+    .ok_or_else(Problem::missing)?;
+    if grimoria_compendium::semantic::requires_concrete_variant(&catalog.data)
+        || EquipmentRule::for_entry(
+            &reference.pack_id,
+            &reference.pack_version,
+            &reference.entry_id,
+            revision,
+        )
+        .is_some_and(EquipmentRule::requires_concrete_variant)
+    {
+        return Err(Problem::conflict(
+            "Scegli una variante concreta di questo oggetto.",
+        ));
+    }
+    Ok(catalog)
 }
 
 pub(super) struct PreparedItem {
@@ -205,6 +271,26 @@ impl PreparedItem {
     pub(super) fn public_name(&self) -> &str {
         self.definition["name"].as_str().unwrap_or("Oggetto")
     }
+
+    pub(super) fn batches(&self, count: i64) -> i64 {
+        if equipment::requires_instance(&self.definition, &self.runtime) {
+            count
+        } else {
+            1
+        }
+    }
+
+    pub(super) fn remember_package(
+        &mut self,
+        item: Uuid,
+        release: Uuid,
+        source: &EntryRef,
+        path: &str,
+    ) {
+        self.definition["packageOrigin"] = json!({
+            "itemId":item,"releaseId":release,"reference":source,"path":path,
+        });
+    }
 }
 
 pub(super) async fn prepare(
@@ -212,6 +298,37 @@ pub(super) async fn prepare(
     campaign: Uuid,
     actor: &GameActor,
     input: &ItemInput,
+) -> Result<PreparedItem> {
+    prepare_at(tx, campaign, actor, input, None).await
+}
+
+pub(super) async fn prepare_component(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    reference: EntryRef,
+    release: Uuid,
+) -> Result<PreparedItem> {
+    let input = ItemInput {
+        name: None,
+        description: None,
+        reference: Some(reference),
+        mechanics: None,
+        initial_charges: None,
+        secrets: Vec::new(),
+    };
+    let prepared = prepare_at(tx, campaign, actor, &input, Some(release)).await?;
+    crate::platform::catalog::provenance::ensure_snapshot(tx, campaign, &prepared.definition)
+        .await?;
+    Ok(prepared)
+}
+
+async fn prepare_at(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    input: &ItemInput,
+    release: Option<Uuid>,
 ) -> Result<PreparedItem> {
     input.validate()?;
     let mut secrets: Vec<Secret> = input
@@ -222,6 +339,8 @@ pub(super) async fn prepare(
             field: secret.field,
             label: secret.label.trim().into(),
             value: secret.value.as_ref().map(|text| text.trim().into()),
+            catalog_label: matches!(secret.field, Field::Name | Field::Description)
+                .then_some(false),
         })
         .collect();
     let mut name = input
@@ -238,7 +357,7 @@ pub(super) async fn prepare(
         .to_owned();
     let mut mechanics = input.mechanics.clone();
     if let Some(reference) = &input.reference {
-        let catalog = catalog_definition(tx, campaign, actor, reference).await?;
+        let catalog = catalog_definition_at(tx, campaign, actor, reference, release).await?;
         if name.is_empty() {
             name = if secrets.iter().any(|secret| secret.field == Field::Name) {
                 "Oggetto non identificato".into()
@@ -339,6 +458,7 @@ fn add_secret(secrets: &mut Vec<Secret>, field: Field, label: &str, value: Optio
             field,
             label: label.into(),
             value,
+            catalog_label: matches!(field, Field::Name | Field::Description).then_some(true),
         });
     }
 }
@@ -366,17 +486,13 @@ pub(super) async fn insert(
     prepared: &PreparedItem,
 ) -> Result<Vec<Uuid>> {
     quantity(requested)?;
-    let (batches, count) = if equipment::requires_instance(&prepared.definition, &prepared.runtime)
-    {
-        if requested > 1_000 {
-            return Err(Problem::bad(
-                "Puoi creare fino a 1000 esemplari individuali per assegnatario.",
-            ));
-        }
-        (requested, 1)
-    } else {
-        (1, requested)
-    };
+    let batches = prepared.batches(requested);
+    if batches > 1_000 {
+        return Err(Problem::bad(
+            "Puoi creare fino a 1000 esemplari individuali per assegnatario.",
+        ));
+    }
+    let count = requested / batches;
     let ids = (0..batches).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
     let (character, deposit) = location.ids();
     sqlx::query(
@@ -420,7 +536,9 @@ pub(super) async fn in_deposit(
 ) -> Result<Vec<Item>> {
     Ok(sqlx::query_as(
         "SELECT id,character_id,deposit_id,quantity,revision,definition,runtime,secrets,acquired_at
-         FROM grimoria.inventory_items WHERE campaign_id=$1 AND deposit_id=$2 AND quantity>0
+         FROM grimoria.inventory_items i WHERE campaign_id=$1 AND deposit_id=$2 AND quantity>0
+           AND NOT EXISTS (SELECT FROM grimoria.combat_summons s
+              WHERE s.campaign_id=i.campaign_id AND s.transformed_item_id=i.id AND s.ended_at IS NULL)
          ORDER BY acquired_at,id",
     )
     .bind(campaign)
@@ -441,7 +559,7 @@ pub(super) async fn load(tx: &mut Tx<'_>, campaign: Uuid, id: Uuid) -> Result<It
     .ok_or_else(Problem::missing)
 }
 
-pub(super) async fn owned(
+pub(in crate::platform) async fn owned(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     character: Uuid,
@@ -463,6 +581,9 @@ pub(super) async fn move_item(
     count: i64,
     target: Location,
 ) -> Result<Uuid> {
+    if item.deposit_id.is_some() {
+        super::object_form::require_available(tx, campaign, item.id).await?;
+    }
     quantity(count)?;
     if item.quantity < count {
         return Err(Problem::conflict("La quantità disponibile è cambiata."));
@@ -480,6 +601,7 @@ pub(super) async fn move_item(
         fields.remove("equipped");
         fields.remove("attuned");
         fields.remove("attunementGateOverride");
+        fields.remove("sentientControl");
     }
     let (character, deposit) = target.ids();
     if count == item.quantity {
@@ -523,6 +645,19 @@ pub(super) async fn move_item(
     Ok(id)
 }
 
+pub(super) fn authorize_transfer(actor: &super::GameActor, item: &Item) -> Result<()> {
+    if !actor.is_dm
+        && item.character_id.is_some_and(|character| {
+            super::super::runtime::prevents_voluntary_detuning(item, character)
+        })
+    {
+        return Err(Problem::conflict(
+            "Il Dungeon Master deve confermare il trasferimento di questo esemplare.",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn set_quantity(
     tx: &mut Tx<'_>,
     campaign: Uuid,
@@ -531,7 +666,7 @@ pub(super) async fn set_quantity(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE grimoria.inventory_items SET quantity=$3, revision=revision+1,
-            runtime=CASE WHEN $3=0 THEN runtime-'equipped'-'attuned' ELSE runtime END
+            runtime=CASE WHEN $3=0 THEN runtime-'equipped'-'attuned'-'sentientControl' ELSE runtime END
          WHERE campaign_id=$1 AND id=$2",
     )
     .bind(campaign)

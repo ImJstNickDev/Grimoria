@@ -41,6 +41,7 @@
               "equipment",
               "magic-item",
               "creature",
+              "vehicle",
               "npc",
               "action",
               "condition",
@@ -71,6 +72,9 @@
               "public",
               "dm"
             ]
+          },
+          "availability": {
+            "const": "operational"
           },
           "translations": {
             "type": "object",

@@ -25,6 +25,7 @@ fn entry(id: &str, data: Value, selectable: bool) -> CatalogEntry {
         dependencies: BTreeMap::new(),
         homebrew: false,
         selectable,
+        operational: Default::default(),
     }
 }
 

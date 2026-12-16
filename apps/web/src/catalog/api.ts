@@ -38,12 +38,15 @@ export type CatalogLink = {
 };
 export type CatalogPrice = ShopPrice | {amount: string; symbol?: string; name: string};
 export type CatalogDetail = CatalogItem & {
+  canLookupPhysicalTotal?: boolean;
+  physicalLookupResult?: {total: number; rowIndex: number | null; houseRule?: true};
   description: string;
   price?: CatalogPrice;
   illustrations?: EntryIllustrationView[];
   data: Record<string, unknown>;
   relations: { kind: string; target: string; releaseId: string; revision: number; name?: string; language?: string }[];
   links?: CatalogLink[];
+  variants?: CatalogLink[];
   visibility: string;
 };
 export type SearchResult = {
@@ -109,6 +112,7 @@ export function searchCatalog(id: string, filters: SearchFilters, language: Lang
 
 export type EntryTarget = {
   entryId: string; releaseId?: string; revision?: number; packId?: string; packVersion?: string; includeLinks?: boolean;
+  physicalTotal?: number;
 };
 
 export function readEntry(id: string, target: EntryTarget, language: Language | undefined, signal: AbortSignal) {
@@ -119,6 +123,7 @@ export function readEntry(id: string, target: EntryTarget, language: Language | 
   if (target.packVersion) params.set('packVersion', target.packVersion);
   if (target.includeLinks) params.set('includeLinks', 'true');
   if (target.revision !== undefined) params.set('revision', String(target.revision));
+  if (target.physicalTotal !== undefined) params.set('physicalTotal', String(target.physicalTotal));
   return api<CatalogDetail>(`${campaignCatalogPath(id)}/entries/${encodeURIComponent(target.entryId)}?${params}`, { signal });
 }
 

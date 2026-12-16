@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { eligibleSpellOptions, changeSpellSelection, spellPools, poolCandidates } from '../src/builder/steps/spell-picker.ts';
+import { eligibleSpellOptions, changeSpellSelection, spellPools, poolCandidates, replacementOptions } from '../src/builder/steps/spell-picker.ts';
 
 const reference = (entryId) => ({packId: 'demo', packVersion: '1.0.0', entryId, revision: 1});
 const option = (id, name, available) => ({
@@ -46,4 +46,26 @@ test('a subclass spellbook shares ownership without pooling its quota into the c
   const catalog = poolCandidates(pools[0], picks, [wizard, savant], entry => entry.entryId);
   assert.equal(catalog.get(eligible.entry.entryId).targets.length, 0);
   assert.deepEqual(catalog.get(lightning.entry.entryId).targets.map(target => target.optionId), [lightning.id]);
+});
+
+test('school-restricted and unrestricted quotas share ownership but keep distinct pickers', () => {
+  const restricted = {...choice, id: 'restricted', label: 'Scuole ammesse', spellPurpose: 'known',
+    spellSchoolChoice: 'restricted', options: [eligible]};
+  const unrestricted = {...restricted, id: 'unrestricted', label: 'Qualsiasi scuola',
+    spellSchoolChoice: 'unrestricted', options: [eligible, lightning]};
+  const {pools} = spellPools([restricted, unrestricted], entry => entry.entryId);
+  assert.deepEqual(pools.map(pool => pool.label), ['Scuole ammesse', 'Qualsiasi scuola']);
+  const picked = {[restricted.id]: [eligible.id]};
+  const candidates = poolCandidates(pools[1], picked, [restricted, unrestricted], entry => entry.entryId);
+  assert.equal(candidates.get(eligible.entry.entryId).targets.length, 0);
+  assert.equal(candidates.get(lightning.entry.entryId).targets.length, 1);
+});
+
+test('replacement schools depend on the exact origin of the repertoire slot', () => {
+  const alternatives = {
+    options: [eligible, ineligible, lightning],
+    schoolRestriction: {eligibleOptions: [eligible.id], unrestrictedCandidates: {'previous-replacement': [lightning.id]}},
+  };
+  assert.deepEqual(replacementOptions(alternatives, 'ordinary-gain', lightning), [eligible]);
+  assert.deepEqual(replacementOptions(alternatives, 'previous-replacement', lightning), [eligible, ineligible]);
 });

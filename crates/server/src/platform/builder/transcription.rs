@@ -6,7 +6,9 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use grimoria_compendium::builder::{BuilderInput, EntryRef, ProficiencyRank};
+use grimoria_compendium::builder::{
+    BuilderInput, EntryRef, ProficiencyRank, TranscribedProficiencies,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json as DbJson};
@@ -82,6 +84,17 @@ pub(super) fn transcribed_scores(state: &Value) -> BTreeMap<String, i32> {
         .flat_map(|scores| scores.engine_values())
         .map(|(key, score)| (key.to_owned(), score))
         .collect()
+}
+
+pub(super) fn transcribed_proficiencies(state: &Value) -> Option<TranscribedProficiencies> {
+    let level = u8::try_from(state["proficiencyRanksLevel"].as_u64()?).ok()?;
+    if !(1..=20).contains(&level) {
+        return None;
+    }
+    let mut ranks: BTreeMap<String, ProficiencyRank> =
+        serde_json::from_value(state.get("proficiencyRanks")?.clone()).ok()?;
+    ranks.retain(|key, rank| rank.valid_for(key));
+    Some(TranscribedProficiencies { ranks, level })
 }
 
 impl Transcription {
@@ -682,7 +695,8 @@ async fn save_definition(
     }
     game::inventory::lock_campaign(&mut tx, campaign, true).await?;
     let DbJson(items): DbJson<Vec<OwnedItem>> = sqlx::query_scalar(
-        "SELECT coalesce(s.state->'items', '[]'::jsonb)
+        "SELECT coalesce((SELECT jsonb_agg(item-'grantCustody')
+                          FROM jsonb_array_elements(s.state->'items') item), '[]'::jsonb)
          FROM grimoria.characters c JOIN grimoria.character_sheets s
            ON (s.campaign_id, s.character_id) = (c.campaign_id, c.id)
          WHERE c.campaign_id=$1 AND c.id=$2 AND s.mode='transcription' AND c.status='active'

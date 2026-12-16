@@ -121,6 +121,27 @@ struct Attack {
     ranged_weapon: bool,
 }
 
+impl Attack {
+    fn normalize_provenance(&self, operation: &mut Operation) -> Result<()> {
+        let Operation::Damage { provenance, .. } = operation else {
+            return Ok(());
+        };
+        let source = provenance.as_ref().and_then(|source| source.attack_source);
+        if self.attack_hit && source == Some(AttackSource::NotAttack)
+            || self.ranged_weapon
+                && source.is_some_and(|source| source != AttackSource::RangedWeapon)
+        {
+            return Err(Problem::bad(
+                "Le dichiarazioni sull’origine del danno sono incompatibili.",
+            ));
+        }
+        if self.ranged_weapon {
+            provenance.get_or_insert_default().attack_source = Some(AttackSource::RangedWeapon);
+        }
+        Ok(())
+    }
+}
+
 impl Candidate {
     fn eligible(&self, attack: &Attack, operation: &Operation) -> bool {
         if !attack.attack_hit {
@@ -129,6 +150,7 @@ impl Candidate {
         let Operation::Damage {
             basis: DamageBasis::Original,
             parts,
+            provenance,
             override_final: None,
             ..
         } = operation
@@ -138,7 +160,10 @@ impl Candidate {
         let trigger = match self.trigger {
             Trigger::Hit => true,
             Trigger::VisibleHit => attack.attacker_visible,
-            Trigger::RangedWeaponHit => attack.ranged_weapon,
+            Trigger::RangedWeaponHit => {
+                provenance.as_ref().and_then(|source| source.attack_source)
+                    == Some(AttackSource::RangedWeapon)
+            }
         };
         trigger
             && parts.iter().any(|part| {
@@ -402,7 +427,7 @@ async fn request(
     headers: HeaderMap,
     input: std::result::Result<Json<Offer>, JsonRejection>,
 ) -> Result<Json<Value>> {
-    let Json(input) =
+    let Json(mut input) =
         input.map_err(|_| Problem::bad("Controlla i dati del danno e della reazione."))?;
     let (mut tx, actor) = begin_mechanics(&pool, &headers, campaign).await?;
     if !actor.is_dm {
@@ -430,6 +455,8 @@ async fn request(
         context.tx.commit().await?;
         return Ok(Json(done));
     }
+    // Keep the received wire payload as the idempotency fingerprint.
+    input.context.normalize_provenance(&mut input.operation)?;
     let session = context
         .authorize(&input.operation, Some(input.expected_session_id), false)
         .await?;
@@ -791,4 +818,58 @@ fn reduce(damage: &mut Operation, formula: &Reduction, roll: Option<u8>) -> Resu
         left -= u64::from(consumed);
     }
     Ok((reduction, total == reduction))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_legacy_ranged_hits_without_inventing_a_source() {
+        let attack = |ranged_weapon| Attack {
+            attack_hit: true,
+            attacker_visible: true,
+            ranged_weapon,
+        };
+        let damage = |provenance: Value| {
+            serde_json::from_value::<Operation>(json!({"kind":"damage","basis":"original",
+                "parts":[{"type":"piercing","amount":7}],"provenance":provenance}))
+            .unwrap()
+        };
+        let mut unknown = damage(Value::Null);
+        attack(false).normalize_provenance(&mut unknown).unwrap();
+        assert!(json!(unknown).get("provenance").is_none());
+        attack(true).normalize_provenance(&mut unknown).unwrap();
+        assert_eq!(
+            json!(unknown)["provenance"],
+            json!({"attackSource":"rangedWeapon"})
+        );
+
+        let mut typed = damage(json!({"attackSource":"rangedWeapon","magical":false}));
+        attack(false).normalize_provenance(&mut typed).unwrap();
+        assert_eq!(
+            typed
+                .defense_provenance()
+                .unwrap()
+                .applies_to("nonmagicalAttack"),
+            Some(true)
+        );
+        attack(true).normalize_provenance(&mut typed).unwrap();
+        assert_eq!(
+            typed
+                .defense_provenance()
+                .unwrap()
+                .applies_to("nonmagicalAttack"),
+            Some(true)
+        );
+
+        let mut spell = damage(json!({"attackSource":"spellAttack"}));
+        assert!(attack(true).normalize_provenance(&mut spell).is_err());
+        let mut environment = damage(json!({"attackSource":"notAttack"}));
+        assert!(
+            attack(false)
+                .normalize_provenance(&mut environment)
+                .is_err()
+        );
+    }
 }

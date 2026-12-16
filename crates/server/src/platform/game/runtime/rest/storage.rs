@@ -170,13 +170,22 @@ impl Progress {
             .any(|entry| entry.choice.blocks_next_rest())
     }
 
-    pub(super) fn expire(&mut self, next: RestKind, enrollment: OffsetDateTime) -> Vec<Uuid> {
+    pub(super) fn expire(
+        &mut self,
+        next: RestKind,
+        requirements_confirmed: bool,
+        enrollment: OffsetDateTime,
+    ) -> Vec<Uuid> {
         let mut expired = Vec::new();
         self.pending_choices.retain(|entry| {
             let superseded = match entry.choice {
                 Choice::RecordPortent { .. }
+                | Choice::RecordD20Substitution { .. }
                 | Choice::GrantResourceful { .. }
                 | Choice::RestChoice { .. } => next == RestKind::Long,
+                Choice::ReplaceRestProficiency { .. } => {
+                    next == RestKind::Long && requirements_confirmed
+                }
                 Choice::AcknowledgePreparation { .. } | Choice::PrepareSpells { .. } => {
                     next == RestKind::Long || self.kind == "short"
                 }
@@ -229,16 +238,15 @@ pub(in super::super) async fn pending_resource_choice(
                  ON m.campaign_id = p.campaign_id AND m.account_id = $3
                  AND m.joined_at = p.owner_joined_at AND m.revoked_at IS NULL
              WHERE p.campaign_id = $1 AND p.character_id = $2
-               AND (
-                   p.pending_choices @> jsonb_build_array(jsonb_build_object('choice',
-                       jsonb_build_object('kind', 'convertWildShape') ||
-                       CASE WHEN $4::text IS NULL THEN '{}'::jsonb
-                            ELSE jsonb_build_object('deferred', jsonb_build_array($4)) END))
-                   OR ($4::text IS NOT NULL AND EXISTS (
-                       SELECT FROM jsonb_array_elements(p.pending_choices) entry
-                       WHERE entry #>> '{choice,kind}' IN ('meditateForKi', 'recoverSorceryPoints')
-                         AND entry #>> '{choice,resourceId}' = $4
-                   ))
+               AND EXISTS (
+                   SELECT FROM jsonb_array_elements(p.pending_choices) entry
+                   WHERE (entry #>> '{choice,kind}' IN ('convertWildShape', 'convertResources')
+                          AND (CASE WHEN $4::text IS NOT NULL THEN (entry #> '{choice,deferred}') ? $4
+                               ELSE entry #>> '{choice,kind}' = 'convertWildShape'
+                                    OR (entry #> '{choice,conversions}') @> jsonb_build_array(jsonb_build_object('id','slotToWildShape'))
+                                    OR (entry #> '{choice,conversions}') @> jsonb_build_array(jsonb_build_object('id','wildShapeToSlot')) END))
+                      OR (entry #>> '{choice,kind}' IN ('meditateForKi', 'recoverSorceryPoints')
+                          AND entry #>> '{choice,resourceId}' = $4)
                )
          )",
     )

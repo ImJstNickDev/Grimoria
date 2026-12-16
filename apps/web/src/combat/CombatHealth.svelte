@@ -6,11 +6,14 @@
   import DamageReactionPrompt from '../game/runtime/DamageReactionPrompt.svelte';
   import HitPointForm from '../game/HitPointForm.svelte';
   import { applyHitPoints, hitPointError, previewHitPoints, readHitPoints, uncertainHitPointResult } from '../game/hp-api';
-  import type { HitPointView, PreparedOperation } from '../game/hp-model';
+  import type { DamageContextFields, DamageType, HitPointView, PreparedOperation } from '../game/hp-model';
   import Icon from '../ui/Icon.svelte';
   import { previewCreatureHp } from './api';
   import CombatCommandStatus from './CombatCommandStatus.svelte';
-  import type { CombatParticipant } from './model';
+  import CreatureDamageResult from './CreatureDamageResult.svelte';
+  import FiveFeetAttestation from './FiveFeetAttestation.svelte';
+  import TypedHitFeats from './TypedHitFeats.svelte';
+  import type { CombatParticipant, CreatureActionDamage, RetaliationAttackRoll, TypedHitChoice } from './model';
   import type { CombatSession } from './session.svelte';
 
   type HealthOperation = 'damage' | 'heal' | 'admin' | 'life';
@@ -25,9 +28,39 @@
   let reading = $state(false);
   let reason = $state('');
   let attempt = $state(0);
-  let pending = $state.raw<{ operation: PreparedOperation; commandId: string }>();
+  let pending = $state.raw<{ operation: PreparedOperation; commandId: string; resultId?: string }>();
+  let linked = $state.raw<CreatureActionDamage>();
+  let attack = $state.raw<RetaliationAttackRoll>();
+  let withinFiveFeet = $state<boolean>();
+  let typedHitChoices = $state.raw<TypedHitChoice[]>([]);
+  let typedHitReady = $state(true);
   const characterId = $derived(participant.characterId);
   const encounter = $derived(session.view?.active);
+  const damageContext = $derived.by((): DamageContextFields | undefined => {
+    if (characterId) return;
+    const defenses = participant.statBlock?.defenses as Record<string, {qualifier?: string}[]> | undefined;
+    if (!defenses) return;
+    const qualifiers = new Set(Object.values(defenses).flatMap(rows => rows.map(row => row.qualifier)));
+    return {
+      sourceMagic: qualifiers.has('nonmagical'),
+      silvered: qualifiers.has('nonmagicalAttackWithoutSilver'),
+      adamantine: qualifiers.has('nonmagicalAttackWithoutAdamantine'),
+      targetLight: qualifiers.has('targetInDimLightOrDarkness') || qualifiers.has('nonmagicalAttackInDimLightOrDarkness'),
+    };
+  });
+  const readyDamage = $derived(encounter?.creatureActionDamage?.filter(result => result.targetId === participant.id) ?? []);
+  const readyHits = $derived(encounter?.retaliationAttackRolls?.filter(roll => roll.targetId === participant.id) ?? []);
+  const needsDistance = $derived(participant.creatureActions?.retaliationNeedsDistance === true);
+  const attackNeedsDistance = $derived(needsDistance && !!attack && attack.retaliationEligible !== false && attack.withinFiveFeet == null);
+  function damageName(result: CreatureActionDamage) {
+    if (result.title) return result.title;
+    const source = encounter?.participants.find(row => row.id === result.sourceId);
+    const reaction = source?.creatureActions?.damageReaction;
+    if (reaction?.id === result.actionId) return reaction.name;
+    const action = source?.creatureActions?.legendary?.actions.find(row => row.id === result.actionId)
+      ?? source?.creatureActions?.recharge.find(row => row.id === result.actionId);
+    return action?.name ?? source?.name ?? 'Capacità della creatura';
+  }
   const snapshot = $derived.by((): HitPointView | undefined => {
     if (characterId) return sheet;
     if (!session.view || !encounter || encounter.revision === undefined || participant.hp === undefined || !participant.maxHp) return;
@@ -67,30 +100,40 @@
 
   function preview(prepared: PreparedOperation, signal: AbortSignal) {
     if (characterId) return previewHitPoints(campaignId, characterId, prepared, signal);
-    return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal);
+    const linked = attack && typedHitChoices.length ? {
+      attackRoll: {rollId: attack.rollId, revision: attack.revision},
+      withinFiveFeet: attackNeedsDistance ? withinFiveFeet : undefined,
+      typedHitFeats: typedHitChoices,
+    } : undefined;
+    return previewCreatureHp(campaignId, encounter!.id, participant.id, prepared, signal, linked);
   }
 
-  async function submit(prepared: PreparedOperation) {
+  async function submit(prepared: PreparedOperation, resultId?: string, linkedDistance?: boolean) {
     if (busy) return;
     if (characterId) {
       if (pending) return;
-      await applySheet(prepared, newCommandId());
+      await applySheet(prepared, newCommandId(), resultId);
       return;
     }
-    const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation }, prepared.revision);
+    if ((attackNeedsDistance && withinFiveFeet === undefined) || !typedHitReady) return;
+    const applied = await session.command('creatureHp', { participantId: participant.id, operation: prepared.operation,
+      creatureActionResultId: resultId, attackRoll: attack ? {rollId: attack.rollId, revision: attack.revision} : undefined,
+      typedHitFeats: typedHitChoices.length ? typedHitChoices : undefined,
+      withinFiveFeet: attackNeedsDistance ? withinFiveFeet : linkedDistance }, prepared.revision);
     if (applied) close();
   }
 
-  async function applySheet(prepared: PreparedOperation, commandId: string) {
+  async function applySheet(prepared: PreparedOperation, commandId: string, resultId?: string) {
     if (!characterId || busy) return;
     busy = true;
     problem = '';
     try {
-      await applyHitPoints(campaignId, characterId, prepared, new AbortController().signal, commandId);
+      await applyHitPoints(campaignId, characterId, prepared, new AbortController().signal, commandId, undefined, resultId);
       pending = undefined;
       close();
+      if (resultId) await session.refresh(true);
     } catch (error) {
-      pending = uncertainHitPointResult(error) ? { operation: prepared, commandId } : undefined;
+      pending = uncertainHitPointResult(error) ? { operation: prepared, commandId, resultId } : undefined;
       problem = pending ? 'L’esito va verificato. Puoi inviare di nuovo lo stesso comando.' : hitPointError(error, 'Operazione sui punti ferita non riuscita.');
     } finally {
       busy = false;
@@ -98,7 +141,10 @@
     }
   }
 
-  function close() { dialog = undefined; }
+  function close() {
+    dialog = undefined; linked = undefined; attack = undefined; withinFiveFeet = undefined;
+    typedHitChoices = []; typedHitReady = true;
+  }
   async function switchToAdministration() { close(); await tick(); dialog = 'admin'; }
 </script>
 
@@ -130,15 +176,48 @@
   {#if !dialog && problem}<p class="shell-alert" role="alert">{problem}</p>{/if}
 </div>
 
-{#snippet recovery()}
-  {#if !characterId}<CombatCommandStatus {session} onresolved={close} />{/if}
-  {#if pending}
-    <button class="shell-button" type="button" disabled={busy} onclick={() => pending && applySheet(pending.operation, pending.commandId)}>Verifica l’operazione</button>
+{#if snapshot?.capabilities.applyDamage && readyDamage.length}
+  <ul class="cb-list">
+    {#each readyDamage as result (result.id)}
+      <li><button type="button" class="shell-button" disabled={busy || session.busy || session.uncertain || !!pending}
+        onclick={() => { linked = result; problem = ''; }}>Danno · {damageName(result)}</button></li>
+    {/each}
+  </ul>
+{/if}
+
+{#if snapshot?.capabilities.applyDamage && readyHits.length}
+  <ul class="cb-list">
+    {#each readyHits as roll (roll.rollId)}
+      <li><button type="button" class="shell-button" disabled={busy || session.busy || session.uncertain}
+        onclick={() => { attack = roll; dialog = 'damage'; problem = ''; }}>Danno · {roll.label} · {encounter?.participants.find(row => row.id === roll.attackerId)?.name}</button></li>
+    {/each}
+  </ul>
+{/if}
+
+{#snippet attackEvidence(parts: {type: DamageType; amount: number}[], original: boolean)}
+  {#if attackNeedsDistance}<FiveFeetAttestation bind:value={withinFiveFeet} />{/if}
+  {#if attack?.typedHitFeats?.length}
+    <TypedHitFeats feats={attack.typedHitFeats} {parts} {original} critical={attack.critical}
+      onchange={(choices, ready) => { typedHitChoices = choices; typedHitReady = ready; }} />
   {/if}
 {/snippet}
 
-{#if snapshot && (dialog === 'damage' || dialog === 'heal')}
-  <CompanionHealthDialog {snapshot} initial={dialog} subject={participant.name} busy={busy || session.busy}
+{#snippet recovery()}
+  {#if !characterId}<CombatCommandStatus {session} onresolved={close} />{/if}
+  {#if pending}
+    <button class="shell-button" type="button" disabled={busy} onclick={() => pending && applySheet(pending.operation, pending.commandId, pending.resultId)}>Verifica l’operazione</button>
+  {/if}
+{/snippet}
+
+{#if snapshot && linked}
+  <CreatureDamageResult entry={linked} name={damageName(linked)} {snapshot} busy={busy || session.busy || !!pending}
+    {damageContext} {needsDistance} {problem} {recovery} onclose={close} {preview} {submit} />
+{:else if snapshot && (dialog === 'damage' || dialog === 'heal')}
+  <CompanionHealthDialog {snapshot} {damageContext} initial={dialog} subject={participant.name} busy={busy || session.busy}
+    recordedAttack={attack ? {critical: attack.critical, attackSource: attack.attackSource ?? undefined} : undefined}
+    evidence={attack ? attackEvidence : undefined}
+    evidenceKey={JSON.stringify([attack?.rollId, attack?.revision, withinFiveFeet, typedHitChoices])}
+    evidenceReady={typedHitReady && (!attackNeedsDistance || withinFiveFeet !== undefined)}
     reactionTarget={characterId ? {campaignId, characterId} : undefined} onReactionChanged={() => attempt++}
     checking={reading} {problem} {recovery} onclose={close} onadmin={switchToAdministration} {preview} {submit} />
 {:else if snapshot && dialog === 'admin'}

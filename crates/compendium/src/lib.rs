@@ -2,18 +2,22 @@
 
 pub mod archive;
 pub mod builder;
+pub mod creature_stats;
 pub mod domain_schema;
+pub mod encounter_scene;
 pub mod hit_points;
 pub mod legacy;
 pub mod magic;
 mod model;
+pub mod physical_lookup;
 mod price_numbers;
 mod relations;
 pub mod rests;
 pub mod rules;
 pub mod semantic;
+pub mod summons;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry as MapEntry};
 use std::sync::LazyLock;
 
 pub use model::*;
@@ -182,16 +186,20 @@ pub fn parse_pack(value: &Value) -> Result<Pack, Vec<ValidationError>> {
 fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
     let mut errors = semantic::check_pack(pack);
     let manifest = &pack.manifest;
+    let legacy_focus = legacy::focused_casting_revision(pack);
     // The SemVer library also checks numeric overflow in a parsed version component.
     check_version(&manifest.version, "/manifest/version", &mut errors);
-    let mut sources = BTreeSet::new();
+    let mut sources = BTreeMap::new();
     for (index, source) in manifest.sources.iter().enumerate() {
-        if !sources.insert(&source.id) {
-            errors.push(ValidationError::new(
+        match sources.entry(source.id.as_str()) {
+            MapEntry::Vacant(slot) => {
+                slot.insert(source.edition.as_str());
+            }
+            MapEntry::Occupied(_) => errors.push(ValidationError::new(
                 format!("/manifest/sources/{index}/id"),
                 "duplicate_source",
                 "Source IDs must be unique within a manifest.",
-            ));
+            )),
         }
     }
     let mut dependencies = BTreeSet::new();
@@ -260,7 +268,8 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 "Entry ID must begin with its exact kind and source.",
             ));
         }
-        if !sources.contains(&entry.source) {
+        let edition = sources.get(entry.source.as_str()).copied();
+        if edition.is_none() {
             errors.push(ValidationError::new(
                 format!("{path}/source"),
                 "unknown_source",
@@ -337,14 +346,79 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
                 "Declare the VTT token asset in this pack's manifest.",
             ));
         }
-        errors.extend(domain_schema::validate_data(
-            &entry.kind,
-            &entry.data,
-            &format!("{path}/data"),
-        ));
+        let data_path = format!("{path}/data");
+        if legacy_focus == Some(entry.revision)
+            && legacy::focused_casting_pins()["feature"] == entry.id
+            && legacy::focused_casting_pins()["source"] == entry.source
+        {
+            // Validate the historical declaration's effective scope. Persist the
+            // original entry so reinstall and existing revision pins stay exact.
+            let mut data = entry.data.clone();
+            data["concentrationCheck"]["allSpells"] = Value::Bool(true);
+            errors.extend(domain_schema::validate_data(&entry.kind, &data, &data_path));
+        } else {
+            errors.extend(domain_schema::validate_data(
+                &entry.kind,
+                &entry.data,
+                &data_path,
+            ));
+        }
+        if let Some(edition) = edition {
+            domain_schema::check_source_edition(entry, edition, &data_path, &mut errors);
+        }
         errors.extend(relations::check_types(entry, &path));
     }
+    if errors.is_empty() {
+        check_package_contents(pack, &mut errors);
+    }
     errors
+}
+
+// A package can contain another sealed package. Only follow those grants, never
+// ordinary item references. Cross-pack references follow the dependency DAG.
+fn check_package_contents(pack: &Pack, errors: &mut Vec<ValidationError>) {
+    let packages: BTreeMap<_, _> = pack
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.kind == "equipment" && entry.data["fixedPackage"] == true)
+        .map(|(index, entry)| (entry.id.as_str(), (index, &entry.data["grants"])))
+        .collect();
+    let mut visited = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    // Keep the traversal off the call stack even for a deeply nested import.
+    for &root in packages.keys() {
+        let mut stack = vec![(root, false)];
+        while let Some((id, leaving)) = stack.pop() {
+            if leaving {
+                active.remove(id);
+                visited.insert(id);
+                continue;
+            }
+            if visited.contains(id) {
+                continue;
+            }
+            let (index, grants) = packages[id];
+            active.insert(id);
+            stack.push((id, true));
+            for (position, grant) in grants.as_array().into_iter().flatten().enumerate() {
+                let Some(child) = grant["entry"]["target"].as_str() else {
+                    continue;
+                };
+                if active.contains(child) {
+                    errors.push(ValidationError::new(
+                        format!("/entries/{index}/data/grants/{position}/entry/target"),
+                        "package_cycle",
+                        "Un pacco non può contenere sé stesso, neppure tramite altri pacchi.",
+                    ));
+                    return;
+                }
+                if packages.contains_key(child) {
+                    stack.push((child, false));
+                }
+            }
+        }
+    }
 }
 
 fn check_languages<'a>(

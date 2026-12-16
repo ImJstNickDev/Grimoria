@@ -1042,6 +1042,29 @@
         "category": "craft"
       },
       "relations": []
+    },
+    {
+      "id": "vehicle.lantern.lantern-skiff",
+      "kind": "vehicle",
+      "source": "lantern",
+      "revision": 1,
+      "visibility": "dm",
+      "availability": "operational",
+      "translations": {
+        "en": {
+          "name": "Lantern Skiff",
+          "description": "A shallow skiff with a narrow lantern rack."
+        }
+      },
+      "data": {
+        "crewComplement": 2,
+        "hull": {
+          "armorClass": 12,
+          "hitPoints": 24,
+          "damageThreshold": 4
+        }
+      },
+      "relations": []
     }
   ]
 }

@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     mem::size_of,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -140,12 +140,12 @@ impl PreviewCache {
 }
 
 fn catalog_size(catalog: &ResolvedCatalog) -> Option<(usize, usize)> {
-    let count = catalog.active.len();
+    let count = catalog.active.len() + catalog.pinned.len();
     if count > MAX_ENTRIES {
         return None;
     }
     let mut bytes = size_of::<ResolvedCatalog>() + map_weight::<EntryRef, ResolvedEntry>(count);
-    for (reference, entry) in &catalog.active {
+    for (reference, entry) in catalog.active.iter().chain(&catalog.pinned) {
         let metadata = &entry.metadata;
         let engine = &entry.engine;
         bytes += reference_weight(reference)
@@ -177,6 +177,29 @@ fn catalog_size(catalog: &ResolvedCatalog) -> Option<(usize, usize)> {
                 .dependencies
                 .iter()
                 .map(|(key, value)| key.capacity() + value.capacity())
+                .sum::<usize>()
+            + map_weight::<String, EntryRef>(engine.operational.grants.len())
+            + engine
+                .operational
+                .grants
+                .iter()
+                .map(|(key, reference)| key.capacity() + reference_weight(reference))
+                .sum::<usize>()
+            + map_weight::<String, BTreeMap<String, EntryRef>>(
+                engine.operational.qualified_grants.len(),
+            )
+            + engine
+                .operational
+                .qualified_grants
+                .iter()
+                .map(|(path, targets)| {
+                    path.capacity()
+                        + map_weight::<String, EntryRef>(targets.len())
+                        + targets
+                            .iter()
+                            .map(|(key, reference)| key.capacity() + reference_weight(reference))
+                            .sum::<usize>()
+                })
                 .sum::<usize>();
         if bytes > MAX_RETAINED_WEIGHT {
             return None;

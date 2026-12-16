@@ -46,6 +46,25 @@ impl SpellTraits {
             .is_some_and(|k| k == "recipients");
         let current = target_max(data, rank, level);
         let damage = data["damage"].as_array();
+        let components = data
+            .pointer("/castDamageProfile/components")
+            .and_then(Value::as_array);
+        let damage_types = if let Some(components) = components {
+            let types: std::collections::BTreeSet<_> = components
+                .iter()
+                .filter_map(|component| component["types"].as_array())
+                .flatten()
+                .filter_map(|kind| serde_json::from_value(kind.clone()).ok())
+                .collect();
+            types.into_iter().collect()
+        } else {
+            traits["damageTypes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|kind| serde_json::from_value(kind.clone()).ok())
+                .collect()
+        };
         Self {
             requires_save: traits["requiresSave"] == true
                 || data.get("save").is_some()
@@ -53,6 +72,7 @@ impl SpellTraits {
             attack_roll: traits["attackRoll"] == true,
             automatic_projectiles: traits["automaticProjectiles"] == true,
             damage_dice: traits["damageDice"] == true
+                || components.is_some_and(|components| !components.is_empty())
                 || data
                     .pointer("/castFormula/kind")
                     .is_some_and(|k| k == "damage")
@@ -69,12 +89,7 @@ impl SpellTraits {
                 && target_max(data, rank + 1, level)
                     .zip(current)
                     .is_some_and(|(next, now)| next > now),
-            damage_types: traits["damageTypes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|t| serde_json::from_value(t.clone()).ok())
-                .collect(),
+            damage_types,
             charisma_limit: charisma.and_then(|m| u8::try_from(m.max(1)).ok()),
         }
     }

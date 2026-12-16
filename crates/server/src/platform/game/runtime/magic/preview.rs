@@ -7,11 +7,13 @@ pub(super) struct Preview {
     pub core_edition: Edition,
     pub release: Uuid,
     pub extra_cost: Vec<(Uuid, u32)>,
+    pub target_check: Option<target_usage::Check>,
     pub save_advantage: bool,
     pub material_costs: BTreeMap<Uuid, i64>,
     pub turn: Option<(Uuid, i32, TurnCast)>,
     pub concentration: Option<Uuid>,
     pub ready: bool,
+    pub fails_with_created_material: bool,
 }
 
 pub(super) async fn evaluate(
@@ -22,9 +24,6 @@ pub(super) async fn evaluate(
     mut combat: Option<&mut AbilityCombat>,
     selection: &Selection,
 ) -> Result<Preview> {
-    if let Some(id) = selection.reaction_id {
-        reactions::check(tx, campaign, sheet, id, &selection.spell, combat.as_deref()).await?;
-    }
     let opts = sources::options(
         tx,
         campaign,
@@ -40,6 +39,44 @@ pub(super) async fn evaluate(
         .find(|r| r.matches(selection))
         .ok_or_else(|| Problem::conflict("La fonte non concede questa modalità di lancio."))?;
     let mut missing = Vec::new();
+    let summon_variant = match (&opts.summon_variants, selection.summon_variant.as_deref()) {
+        (Some(variants), Some(id)) => Some(
+            variants
+                .iter()
+                .find(|row| row["id"] == id)
+                .ok_or_else(|| Problem::bad("La variante dell’evocazione non è disponibile."))?,
+        ),
+        (Some(variants), None) => {
+            missing.push(if variants.is_empty() {
+                "Nessuna variante dell’evocazione è disponibile."
+            } else {
+                "Scegli la variante dell’evocazione."
+            });
+            None
+        }
+        (None, Some(_)) => {
+            return Err(Problem::bad(
+                "Questa fonte non prevede una variante dell’evocazione.",
+            ));
+        }
+        (None, None) => None,
+    };
+
+    if let Some(id) = selection.reaction_id {
+        if option.turn_pool() != Some("reaction") {
+            return Err(Problem::conflict(
+                "L’opportunità richiede una modalità di lancio di reazione.",
+            ));
+        }
+        reactions::check(tx, campaign, sheet, id, &selection.spell, combat.as_deref()).await?;
+    }
+    if opts.data.get("magicSuppression").is_some()
+        && (!option.concentration || option.duration["kind"] != "timed")
+    {
+        return Err(Problem::conflict(
+            "La fonte di soppressione richiede una concentrazione con durata.",
+        ));
+    }
     if option.mode == Mode::DmException {
         if !actor.is_dm {
             return Err(Problem::forbidden());
@@ -62,7 +99,12 @@ pub(super) async fn evaluate(
     if !option.available {
         missing.push("Risorsa insufficiente.");
     }
+    if crate::platform::game::effects::suppression::blocks_casting(&sheet.state)? {
+        missing.push(checks::CAST_BLOCKED);
+    }
+    use crate::platform::game::transformation::CastingForm;
     if crate::platform::game::effects::activation_incapacitated(&sheet.state)?
+        || matches!(opts.form, CastingForm::Prohibited)
         || sheet
             .state
             .pointer("/hitPoints/current")
@@ -110,7 +152,7 @@ pub(super) async fn evaluate(
             opts.character_level,
             &mut missing,
         )?;
-        match metamagic::allocate(meta, option.resource_id.map(|id| (id, option.cost))) {
+        match metamagic::allocate(meta, &payment::totals(option.costs())?) {
             Ok(payments) => extra_cost = payments,
             Err(_) => missing.push("Punti insufficienti per la metamagia."),
         }
@@ -124,13 +166,52 @@ pub(super) async fn evaluate(
     if opts.data.get("castFormula").is_some() && option.formula.is_none() {
         missing.push("La formula del lancio richiede il livello o il modificatore della fonte.");
     }
+    if opts.data.get("castDamageProfile").is_some() && option.damage_profile.is_empty() {
+        missing.push("Il profilo dei danni richiede una cerchia valida per la fonte.");
+    }
+    match (
+        option.damage_upcast.as_ref(),
+        selection.damage_scaling_component,
+    ) {
+        (Some(rule), Some(index)) if rule.components.contains(&index) => {
+            let component = option
+                .damage_profile
+                .get_mut(index)
+                .ok_or_else(Problem::internal)?;
+            component.count = component
+                .count
+                .checked_add(rule.additional_dice)
+                .ok_or_else(Problem::internal)?;
+        }
+        (Some(_), None) => missing.push("Scegli quale componente riceve i dadi aggiuntivi."),
+        (_, Some(_)) => {
+            return Err(Problem::bad(
+                "Questo lancio non permette di potenziare la componente scelta.",
+            ));
+        }
+        (None, None) => {}
+    }
+    let identification = super::identification::enabled(&opts.data);
+    if identification
+        && !matches!(
+            selection.targets.as_slice(),
+            [Target::Caster
+                | Target::Person { .. }
+                | Target::Creature { .. }
+                | Target::Object { .. }]
+        )
+    {
+        return Err(Problem::bad(
+            "Scegli un solo oggetto o una sola creatura da toccare.",
+        ));
+    }
     let mut targets = Vec::new();
     if selection.targets.len() > 64 {
         return Err(Problem::bad("Troppi bersagli in questa dichiarazione."));
     }
     if option.target_scope == Some("self") && selection.targets.as_slice() != [Target::Caster] {
         return Err(Problem::bad(
-            "Questa fonte consente il lancio solo su chi porta l’oggetto.",
+            "Questa fonte consente il lancio solo su sé stessi.",
         ));
     }
     let limit = option.target_limit.as_ref();
@@ -171,7 +252,25 @@ pub(super) async fn evaluate(
                 };
                 opts.targets
                     .iter()
-                    .find(|r| r["kind"] == kind && r["id"] == id.to_string())
+                    .find(|r| {
+                        r["kind"] == kind
+                            && r["id"] == id.to_string()
+                            && (option.target_usage.is_some() || r["tracked"] != true)
+                    })
+                    .cloned()
+                    .ok_or_else(Problem::missing)?
+            }
+            Target::Object { id } => {
+                if !identification
+                    && (opts.data.get("objectToCreature").is_none() || selection.targets.len() != 1)
+                {
+                    return Err(Problem::bad(
+                        "Seleziona un solo oggetto per questa trasformazione.",
+                    ));
+                }
+                opts.targets
+                    .iter()
+                    .find(|row| row["kind"] == "object" && row["id"] == id.to_string())
                     .cloned()
                     .ok_or_else(Problem::missing)?
             }
@@ -189,7 +288,23 @@ pub(super) async fn evaluate(
         };
         targets.push(row);
     }
-    components::apply_exceptions(&mut option, selection, &mut missing);
+    let target_check = target_usage::preview(
+        tx,
+        sheet,
+        actor,
+        combat.as_deref(),
+        &option,
+        selection,
+        &opts.tracked_targets,
+        &mut missing,
+    )
+    .await?;
+    let beast = match opts.form {
+        CastingForm::AcquiredBeast(_) => true,
+        CastingForm::Ordinary => selection.attestations.wild_shape,
+        CastingForm::Prohibited => false,
+    };
+    components::apply_exceptions(&mut option, selection, beast, &mut missing);
     if option.components["material"].is_null() {
         option.required_focus = None;
     }
@@ -210,6 +325,16 @@ pub(super) async fn evaluate(
         missing.push("Conferma l’uso delle mani per le componenti richieste.");
     }
     let material = &option.components["material"];
+    materials::validate_created(
+        tx,
+        campaign,
+        actor,
+        material,
+        selection,
+        option.required_focus.is_some(),
+    )
+    .await?;
+    let created = selection.created_material.as_ref();
     let mut material_cost = None;
     if selection.consume_optional_material && material["optionalConsumption"] != true {
         return Err(Problem::bad(
@@ -231,7 +356,7 @@ pub(super) async fn evaluate(
     let pay_at_cast =
         consume && !deferred && (timing != Some("sequenceCompletion") || attest.sequence_complete);
     let quantity = material["quantity"].as_i64().unwrap_or(1);
-    let deferred_material = deferred.then(|| {
+    let deferred_material = (deferred && created.is_none()).then(|| {
         json!({"status":"pending","timing":timing,"quantity":quantity,
         "fromInventory":selection.material_id.is_some()})
     });
@@ -240,6 +365,7 @@ pub(super) async fn evaluate(
         selection,
         sheet.character_id,
         &opts.material_part_items,
+        created.and_then(|m| m.part_index),
         &mut missing,
     )?;
     if selection.material_id.is_some() && material.is_null() {
@@ -296,6 +422,7 @@ pub(super) async fn evaluate(
             material_cost = Some((id, quantity));
         }
     } else if !material.is_null()
+        && created.is_none()
         && material.get("parts").is_none()
         && !substitutes
         && (opts.materials_required || !attest.material)
@@ -351,7 +478,8 @@ pub(super) async fn evaluate(
         }
     } else if selection.recorded_action.is_some() || selection.turn_pool.is_some() {
         return Err(Problem::bad("Il turno associato non è disponibile."));
-    } else if option.turn_pool() == Some("reaction")
+    }
+    if option.turn_pool() == Some("reaction")
         && selection.reaction_id.is_none()
         && !attest.table_turn
     {
@@ -368,44 +496,11 @@ pub(super) async fn evaluate(
         &option,
         concentration,
     );
-    let requires_continuous_casting = option.mode == Mode::Ritual
-        || matches!(
-            option.casting_time["unit"].as_str(),
-            Some("round" | "minute" | "hour" | "day")
-        )
-        || option.casting_time["unit"] == "action"
-            && option.casting_time["amount"].as_u64().unwrap_or(1) > 1;
-    let long_casting = if requires_continuous_casting {
-        let can_pay_first_action = if let Some(window) = combat.as_deref_mut() {
-            if window.own_cast_round().is_some() {
-                let action = window
-                    .spell_payment(
-                        tx,
-                        campaign,
-                        actor,
-                        "action",
-                        selection.recorded_action,
-                        false,
-                    )
-                    .await?;
-                selection
-                    .recorded_action
-                    .map_or(action["available"] == true, |id| {
-                        action["recorded"] == id.to_string()
-                    })
-            } else {
-                false
-            }
-        } else {
-            true
-        };
-        Some(
-            json!({"canBegin":missing.is_empty() && can_pay_first_action,
-                    "replacesConcentration":concentration.is_some()}),
-        )
-    } else {
-        None
-    };
+    let requires_continuous_casting = option.requires_continuous_casting();
+    let long_casting = requires_continuous_casting.then(|| {
+        json!({"canBegin":missing.is_empty() && combat.as_deref().is_none_or(|window| window.own_cast_round().is_some()),
+                "replacesConcentration":concentration.is_some()})
+    });
     if option.mode == Mode::Ritual && !attest.ritual_time {
         missing.push("Attesta il tempo aggiuntivo del rituale.");
     } else if option.mode != Mode::Ritual
@@ -418,22 +513,33 @@ pub(super) async fn evaluate(
         material_costs.insert(id, quantity);
     }
     let ready = missing.is_empty();
-    let view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
+    let mut view = json!({"coreEdition":core_edition,"deferredMaterial":deferred_material,"longCasting":long_casting,"castingCheck":check,"metamagic":meta,"metamagicEffect":alteration,"metamagicPayments":extra_cost,"postRollOptions":post_roll,"option":option,"targets":targets,"missing":missing,"ready":ready,"payment":payment,
         "materialBreakdown":material_breakdown,"materialCost":material_cost.map(|(id,quantity)|json!({"id":id,"quantity":quantity})),
         "expectedTurn":combat.as_deref().map(AbilityCombat::turn),"concentrationId":concentration,
         "replacesConcentration":(option.concentration || requires_continuous_casting) && concentration.is_some(),
         "revision":sheet.revision});
+    if identification {
+        view["spellIdentification"] = Value::Bool(true);
+    }
+    if let Some(created) = created {
+        view["createdMaterial"] = json!(created);
+    }
+    if let Some(variant) = summon_variant {
+        view["summonVariant"] = variant.clone();
+    }
     Ok(Preview {
         view,
         core_edition,
         option,
         extra_cost,
+        target_check,
         save_advantage,
         release: opts.spell_release,
         material_costs,
         turn,
         concentration,
         ready,
+        fails_with_created_material: created.is_some(),
     })
 }
 
@@ -441,9 +547,17 @@ pub(super) fn selected_pool<'a>(
     option: &OptionView,
     selection: &'a Selection,
 ) -> Result<Option<&'a str>> {
-    match (option.turn_pool(), selection.turn_pool.as_deref()) {
+    let required = if option.requires_continuous_casting() {
+        Some("action")
+    } else {
+        option.turn_pool()
+    };
+    match (required, selection.turn_pool.as_deref()) {
         (Some("action"), Some("actionSurge")) => Ok(Some("actionSurge")),
         (Some(required), Some(actual)) if actual == required => Ok(Some(actual)),
+        (None, None) if selection.recorded_action.is_some() => Err(Problem::bad(
+            "Questo tempo di lancio non usa una disponibilità del turno.",
+        )),
         (required, None) => Ok(required),
         _ => Err(Problem::bad(
             "Questa disponibilità non corrisponde al tempo di lancio.",

@@ -15,8 +15,11 @@ export const castStatus = (status: CastRecord['status']) => statuses[status];
 export const castRank = (rank: number) => rank > 0 ? `${rank}° livello` : 'Trucchetto';
 export const signed = (number: number) => number < 0 ? `−${-number}` : `+${number}`;
 
-export function castOptionKey(choice: Pick<CastOption, 'source' | 'mode' | 'level' | 'resourceId' | 'itemId' | 'grantChoiceId'>) {
-  return JSON.stringify([referenceKey(choice.source), choice.mode, choice.level, choice.resourceId, choice.itemId, choice.grantChoiceId ?? null]);
+export function castOptionKey(choice: Pick<CastOption, 'source' | 'mode' | 'level' | 'resourceId' | 'itemId' | 'grantChoiceId' | 'castingTimeVariant'>) {
+  return JSON.stringify([
+    referenceKey(choice.source), choice.mode, choice.level, choice.resourceId,
+    choice.itemId, choice.grantChoiceId ?? null, choice.castingTimeVariant ?? null,
+  ]);
 }
 
 export function castSourceKey(choice: Pick<CastOption, 'source' | 'itemId' | 'grantChoiceId'>) {
@@ -59,6 +62,7 @@ export function castTime(value: MagicTime | null | undefined) {
   if (!value) return '';
   const {amount = 1, unit, kind} = value;
   if (unit && timeWords[unit]) return `${amount} ${timeWords[unit][amount === 1 ? 0 : 1]}`;
+  if (unit === 'special') return value.trigger ?? 'Speciale';
   if (kind === 'instantaneous') return 'Istantanea';
   if (kind === 'until-dispelled') return 'Fino a dissoluzione';
   if (kind === 'until-ended') return 'Fino al termine';

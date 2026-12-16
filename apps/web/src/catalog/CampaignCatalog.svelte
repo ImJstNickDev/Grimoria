@@ -4,15 +4,19 @@
   import ReleaseLock from './ReleaseLock.svelte';
   import Homebrew from './homebrew/Homebrew.svelte';
   import type { CatalogItem, EntryTarget } from './api';
+  import type { CombatSceneContext } from '../combat/api';
   import type { DuplicateOrigin } from './homebrew/model';
   import './catalog.css';
 
-  let { campaignId, canManage, canPublishInstance = false, revision = 0, onOpenCharacter }: {
+  let { campaignId, canManage, canPublishInstance = false, revision = 0, onOpenCharacter,
+    onOpenCombatScene, sceneRevision = 0 }: {
     campaignId: string;
     canManage: boolean;
     canPublishInstance?: boolean;
     revision?: number;
     onOpenCharacter?: (id: string) => void;
+    onOpenCombatScene?: (scene: CombatSceneContext) => void;
+    sceneRevision?: number;
   } = $props();
 
   type View = 'browse' | 'manuals' | 'homebrew';
@@ -76,6 +80,7 @@
   {#key `${campaignId}:${canManage}`}
     <div hidden={visibleView !== 'browse'}>
       <CatalogBrowse {campaignId} bind:target revision={catalogRevision}
+        onOpenCombatScene={canManage && visibleView === 'browse' ? onOpenCombatScene : undefined} {sceneRevision}
         onDuplicate={canManage ? duplicate : undefined}
         onBack={canManage && returningToDiff ? returnToDiff : undefined} />
     </div>

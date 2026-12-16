@@ -135,6 +135,8 @@
     session.buffer = null;
     session.wizard = null;
     session.provisional = null;
+    session.printingPanelScope = null;
+    session.languagePanelScope = null;
     archiveId = null;
     adoptionId = null;
     notice = '';
@@ -153,6 +155,8 @@
     session.buffer = null;
     session.wizard = null;
     session.provisional = null;
+    session.printingPanelScope = null;
+    session.languagePanelScope = null;
     problem = unavailable ? 'La bozza non è più disponibile.' : '';
     void load();
     if (builderAvailable) void loadBuilder();
@@ -276,7 +280,7 @@
     <SheetWorkspace rememberedTab={view.tab} onTab={tab=>{
       if(view?.type==='sheet') session.view={...view,tab};
     }} campaignId={campaign.id} characterId={view.id} accountId={people.viewerAccountId} {isDm} {revision} {combatRevision} {people}
-      onUpdate={onUpdate} />
+      bind:printingPanelScope={session.printingPanelScope} onUpdate={onUpdate} />
   {/key}
 {:else}
 <div class="campaign-stack" data-pwa-update-blocked={archiveId !== null || opening !== null ? '' : undefined}

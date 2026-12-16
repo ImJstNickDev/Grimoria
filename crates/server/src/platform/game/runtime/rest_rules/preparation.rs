@@ -19,8 +19,8 @@ pub(in super::super) struct PreparationPlan {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Spell {
-    reference: EntryRef,
+pub(in super::super) struct Spell {
+    pub(in super::super) reference: EntryRef,
     name: String,
     spell_level: u8,
 }
@@ -37,6 +37,15 @@ struct SavedPreparation {
     class: EntryRef,
     prepared: Vec<EntryRef>,
     baseline: BTreeSet<EntryRef>,
+    #[serde(default, rename = "itemSources", skip_serializing_if = "Vec::is_empty")]
+    item_sources: Vec<StudySource>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StudySource {
+    spell: EntryRef,
+    item_id: Uuid,
 }
 
 pub(in super::super) fn tracked_spells(
@@ -114,6 +123,7 @@ fn spell_from_pin(references: &[SheetReference], reference: &EntryRef) -> Option
 pub(in super::super) fn prepared_spells(
     sheet: &LockedSheet,
     references: &[SheetReference],
+    attuned_books: &BTreeSet<Uuid>,
 ) -> Vec<PreparedSpells> {
     stored(sheet)
         .into_iter()
@@ -127,7 +137,13 @@ pub(in super::super) fn prepared_spells(
             let prepared = updated_selection(&saved, &baseline)
                 .into_iter()
                 .filter(|spell| {
-                    !always.contains(spell) && spell_from_pin(references, spell).is_some()
+                    !always.contains(spell)
+                        && spell_from_pin(references, spell).is_some()
+                        && saved
+                            .item_sources
+                            .iter()
+                            .find(|source| source.spell == *spell)
+                            .is_none_or(|source| attuned_books.contains(&source.item_id))
                 })
                 .collect();
             Some(PreparedSpells {
@@ -136,6 +152,79 @@ pub(in super::super) fn prepared_spells(
             })
         })
         .collect()
+}
+
+pub(in super::super) fn study_sources(sheet: &LockedSheet) -> BTreeSet<Uuid> {
+    stored(sheet)
+        .into_iter()
+        .flat_map(|saved| saved.item_sources.into_iter().map(|source| source.item_id))
+        .collect()
+}
+
+pub(in super::super) fn study_preparation(
+    sheet: &LockedSheet,
+    references: &[SheetReference],
+    class: &EntryRef,
+) -> Option<(Vec<Spell>, BTreeSet<EntryRef>)> {
+    let baseline = tracked_spells(&sheet.report, class, "spells-prepared")?;
+    let mut current = stored(sheet)
+        .iter()
+        .find(|saved| saved.class == *class)
+        .map_or_else(
+            || baseline.clone(),
+            |saved| updated_selection(saved, &baseline),
+        );
+    let always = is_automatic(&sheet.report, class);
+    let ordinary = current
+        .difference(&always)
+        .filter_map(|spell| spell_from_pin(references, spell))
+        .collect();
+    current.extend(always);
+    Some((ordinary, current))
+}
+
+pub(in super::super) fn replace_from_spellbook(
+    sheet: &mut LockedSheet,
+    class: &EntryRef,
+    removed: &EntryRef,
+    prepared: &EntryRef,
+    source: Option<Uuid>,
+) -> Result<()> {
+    let baseline =
+        tracked_spells(&sheet.report, class, "spells-prepared").ok_or_else(Problem::missing)?;
+    let mut stored = stored(sheet);
+    let index = stored.iter().position(|saved| saved.class == *class);
+    let previous = index.map(|i| stored.remove(i));
+    let mut current = previous.as_ref().map_or_else(
+        || baseline.clone(),
+        |saved| updated_selection(saved, &baseline),
+    );
+    let always = is_automatic(&sheet.report, class);
+    if always.contains(removed)
+        || always.contains(prepared)
+        || !current.remove(removed)
+        || !current.insert(prepared.clone())
+    {
+        return Err(Problem::conflict(
+            "Le selezioni di preparazione sono cambiate.",
+        ));
+    }
+    let mut item_sources = previous.map(|saved| saved.item_sources).unwrap_or_default();
+    item_sources.retain(|source| current.contains(&source.spell));
+    if let Some(item_id) = source {
+        item_sources.push(StudySource {
+            spell: prepared.clone(),
+            item_id,
+        });
+    }
+    stored.push(SavedPreparation {
+        class: class.clone(),
+        prepared: current.into_iter().collect(),
+        baseline,
+        item_sources,
+    });
+    sheet.state["restPreparedSpells"] = json!(stored);
+    Ok(())
 }
 
 async fn plans(
@@ -463,11 +552,23 @@ pub(super) fn apply(
     for selection in changes {
         let baseline = tracked_spells(&sheet.report, &selection.class, "spells-prepared")
             .ok_or_else(Problem::missing)?;
-        stored.retain(|old| old.class != selection.class);
+        let item_sources = stored
+            .iter()
+            .position(|old| old.class == selection.class)
+            .map(|index| {
+                stored
+                    .remove(index)
+                    .item_sources
+                    .into_iter()
+                    .filter(|source| selection.prepared.contains(&source.spell))
+                    .collect()
+            })
+            .unwrap_or_default();
         stored.push(SavedPreparation {
             class: selection.class,
             prepared: selection.prepared,
             baseline,
+            item_sources,
         });
     }
     sheet.state["restPreparedSpells"] = json!(stored);

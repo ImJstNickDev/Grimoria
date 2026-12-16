@@ -4,6 +4,7 @@
     "grimoria:equipment/shield": {"source": "kind", "kind": "shield"},
     "grimoria:equipment/armor": {"source": "kind", "kind": "armor"},
     "grimoria:equipment/weapon": {"source": "kind", "kind": "weapon"},
+    "grimoria:weapon/bow": {"source": "declared"},
     "grimoria:equipment/magical": {"source": "kind", "kind": "magic-item"},
     "grimoria:armor/light": {"source": "category", "kind": "armor", "category": "light"},
     "grimoria:armor/medium": {"source": "category", "kind": "armor", "category": "medium"},

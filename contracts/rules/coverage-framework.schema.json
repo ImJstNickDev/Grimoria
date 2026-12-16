@@ -141,7 +141,6 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "tests",
             "sourceChecks"
           ],
           "properties": {
@@ -206,8 +205,42 @@
                   }
                 }
               }
+            },
+            "parameterizedRuntime": {
+              "$ref": "#/$defs/parameterizedRuntime"
             }
-          }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "tests"
+              ],
+              "not": {
+                "required": [
+                  "parameterizedRuntime"
+                ]
+              }
+            },
+            {
+              "required": [
+                "parameterizedRuntime"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "runtimeCases"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "legacyArchives"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
         }
       },
       "if": {
@@ -331,6 +364,7 @@
             }
           }
         },
+        "externalSourceReview": {"$ref": "#/$defs/artifact"},
         "legacyInventory": {
           "$ref": "#/$defs/artifact"
         }
@@ -486,8 +520,67 @@
         "obligations": {
           "$ref": "#/$defs/ids"
         },
+        "representedBy": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/sourceRepresentation"
+          }
+        },
         "artifact": {
           "$ref": "#/$defs/artifact"
+        }
+      },
+      "if": {
+        "required": [
+          "representedBy"
+        ]
+      },
+      "then": {
+        "required": [
+          "artifact"
+        ],
+        "properties": {
+          "status": {
+            "const": "reviewed"
+          }
+        }
+      }
+    },
+    "sourceRepresentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "obligation",
+        "reference",
+        "digest",
+        "archiveSha256",
+        "obligationDigest"
+      ],
+      "properties": {
+        "obligation": {
+          "$ref": "#/$defs/id"
+        },
+        "reference": {
+          "$ref": "#/$defs/reference",
+          "not": {
+            "required": [
+              "requiredPaths"
+            ]
+          }
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "obligationDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },
@@ -585,6 +678,322 @@
           "minimum": 1
         }
       }
+    },
+    "parameterizedRuntime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "productRevision",
+        "binarySha256",
+        "lockSha256",
+        "cases",
+        "executionArchives"
+      ],
+      "properties": {
+        "command": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/nonempty"
+          }
+        },
+        "productRevision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "binarySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "lockSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/parameterizedCase"
+          }
+        },
+        "executionArchives": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "parameterizedCase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "references",
+        "parameters",
+        "captures",
+        "checks",
+        "requires",
+        "interactionChecks"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "references": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/reference"
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/sourceParameter"
+          }
+        },
+        "captures": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/expectedHttpCapture"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/httpEvidenceCheck"
+          }
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "negative",
+              "permission",
+              "change",
+              "unchanged"
+            ]
+          }
+        },
+        "interactionChecks": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ids"
+          }
+        }
+      }
+    },
+    "sourceParameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "reference",
+        "pointer",
+        "value"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "reference": {
+          "$ref": "#/$defs/reference"
+        },
+        "pointer": {
+          "type": "string",
+          "pattern": "^/data/"
+        },
+        "value": {}
+      }
+    },
+    "expectedHttpCapture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "role",
+        "method",
+        "path",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "query": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "httpEvidenceCheck": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "kind",
+            "capture",
+            "pointer",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "absent"
+            },
+            "capture": {
+              "$ref": "#/$defs/id"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/response/body/"
+            },
+            "value": {
+              "$ref": "#/$defs/nonempty"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "kind",
+            "capture",
+            "pointer",
+            "value"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "value"
+            },
+            "capture": {
+              "$ref": "#/$defs/id"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/(?:request|response)/body/"
+            },
+            "value": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "kind",
+            "capture",
+            "pointer",
+            "parameter"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "const": "parameter"
+            },
+            "capture": {
+              "$ref": "#/$defs/id"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/response/body/"
+            },
+            "parameter": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "kind",
+            "before",
+            "operation",
+            "after",
+            "pointer",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kind": {
+              "enum": [
+                "change",
+                "unchanged"
+              ]
+            },
+            "before": {
+              "$ref": "#/$defs/id"
+            },
+            "operation": {
+              "$ref": "#/$defs/id"
+            },
+            "after": {
+              "$ref": "#/$defs/id"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/response/body/"
+            },
+            "from": {},
+            "to": {}
+          }
+        }
+      ]
     }
   }
 }

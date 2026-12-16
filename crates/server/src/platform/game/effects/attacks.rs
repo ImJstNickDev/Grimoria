@@ -1,4 +1,4 @@
-use super::{Condition, Effect, QualifiedRule, decode_effects};
+use super::{Condition, Effect, QualifiedRule, decode_effects, typed_hit::Consequence};
 use crate::platform::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,9 +22,19 @@ pub(in crate::platform) struct Circumstances {
 pub(in crate::platform) struct Conditions {
     rules: Vec<QualifiedRule>,
     restricted: bool,
+    attacks_against_advantage: bool,
+    attack_disadvantage: bool,
 }
 
 impl Conditions {
+    pub(in crate::platform) fn typed_attacks_against_advantage(&self) -> bool {
+        self.attacks_against_advantage
+    }
+
+    pub(in crate::platform) fn typed_attack_disadvantage(&self) -> bool {
+        self.attack_disadvantage
+    }
+
     pub(in crate::platform) fn read(value: Option<&Value>) -> Result<Self> {
         Ok(Self::from_effects(&decode_effects(value)?))
     }
@@ -34,7 +44,13 @@ impl Conditions {
             rules: effects.iter().filter_map(Effect::rule).collect(),
             restricted: effects
                 .iter()
-                .any(|effect| effect.restrict_movement_and_actions),
+                .any(|effect| !effect.suppressed() && effect.restrict_movement_and_actions),
+            attacks_against_advantage: effects
+                .iter()
+                .any(|effect| effect.typed_hit(Consequence::AttacksAgainstAdvantage)),
+            attack_disadvantage: effects
+                .iter()
+                .any(|effect| effect.typed_hit(Consequence::AttackDisadvantage)),
         }
     }
 
@@ -77,19 +93,22 @@ impl Conditions {
         let prone = target_conditions
             .clone()
             .any(|condition| matches!(condition, Condition::Prone | Condition::Unconscious));
-        let advantage = target_conditions.clone().any(|condition| {
-            matches!(
-                condition,
-                Condition::Blinded
-                    | Condition::Paralyzed
-                    | Condition::Petrified
-                    | Condition::Restrained
-                    | Condition::Stunned
-                    | Condition::Unconscious
-            )
-        }) || (prone && context.within_five_feet == Some(true))
+        let advantage = target.attacks_against_advantage
+            || target_conditions.clone().any(|condition| {
+                matches!(
+                    condition,
+                    Condition::Blinded
+                        | Condition::Paralyzed
+                        | Condition::Petrified
+                        | Condition::Restrained
+                        | Condition::Stunned
+                        | Condition::Unconscious
+                )
+            })
+            || (prone && context.within_five_feet == Some(true))
             || self.unseen_contribution(context.target_sees_attacker);
-        let disadvantage = (prone && context.within_five_feet == Some(false))
+        let disadvantage = self.attack_disadvantage
+            || (prone && context.within_five_feet == Some(false))
             || target.unseen_contribution(context.attacker_sees_target)
             || (context.grapple_source == Some(GrappleSource::Another)
                 && self.rules.contains(&QualifiedRule::Grappled2024));

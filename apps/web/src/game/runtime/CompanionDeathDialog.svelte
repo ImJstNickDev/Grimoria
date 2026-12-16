@@ -29,21 +29,32 @@
   let stable = $state(initial.life.state === 'stable');
   let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview }>();
   let previewProblem = $state('');
+  const physicalDice = $derived(snapshot.deathSavePhysicalDice);
+  let enteredWithToken = $state(initial.deathSavePhysicalDice?.token);
   const uid = $props.id();
 
   const correction = $derived(snapshot.capabilities.correctDeathSaves && (wasCorrecting || !snapshot.capabilities.recordDeathSave));
   const command = $derived.by((): HitPointOperation | null => {
     if (correction) return { kind: 'correctDeathSaves', successes: stable ? 0 : successes, failures: stable ? 0 : failures, stable };
     if (!snapshot.capabilities.recordDeathSave || !hpInteger(natural, 1) || natural > 20) return null;
-    const final = modified ? total : natural;
+    if (enteredWithToken !== physicalDice?.token) return null;
+    const final = modified ? total : physicalDice ? undefined : natural;
     if (final === undefined || !Number.isInteger(final) || final < -2_147_483_648 || final > 2_147_483_647) return null;
-    return { kind: 'deathSave', natural, total: final };
+    return { kind: 'deathSave', natural, total: final, expectedPhysicalDice: physicalDice?.token };
   });
   const result = $derived(accepted && previewMatches(accepted.input, snapshot, command) ? accepted.reply : null);
   const stabilized = $derived(result?.life.state === 'stable' && snapshot.life.state === 'dying' && !correction);
   const positive = $derived(result && !correction &&
     (stabilized || result.life.state === 'healthy' || result.life.successes > snapshot.life.successes));
   const negative = $derived(result && !correction && result.life.failures > snapshot.life.failures);
+
+  $effect(() => {
+    const currentToken = physicalDice?.token;
+    if (enteredWithToken !== currentToken) {
+      enteredWithToken = currentToken;
+      total = undefined;
+    }
+  });
 
   $effect(() => {
     const input = !checking && command ? prepareHitPointOperation(snapshot, command) : null;
@@ -94,6 +105,13 @@
         <select id={uid + '-failures'} bind:value={failures} disabled={stable}>{#each [0, 1, 2] as count}<option value={count}>{count}</option>{/each}</select>
         <label class="choice"><input type="checkbox" bind:checked={stable} /> Stabilizzato</label>
       {:else}
+        {#if physicalDice}
+          <p>Includi nel totale
+            {#each physicalDice.dice as die}
+              <strong>{die.sign === 'subtract' ? '−' : '+'}{die.count}d{die.sides}</strong>
+            {/each}
+          </p>
+        {/if}
         {#if modified}
           <p class="natural">Risultato naturale: {natural}</p>
           <NumberKeypad label="Totale del tiro" value={total} min={-2_147_483_648} max={2_147_483_647} placeholder="—"

@@ -1,0 +1,159 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.brasswork",
+    "name": "Brasswork",
+    "version": "1.0.0",
+    "sources": [
+      {
+        "id": "brasswork",
+        "name": "Brasswork",
+        "family": "demo",
+        "edition": "system"
+      }
+    ],
+    "languages": [
+      "en"
+    ],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "creature.brasswork.messenger",
+      "kind": "creature",
+      "source": "brasswork",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Messaggero di latta",
+          "description": "Original synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "statBlock": {
+          "size": "small",
+          "type": "construct",
+          "alignment": "unaligned",
+          "armorClass": 11,
+          "hitPoints": 9,
+          "movement": [
+            {
+              "mode": "walk",
+              "feet": 25
+            }
+          ],
+          "actions": [
+            {
+              "name": "Fischio",
+              "description": "Avvisa la bottega."
+            }
+          ]
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "magic-item.brasswork.clock",
+      "kind": "magic-item",
+      "source": "brasswork",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Orologio di tela",
+          "description": "Original synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "rarity": "uncommon",
+        "attunement": true,
+        "summon": {
+          "version": 1,
+          "statBlock": {
+            "packId": "demo.brasswork",
+            "packVersion": "1.0.0",
+            "entryId": "creature.brasswork.messenger",
+            "revision": 1
+          },
+          "maxActive": 1,
+          "rangeFeet": 30,
+          "endsAtZero": true,
+          "dismissAction": "bonusAction",
+          "initiative": "afterController",
+          "durationMinutes": 1,
+          "itemActivation": {
+            "action": "action",
+            "instanceProperty": "messenger-mark",
+            "limitPerCreator": true,
+            "recoverAtDawn": true
+          },
+          "variations": {
+            "creatureType": "elemental",
+            "alignment": "neutral",
+            "actionDescriptions": [
+              {
+                "index": 0,
+                "description": "Avvisa la piazza."
+              }
+            ]
+          }
+        }
+      },
+      "relations": []
+    },
+    {
+      "id": "spell.brasswork.pinwheel",
+      "kind": "spell",
+      "source": "brasswork",
+      "revision": 1,
+      "visibility": "public",
+      "translations": {
+        "en": {
+          "name": "Girandola",
+          "description": "Original synthetic mechanics fixture."
+        }
+      },
+      "data": {
+        "level": 1,
+        "school": "conjuration",
+        "castingTime": {
+          "amount": 1,
+          "unit": "action"
+        },
+        "range": {
+          "kind": "distance",
+          "feet": 30
+        },
+        "components": {
+          "verbal": true
+        },
+        "concentration": true,
+        "duration": {
+          "kind": "timed",
+          "amount": 2,
+          "unit": "minute",
+          "endsOn": ["elapsed", "concentration-lost"]
+        },
+        "visual": "persistent",
+        "summon": {
+          "version": 1,
+          "statBlock": {
+            "packId": "demo.brasswork",
+            "packVersion": "1.0.0",
+            "entryId": "creature.brasswork.messenger",
+            "revision": 1
+          },
+          "maxActive": 1,
+          "rangeFeet": 30,
+          "endsAtZero": true,
+          "dismissAction": "bonusAction",
+          "initiative": "independent",
+          "durationMinutes": 2,
+          "concentrationEnd": "loseControl"
+        }
+      },
+      "relations": []
+    }
+  ]
+}

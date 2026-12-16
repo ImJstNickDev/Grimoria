@@ -2,9 +2,10 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { latestRequest } from '../../campaigns/view';
   import { hitPointError } from '../hp-api';
-  import { damageDraft, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
-  import type { DamageDraftPart, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
+  import { damageDraft, damageProvenance, damageTypeKeys, damageTypes, defenseKinds, hpInteger, maxHitPoints, prepareHitPointOperation, previewMatches } from '../hp-model';
+  import type { DamageContextFields, DamageDraftPart, DamageProvenance, DamageType, HitPointOperation, HitPointPreview, HitPointView, PreparedOperation } from '../hp-model';
   import NumberKeypad from './NumberKeypad.svelte';
+  import DamageAttestations from './DamageAttestations.svelte';
   import Icon, { type IconName } from '../../ui/Icon.svelte';
   import { errorMessage } from '../../ui/api';
   import { newCommandId } from '../command';
@@ -14,12 +15,17 @@
   type Operation = 'damage' | 'heal' | 'temporary';
   type DamagePart = DamageDraftPart & { id: number };
 
-  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged }: {
+  let { snapshot, busy, checking, problem, onclose, onadmin, preview, submit, initial = 'damage', subject, recovery, reactionTarget, onReactionChanged, damageContext, recordedAttack, evidence, evidenceReady = true, evidenceKey = '' }: {
     snapshot: HitPointView;
     initial?: Operation;
     subject?: string;
     recovery?: Snippet;
     reactionTarget?: ReactionTarget;
+    damageContext?: DamageContextFields;
+    recordedAttack?: {critical: boolean; attackSource?: DamageProvenance['attackSource']};
+    evidence?: Snippet<[parts: {type: DamageType; amount: number}[], original: boolean]>;
+    evidenceReady?: boolean;
+    evidenceKey?: string;
     onReactionChanged?: () => void;
     busy: boolean;
     checking: boolean;
@@ -53,17 +59,20 @@
   let replace = $state<boolean>();
   let preparing = $state(false);
   let previewProblem = $state('');
-  let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview }>();
+  let accepted = $state.raw<{ input: PreparedOperation; reply: HitPointPreview; evidenceKey: string }>();
   let partList = $state<HTMLDivElement>();
   let reactionOptions = $state.raw<ReactionOption[]>([]);
   let reactionChoice = $state('');
   let attackHit = $state(false);
   let attackerVisible = $state(false);
   let rangedWeapon = $state(false);
+  let attestations = $state<DamageProvenance>({});
+  const attackSource = $derived(attestations.attackSource);
+  const rangedWeaponShield = $derived(snapshot.rangedWeaponShields?.[0]);
   let reactionBusy = $state(false);
   let reactionProblem = $state('');
 
-  const visibleTabs = $derived(tabs.filter(tab => snapshot.capabilities[tab.permission]));
+  const visibleTabs = $derived(tabs.filter(tab => snapshot.capabilities[tab.permission] && (!recordedAttack || tab.value === 'damage')));
   const operation = $derived(visibleTabs.some(tab => tab.value === selection) ? selection : visibleTabs[0]?.value);
   const { current, maximum, temporary } = $derived(snapshot.hitPoints);
   const activePart = $derived(parts.find(part => part.id === activeId));
@@ -88,7 +97,12 @@
   const requested = $derived.by((): HitPointOperation | null => {
     if (operation === 'damage') {
       const draft = damageDraft(basis, groups, basis === 'original' && override && snapshot.capabilities.overrideDamage);
-      return draft && { ...draft, ...(canRecordCritical && critical ? { critical } : {}) };
+      if (!draft) return null;
+      if (draft.basis === 'original' && !draft.overrideFinal && snapshot.capabilities.overrideDamage) {
+        const provenance = damageProvenance(attestations, damageContext, recordedAttack?.attackSource, rangedWeaponShield);
+        if (Object.values(provenance).some(value => value !== undefined)) draft.provenance = provenance;
+      }
+      return {...draft, critical: recordedAttack?.critical ?? (canRecordCritical && critical ? true : undefined)};
     }
     if (operation === 'heal' && hpInteger(healAmount, 1)) return { kind: 'heal', amount: healAmount };
     if (operation === 'temporary' && hpInteger(temporaryAmount, 1) && (temporary === 0 || replace !== undefined)) {
@@ -97,8 +111,8 @@
     return null;
   });
 
-  const result = $derived(accepted && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
-  const ready = $derived(!!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
+  const result = $derived(accepted && accepted.evidenceKey === evidenceKey && previewMatches(accepted.input, snapshot, requested) ? accepted.reply : null);
+  const ready = $derived(evidenceReady && !!result?.resolution && !busy && !checking && (operation !== 'damage' || incompleteCount === 0));
 
   const selectedReaction = $derived(reactionOptions.find(option => option.source.entryId === reactionChoice));
   const eligibleReaction = $derived(selectedReaction && attackHit && (
@@ -128,8 +142,9 @@
   });
 
   $effect(() => {
+    const observedEvidence = evidenceKey;
     const requestedOperation = requested;
-    const input = !checking && requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
+    const input = !checking && evidenceReady && requestedOperation ? prepareHitPointOperation(snapshot, requestedOperation) : null;
     previewProblem = '';
     if (!input) {
       preparing = false;
@@ -140,7 +155,7 @@
     const timer = window.setTimeout(async () => {
       try {
         const reply = await preview(input, request.signal);
-        if (request.current() && reply.revision === input.revision) accepted = { input, reply };
+        if (request.current() && reply.revision === input.revision) accepted = { input, reply, evidenceKey: observedEvidence };
       } catch (error) {
         if (request.current()) previewProblem = hitPointError(error, 'Impossibile calcolare il risultato.');
       } finally {
@@ -232,6 +247,7 @@
     void submit(prepareHitPointOperation(snapshot, command));
   }
 </script>
+
 <dialog class="health-dialog" bind:this={dialog} aria-label={subject ? "Punti ferita · " + subject : "Punti ferita"} aria-busy={checking || busy} onclose={onclose} data-pwa-update-blocked
   oncancel={(event) => { if (busy || reactionBusy) event.preventDefault(); }}>
   <form onsubmit={apply}>
@@ -298,13 +314,19 @@
             {/if}
             {#if tab.value === 'damage'}
               <div class="damage-options">
-                {#if canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
+                {#if basis === 'original' && !override && snapshot.capabilities.overrideDamage}
+                  <DamageAttestations bind:value={attestations} {damageContext} fixedSource={recordedAttack?.attackSource} shield={rangedWeaponShield}
+                    onSourceChanged={source => rangedWeapon = source === 'rangedWeapon'} />
+                {/if}
+                {#if evidence}{@render evidence(groups, basis === 'original' && !override)}{/if}
+                {#if recordedAttack?.critical}<p>Colpo critico</p>{/if}
+                {#if !recordedAttack && canRecordCritical}<label class="choice"><input type="checkbox" bind:checked={critical} /> Colpo critico già incluso nel totale</label>{/if}
                 {#if reactionOptions.length && basis === 'original' && !override}
                   <details>
                     <summary>Reazione prima del danno</summary>
                     <label class="choice"><input type="checkbox" bind:checked={attackHit} /> Attacco a segno</label>
                     <label class="choice"><input type="checkbox" bind:checked={attackerVisible} /> Attaccante visibile</label>
-                    <label class="choice"><input type="checkbox" bind:checked={rangedWeapon} /> Attacco con arma a distanza</label>
+                    {#if !attackSource}<label class="choice"><input type="checkbox" bind:checked={rangedWeapon} /> Attacco con arma a distanza</label>{/if}
                     <label class="choice">Capacità
                       <select bind:value={reactionChoice}>
                         <option value="">Scegli una capacità</option>
@@ -357,6 +379,7 @@
                   <p class="problem" role="alert">{previewProblem}</p>
                 {:else if result?.resolution}
                   {@const resolved = result.resolution}
+                  {#if result.phase}<p class="shell-hint">{result.phase.name} ripristina {result.phase.restoredHp} PF.</p>{/if}
                   {@const life = result.life}
                   {#if tab.value === 'damage'}
                     <dl class="breakdown">

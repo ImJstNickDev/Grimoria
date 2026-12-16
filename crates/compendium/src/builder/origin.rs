@@ -47,7 +47,7 @@ pub(super) fn modifier_increase(modifier: &Modifier) -> Option<(usize, f64)> {
     )
 }
 
-fn raw_increase(modifier: &Value) -> Option<(usize, f64)> {
+pub(super) fn raw_increase(modifier: &Value) -> Option<(usize, f64)> {
     increase(
         modifier["stat"].as_str()?,
         modifier["operation"].as_str()?,

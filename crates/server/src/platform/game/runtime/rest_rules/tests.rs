@@ -60,6 +60,8 @@ fn short_rest_refreshes_pact_separately_and_validates_typed_dice_atomically() {
                     },
                 ],
             },
+            OwnTurn::Physical,
+            &resource_conversions::Rules::default(),
         )
     };
     let original = sheet.state.clone();
@@ -121,6 +123,8 @@ fn legacy_long_rest_uses_shared_multiclass_allowance_and_requires_allocation() {
                 },
             ],
         },
+        OwnTurn::Physical,
+        &resource_conversions::Rules::default(),
     )
     .unwrap();
     assert_eq!(sheet.state["resources"][0]["current"], 1);

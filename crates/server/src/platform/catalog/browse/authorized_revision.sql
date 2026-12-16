@@ -8,6 +8,7 @@ WITH visible AS MATERIALIZED (
     JOIN grimoria.catalog_releases r ON r.id=f.release_id
     WHERE f.campaign_id=$1 AND ($3 OR f.account_id=$2)
       AND (r.campaign_id IS NULL OR r.campaign_id=$1)
+      AND NOT e.operational
       AND grimoria.catalog_entry_visible($1,$2,$3,e.release_id,e.entry_id,e.visibility)
       -- A public historical version cannot bypass a current restriction.
       AND NOT EXISTS (

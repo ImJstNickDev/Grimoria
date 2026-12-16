@@ -2,6 +2,59 @@ use grimoria_compendium::domain_schema::validate_data;
 use serde_json::json;
 
 #[test]
+fn antimagic_exemption_is_a_spell_area_declaration() {
+    let spell = |exemption| {
+        json!({"level":9,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "duration":{"kind":"timed","amount":10,"unit":"minute","endsOn":["elapsed"]},"concentration":false,
+        "antimagicAreaImmune":exemption})
+    };
+    let issues = validate_data("spell", &spell(json!(true)), "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+    for exemption in [
+        json!(false),
+        json!("ordinarySpell"),
+        json!({"ongoing":true}),
+    ] {
+        assert!(
+            validate_data("spell", &spell(exemption), "/data")
+                .iter()
+                .any(|issue| issue.path == "/data/antimagicAreaImmune")
+        );
+    }
+}
+
+#[test]
+fn simultaneous_damage_profiles_fix_components_and_upcast_choices_at_import() {
+    let spell = json!({"level":5,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "duration":{"kind":"instantaneous"},"concentration":false,
+        "castDamageProfile":{"version":1,"components":[
+            {"types":["fire"],"steps":[{"at":5,"count":4,"sides":6}]},
+            {"types":["radiant"],"steps":[{"at":5,"count":4,"sides":6}]}
+        ],"upcastChoice":{"components":[0,1],"countPerLevel":1}}});
+    let errors = validate_data("spell", &spell, "/data");
+    assert!(errors.is_empty(), "{errors:?}");
+    for (pointer, invalid) in [
+        ("/castDamageProfile/components/0/steps/0/at", json!(6)),
+        ("/castDamageProfile/components/1/steps/0/count", json!(0)),
+    ] {
+        let mut malformed = spell.clone();
+        *malformed.pointer_mut(pointer).unwrap() = invalid;
+        assert!(
+            !validate_data("spell", &malformed, "/data").is_empty(),
+            "{pointer}"
+        );
+    }
+    let mut invalid = spell.clone();
+    invalid["castDamageProfile"]["upcastChoice"]["components"][1] = json!(2);
+    assert!(!validate_data("spell", &invalid, "/data").is_empty());
+    let mut invalid = spell;
+    invalid["castDamageProfile"]["components"][1]["steps"][0]["bonus"] = json!(-4);
+    assert!(!validate_data("spell", &invalid, "/data").is_empty());
+}
+
+#[test]
 fn exhaustion_immunities_are_acquired_and_scoped_to_qualified_causes() {
     let data = |causes| json!({"exhaustionCauseImmunity":{"version":1,"causes":causes}});
     for kind in ["feature", "feat", "option", "trait"] {
@@ -360,6 +413,7 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
         assert_eq!(references(&data).len(), 1);
     }
     for rule in [
+        json!({"version":1,"on":"damage","benefit":"maintain","allSpells":true}),
         json!({"version":1,"on":"damage","benefit":"advantage"}),
         json!({"version":1,"on":"anySave","benefit":"advantage"}),
         json!({"version":1,"on":"damage","benefit":"maintain","school":"conjuration"}),
@@ -367,6 +421,8 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
         assert!(validate_data("feat", &definition(rule), "/data").is_empty());
     }
     for rule in [
+        json!({"version":1,"on":"damage","benefit":"maintain","allSpells":true,"school":"conjuration"}),
+        json!({"version":1,"on":"damage","benefit":"advantage","allSpells":true}),
         json!({"version":1,"on":"anySave","benefit":"maintain","school":"conjuration"}),
         json!({"version":1,"on":"damage","benefit":"maintain"}),
         json!({"version":2,"on":"damage","benefit":"advantage"}),
@@ -376,6 +432,43 @@ fn acquired_concentration_checks_limit_triggers_and_spell_filters() {
     ] {
         assert!(!validate_data("feat", &definition(rule), "/data").is_empty());
     }
+}
+
+#[test]
+fn legacy_focused_casting_requires_the_original_pack_content() {
+    let feature = "feature.tasha.classfeature-spellcaster-sidekick-tce-20-focused-casting";
+    let mut pack = json!({
+        "manifest": {
+            "schemaVersion": 1, "id": "official.tasha", "name": "Synthetic pack",
+            "version": "1.6.0-alpha.3", "languages": ["en"], "dependencies": [],
+            "sources": [{"id":"tasha","name":"Synthetic source","edition":"2014","family":"tce"}]
+        },
+        "entries": [{
+            "id": feature, "kind": "feature", "source": "tasha", "revision": 8, "visibility": "public",
+            "data": {"concentrationCheck":{"version":1,"on":"damage","benefit":"maintain"}},
+            "translations": {"en":{"name":"Steady hands","description":"An invented feature."}},
+            "relations": []
+        }]
+    });
+    for (pack_id, version, revision) in [
+        ("official.tasha", "1.6.0-alpha.2", 7),
+        ("official.tasha", "1.6.0-alpha.3", 8),
+        ("official.tasha", "1.6.0-alpha.4", 9),
+        ("homebrew.fixture", "1.6.0-alpha.3", 8),
+    ] {
+        pack["manifest"]["id"] = json!(pack_id);
+        pack["manifest"]["version"] = json!(version);
+        pack["entries"][0]["revision"] = json!(revision);
+        let errors = grimoria_compendium::parse_pack(&pack).unwrap_err();
+        assert!(
+            errors.iter().any(|error| {
+                error.code == "domain_schema" && error.path == "/entries/0/data/concentrationCheck"
+            }),
+            "{errors:?}"
+        );
+    }
+    pack["entries"][0]["data"]["concentrationCheck"]["allSpells"] = json!(true);
+    grimoria_compendium::parse_pack(&pack).unwrap();
 }
 
 #[test]
@@ -417,4 +510,125 @@ fn an_always_prepared_grant_uses_the_revised_preparation_rule() {
         }
         assert!(!validate(malformed).is_empty(), "{field}");
     }
+}
+
+#[test]
+fn fixed_summon_caster_clock_matches_the_spell_duration() {
+    let source = json!({
+        "level":4,"castingTime":{"amount":1,"unit":"action"},
+        "range":{"kind":"distance","feet":60},"components":{"verbal":true},
+        "concentration":true,"duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
+        "summon":{
+            "version":1,"initiative":"afterController","rangeFeet":60,
+            "statBlock":{"packId":"demo.brasswork","packVersion":"1.0.0",
+                         "entryId":"creature.brasswork.fixture-spirit","revision":1},
+            "durationMinutes":60,"durationAnchor":"caster","concentrationEnd":"dismiss",
+            "persistsBetweenEncounters":true
+        }
+    });
+    let issues = validate_data("spell", &source, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+
+    let mut equivalent = source.clone();
+    equivalent["castDurationSteps"] = json!([{
+        "at":5,"concentration":true,"duration":{"kind":"timed","amount":60,"unit":"minute","endsOn":["elapsed","concentration-lost"]}
+    }]);
+    let issues = validate_data("spell", &equivalent, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+
+    for (pointer, value) in [
+        ("/duration", json!({"kind":"instantaneous"})),
+        (
+            "/duration",
+            json!({"kind":"timed","amount":60,"unit":"turn","endsOn":["elapsed","concentration-lost"]}),
+        ),
+        ("/duration/amount", json!(2)),
+        ("/duration/endsOn", json!(["elapsed"])),
+        ("/concentration", json!(false)),
+        ("/summon/concentrationEnd", json!("loseControl")),
+        ("/summon/durationMinutes", json!(30)),
+        ("/summon/durationAnchor", json!("encounter")),
+    ] {
+        let mut malformed = source.clone();
+        *malformed.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            !validate_data("spell", &malformed, "/data").is_empty(),
+            "{pointer}"
+        );
+    }
+
+    let mut malformed = equivalent;
+    malformed["castDurationSteps"][0]["concentration"] = json!(false);
+    assert!(!validate_data("spell", &malformed, "/data").is_empty());
+    malformed["castDurationSteps"][0]["concentration"] = json!(true);
+    malformed["castDurationSteps"][0]["duration"]["amount"] = json!(1);
+    assert!(!validate_data("spell", &malformed, "/data").is_empty());
+
+    let mut missing_duration = source.clone();
+    missing_duration["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationMinutes");
+    assert!(!validate_data("spell", &missing_duration, "/data").is_empty());
+
+    let mut variant = source.clone();
+    let provider = variant["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("statBlock")
+        .unwrap();
+    variant["summon"]["variants"] =
+        json!([{"id":"one","name":"Variante sintetica","statBlock":provider}]);
+    assert!(!validate_data("spell", &variant, "/data").is_empty());
+    variant["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationAnchor");
+    assert!(validate_data("spell", &variant, "/data").is_empty());
+
+    let item = json!({"rarity":"uncommon","summon":source["summon"]});
+    assert!(!validate_data("magic-item", &item, "/data").is_empty());
+
+    let mut legacy = source;
+    legacy["summon"]
+        .as_object_mut()
+        .unwrap()
+        .remove("durationAnchor");
+    legacy["duration"]["amount"] = json!(2);
+    let issues = validate_data("spell", &legacy, "/data");
+    assert!(issues.is_empty(), "{issues:?}");
+    let profile: grimoria_compendium::summons::Definition =
+        serde_json::from_value(legacy["summon"].clone()).unwrap();
+    assert!(!profile.tracks_caster_duration());
+    assert!(
+        serde_json::to_value(profile)
+            .unwrap()
+            .get("durationAnchor")
+            .is_none()
+    );
+}
+
+#[test]
+fn one_shot_physical_dice_use_supported_saving_throw_scopes() {
+    let data = |scopes, consume| {
+        json!({
+            "level":0,"castingTime":{"amount":1,"unit":"action"},"range":{"kind":"self"},
+            "components":{"verbal":true},"duration":{"kind":"instantaneous"},"concentration":false,
+            "castEffectWindow":{"version":1,"on":"failedSave","until":"endOfCasterNextTurn"},
+            "effectLifecycle":{"version":1,"physicalRollBonus":{
+                "scopes":scopes,"count":1,"sides":4,"sign":"subtract","consume":consume
+            }}
+        })
+    };
+    for scopes in [
+        json!(["save"]),
+        json!(["concentration"]),
+        json!(["save", "concentration"]),
+    ] {
+        assert!(validate_data("spell", &data(scopes, "nextEligibleRoll"), "/data").is_empty());
+    }
+    for scopes in [json!(["attack"]), json!(["save", "abilityCheck"])] {
+        assert!(!validate_data("spell", &data(scopes, "nextEligibleRoll"), "/data").is_empty());
+    }
+    assert!(!validate_data("spell", &data(json!(["save"]), "onRequest"), "/data").is_empty());
 }

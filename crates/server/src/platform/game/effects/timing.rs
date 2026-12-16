@@ -95,7 +95,7 @@ enum Status {
     Suspended,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Duration {
     pub(crate) anchor: Anchor,
@@ -164,6 +164,11 @@ impl Duration {
         self
     }
 
+    pub(crate) fn after_current_start(mut self) -> Self {
+        self.skip_current_end = true;
+        self
+    }
+
     pub(crate) fn counting(&self) -> bool {
         self.status == Status::Counting
     }
@@ -197,6 +202,16 @@ impl Duration {
         self.skip_current_end = false;
         self.status = Status::Suspended;
         true
+    }
+
+    pub(crate) fn elapse_suspended(&mut self, rounds: u32) -> Result<bool> {
+        if self.counting() || rounds == 0 || self.rounds_remaining == 0 {
+            return Err(Problem::conflict(
+                "Indica il tempo di gioco trascorso per una durata sospesa.",
+            ));
+        }
+        self.rounds_remaining = self.rounds_remaining.saturating_sub(rounds);
+        Ok(self.rounds_remaining == 0)
     }
 
     pub(crate) fn resume(

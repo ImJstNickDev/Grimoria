@@ -2,15 +2,18 @@ use std::collections::BTreeMap;
 
 use grimoria_compendium::{
     builder::{
-        AppliedGrant, Benefit, DerivedValue, EntryRef, Proficiency, RuntimeSources,
-        RuntimeStatistics, derive_runtime_statistics, qualified_defenses,
+        AppliedGrant, Benefit, DerivedValue, EntryRef, RuntimeSources, RuntimeStatistics,
+        derive_runtime_statistics, qualified_defenses,
     },
     hit_points::Defense,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{storage::SheetReference, transcription::transcribed_scores};
+use super::{
+    storage::SheetReference,
+    transcription::{transcribed_proficiencies, transcribed_scores},
+};
 
 fn decode<T: DeserializeOwned>(value: Option<&Value>) -> Option<T> {
     serde_json::from_value(value?.clone()).ok()
@@ -48,15 +51,10 @@ pub(in crate::platform) fn project(
     references: &[SheetReference],
 ) -> RuntimeStatistics {
     let report = evaluation.unwrap_or(&Value::Null);
-    let grants = grants(report.get("grants"));
-    let proficiencies: Vec<Proficiency> = report
-        .pointer("/stats/proficiencies")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|value| decode(Some(value)))
-        .collect();
-    let snapshot: BTreeMap<String, DerivedValue> = report
+    let mut grants = grants(report.get("grants"));
+    let proficiencies = crate::platform::game::effective_training(state, report, references);
+    crate::platform::game::apply_training_grants(state, report, references, &mut grants);
+    let mut snapshot: BTreeMap<String, DerivedValue> = report
         .pointer("/stats/values")
         .and_then(Value::as_object)
         .into_iter()
@@ -134,11 +132,8 @@ pub(in crate::platform) fn project(
     let equipped: Vec<EntryRef> = decode(build.get("equipped")).unwrap_or_default();
     let selected_options = decode(report.get("retainedChoices"));
     let transcribed_ranks = (mode == "transcription")
-        .then(|| decode(state.get("proficiencyRanks")))
+        .then(|| transcribed_proficiencies(state))
         .flatten();
-    let ranks_level = state["proficiencyRanksLevel"]
-        .as_u64()
-        .and_then(|value| u8::try_from(value).ok());
     let sources = RuntimeSources {
         species: species.as_ref(),
         lineage,
@@ -149,14 +144,16 @@ pub(in crate::platform) fn project(
         equipped: &equipped,
         selected_options: selected_options.as_ref(),
         proficiency_records_incomplete: mode == "transcription" || evaluation.is_none(),
-        transcribed_proficiencies: transcribed_ranks.as_ref().zip(ranks_level),
+        transcribed_proficiencies: transcribed_ranks
+            .as_ref()
+            .map(|rank| (&rank.ranks, rank.level)),
     };
-    derive_runtime_statistics(
-        &snapshot,
-        &proficiencies,
-        &grants,
-        &transcribed_scores(state),
-        level,
-        &sources,
-    )
+    let scores = transcribed_scores(state);
+    crate::platform::game::effects::rest_reduction::adjust_abilities(
+        state,
+        &mut snapshot,
+        &scores,
+        references,
+    );
+    derive_runtime_statistics(&snapshot, &proficiencies, &grants, &scores, level, &sources)
 }

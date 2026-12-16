@@ -34,7 +34,7 @@ const kinds: Record<string, string> = {
   feature: 'Privilegio', option: 'Opzione', species: 'Specie', lineage: 'Lignaggio',
   trait: 'Tratto', background: 'Background', feat: 'Talento', spell: 'Incantesimo', currency: 'Valuta',
   item: 'Oggetto', equipment: 'Equipaggiamento', weapon: 'Arma', armor: 'Armatura',
-  shield: 'Scudo', 'magic-item': 'Oggetto magico', creature: 'Creatura', npc: 'PNG',
+  shield: 'Scudo', 'magic-item': 'Oggetto magico', creature: 'Creatura', vehicle: 'Veicolo', npc: 'PNG',
   action: 'Azione', condition: 'Condizione', effect: 'Effetto', table: 'Tabella',
   rule: 'Regola', setting: 'Ambientazione', adventure: 'Avventura', lore: 'Lore',
   'damage-type': 'Tipo di danno', language: 'Lingua', skill: 'Abilità', proficiency: 'Competenza',
@@ -68,6 +68,7 @@ const fields: Record<string, string> = {
   resistances: 'Resistenze', resource: 'Risorsa', save: 'Tiro salvezza', saves: 'Tiri salvezza',
   script: 'Scrittura', sections: 'Sezioni', sideFeet: 'Lato in piedi', sides: 'Facce',
   slots: 'Slot incantesimo', spellbook: 'Libro degli incantesimi', spellcasting: 'Incantesimi',
+  spellRecognition: 'Identificazione di un incantesimo', baseDc: 'CD base', skill: 'Abilità', advantage: 'Vantaggio',
   stacking: 'Cumulabilità', stat: 'Valore da modificare', stealthDisadvantage: 'Svantaggio a Furtività',
   strengthRequired: 'Forza richiesta', success: 'Con un successo', symbol: 'Simbolo', tags: 'Etichette',
   tokenAsset: 'Risorsa grafica del token', trigger: 'Innesco', variant: 'Variante', visual: 'Presenza sulla mappa',
@@ -85,7 +86,7 @@ const fields: Record<string, string> = {
   kind: 'Tipo', label: 'Etichetta', languages: 'Lingue', length: 'Lunghezza', level: 'Livello',
   levels: 'Progressione per livello', magnitude: 'Intensità', material: 'Materiale',
   max: 'Massimo', maximum: 'Massimo', min: 'Minimo', minimum: 'Minimo', modifiers: 'Modificatori',
-  movement: 'Movimento', name: 'Nome', operation: 'Operazione', options: 'Opzioni',
+  movement: 'Movimento', name: 'Nome', notes: 'Note', operation: 'Operazione', options: 'Opzioni',
   origin: 'Origine sulla mappa', parent: 'Classe base', persistence: 'Persistenza',
   prerequisites: 'Prerequisiti', proficiency: 'Competenza', radius: 'Raggio', range: 'Gittata',
   rarity: 'Rarità', recovery: 'Recupero', references: 'Riferimenti', resources: 'Risorse', ritual: 'Rituale',
@@ -98,7 +99,8 @@ const fields: Record<string, string> = {
 };
 
 const options: Record<string, string> = {
-  historical: 'Regole precedenti', gamingSet: 'Set da gioco della competenza', 'gaming-set': 'Set da gioco',
+  historical: 'Regole precedenti', gamingSet: 'Set da gioco della competenza',
+  equipmentFromProficiency: 'Equipaggiamento della competenza', 'gaming-set': 'Set da gioco',
   up: 'Per eccesso', down: 'Per difetto', feat: 'Talento', spell: 'Incantesimo',
   action: 'Azione', 'bonus-action': 'Azione bonus', reaction: 'Reazione',
   'until-ended': 'Fino al termine', 'concentration-lost': 'Perdita di concentrazione',
@@ -109,6 +111,7 @@ const options: Record<string, string> = {
   persistent: 'Persistente', none: 'Nessuno', direction: 'Direzione', special: 'Speciale',
   hemisphere: 'Emisfero', emanation: 'Emanazione', square: 'Quadrato', wall: 'Parete',
   minimum: 'Minimo', maximum: 'Massimo', advantage: 'Vantaggio', disadvantage: 'Svantaggio',
+  sameCastingClass: 'Classe di lancio posseduta', arcana: 'Arcana',
   level: 'Livello minimo', ability: 'Punteggio di caratteristica', rule: 'Regola descrittiva',
   proficiency: 'Competenza', modifier: 'Modificatore', resource: 'Risorsa',
   walk: 'Camminare', fly: 'Volare', climb: 'Scalare', swim: 'Nuotare', burrow: 'Scavare', hover: 'Fluttuare',

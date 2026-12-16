@@ -1,10 +1,38 @@
-import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, RuntimeEffect } from '../effects-api';
+import type { EffectDuration, EffectModifier, ExhaustionCause, ExhaustionExposure, ReductionProfile, ReductionTarget, RuntimeEffect } from '../effects-api';
+import { abilityLabels } from '../../builder/labels.ts';
 import { damageTypes, defenseKinds } from '../hp-model.ts';
 import type { CompanionEffect } from './model';
 
 export const effectModifierLabels = {
-  armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi', ...defenseKinds,
+  armorClass: 'Classe Armatura', initiative: 'Iniziativa', walk: 'Velocità a piedi',
+  restReduction: 'Riduzione temporanea', ...defenseKinds,
 };
+export const reductionTargets = {
+  hpMaximum: 'PF massimi', str: 'Forza', dex: 'Destrezza', con: 'Costituzione',
+  int: 'Intelligenza', wis: 'Saggezza', cha: 'Carisma',
+} satisfies Record<ReductionTarget, string>;
+export const reductionRestoration = {
+  shortOrLong: 'Termina al riposo breve o lungo',
+  long: 'Termina al riposo lungo',
+  longOutsideSource: 'Termina al riposo lungo fuori dall’area della fonte',
+  longAfterSourceCondition: 'Termina al riposo lungo dopo la fine della condizione associata',
+  sourceConditionEnds: 'Termina insieme alla condizione associata',
+  manual: 'Termina secondo i requisiti della fonte',
+} satisfies Record<ReductionProfile['restoration'], string>;
+
+export function reductionAmountBounds(profile?: ReductionProfile) {
+  const min = profile?.minimumAmount ?? 1;
+  const max = profile?.maximumAmount ?? 4294967295;
+  const hint = profile?.maximumAmount !== undefined ? `Da ${min} a ${max}`
+    : profile?.minimumAmount !== undefined ? `Almeno ${min}` : undefined;
+  return {min, max, hint};
+}
+
+export function validReductionAmount(amount: number | undefined, profile?: ReductionProfile) {
+  const {min, max} = reductionAmountBounds(profile);
+  return amount !== undefined && Number.isSafeInteger(amount) && amount >= min && amount <= max;
+}
+
 export const exhaustionCauseLabels = {
   dehydration: 'Disidratazione', malnutrition: 'Denutrizione', suffocation: 'Soffocamento',
 } satisfies Record<ExhaustionCause, string>;
@@ -15,7 +43,14 @@ export const exhaustionExposureLabels = {
 } satisfies Record<ExhaustionExposure, string>;
 
 export function describeEffectModifier(mod: EffectModifier) {
+  if (mod.kind === 'restReduction') {
+    const profile = mod.profile;
+    return profile
+      ? `${reductionTargets[profile.stat]} −${mod.amount} · ${reductionRestoration[profile.restoration]}`
+      : `Riduzione temporanea −${mod.amount}`;
+  }
   if (mod.kind === 'advantage') return 'Vantaggio all’iniziativa';
+  if (mod.kind === 'savingThrowAdvantage') return `Vantaggio ai tiri salvezza su ${abilityLabels[mod.ability]}`;
   if (mod.kind === 'disadvantage') return ({
     abilityCheck: 'Svantaggio alle prove di caratteristica',
     attack: 'Svantaggio ai tiri per colpire',
@@ -43,7 +78,7 @@ export function companionEffect(effect: RuntimeEffect): CompanionEffect {
       abilityCheck: 'alle prove di caratteristica', concentration: 'ai tiri per mantenere la concentrazione',
     };
     const contexts = new Intl.ListFormat('it').format(dice.scopes.map(scope => labels[scope]));
-    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico`);
+    modifiers.push(`${sign}${dice.count}d${dice.sides} ${contexts} · dado fisico${dice.consume ? " monouso" : ""}`);
   }
   return {
     id: effect.id, name: effect.exhaustionLevel ? `${effect.name} · Livello ${effect.exhaustionLevel}` : effect.name, description: effect.description, icon: 'effects',
@@ -52,6 +87,8 @@ export function companionEffect(effect: RuntimeEffect): CompanionEffect {
     duration: effect.duration,
     modifiers,
     ruling: effect.dependsOnConcentration ? 'Dipende dalla concentrazione.'
+      : effect.endOnRest === 'shortOrLong' ? 'Termina al prossimo riposo breve o lungo.'
+      : effect.endOnRest === 'long' ? 'Termina al prossimo riposo lungo.'
       : effect.exhaustionLevel ? `Livello di Esaurimento secondo le regole ${effect.edition ?? ''}.`
       : effect.qualifiedContributionSuppressed ? 'Il modificatore della fonte è già applicato da un altro effetto.'
       : effect.qualified ? 'Regola qualificata dalla fonte. Le altre regole si risolvono al tavolo.'

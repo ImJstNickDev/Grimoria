@@ -99,6 +99,7 @@ pub(super) async fn create(
         return Err(Problem::bad("Scegli un altro personaggio."));
     }
     let item = item::owned(tx, mutation.campaign, anchor, item_id, expected_revision).await?;
+    item::authorize_transfer(mutation.actor, &item)?;
     if item.quantity < count {
         return Err(Problem::conflict("La quantità disponibile è cambiata."));
     }
@@ -196,6 +197,13 @@ pub(super) async fn respond(
             return Err(Problem::conflict(
                 "L’esemplare offerto non è più disponibile.",
             ));
+        }
+        item::authorize_transfer(mutation.actor, &item)?;
+        if !super::super::transformation::equipment_available(
+            &sender.ok_or_else(Problem::missing)?.state,
+            Some(item.id),
+        )? {
+            return Err(Problem::conflict("L’oggetto è fuso con la forma corrente."));
         }
         let moved = item::move_item(
             tx,

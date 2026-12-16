@@ -113,7 +113,7 @@ pub(super) async fn meets_requirement(
     permits(tx, campaign, actor, &snapshot, &pins, item).await
 }
 
-pub(super) async fn meets_stored_requirement(
+pub(in crate::platform) async fn meets_stored_requirement(
     tx: &mut Tx<'_>,
     campaign: Uuid,
     actor: &GameActor,

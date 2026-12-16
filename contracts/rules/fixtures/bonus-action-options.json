@@ -1,0 +1,27 @@
+{
+  "manifest": {
+    "schemaVersion": 1,
+    "id": "demo.bonus-options",
+    "name": "Trails of Glass",
+    "version": "1.0.0",
+    "sources": [
+      {"id": "glasstrail", "name": "Trails of Glass", "family": "demo", "edition": "system"}
+    ],
+    "languages": ["en"],
+    "dependencies": []
+  },
+  "entries": [
+    {
+      "id": "feature.glasstrail.quick-steps",
+      "kind": "feature",
+      "source": "glasstrail",
+      "revision": 1,
+      "visibility": "dm",
+      "translations": {
+        "en": {"name": "Quick Steps", "description": "You can take the Dash action as a bonus action."}
+      },
+      "data": {"bonusActionOptions": {"version": 1, "actions": ["dash"]}},
+      "relations": []
+    }
+  ]
+}

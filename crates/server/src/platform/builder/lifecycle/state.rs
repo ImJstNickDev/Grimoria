@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::super::{
     catalog::ResolvedCatalog,
-    initial_state::{inventory_row, resource_kind, resource_row},
+    initial_state::{granted_inventory_row, resource_kind, resource_row},
 };
 use crate::platform::{Problem, Result};
 
@@ -119,7 +119,10 @@ pub(super) fn apply<'a>(
         let resolved = catalog.find(entry).ok_or_else(Problem::internal)?;
         match resolved.metadata.kind.as_str() {
             "item" | "equipment" | "weapon" | "armor" | "shield" | "magic-item" => {
-                append_item(&mut state, inventory_row(resolved, *quantity))?;
+                append_item(
+                    &mut state,
+                    granted_inventory_row(catalog, resolved, *quantity, grant)?,
+                )?;
             }
             "currency" => {
                 if let Some(coin) = after.standard_coins.get(entry) {
@@ -130,7 +133,10 @@ pub(super) fn apply<'a>(
                             .ok_or_else(Problem::internal)?
                     );
                 } else {
-                    append_item(&mut state, inventory_row(resolved, *quantity))?;
+                    append_item(
+                        &mut state,
+                        granted_inventory_row(catalog, resolved, *quantity, grant)?,
+                    )?;
                 }
             }
             _ => {}
