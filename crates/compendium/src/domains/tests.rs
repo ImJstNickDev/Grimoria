@@ -24,6 +24,48 @@ fn invalid(kind: &str, data: &Value) -> Vec<ValidationError> {
 }
 
 #[test]
+fn nested_packages_can_share_contents_but_cannot_recreate_themselves() {
+    let mut source: Value = serde_json::from_str(FIXTURE).unwrap();
+    let entries = source["entries"].as_array_mut().unwrap();
+    let template = entries
+        .iter()
+        .find(|row| row["kind"] == "equipment")
+        .unwrap()
+        .clone();
+    let first = entries.len();
+    for (name, children) in [
+        ("case", &["paper", "ink"][..]),
+        ("paper", &["bundle"][..]),
+        ("ink", &["bundle"][..]),
+        ("bundle", &["stand"][..]),
+    ] {
+        let mut item = template.clone();
+        item["id"] = json!(format!("equipment.lantern.{name}"));
+        let grants = children
+            .iter()
+            .map(|child| {
+                json!({
+                    "kind":"entry","entry":{"target":format!("equipment.lantern.{child}")}
+                })
+            })
+            .collect::<Vec<_>>();
+        item["data"] = json!({"fixedPackage":true, "grants":grants});
+        item["relations"] = json!([]);
+        entries.push(item);
+    }
+    let pack = parse_pack(&source).expect("two distinct packages can grant the same sealed item");
+    assert!(validate_relations(&pack, &BTreeMap::new()).is_empty());
+    for target in ["bundle", "case"] {
+        source["entries"][first + 3]["data"]["grants"][0]["entry"]["target"] =
+            json!(format!("equipment.lantern.{target}"));
+        let errors =
+            parse_pack(&source).expect_err("cyclic contents must fail before installation");
+        assert_eq!(errors[0].code, "package_cycle");
+        assert!(errors[0].path.ends_with("/entry/target"));
+    }
+}
+
+#[test]
 fn every_category_has_an_installable_original_example() {
     let pack = atlas();
     let errors = validate_relations(&pack, &BTreeMap::new());

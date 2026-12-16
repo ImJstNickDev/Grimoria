@@ -16,6 +16,10 @@ Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggon
 
 Una dotazione con contenuto fisso entra nell’inventario come pacco chiuso. Dal dettaglio scegli **Apri il pacco**, indica quanti pacchi aprire e verifica il contenuto nel riepilogo. La conferma scala i pacchi e aggiunge i componenti dell’esatta fonte nello stesso aggiornamento. La quantità di ciascun componente è quella dichiarata per pacco, moltiplicata per i pacchi aperti.
 
+Nei Content Pack il marcatore `data.fixedPackage` appartiene a un bene `equipment`. I suoi `grants` elencano da 1 a 64 componenti di tipo `entry`. La quantità predefinita è uno. Se un componente è a sua volta un pacco, rimane chiuso. Più dotazioni possono includere lo stesso pacco. L’importazione rifiuta i cicli con `package_cycle`.
+
+Per esempio, un corredo può contenere dieci fogli e un astuccio chiuso. L’operazione `openPackage` su due corredi consegna venti fogli e due astucci. Se un componente è inaccessibile, l’inventario resta invariato e l’errore non ne rivela il nome.
+
 ## Assegnare o identificare
 
 Il Dungeon Master sceglie **Assegna**, seleziona un bene del Compendium oppure prepara un oggetto personalizzato. Può impostare l’aspetto visibile, i dati meccanici supportati e le proprietà riservate. Le istanze con cariche o sintonia hanno identità indipendenti. Le quantità impilabili si possono separare. L’unione verifica definizione, stato, provenienza e conoscenze applicabili.

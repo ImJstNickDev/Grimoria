@@ -368,7 +368,57 @@ fn validate_pack(pack: &Pack) -> Vec<ValidationError> {
         }
         errors.extend(relations::check_types(entry, &path));
     }
+    if errors.is_empty() {
+        check_package_contents(pack, &mut errors);
+    }
     errors
+}
+
+// A package can contain another sealed package. Only follow those grants, never
+// ordinary item references. Cross-pack references follow the dependency DAG.
+fn check_package_contents(pack: &Pack, errors: &mut Vec<ValidationError>) {
+    let packages: BTreeMap<_, _> = pack
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.kind == "equipment" && entry.data["fixedPackage"] == true)
+        .map(|(index, entry)| (entry.id.as_str(), (index, &entry.data["grants"])))
+        .collect();
+    let mut visited = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    // Keep the traversal off the call stack even for a deeply nested import.
+    for &root in packages.keys() {
+        let mut stack = vec![(root, false)];
+        while let Some((id, leaving)) = stack.pop() {
+            if leaving {
+                active.remove(id);
+                visited.insert(id);
+                continue;
+            }
+            if visited.contains(id) {
+                continue;
+            }
+            let (index, grants) = packages[id];
+            active.insert(id);
+            stack.push((id, true));
+            for (position, grant) in grants.as_array().into_iter().flatten().enumerate() {
+                let Some(child) = grant["entry"]["target"].as_str() else {
+                    continue;
+                };
+                if active.contains(child) {
+                    errors.push(ValidationError::new(
+                        format!("/entries/{index}/data/grants/{position}/entry/target"),
+                        "package_cycle",
+                        "Un pacco non può contenere sé stesso, neppure tramite altri pacchi.",
+                    ));
+                    return;
+                }
+                if packages.contains_key(child) {
+                    stack.push((child, false));
+                }
+            }
+        }
+    }
 }
 
 fn check_languages<'a>(

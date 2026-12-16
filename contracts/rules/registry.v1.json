@@ -546,6 +546,13 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
       "owner": "Combat"
     },
+    "fixedPackage": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/equipment/properties/fixedPackage",
+      "owner": "Inventory and Character Builder",
+      "integrationTests": ["fixed_package_opens_atomically_with_exact_contents_and_idempotent_receipt"],
+      "documentation": "../../docs/inventory-economy.md"
+    },
     "vehicleControl": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/vehicleControl",
