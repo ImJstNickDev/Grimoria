@@ -71,7 +71,7 @@ const actors = [
 export async function mockCombat(context, origin, role, scenario, lifecycle, vehicleFixture) {
   const membershipEpoch = lifecycle && role === 'dm' ? '10000000-0000-4000-8000-000000000018' : epoch;
   const commands = [];
-  const attackRequests = [];
+  const rollRequests = [];
   const unexpected = [];
   const reads = [];
   const sceneReads = [];
@@ -366,6 +366,12 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       if (scenario === 'grip' && url.pathname === path + '/narrative/rolls') {
         return route.fulfill({ json:{items:[],nextCursor:null} });
       }
+      if (scenario === 'grip' && role === 'dm' && url.pathname === path + '/narrative/rolls/vehicle-options') {
+        return route.fulfill({ json:{sessionId:session, sources:[{
+          source:{releaseId:candidateId,entryId:'rule.test.navigation',revision:3},
+          name:'Guida',manual:'Manuale di prova',terrains:['land','water'],
+        }]} });
+      }
       if (scenario === 'grip' && url.pathname === path + '/narrative/rolls/missile-attraction') {
         return route.fulfill({ json:{candidates:[]} });
       }
@@ -464,7 +470,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
       }
     }
     if (request.method() === 'POST' && scenario === 'grip' && url.pathname === path + '/narrative/rolls') {
-      attackRequests.push(request.postDataJSON());
+      rollRequests.push(request.postDataJSON());
       return route.fulfill({json:{id:rollId}});
     }
     if (request.method() === 'POST' && scenario === 'created-object-campaign' && url.pathname === path + '/created-objects') {
@@ -504,7 +510,7 @@ export async function mockCombat(context, origin, role, scenario, lifecycle, veh
   });
 
   return {
-    commands, objectCommands, attackRequests, reads, sceneReads, communicationReads, communicationFormReads, unexpected,
+    commands, objectCommands, rollRequests, reads, sceneReads, communicationReads, communicationFormReads, unexpected,
     epoch: membershipEpoch, session,
     get id() { return lifecycle?.encounter ?? id; },
     get placements() { return placements; },

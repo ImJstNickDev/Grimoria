@@ -128,6 +128,35 @@ test('A custodian offers an encounter branch only to the Dungeon Master and keep
   assert.deepEqual(player.api.commands,[]);
 });
 
+test('La prova di guida vincola fonte, terreno e conferma alla sessione', async t => {
+  const {page,api} = await setup(t,'dm','grip',compact);
+  await page.getByRole('button',{name:'Nuova richiesta',exact:true}).click();
+  const form = page.locator('.n-roll-form');
+  await form.getByLabel('Tipo di tiro').selectOption('ability');
+  await form.getByLabel('Lina Cartografa').check();
+  await form.getByLabel('Titolo della richiesta').fill('Guida nella tempesta');
+  await form.getByLabel('Controllo del veicolo').selectOption({label:'Guida · Manuale di prova'});
+  const send = form.getByRole('button',{name:'Invia richiesta',exact:true});
+  const confirm = form.getByLabel('Confermo le circostanze difficili');
+  assert.equal(await confirm.isDisabled(),true);
+  assert.equal(await send.isDisabled(),true);
+  await form.getByLabel('Terreno').selectOption('land');
+  await confirm.check();
+  assert.equal(await send.isEnabled(),true);
+  await form.getByLabel('Terreno').selectOption('water');
+  assert.equal(await confirm.isChecked(),false);
+  assert.equal(await send.isDisabled(),true);
+  await confirm.check();
+  await send.click();
+  await page.getByText('Richiesta inviata.',{exact:true}).waitFor();
+  assert.equal(api.rollRequests.length,1);
+  assert.deepEqual(api.rollRequests[0].vehicleControl,{
+    source:{releaseId:candidateId,entryId:'rule.test.navigation',revision:3},
+    terrain:'water',confirmDifficult:true,
+  });
+  assert.equal(api.rollRequests[0].expectedSessionId,api.session);
+});
+
 test('Posizione in sella e mani attestate nel tiro fisico del Dungeon Master', async t => {
   const {page,api} = await setup(t,'dm','grip',compact);
   const mountButton = page.getByRole('button',{name:'Posizione in sella'});
@@ -165,10 +194,10 @@ test('Posizione in sella e mani attestate nel tiro fisico del Dungeon Master', a
   await record(page,'conditional-grip-compact');
   await send.click();
   await page.getByText('Richiesta inviata.',{exact:true}).waitFor();
-  assert.equal(api.attackRequests.length,1);
-  assert.deepEqual(api.attackRequests[0].attackContext.weaponGrip,
+  assert.equal(api.rollRequests.length,1);
+  assert.deepEqual(api.rollRequests[0].attackContext.weaponGrip,
     {itemId,itemRevision:7,grip:{hands:1,mountedAtTable:true,otherHandsAtTable:0}});
-  assert.equal(api.attackRequests[0].attackContext.weaponUse,undefined);
+  assert.equal(api.rollRequests[0].attackContext.weaponUse,undefined);
   assert.equal(api.commands.length,1,'L’attestazione del tiro non modifica la sella registrata');
 
   const player = await setup(t,'player','grip',compact);
