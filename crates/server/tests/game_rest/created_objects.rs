@@ -99,7 +99,7 @@ async fn install(db: &PgPool, table: &Table, character: Uuid, slot: Uuid, uses: 
         entries.push(entry(id, "spell", json!({
             "level":1,"school":"abjuration","range":{"kind":"self"},"castingTime":{"amount":1,"unit":unit},
             "duration":{"kind":"timed","amount":1,"unit":"hour","endsOn":["elapsed","concentration-lost"]},
-            "concentration":true,"components":{"material":{"description":"A two-part material","parts":[
+            "concentration":true,"components":{"material":{"description":"A two-part material","consumed":true,"parts":[
                 {"description":"A small gem"},{"description":"Powder","item":{"target":POWDER}}]
             }}
         })));
