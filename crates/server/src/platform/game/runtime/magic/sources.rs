@@ -631,14 +631,11 @@ pub(super) async fn options(
         option.attack_bonus = option
             .attack_bonus
             .map(|base| base.saturating_add(attack.value as i32));
-        option.attack_mode = match (
+        option.attack_mode = crate::platform::physical_d20::Mode::from_facts(
             has(ModifierOperation::Advantage),
             has(ModifierOperation::Disadvantage),
-        ) {
-            (true, false) => "advantage",
-            (false, true) => "disadvantage",
-            _ => "normal",
-        };
+        )
+        .as_str();
         option.attack_bonus_dice = dice.clone();
         if let Some(limit) = data.get("castTargetLimit") {
             let at = if limit["scale"] == "characterLevel" {

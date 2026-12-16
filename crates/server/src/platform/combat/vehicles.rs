@@ -358,7 +358,7 @@ pub(super) async fn operate(
 }
 
 struct Shot {
-    mode: &'static str,
+    mode: crate::platform::physical_d20::Mode,
     natural: u8,
     total: i16,
     hit: bool,
@@ -375,24 +375,14 @@ fn physical_shot(
     other_advantage: bool,
     other_disadvantage: bool,
 ) -> Result<Shot> {
-    if !(1..=attack.long_range_feet).contains(&distance)
-        || dice.iter().any(|d| !(1..=20).contains(d))
-    {
-        return Err(Problem::bad(
-            "Verifica la distanza attestata e i risultati del d20.",
-        ));
+    if !(1..=attack.long_range_feet).contains(&distance) {
+        return Err(Problem::bad("Verifica la distanza attestata."));
     }
     let disadvantage = other_disadvantage || distance > attack.normal_range_feet;
-    let (mode, natural) = match (other_advantage, disadvantage, dice) {
-        (true, false, [a, b]) => ("advantage", (*a).max(*b)),
-        (false, true, [a, b]) => ("disadvantage", (*a).min(*b)),
-        (advantage, disadvantage, [a]) if advantage == disadvantage => ("normal", *a),
-        _ => {
-            return Err(Problem::bad(
-                "I d20 fisici devono corrispondere al modo del tiro.",
-            ));
-        }
-    };
+    let mode = crate::platform::physical_d20::Mode::from_facts(other_advantage, disadvantage);
+    let natural = mode.choose(dice).ok_or_else(|| {
+        Problem::bad("I d20 fisici devono corrispondere al modo del tiro e avere valori da 1 a 20.")
+    })?;
     let total = i16::from(natural) + attack.modifier;
     let critical = natural == 20;
     let hit = critical || (natural != 1 && total >= i16::from(armor_class));

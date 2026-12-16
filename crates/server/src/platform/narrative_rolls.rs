@@ -197,14 +197,11 @@ impl RollStatistics {
 }
 
 fn effective_mode(requested: &str, advantage: bool, disadvantage: bool) -> Option<&'static str> {
-    let mode = match (
+    let mode = crate::platform::physical_d20::Mode::from_facts(
         advantage || requested == "advantage",
         disadvantage || requested == "disadvantage",
-    ) {
-        (true, false) => "advantage",
-        (false, true) => "disadvantage",
-        _ => "normal",
-    };
+    )
+    .as_str();
     (mode != requested).then_some(mode)
 }
 

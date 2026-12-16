@@ -338,11 +338,7 @@ async fn facts(tx: &mut Tx<'_>, check: &Check) -> Result<Option<SaveFacts>> {
     Ok(Some(SaveFacts {
         modifier,
         bonus_dice: bonus_dice(&state, CheckScope::Concentration)?,
-        mode: match (advantage, disadvantage) {
-            (true, false) => "advantage",
-            (false, true) => "disadvantage",
-            _ => "normal",
-        },
+        mode: crate::platform::physical_d20::Mode::from_facts(advantage, disadvantage).as_str(),
     }))
 }
 

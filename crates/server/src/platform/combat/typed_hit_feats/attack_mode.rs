@@ -2,20 +2,13 @@
 use crate::platform::{
     Problem, Result,
     game::effects::attacks::{Circumstances, Conditions},
+    physical_d20::Mode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::{Stored, Tx, rules};
-
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-enum Mode {
-    Normal,
-    Advantage,
-    Disadvantage,
-}
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -43,18 +36,6 @@ struct Preview {
     #[serde(default)]
     independent_attack: bool,
     circumstances: TableCircumstances,
-}
-
-fn choose(mode: Mode, dice: &[u8]) -> Option<u8> {
-    if dice.iter().any(|face| !(1..=20).contains(face)) {
-        return None;
-    }
-    match (mode, dice) {
-        (Mode::Normal, [a]) => Some(*a),
-        (Mode::Advantage, [a, b]) => Some(*a.max(b)),
-        (Mode::Disadvantage, [a, b]) => Some(*a.min(b)),
-        _ => None,
-    }
 }
 
 fn participants(stored: &Stored, source: Uuid, target: Uuid) -> Result<(&Value, &Value)> {
@@ -106,16 +87,10 @@ async fn mode(
     let (advantage, disadvantage) = effects
         .attack_conditions()
         .modes(&target_conditions, &circumstance);
-    Ok(
-        match (
-            advantage || own_advantage || table.advantage || help_advantage,
-            disadvantage || own_disadvantage || table.disadvantage,
-        ) {
-            (true, false) => Mode::Advantage,
-            (false, true) => Mode::Disadvantage,
-            _ => Mode::Normal,
-        },
-    )
+    Ok(Mode::from_facts(
+        advantage || own_advantage || table.advantage || help_advantage,
+        disadvantage || own_disadvantage || table.disadvantage,
+    ))
 }
 
 pub(in crate::platform::combat) async fn preview(
@@ -145,7 +120,7 @@ pub(in crate::platform::combat) async fn preview(
     )
     .await?;
     Ok(
-        json!({"mode":mode,"dice":if mode == Mode::Normal {1} else {2},"revision":stored.revision,
+        json!({"mode":mode,"dice":mode.dice(),"revision":stored.revision,
         "helpId":help_id}),
     )
 }
@@ -196,7 +171,7 @@ pub(in crate::platform::combat) async fn validate(
             "La modalità del tiro è cambiata. Verifica le attestazioni.",
         ));
     }
-    if choose(mode, &evidence.dice) != Some(natural) {
+    if mode.choose(&evidence.dice) != Some(natural) {
         return Err(Problem::bad(
             "Attesta i d20 fisici e il risultato selezionato con la modalità calcolata.",
         ));
@@ -204,19 +179,4 @@ pub(in crate::platform::combat) async fn validate(
     Ok(Some(
         json!({"mode":mode,"dice":evidence.dice,"circumstances":evidence.circumstances}),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Mode, choose};
-
-    #[test]
-    fn mode_requires_every_physical_die_and_uses_the_recorded_face() {
-        assert_eq!(choose(Mode::Advantage, &[3, 19]), Some(19));
-        assert_eq!(choose(Mode::Disadvantage, &[3, 19]), Some(3));
-        assert_eq!(choose(Mode::Normal, &[13]), Some(13));
-        assert_eq!(choose(Mode::Advantage, &[19]), None);
-        assert_eq!(choose(Mode::Normal, &[3, 19]), None);
-        assert_eq!(choose(Mode::Disadvantage, &[0, 7]), None);
-    }
 }

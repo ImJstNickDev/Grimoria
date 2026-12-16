@@ -116,11 +116,11 @@ pub(super) async fn request(
         json!({"effects":row.get("ruleEffects").cloned().unwrap_or_else(|| json!([]))});
     let (effect_advantage, disadvantage) =
         effects::roll_condition_modes(&effect_state, "saving-throw.con")?;
-    let mode = match (advantage || effect_advantage, disadvantage) {
-        (true, false) => "advantage",
-        (false, true) => "disadvantage",
-        _ => "normal",
-    };
+    let mode = crate::platform::physical_d20::Mode::from_facts(
+        advantage || effect_advantage,
+        disadvantage,
+    )
+    .as_str();
     sqlx::query(
         "INSERT INTO grimoria.narrative_rolls
         (id,campaign_id,session_id,author_id,kind,stat,label,instructions,mode,dc,public_dc,adjustment)

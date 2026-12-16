@@ -7,6 +7,7 @@ use super::{
 use crate::platform::{
     Problem, Result,
     game::{self, effects::attacks::Circumstances},
+    physical_d20::Mode as D20,
 };
 use grimoria_compendium::rules::AttackMode;
 use serde::{Deserialize, Serialize};
@@ -401,7 +402,7 @@ pub(super) async fn pending(
             attack["criticalOnHit"] = json!(target_rules.critical_on_hit(close));
             let (advantage, disadvantage) =
                 attacker_rules.modes(&target_rules, &circumstances(close));
-            attack["rollMode"] = json!(roll_mode(
+            attack["rollMode"] = json!(D20::from_facts(
                 offer.profile.0.advantage || base_advantage || advantage,
                 base_disadvantage || disadvantage
             ));
@@ -415,14 +416,6 @@ fn circumstances(within_five_feet: Option<bool>) -> Circumstances {
     Circumstances {
         within_five_feet,
         ..Default::default()
-    }
-}
-
-fn roll_mode(advantage: bool, disadvantage: bool) -> &'static str {
-    match (advantage, disadvantage) {
-        (true, false) => "advantage",
-        (false, true) => "disadvantage",
-        _ => "normal",
     }
 }
 
@@ -492,19 +485,11 @@ pub(super) async fn resolve(
         .modes(&target_rules, &circumstances);
     let advantage = rule.advantage || base_advantage || advantage;
     let disadvantage = base_disadvantage || disadvantage;
-    let natural = match (advantage, disadvantage, input.dice.as_slice()) {
-        (true, false, [a, b]) => *a.max(b),
-        (false, true, [a, b]) => *a.min(b),
-        (adv, dis, [a]) if adv == dis => *a,
-        _ => {
-            return Err(Problem::bad(
-                "Registra i risultati dei d20 richiesti dalla reazione.",
-            ));
-        }
-    };
-    if input.dice.iter().any(|face| !(1..=20).contains(face)) {
-        return Err(Problem::bad("Controlla le facce dei d20 fisici."));
-    }
+    let natural = D20::from_facts(advantage, disadvantage)
+        .choose(&input.dice)
+        .ok_or_else(|| {
+            Problem::bad("Registra i risultati dei d20 richiesti dalla reazione, da 1 a 20.")
+        })?;
     let choice = selected.definition;
     let index = stored
         .enc

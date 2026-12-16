@@ -16,13 +16,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum Mode {
-    Normal,
-    Advantage,
-    Disadvantage,
-}
+pub(super) use crate::platform::physical_d20::Mode;
 
 #[derive(Clone, Copy)]
 pub(super) enum Origin<'a> {
@@ -226,11 +220,7 @@ fn offer(source: &SourceState, subject: Subject<'_>) -> Result<Offer> {
             )?,
         )
     };
-    let mode = match (advantage, disadvantage) {
-        (true, false) => Mode::Advantage,
-        (false, true) => Mode::Disadvantage,
-        _ => Mode::Normal,
-    };
+    let mode = Mode::from_facts(advantage, disadvantage);
     Ok(Offer {
         mode,
         automatic_failure,
