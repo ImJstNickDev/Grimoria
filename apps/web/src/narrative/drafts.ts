@@ -1,7 +1,7 @@
 import type { ReturnPoint } from './return-point';
 import { getContext } from 'svelte';
 import type { Content, NoticePolicy, Subtab, Target } from './model';
-import type { RollKind, AttackCircumstances, AttackTarget, advantages } from './rolls';
+import type { RollKind, AttackCircumstances, AttackTarget, VehicleSelection, advantages } from './rolls';
 import type { Graph } from './engine/graph';
 import type { ToolOption } from './ToolReference.svelte';
 
@@ -37,6 +37,7 @@ export interface Drafts {
     helpTask?: string;
     helpTool?: string;
     selectedTool?: ToolOption;
+    vehicle?: VehicleSelection;
     attackTarget?: AttackTarget;
     attackCircumstances?: AttackCircumstances;
     notice: NoticePolicy;

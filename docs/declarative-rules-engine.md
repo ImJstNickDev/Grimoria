@@ -62,7 +62,7 @@ Il gruppo storico del Defender resta consultabile. La variante concreta dichiara
 
 ## Prove per il controllo dei veicoli
 
-Una voce `rule` può dichiarare `data.vehicleControl` versione 1 con un riferimento `land` e uno `water` a due competenze distinte di categoria `vehicle`. Il Dungeon Master può usare questa dichiarazione su una richiesta di prova fisica di caratteristica o abilità, scegliendo il tipo di veicolo e confermando le circostanze difficili. Il comando usa la release e la revisione selezionate dalla campagna. Se è in corso una sessione, il Dungeon Master conferma anche la sessione della richiesta.
+Una voce `rule` può dichiarare `data.vehicleControl` versione 1 con un riferimento `land` e uno `water` a due competenze distinte di categoria `vehicle`. In **RTDungeon → Interazioni → Nuova richiesta**, Il Dungeon Master può scegliere **Controllo del veicolo** su una prova fisica di caratteristica o abilità. Il compositore mostra per nome le fonti autorizzate dal lock della campagna e i terreni disponibili. Il Dungeon Master sceglie terra o acqua e conferma le circostanze difficili. La conferma vale per la sessione associata alla scelta.
 
 Il server legge la competenza effettiva del personaggio per il tipo attestato e applica il grado di competenza più alto già pertinente alla prova. Più concessioni della stessa competenza producono un solo bonus. I giocatori vedono il modificatore e possono rispondere con il totale registrato al tavolo. Fonte, variante e attestazione rimangono nello storico del Dungeon Master.
 

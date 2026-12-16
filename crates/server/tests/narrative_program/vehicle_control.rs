@@ -103,6 +103,32 @@ async fn difficult_vehicle_control_uses_exact_training_without_double_bonus_or_d
     .await;
     let release = &installed["releaseId"];
     select_lock(&f, json!([release])).await;
+    let options = checked(
+        f.api(&f.dm, Method::GET, "/rolls/vehicle-options", None)
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    let sources = options["sources"].as_array().unwrap();
+    let source = sources
+        .iter()
+        .find(|option| option["source"]["entryId"] == RULE)
+        .unwrap();
+    assert_eq!(
+        source["source"],
+        json!({"releaseId":release,"entryId":RULE,"revision":1})
+    );
+    assert_eq!(source["name"], RULE);
+    assert_eq!(source["terrains"], json!(["land", "water"]));
+    assert!(sources.iter().any(|option| {
+        option["source"]["entryId"] == wrong_rule && option["terrains"] == json!(["water"])
+    }));
+    checked(
+        f.api(&f.players[0], Method::GET, "/rolls/vehicle-options", None)
+            .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
 
     for (index, member) in f.players.iter().enumerate() {
         let character = member.character.unwrap();
@@ -150,15 +176,16 @@ async fn difficult_vehicle_control_uses_exact_training_without_double_bonus_or_d
         (0, "land", "skill", "perception", 4.0),
     ] {
         let player = &f.players[index];
-        let input = request(
+        let mut input = request(
             &f,
             &f.dm,
             player,
             kind,
             stat,
-            context(RULE, terrain, 1, true),
+            json!({"source": source["source"], "terrain": terrain, "confirmDifficult": true}),
         )
         .await;
+        input["expectedSessionId"] = options["sessionId"].clone();
         let created = checked(
             f.api(&f.dm, Method::POST, "/rolls", Some(input.clone()))
                 .await,
@@ -216,6 +243,22 @@ async fn difficult_vehicle_control_uses_exact_training_without_double_bonus_or_d
         )
         .await;
     }
+    let mut stale_session = request(
+        &f,
+        &f.dm,
+        player,
+        "ability",
+        "dex",
+        context(RULE, "land", 1, true),
+    )
+    .await;
+    stale_session["expectedSessionId"] = json!(Uuid::new_v4());
+    checked(
+        f.api(&f.dm, Method::POST, "/rolls", Some(stale_session))
+            .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
     let forged = request(
         &f,
         player,

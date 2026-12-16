@@ -44,6 +44,10 @@ pub(super) fn routes() -> Router<PgPool> {
             get(tool_modifiers::options),
         )
         .route(
+            "/api/v1/campaigns/{campaign}/narrative/rolls/vehicle-options",
+            get(vehicle_control::options),
+        )
+        .route(
             "/api/v1/campaigns/{campaign}/narrative/rolls/missile-attraction",
             get(missile_attraction),
         )

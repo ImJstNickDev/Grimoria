@@ -12,6 +12,17 @@ export const rollTypes = {
 } as const;
 export type RollKind = keyof typeof rollTypes;
 export const advantages = { normal: 'Normale', advantage: 'Vantaggio', disadvantage: 'Svantaggio' } as const;
+export type VehicleTerrain = 'land' | 'water';
+export type VehicleSource = { releaseId: string; entryId: string; revision: number };
+export type VehicleOptions = {
+  sessionId: string | null;
+  sources: { source: VehicleSource; name: string; manual: string; terrains: VehicleTerrain[] }[];
+};
+export type VehicleSelection = { key: string; terrain?: VehicleTerrain; confirmedSessionId?: string | null };
+export const vehicleSourceKey = (source: VehicleSource) =>
+  JSON.stringify([source.releaseId, source.entryId, source.revision]);
+export const vehicleTerrains = { land: 'Terra', water: 'Acqua' } as const;
+
 export type AttackTarget = { kind: 'character'; characterId: string }
   | { kind: 'creature'; encounterId: string; participantId: string };
 export type AttackRedirect = {characterId: string; itemId: string; itemRevision: number;
