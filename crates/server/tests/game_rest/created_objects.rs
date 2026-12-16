@@ -732,12 +732,13 @@ async fn created_material_trial(db: PgPool, long: bool) {
         })
         .unwrap();
     assert_eq!(option["edition"], if long { "2024" } else { "2014" });
+    assert_eq!(option["mode"], if long { "resource" } else { "slot" });
     if !long {
         assert_eq!(option["source"], reference(TOOL_CLASS));
         assert_eq!(option["requiredFocus"]["proficientTool"], true);
     }
     let typed = |revision| json!({"objectId":object_id,"objectRevision":revision,"partIndex":0,"attested":true});
-    let mut selection = json!({"spell":option["spell"],"source":option["source"],"mode":"resource","level":option["level"],
+    let mut selection = json!({"spell":option["spell"],"source":option["source"],"mode":option["mode"],"level":option["level"],
         "resourceId":spent_pool,"grantChoiceId":option["grantChoiceId"],"attestations":{"hands":true},
         "materialParts":[{"index":1,"itemId":powder}]});
     if !long {
@@ -756,7 +757,9 @@ async fn created_material_trial(db: PgPool, long: bool) {
     };
 
     selection["createdMaterial"] = typed(1);
-    assert_eq!(req_preview(&table.player, &selection).await.0, 403);
+    let (status, denied) = req_preview(&table.player, &selection).await;
+    assert_eq!(status, 403, "{denied}");
+    assert!(!denied.to_string().contains(object_id));
     let mut wrong_inventory = selection.clone();
     wrong_inventory
         .as_object_mut()
