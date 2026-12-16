@@ -24,6 +24,23 @@ fn invalid(kind: &str, data: &Value) -> Vec<ValidationError> {
 }
 
 #[test]
+fn equipment_units_require_their_own_measurements() {
+    let daily =
+        json!({"pricePeriod":"day","cost":{"amount":5,"currency":{"target":"currency.demo.coin"}}});
+    let full = json!({"weightWhen":"full","weightLb":2.5});
+    for valid in [&daily, &full] {
+        assert!(validate_data("equipment", valid, "/data").is_empty());
+    }
+    invalid("equipment", &json!({"weightWhen":"full"}));
+    invalid("equipment", &json!({"pricePeriod":"day"}));
+    invalid("equipment", &json!({"weightLb":2,"weightWhen":"unknown"}));
+    invalid(
+        "equipment",
+        &json!({"pricePeriod":"hour","cost":daily["cost"]}),
+    );
+}
+
+#[test]
 fn nested_packages_can_share_contents_but_cannot_recreate_themselves() {
     let mut source: Value = serde_json::from_str(FIXTURE).unwrap();
     let entries = source["entries"].as_array_mut().unwrap();

@@ -5347,6 +5347,8 @@
       "type": "object",
       "properties": {
         "fixedPackage": {"const": true},
+        "pricePeriod": {"const": "day"},
+        "weightWhen": {"const": "full"},
         "category": {
           "enum": [
             "gaming-set",
@@ -5425,7 +5427,11 @@
           }
         }
       },
-      "dependentRequired": {"base": ["weaponProfile"]},
+      "dependentRequired": {
+        "base": ["weaponProfile"],
+        "pricePeriod": ["cost"],
+        "weightWhen": ["weightLb"]
+      },
       "allOf": [
         {"$ref": "#/$defs/weaponProfileDeclaration"},
         {

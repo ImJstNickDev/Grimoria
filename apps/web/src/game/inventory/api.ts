@@ -176,7 +176,8 @@ export type Item = {
   details?: {
     origin: { kind: string; label: string };
     weightLb?: number;
-    value?: { amount: number; denomination: Coin };
+    weightWhen?: 'full';
+    value?: { amount: number; denomination: Coin; period?: 'day' };
   };
   apparentName?: string;
   apparentDescription?: string;

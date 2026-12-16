@@ -280,11 +280,11 @@
       <dd>{item.quantity}</dd>
     </div>
     {#if item.details?.weightLb != null}<div>
-        <dt>Peso unitario</dt>
+        <dt>{item.details.weightWhen === 'full' ? 'Peso a recipiente pieno' : 'Peso unitario'}</dt>
         <dd>{number.format(item.details.weightLb)} lb</dd>
       </div>{/if}
     {#if item.details?.value}<div>
-        <dt>Valore indicativo</dt>
+        <dt>{item.details.value.period === 'day' ? 'Prezzo al giorno' : 'Valore indicativo'}</dt>
         <dd>
           {number.format(item.details.value.amount)}
           {coins.find((c) => c.id === item.details?.value?.denomination)?.short}

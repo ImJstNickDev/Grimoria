@@ -308,11 +308,16 @@ fn item_details(item: &Item, view: &Value, source: Option<&str>) -> Value {
         return details;
     }
     let data = &item.definition["mechanics"]["data"];
-    if let Some(weight) = data["weightLb"]
-        .as_f64()
-        .or_else(|| mechanics::base_data(&item.definition)["weightLb"].as_f64())
-    {
+    let mass = if data["weightLb"].is_number() {
+        data
+    } else {
+        mechanics::base_data(&item.definition)
+    };
+    if let Some(weight) = mass["weightLb"].as_f64() {
         details["weightLb"] = json!(weight);
+        if mass["weightWhen"] == "full" {
+            details["weightWhen"] = json!("full");
+        }
     }
     let denomination = data
         .pointer("/cost/currency/target")
@@ -324,6 +329,9 @@ fn item_details(item: &Item, view: &Value, source: Option<&str>) -> Value {
         .zip(denomination)
     {
         details["value"] = json!({"amount":amount,"denomination":denomination});
+        if data["pricePeriod"] == "day" {
+            details["value"]["period"] = json!("day");
+        }
     }
     details
 }

@@ -546,6 +546,13 @@
       "schema": "../compendium/domains/data.schema.json#/$defs/creatureActionEconomy",
       "owner": "Combat"
     },
+    "inventoryMeasurements": {
+      "version": 1,
+      "schema": "../compendium/domains/data.schema.json#/$defs/equipment",
+      "owner": "Inventory",
+      "integrationTests": ["inventory_projects_measurement_context_only_with_visible_mechanics"],
+      "documentation": "../../docs/inventory-economy.md"
+    },
     "fixedPackage": {
       "version": 1,
       "schema": "../compendium/domains/data.schema.json#/$defs/equipment/properties/fixedPackage",

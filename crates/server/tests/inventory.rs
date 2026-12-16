@@ -366,6 +366,65 @@ async fn fixed_dawn_uses_the_declared_amount_and_an_independent_occurrence(db: P
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires PostgreSQL with permission to create test databases"]
+async fn inventory_projects_measurement_context_only_with_visible_mechanics(db: PgPool) {
+    let table = Table::new(db).await;
+    let owner = &table.first;
+    let grant = |name: &str, data: Value, secrets: Value| {
+        json!({
+            "kind":"assign","reward":{"kind":"grantItem","distribution":"each","quantity":1,
+                "item":{"name":name,"mechanics":{"kind":"equipment","data":data},"secrets":secrets}}
+        })
+    };
+    let daily = json!({"pricePeriod":"day","cost":{"amount":7,"currency":{"target":"currency.phb-2024.copper-piece"}}});
+    let full = json!({"weightWhen":"full","weightLb":2.5});
+    let before = table.view(owner, owner).await;
+    let tariff = table
+        .ok(&table.dm, owner, grant("Noleggio", daily, json!([])))
+        .await;
+    let vessel = table
+        .ok(&table.dm, owner, grant("Giara", full.clone(), json!([])))
+        .await;
+    let secret = table
+        .ok(
+            &table.dm,
+            owner,
+            grant(
+                "Ampolla",
+                full,
+                json!([{"field":"mechanics","label":"Proprietà"}]),
+            ),
+        )
+        .await;
+    let details = |v: &Value, receipt: &Value| {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == receipt["itemId"])
+            .unwrap()["details"]
+            .clone()
+    };
+    let received = table.view(owner, owner).await;
+    assert_eq!(received["wallet"], before["wallet"]);
+    let price = details(&received, &tariff);
+    assert_eq!(price["value"]["period"], "day");
+    assert_eq!(price["value"]["denomination"], "cp");
+    assert_eq!(price["value"]["amount"].as_f64(), Some(7.0));
+    assert!(price.get("weightLb").is_none());
+    let mass = details(&received, &vessel);
+    assert_eq!(mass["weightWhen"], "full");
+    assert_eq!(mass["weightLb"], 2.5);
+    assert!(mass.get("value").is_none());
+    let hidden = details(&received, &secret);
+    assert!(hidden.get("weightWhen").is_none() && hidden.get("weightLb").is_none());
+    assert_eq!(
+        details(&table.view(&table.other_dm, owner).await, &secret)["weightWhen"],
+        "full"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires PostgreSQL with permission to create test databases"]
 async fn physical_recharge_and_last_charge_are_per_instance_and_retry_safe(db: PgPool) {
     let table = Table::new(db).await;
     let dm = &table.dm;

@@ -12,6 +12,12 @@ Ogni bacchetta conserva il proprio saldo di cariche. Inventario e Risorse leggon
 
 **Attiva l’effetto** richiede la presenza dell’oggetto prevista dal profilo e la conferma dell’azione. Nell’incontro usa la disponibilità e il turno registrati. Fuori dall’incontro il Dungeon Master gestisce il tempo trascorso nella scheda Effetti. **Dissolvi l’effetto** compare quando la fonte permette di chiuderlo volontariamente. La soppressione sospende i benefici senza fermare il conteggio. Dopo l’uso Il Dungeon Master sceglie **Attesta l’alba** per ripristinarlo. Lo stato dell’uso e il progressivo dell’alba seguono l’esemplare dopo un trasferimento.
 
+### Leggere prezzi e pesi
+
+Il dettaglio mostra il valore e il peso di una singola unità. Se la fonte non specifica il peso, il campo rimane assente. Un bene `equipment` può indicare `pricePeriod: "day"` insieme a `cost` per mostrare **Prezzo al giorno**. Il prezzo rimane indicativo e la scheda non effettua addebiti periodici.
+
+Con `weightWhen: "full"`, `weightLb` descrive il **Peso a recipiente pieno**. Il livello di riempimento rimane al tavolo. Quando un oggetto eredita il peso dalla base, eredita anche questa precisazione. Chi imposta un peso proprio specifica di nuovo la condizione, se pertinente.
+
 ### Aprire un pacco
 
 Una dotazione con contenuto fisso entra nell’inventario come pacco chiuso. Dal dettaglio scegli **Apri il pacco**, indica quanti pacchi aprire e verifica il contenuto nel riepilogo. La conferma scala i pacchi e aggiunge i componenti dell’esatta fonte nello stesso aggiornamento. La quantità di ciascun componente è quella dichiarata per pacco, moltiplicata per i pacchi aperti.
