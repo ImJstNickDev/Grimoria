@@ -9,6 +9,7 @@ const PARITY_CONSOLIDATED_1: &str = "1.6.0-alpha.10.consolidated.1";
 const PARITY_WAVE_11_CONSOLIDATED_1: &str = "1.6.0-alpha.11.consolidated.1";
 const PARITY_WAVE_12: &str = "1.6.0-alpha.12.consolidated.1";
 const PARITY_WAVE_13: &str = "1.6.0-alpha.13.consolidated.1";
+const PARITY_WAVE_14: &str = "1.6.0-alpha.14.consolidated.1";
 
 static BUILDER_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
@@ -196,6 +197,13 @@ static WAVE_13_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     .expect("validated alpha.13 legacy-bindings")
 });
 
+static WAVE_14_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.14.consolidated.1.json"
+    ))
+    .expect("validated alpha.14 legacy-bindings")
+});
+
 static WAVE_12_BINDINGS: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/legacy-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
@@ -217,6 +225,13 @@ static WAVE_13_EQUIPMENT: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     .expect("validated alpha.13 equipment-errata")
 });
 
+static WAVE_14_EQUIPMENT: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/equipment-errata.v1-1.6.0-alpha.14.consolidated.1.json"
+    ))
+    .expect("validated alpha.14 equipment-errata")
+});
+
 static WAVE_12_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.12.consolidated.1.json"
@@ -229,6 +244,13 @@ static WAVE_13_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(
         "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.13.consolidated.1.json"
     ))
     .expect("validated alpha.13 rest-feature-bindings")
+});
+
+static WAVE_14_REST_FEATURES: LazyLock<Vec<(String, i32, i32)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../contracts/rules/rest-feature-bindings.v1-1.6.0-alpha.14.consolidated.1.json"
+    ))
+    .expect("validated alpha.14 rest-feature-bindings")
 });
 
 static FOCUSED_CASTING_PINS: LazyLock<Value> = LazyLock::new(|| {
@@ -287,6 +309,7 @@ pub fn revision(pack: &str, version: &str, entry: &str, revision: i32) -> Option
         PARITY_WAVE_11_CONSOLIDATED_1 => &PARITY_WAVE_11_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_12 => &WAVE_12_BINDINGS,
         PARITY_WAVE_13 => &WAVE_13_BINDINGS,
+        PARITY_WAVE_14 => &WAVE_14_BINDINGS,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -307,6 +330,7 @@ pub fn equipment_revision(pack: &str, version: &str, entry: &str, revision: i32)
         PARITY_WAVE_11_CONSOLIDATED_1 => &EQUIPMENT_WAVE_11_CONSOLIDATED_1_BINDINGS,
         PARITY_WAVE_12 => &WAVE_12_EQUIPMENT,
         PARITY_WAVE_13 => &WAVE_13_EQUIPMENT,
+        PARITY_WAVE_14 => &WAVE_14_EQUIPMENT,
         _ => return None,
     };
     bound_revision(bindings, pack, entry, revision)
@@ -318,6 +342,7 @@ pub fn rest_feature_revision(pack: &str, version: &str, entry: &str, selected: i
         PARITY_WAVE_11_CONSOLIDATED_1 => &*WAVE_11_REST_FEATURE_BINDINGS,
         PARITY_WAVE_12 => &*WAVE_12_REST_FEATURES,
         PARITY_WAVE_13 => &*WAVE_13_REST_FEATURES,
+        PARITY_WAVE_14 => &*WAVE_14_REST_FEATURES,
         _ => return revision(pack, version, entry, selected),
     };
     bound_revision(scoped, pack, entry, selected)
@@ -373,6 +398,36 @@ mod tests {
         PARITY_CONSOLIDATED_1, PARITY_WAVE_11_CONSOLIDATED_1, PARITY_WAVE_12, PARITY_WAVE_13,
         equipment_revision, rest_feature_revision, revision,
     };
+
+    #[test]
+    fn editorial_bindings_require_exact_sources_and_exclude_converted_templates() {
+        let version = super::PARITY_WAVE_14;
+        for (pack, entry, selected) in [
+            (
+                "official.phb-2014",
+                "condition.phb-2014.condition-exhaustion",
+                1,
+            ),
+            (
+                "official.phb-2024",
+                "condition.phb-2024.condition-exhaustion",
+                2,
+            ),
+        ] {
+            assert_eq!(revision(pack, version, entry, selected), Some(1));
+            assert_eq!(revision(pack, version, entry, selected + 1), None);
+            assert_eq!(revision("homebrew.demo", version, entry, selected), None);
+        }
+        let dmg = "official.dmg";
+        let rod = "magic-item.dmg.rod-of-alertness";
+        assert_eq!(equipment_revision(dmg, version, rod, 19), Some(5));
+        assert_eq!(equipment_revision(dmg, version, rod, 18), None);
+        assert_eq!(equipment_revision("homebrew.demo", version, rod, 19), None);
+        assert_eq!(
+            equipment_revision(dmg, version, "magic-item.dmg.defender", 19),
+            None
+        );
+    }
 
     #[test]
     fn alpha_thirteen_resolves_only_rebound_equipment_revisions() {
