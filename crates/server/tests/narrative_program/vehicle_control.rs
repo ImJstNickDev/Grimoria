@@ -179,7 +179,8 @@ async fn difficult_vehicle_control_uses_exact_training_without_double_bonus_or_d
         )
         .await;
         assert_eq!(view["recipients"][0]["modifier"], modifier, "{view}");
-        assert_eq!(view["recipients"][0]["mode"], "normal");
+        assert_eq!(view["mode"], "normal", "{view}");
+        assert!(view["recipients"][0].get("mode").is_none(), "{view}");
         assert!(!view.to_string().contains(RULE));
         assert!(!view.to_string().contains(LAND));
         assert!(!view.to_string().contains(WATER));
