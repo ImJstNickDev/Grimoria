@@ -289,6 +289,7 @@
     correctItem: 'Correzione della quantità',
     customizeItem: 'Personalizzazione',
     splitStack: 'Separazione della quantità',
+    openPackage: 'Apertura del pacco',
     mergeStacks: 'Unione delle quantità',
     correctCharges: 'Correzione delle cariche',
     rechargeItem: 'Ricarica dell’esemplare',
@@ -582,6 +583,15 @@
                   × {String(confirmed.intent.operation.quantity)}{/if}</strong
               >
             </div>{/if}
+          {#if confirmed.intent.operation.kind === 'openPackage'}
+            {@const opening = confirmed.preview.changes?.find((change) => change.kind === 'inventory.package_opened')?.after}
+            {#if opening?.quantity != null}
+              <div class="inv-fact"><span>Pacchi rimanenti</span><strong>{number.format(opening.quantity)}</strong></div>
+              {#each opening.components ?? [] as component}
+                <div class="inv-fact"><span>{component.name}</span><strong>× {number.format(component.quantity)}</strong></div>
+              {/each}
+            {/if}
+          {/if}
           {#if confirmed.intent.operation.kind === 'useItem' && confirmed.item}
             <div class="inv-fact">
               <span

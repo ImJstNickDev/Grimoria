@@ -298,6 +298,20 @@ pub(in crate::platform) async fn view_item(
             || (!reference_gate && catalog.visible))
     {
         view["reference"] = json!(reference);
+        if item.character_id.is_some()
+            && (actor.is_dm
+                || catalog.visible
+                    && secrets
+                        .iter()
+                        .filter(|secret| {
+                            matches!(secret.field, Field::Mechanics | Field::Reference)
+                        })
+                        .all(can_read))
+            && item.definition.pointer("/mechanics/data/fixedPackage") == Some(&Value::Bool(true))
+            && release_id(item).is_some()
+        {
+            view["fixedPackage"] = json!(true);
+        }
     }
     Ok(view)
 }

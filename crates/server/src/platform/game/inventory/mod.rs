@@ -26,6 +26,7 @@ pub(in crate::platform::game) mod identification;
 mod item;
 pub(in crate::platform) mod object_form;
 mod offer;
+mod package;
 mod reward;
 mod secret;
 pub(in crate::platform::game) mod shape;

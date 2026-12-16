@@ -5346,6 +5346,7 @@
     "equipment": {
       "type": "object",
       "properties": {
+        "fixedPackage": {"const": true},
         "category": {
           "enum": [
             "gaming-set",
@@ -5425,7 +5426,38 @@
         }
       },
       "dependentRequired": {"base": ["weaponProfile"]},
-      "allOf": [{"$ref": "#/$defs/weaponProfileDeclaration"}],
+      "allOf": [
+        {"$ref": "#/$defs/weaponProfileDeclaration"},
+        {
+          "if": {"required": ["fixedPackage"]},
+          "then": {
+            "required": ["grants"],
+            "properties": {
+              "grants": {
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "entry"],
+                  "properties": {
+                    "kind": {"const": "entry"},
+                    "entry": {
+                      "properties": {
+                        "target": {
+                          "pattern": "^(item|equipment|weapon|armor|shield|magic-item)\\.",
+                          "x-target-kinds": ["item", "equipment", "weapon", "armor", "shield", "magic-item"]
+                        }
+                      }
+                    },
+                    "quantity": {"maximum": 9007199254740991}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      ],
       "additionalProperties": false
     },
     "weaponProfile": {

@@ -202,6 +202,16 @@ pub(super) async fn catalog_definition(
     actor: &GameActor,
     reference: &EntryRef,
 ) -> Result<CatalogDefinition> {
+    catalog_definition_at(tx, campaign, actor, reference, None).await
+}
+
+async fn catalog_definition_at(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    reference: &EntryRef,
+    release: Option<Uuid>,
+) -> Result<CatalogDefinition> {
     let revision = i32::try_from(reference.revision).map_err(|_| Problem::missing())?;
     let catalog: CatalogDefinition = sqlx::query_as(
         "SELECT e.release_id, e.kind, COALESCE(e.entry->'data', '{}'::jsonb) AS data,
@@ -212,13 +222,16 @@ pub(super) async fn catalog_definition(
          CROSS JOIN LATERAL grimoria.catalog_localized_entry(e.release_id,e.entry_id,
             COALESCE((SELECT language FROM grimoria.catalog_language_preferences WHERE account_id=$2),'it')) tr
          WHERE e.pack_id=$3 AND e.version=$4 AND e.entry_id=$5 AND e.revision=$6
+           AND ($8::uuid IS NULL OR e.release_id=$8)
            AND NOT e.operational
            AND e.kind IN ('item','equipment','weapon','armor','shield','magic-item','currency')
-           AND (r.campaign_id=$1 OR (r.campaign_id IS NULL AND EXISTS (
-             SELECT FROM grimoria.campaign_catalog_entries p
-             WHERE p.campaign_id=$1 AND p.release_id=e.release_id AND p.entry_id=e.entry_id
-           )))
-           AND grimoria.catalog_entry_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility)
+           AND CASE WHEN $8::uuid IS NOT NULL THEN
+                 grimoria.catalog_dependency_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility,true)
+               ELSE (r.campaign_id=$1 OR (r.campaign_id IS NULL AND EXISTS (
+                 SELECT FROM grimoria.campaign_catalog_entries p
+                 WHERE p.campaign_id=$1 AND p.release_id=e.release_id AND p.entry_id=e.entry_id
+               ))) AND grimoria.catalog_entry_visible($1,$2,$7,e.release_id,e.entry_id,e.visibility)
+               END
          ORDER BY r.campaign_id NULLS LAST LIMIT 1",
     )
     .bind(campaign)
@@ -228,6 +241,7 @@ pub(super) async fn catalog_definition(
     .bind(&reference.entry_id)
     .bind(revision)
     .bind(actor.is_dm)
+    .bind(release)
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(Problem::missing)?;
@@ -257,6 +271,26 @@ impl PreparedItem {
     pub(super) fn public_name(&self) -> &str {
         self.definition["name"].as_str().unwrap_or("Oggetto")
     }
+
+    pub(super) fn batches(&self, count: i64) -> i64 {
+        if equipment::requires_instance(&self.definition, &self.runtime) {
+            count
+        } else {
+            1
+        }
+    }
+
+    pub(super) fn remember_package(
+        &mut self,
+        item: Uuid,
+        release: Uuid,
+        source: &EntryRef,
+        path: &str,
+    ) {
+        self.definition["packageOrigin"] = json!({
+            "itemId":item,"releaseId":release,"reference":source,"path":path,
+        });
+    }
 }
 
 pub(super) async fn prepare(
@@ -264,6 +298,37 @@ pub(super) async fn prepare(
     campaign: Uuid,
     actor: &GameActor,
     input: &ItemInput,
+) -> Result<PreparedItem> {
+    prepare_at(tx, campaign, actor, input, None).await
+}
+
+pub(super) async fn prepare_component(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    reference: EntryRef,
+    release: Uuid,
+) -> Result<PreparedItem> {
+    let input = ItemInput {
+        name: None,
+        description: None,
+        reference: Some(reference),
+        mechanics: None,
+        initial_charges: None,
+        secrets: Vec::new(),
+    };
+    let prepared = prepare_at(tx, campaign, actor, &input, Some(release)).await?;
+    crate::platform::catalog::provenance::ensure_snapshot(tx, campaign, &prepared.definition)
+        .await?;
+    Ok(prepared)
+}
+
+async fn prepare_at(
+    tx: &mut Tx<'_>,
+    campaign: Uuid,
+    actor: &GameActor,
+    input: &ItemInput,
+    release: Option<Uuid>,
 ) -> Result<PreparedItem> {
     input.validate()?;
     let mut secrets: Vec<Secret> = input
@@ -292,7 +357,7 @@ pub(super) async fn prepare(
         .to_owned();
     let mut mechanics = input.mechanics.clone();
     if let Some(reference) = &input.reference {
-        let catalog = catalog_definition(tx, campaign, actor, reference).await?;
+        let catalog = catalog_definition_at(tx, campaign, actor, reference, release).await?;
         if name.is_empty() {
             name = if secrets.iter().any(|secret| secret.field == Field::Name) {
                 "Oggetto non identificato".into()
@@ -421,17 +486,13 @@ pub(super) async fn insert(
     prepared: &PreparedItem,
 ) -> Result<Vec<Uuid>> {
     quantity(requested)?;
-    let (batches, count) = if equipment::requires_instance(&prepared.definition, &prepared.runtime)
-    {
-        if requested > 1_000 {
-            return Err(Problem::bad(
-                "Puoi creare fino a 1000 esemplari individuali per assegnatario.",
-            ));
-        }
-        (requested, 1)
-    } else {
-        (1, requested)
-    };
+    let batches = prepared.batches(requested);
+    if batches > 1_000 {
+        return Err(Problem::bad(
+            "Puoi creare fino a 1000 esemplari individuali per assegnatario.",
+        ));
+    }
+    let count = requested / batches;
     let ids = (0..batches).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
     let (character, deposit) = location.ids();
     sqlx::query(

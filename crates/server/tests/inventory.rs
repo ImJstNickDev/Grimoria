@@ -1201,3 +1201,6 @@ mod weapon_profiles;
 
 #[path = "inventory/charge_presence.rs"]
 mod charge_presence;
+
+#[path = "inventory/fixed_package.rs"]
+mod fixed_package;

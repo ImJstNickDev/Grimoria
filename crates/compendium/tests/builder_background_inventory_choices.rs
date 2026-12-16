@@ -484,3 +484,30 @@ fn language_permission_cannot_move_to_a_revised_ancestor_choice() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_fixed_package_is_granted_sealed_with_its_declared_quantity() {
+    let target = "item.demo.paper";
+    let data = json!({"fixedPackage":true,"grants":[
+        {"kind":"entry","entry":{"target":target},"quantity":10}
+    ]});
+    assert!(validate_data("equipment", &data, "").is_empty());
+    assert!(!validate_data("equipment", &json!({"fixedPackage":true}), "").is_empty());
+    let mut invalid = data.clone();
+    invalid["grants"][0]["entry"]["target"] = json!("currency.demo.gold");
+    assert!(!validate_data("equipment", &invalid, "").is_empty());
+    let package = entry("equipment.demo.parcel", data);
+    let background = entry(
+        "background.demo.courier",
+        json!({"grants":[
+            {"kind":"entry","entry":{"target":package.reference.entry_id},"quantity":2}
+        ]}),
+    );
+    let input = BuilderInput {
+        background: Some(background.reference.clone()),
+        ..Default::default()
+    };
+    let result = evaluate(&[background, package, entry(target, json!({}))], &input);
+    assert_eq!(kind_count(&result, "equipment.demo.parcel"), 2);
+    assert_eq!(kind_count(&result, target), 0);
+}

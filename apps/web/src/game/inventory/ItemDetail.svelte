@@ -100,6 +100,7 @@
     ...(caps.equip && weapon?.allocation?.armor != null && weapon.allocation.trigger === 'firstAttackOnOwnTurn'
       ? [['holdAllocation', weapon.allocation.held ? 'Lascia l’impugnatura' : 'Attesta l’impugnatura']] : []),
     ...(caps.use && gear?.canUse ? [['use', 'Utilizza']] : []),
+    ...(caps.use && item.fixedPackage ? [['openPackage', 'Apri il pacco']] : []),
     ...(caps.use && timedEffect?.available ? [['invokeTimed', 'Attiva l’effetto']] : []),
     ...(caps.use && timedEffect?.canDismiss ? [['dismissTimed', 'Dissolvi l’effetto']] : []),
     ...(view.isDm && caps.use && timedEffect?.pendingDawn ? [['timedDawn', 'Attesta l’alba']] : []),
@@ -221,6 +222,9 @@
         ...(result != null && { healingRoll: result }),
         ...(resource && { resourceId: resource }),
       };
+    if (action === 'openPackage' && caps.use && item.fixedPackage && quantity != null &&
+      Number.isSafeInteger(quantity) && quantity > 0 && quantity <= item.quantity)
+      op = { kind: 'openPackage', ...base, quantity };
     if (action === 'offer' && who && quantity && quantity <= item.quantity)
       op = { kind: 'offerItem', ...base, recipientId: who, quantity, reason };
     if (action === 'drop' && context.trim() && quantity && quantity <= item.quantity)
@@ -450,7 +454,7 @@
           >{/each}</select
       ></label
     >{/if}
-  {#if ['use', 'drop', 'offer', 'correct', 'split', 'charges'].includes(action)}
+  {#if ['use', 'openPackage', 'drop', 'offer', 'correct', 'split', 'charges'].includes(action)}
     <label
       >{action === 'charges'
         ? 'Cariche attuali'
@@ -458,11 +462,14 @@
           ? 'Quantità risultante'
           : gear?.charges && action === 'use'
             ? 'Cariche da spendere'
-            : 'Quantità'}<input
+            : action === 'openPackage'
+              ? 'Pacchi da aprire'
+              : 'Quantità'}<input
         type="number"
         step="1"
         inputmode="numeric"
         min={['correct', 'charges'].includes(action) ? 0 : 1}
+        max={action === 'openPackage' ? item.quantity : undefined}
         bind:value={quantity}
       /></label
     >

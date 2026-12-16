@@ -150,6 +150,8 @@ Lo stesso test Chromium genera fotografie sintetiche dei perimetri ignoto, compl
 
 Quando la fotografia confronta il lavoro con le fonti operative del censimento precedente, la panoramica mostra quante revisioni sono state riesaminate per tutti i domini, quante sono parziali e quante attendono il controllo. Una voce con una prova pregressa può quindi avere ancora un riesame trasversale aperto. I livelli degli obblighi si leggono separatamente.
 
+Le definizioni `equipment` con `data.fixedPackage` dichiarano il contenuto fisso tramite grant di oggetti e quantità. Il Builder assegna i pacchi chiusi. L’apertura avviene in Inventario tramite i riferimenti esatti della release acquisita. La prova sintetica copre quantità, accesso e retry. La qualifica sul corpus richiede una dotazione dichiarata nella fotografia candidata e il replay del suo inventario. [Inventario](inventory-economy.md#aprire-un-pacco)
+
 La fotografia Rules Parity distingue le 5.746 voci operative Z8 già esaminate per Magia e Condizioni dal loro successivo riesame sull’intero regolamento. La proiezione pubblica di parità riporta soltanto i conteggi della coda storica. Il gate della v0.5.11 verifica il completamento di quel riesame insieme a revisioni, obblighi applicabili e prove sul candidato.
 
 

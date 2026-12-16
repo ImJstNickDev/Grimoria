@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 use super::{
     CommandMeta, GameActor, InventoryReward, Mutation, Problem, Result, Sheet, Tx, begin_mechanics,
-    check_revision, complete, deposit, equipment, item, lock_campaign, lock_sheets, offer, people,
+    check_revision, complete, deposit, equipment, item, lock_campaign, lock_sheets, offer, package,
+    people,
     policy::{self, InventoryAction},
     require_enrollment, require_module_tx, require_recipients, reserve, resolve, reward, secret,
     sheet, target, target_mut, target_rows, validate_ids,
@@ -92,6 +93,11 @@ enum Operation {
         expected_item_revision: i32,
         quantity: i64,
         reason: String,
+    },
+    OpenPackage {
+        item_id: Uuid,
+        expected_item_revision: i32,
+        quantity: i64,
     },
     CustomizeItem {
         item_id: Uuid,
@@ -236,6 +242,7 @@ impl Operation {
             }
             | Self::ConvertCoins { .. } => Some(InventoryAction::Wallet),
             Self::TransferCoins { .. } => Some(InventoryAction::TransferCoins),
+            Self::OpenPackage { .. } => Some(InventoryAction::Use),
             Self::OfferItem { .. }
             | Self::AcceptOffer { .. }
             | Self::DeclineOffer { .. }
@@ -563,7 +570,8 @@ async fn apply(
     }
     let subject = &target(sheets, anchor)?.state;
     let physical = match operation {
-        Operation::SplitStack { item_id, .. }
+        Operation::OpenPackage { item_id, .. }
+        | Operation::SplitStack { item_id, .. }
         | Operation::OfferItem { item_id, .. }
         | Operation::DropItem { item_id, .. } => [Some(*item_id), None],
         Operation::MergeStacks {
@@ -587,6 +595,25 @@ async fn apply(
         super::super::transformation::require_equipment_available(subject)?;
     }
     match operation {
+        Operation::OpenPackage {
+            item_id,
+            expected_item_revision,
+            quantity,
+        } => {
+            let package =
+                item::owned(tx, campaign, anchor, *item_id, *expected_item_revision).await?;
+            let (before, after) =
+                package::open(tx, mutation, &package, anchor, *quantity, preview).await?;
+            mutation
+                .change(
+                    tx,
+                    target_mut(sheets, anchor)?,
+                    "inventory.package_opened",
+                    before,
+                    after,
+                )
+                .await?;
+        }
         Operation::CopySpellbookSpell {
             item_id,
             expected_item_revision,

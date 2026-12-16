@@ -186,6 +186,7 @@ export type Item = {
   name: string;
   description: string;
   reference?: EntryRef;
+  fixedPackage?: true;
   properties: Property[];
   gear?: Gear;
 };
@@ -237,6 +238,8 @@ export type ItemChange = {
   charges?: Charge & { lastCharge?: string };
   lastCharge?: string;
   itemId?: string;
+  quantity?: number;
+  components?: { name: string; quantity: number }[];
   copyQuote?: SpellbookCopyDetails;
   _dmDetails?: Omit<ItemChange, '_dmDetails'>;
 };
